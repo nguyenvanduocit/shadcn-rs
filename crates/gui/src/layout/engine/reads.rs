@@ -1,6 +1,10 @@
 //! An algorithm cannot observe a caller's optional input without marking
 //! the corresponding bit in this run's cache entry (D441).
+use super::{BlockContext, Measure, NodeStyle, Request, View};
 use std::cell::Cell;
+#[cfg(any(test, feature = "testing"))]
+use taffy::CoreStyle;
+use taffy::MaybeMath;
 use taffy::{AvailableSpace, LayoutInput, Line, RequestedAxis, RunMode, Size, SizingMode};
 
 #[derive(Default, Debug, Copy, Clone, PartialEq, Eq)]
@@ -36,7 +40,10 @@ pub struct In<'a> {
     reads: &'a Cell<Reads>,
     #[cfg(any(test, feature = "testing"))]
     skip: u8,
+    #[cfg(any(test, feature = "testing"))]
+    variant: super::TraceVariant,
     open: bool,
+    wants_baselines: bool,
 }
 
 impl<'a> In<'a> {
@@ -46,14 +53,18 @@ impl<'a> In<'a> {
             raw,
             reads,
             open: false,
+            wants_baselines: raw.axis == RequestedAxis::Both,
             #[cfg(any(test, feature = "testing"))]
             skip: 0,
+            #[cfg(any(test, feature = "testing"))]
+            variant: super::TraceVariant::Normal,
         }
     }
 
     #[cfg(any(test, feature = "testing"))]
     pub(super) fn variant(mut self, v: super::TraceVariant) -> Self {
         use super::TraceVariant as V;
+        self.variant = v;
         self.skip = match v {
             V::ForgetDefiniteness => Reads::DEFINITE,
             V::ForgetLimit | V::DropAvailableHeight => Reads::LIMIT,
@@ -64,6 +75,15 @@ impl<'a> In<'a> {
             self.record(Reads::LIMIT);
         }
         self
+    }
+
+    pub(super) fn with_baselines(mut self, wanted: bool) -> Self {
+        self.wants_baselines = wanted;
+        self
+    }
+
+    pub(super) fn wants_baselines(self) -> bool {
+        self.wants_baselines
     }
 
     pub(super) fn recorded(self) -> Reads {
@@ -81,6 +101,22 @@ impl<'a> In<'a> {
         self.record(Reads::LIMIT);
         self.raw.available_space.height
     }
+    #[inline]
+    pub(super) fn forward_height(self) -> Fwd {
+        #[cfg(any(test, feature = "testing"))]
+        if self.variant == super::TraceVariant::ForwardIsRead {
+            self.record(Reads::LIMIT);
+        }
+        if self.open {
+            Fwd::local(AvailableSpace::MaxContent)
+        } else {
+            Fwd {
+                space: self.raw.available_space.height,
+                forwarded: true,
+            }
+        }
+    }
+
     #[inline]
     pub(super) fn block_definite(self) -> bool {
         self.record(Reads::DEFINITE);
@@ -212,6 +248,7 @@ impl<'a> In<'a> {
     }
     pub(super) fn measuring(mut self, axis: RequestedAxis) -> Self {
         self.raw.axis = axis;
+        self.wants_baselines = false;
         self.raw.run_mode = RunMode::ComputeSize;
         self
     }
@@ -243,5 +280,175 @@ impl<'a> In<'a> {
     pub(super) fn taffy(self) -> LayoutInput {
         self.record(Reads::ALL.0);
         self.raw
+    }
+}
+
+/// A cross limit stays opaque through proposal construction (D454).
+/// A local replacement has no dependency on the parent's limit.
+#[derive(Clone, Copy)]
+pub(super) struct Fwd {
+    space: AvailableSpace,
+    forwarded: bool,
+}
+
+impl Fwd {
+    pub(super) fn local(space: AvailableSpace) -> Self {
+        Self {
+            space,
+            forwarded: false,
+        }
+    }
+
+    pub(super) fn minus(self, edges: f32) -> Self {
+        Self {
+            space: self.space.maybe_sub(edges).maybe_max(0.),
+            ..self
+        }
+    }
+
+    pub(super) fn clamp_by(self, min: Option<f32>, max: Option<f32>) -> Self {
+        Self {
+            space: self.space.maybe_clamp(min, max),
+            ..self
+        }
+    }
+
+    /// For a basis probe, min/max-content can themselves resolve to
+    /// the corresponding cross-axis constraint.
+    pub(super) fn or_keyword(self, min: Option<f32>, max: Option<f32>) -> Self {
+        let space = match self.space {
+            AvailableSpace::MinContent => min.map_or(self.space, AvailableSpace::Definite),
+            AvailableSpace::MaxContent => max.map_or(self.space, AvailableSpace::Definite),
+            _ => self.space,
+        };
+        Self { space, ..self }
+    }
+
+    #[inline]
+    pub(super) fn value(self, parent: &In<'_>) -> AvailableSpace {
+        #[cfg(any(test, feature = "testing"))]
+        if parent.variant == super::TraceVariant::SkipForwardValue {
+            return self.space;
+        }
+        if self.forwarded {
+            parent.record(Reads::LIMIT);
+        }
+        self.space
+    }
+}
+
+/// Row main space is inline. Only columns consume the block limit
+/// to form lines. Their cross space is local.
+#[derive(Clone, Copy)]
+pub(super) struct Space<'a> {
+    pub(super) main: AvailableSpace,
+    pub(super) cross: Fwd,
+    pub(super) input: &'a In<'a>,
+}
+
+/// Keep the token attached through both the batch and the consuming
+/// question. Only the batch adapter and the answerer unwrap a proposal.
+#[derive(Clone, Copy)]
+pub(super) struct ChildQ {
+    request: Request,
+    forward: bool,
+}
+
+impl From<LayoutInput> for ChildQ {
+    fn from(input: LayoutInput) -> Self {
+        Request::new(input, false).into()
+    }
+}
+
+impl From<Request> for ChildQ {
+    fn from(request: Request) -> Self {
+        Self {
+            request,
+            forward: false,
+        }
+    }
+}
+
+impl ChildQ {
+    pub(super) fn forwarding(mut input: LayoutInput, limit: Fwd) -> Self {
+        input.available_space.height = limit.space;
+        Self {
+            request: Request::new(input, false),
+            forward: limit.forwarded,
+        }
+    }
+
+    pub(super) fn with_lines(mut self, wanted: bool) -> Self {
+        self.request = Request::new(self.request.input, wanted);
+        self
+    }
+
+    pub(super) fn width(self) -> AvailableSpace {
+        self.request.input.available_space.width
+    }
+
+    pub(super) fn intrinsic_min<S: NodeStyle, L: Measure>(
+        self,
+        cx: &mut super::intrinsic::IntrinsicCx<'_, S, L>,
+        index: usize,
+    ) -> f32 {
+        debug_assert!(!self.forward);
+        cx.pair(index, self.request.input).min
+    }
+}
+
+impl<S: NodeStyle, L: Measure> View<'_, S, L> {
+    pub(super) fn batch_probes(&mut self, asks: impl Iterator<Item = (usize, ChildQ)>) {
+        self.batch(asks.map(|(i, q)| (i, q.request.input)));
+    }
+
+    /// Inline the forwarding adapter so the large layout result goes
+    /// directly to its caller, including when only a size is wanted.
+    #[inline(always)]
+    pub(super) fn child_output(
+        &mut self,
+        id: taffy::NodeId,
+        question: impl Into<ChildQ>,
+        block: Option<&mut BlockContext<'_>>,
+    ) -> taffy::LayoutOutput {
+        self.child_layout(id, question.into(), block, &mut Reads::default())
+    }
+
+    /// The only place that discharges a ChildQ. A batch just warms
+    /// the cache. The consuming question inherits the chosen entry here.
+    #[inline(always)]
+    pub(super) fn child_layout(
+        &mut self,
+        id: taffy::NodeId,
+        q: ChildQ,
+        block: Option<&mut BlockContext<'_>>,
+        selected: &mut Reads,
+    ) -> taffy::LayoutOutput {
+        let out = self.answer_child(id, q.request, block, selected);
+        if q.forward {
+            #[cfg(any(test, feature = "testing"))]
+            if self.node.trace.variant != super::TraceVariant::Normal {
+                *selected = self.mutate_forward(id, q, *selected);
+            }
+            self.reads.0 |= selected.0 & Reads::LIMIT;
+        }
+        out
+    }
+
+    #[cfg(any(test, feature = "testing"))]
+    #[cold]
+    fn mutate_forward(&self, id: taffy::NodeId, q: ChildQ, selected: Reads) -> Reads {
+        use super::TraceVariant as V;
+        match self.node.trace.variant {
+            V::SkipPropagation | V::ForgetLimit => Reads::default(),
+            V::LastRunOnHit => self.get(id).trace.previous_run,
+            V::DropKeywordForward
+                if q.request.input.axis == RequestedAxis::Horizontal
+                    && self.get(id).style.view().size().height.is_sizing_keyword() =>
+            {
+                Reads::default()
+            }
+            _ => selected,
+        }
     }
 }

@@ -1,0 +1,15 @@
+# Chrome's boxes for engine/baseline_grid_demand.html, written by crates/shadcn/verdict/layout.mjs: border boxes
+# (x y width height, logical px) in document order, indented by depth; Chrome 145,
+# a 800x600 window at 1x, gui's Inter.
+div 0 0 100 50
+  div 0 10 30 30
+    div 0 10 10 10
+    div 10 10 10 10
+    div 20 10 10 10
+    div 0 20 10 10
+    div 10 20 10 10
+    div 20 20 10 10
+    div 0 30 10 10
+    div 10 30 10 10
+    div 20 30 10 10
+  div 30 0 20 20

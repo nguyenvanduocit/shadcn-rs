@@ -11,6 +11,7 @@ pub(super) struct Pass {
     epoch: Arc<AtomicU64>,
     id: u64,
     detailed: bool,
+    caller: Option<LayoutInput>,
 }
 
 crate::engine::engine_local! {
@@ -54,8 +55,17 @@ pub struct Question {
     pub pass: u64,
     /// Observer identity, stable across moves.
     pub node: u64,
+    /// Content overflow delivered to the parent.
+    pub overflow: taffy::Rect<f32>,
+    /// Min and max together, including the endpoint not selected by this request.
+    pub pair: Option<[f32; 2]>,
     /// Proposal as sent.
     pub raw: LayoutInput,
+    /// Whether the caller asked for alignment lines.
+    pub wants_baselines: bool,
+    /// Projected run active when the request was issued, including on
+    /// workers. Local verification and viewport requests have no caller.
+    pub caller: Option<LayoutInput>,
     /// Proposal after the algorithm's input projection.
     pub projected: LayoutInput,
     /// Store entry that answered, or the projected key on a miss.
@@ -124,12 +134,30 @@ pub enum TraceVariant {
     /// Production projection and storage.
     #[default]
     Normal,
+    /// D444 single-child algorithm with this many redundant cache hits.
+    Repeat(u8),
+    /// D442 broken built-in dispatching both adjacent heights.
+    BranchHeight,
+    /// D442 broken built-in dispatching both children of the width.
+    BranchWidth,
     /// Evict the preceding measure before each new store.
     Evict,
     /// Project every measure to a single known width.
     DropWidth,
     /// Drop both measured lines when keeping the answer.
     DropBaseline,
+    /// D445 broken baseline alignment that requests only the child's size.
+    SkipBaselineDemand,
+    /// D446 broken projection counts forwarding as a read.
+    ForwardIsRead,
+    /// Ignore the selected child's inherited limit read.
+    SkipPropagation,
+    /// Use a forwarded number without observing the limit.
+    SkipForwardValue,
+    /// On a hit inherit the last run's mask instead of the selected entry's.
+    LastRunOnHit,
+    /// Discard the basis and minimum forwards when a cross keyword is present.
+    DropKeywordForward,
     /// Refuse reuse across available heights.
     KeyHeight,
     /// Include available height in a width-only key.
@@ -164,12 +192,13 @@ pub enum TraceVariant {
 
 #[derive(Debug, Default)]
 pub(super) struct Replay {
-    pub(super) probes: Vec<(LayoutInput, LayoutOutput)>,
+    pub(super) probes: Vec<(super::Request, LayoutOutput, super::Reads)>,
     pub(super) widths: Vec<(LayoutInput, super::intrinsic::Widths)>,
 }
 
 #[derive(Debug, Default)]
 pub(super) struct Trace {
+    pub(super) previous_run: super::Reads,
     pub(super) intrinsic_parent: bool,
     pub(super) intrinsic_run: bool,
     pub(super) variant: TraceVariant,
@@ -180,7 +209,9 @@ pub(super) struct Trace {
     epoch: Option<Arc<AtomicU64>>,
     root_epoch: Option<Arc<AtomicU64>>,
     #[cfg(debug_assertions)]
-    runs: smallvec::SmallVec<[LayoutInput; 2]>,
+    runs: smallvec::SmallVec<[super::Request; 2]>,
+    questions_started: usize,
+    inline: smallvec::SmallVec<[(super::cache::Kind, u32); 2]>,
     pub(super) summary: Passes,
     pub(super) events: Option<Vec<Question>>,
     // Deep-chain replay alone. Each root question still builds a fresh
@@ -201,6 +232,7 @@ impl Trace {
             epoch: epoch.clone(),
             id,
             detailed: self.events.is_some(),
+            caller: None,
         };
         self.intrinsic_parent = false;
         self.epoch = Some(epoch.clone());
@@ -213,34 +245,74 @@ impl Trace {
             .is_none_or(|e| e.load(Ordering::Relaxed) == self.pass)
     }
 
-    pub(super) fn sync(&mut self) {
+    fn sync(&mut self) {
         CURRENT.with(|c| {
-            let cell = c.borrow();
-            let Some(p) = cell.as_ref() else { return };
-            if self.pass == p.id {
-                return;
-            }
-            self.epoch = Some(p.epoch.clone());
-            self.pass = p.id;
-            if self.node == 0 {
-                self.node = crate::engine::unique_id(&TRACE_IDS);
-            }
-            self.summary = Passes::default();
-            #[cfg(debug_assertions)]
-            self.runs.clear();
-            if p.detailed {
-                self.events.get_or_insert_with(Vec::new).clear();
-            } else {
-                self.events = None;
+            if let Some(p) = c.borrow().as_ref() {
+                self.sync_pass(p);
             }
         });
+    }
+
+    fn sync_pass(&mut self, p: &Pass) {
+        if self.pass == p.id {
+            return;
+        }
+        self.epoch = Some(p.epoch.clone());
+        self.pass = p.id;
+        if self.node == 0 {
+            self.node = crate::engine::unique_id(&TRACE_IDS);
+        }
+        self.summary = Passes::default();
+        self.questions_started = 0;
+        self.inline.clear();
+        #[cfg(debug_assertions)]
+        self.runs.clear();
+        if p.detailed {
+            self.events.get_or_insert_with(Vec::new).clear();
+        } else {
+            self.events = None;
+        }
+    }
+
+    pub(super) fn last(&mut self) -> Option<&mut Question> {
+        if !self.valid() {
+            return None;
+        }
+        self.events.as_mut()?.last_mut()
+    }
+
+    /// Keep attribution through a width-only caller even though it does
+    /// not itself enter the size budget.
+    pub(super) fn pair(input: LayoutInput) -> Option<Scope> {
+        let mut pass = current()?;
+        pass.caller = Some(input);
+        Some(enter(Some(pass)))
+    }
+
+    /// Count cache misses at algorithm entry. Ordinary pair traversals
+    /// don't ask for sizes. Only column-wrap enters from the pair path.
+    pub(super) fn start(&mut self, input: LayoutInput) -> Option<Scope> {
+        // The testing feature is also enabled by dev dependencies of
+        // release examples. Only an active observer has a caller to save.
+        let mut pass = current()?;
+        self.sync_pass(&pass);
+        self.questions_started = self.questions_started.saturating_add(1);
+        let inline = super::cache::axis_key(input.known_dimensions.width, input.available_space.width);
+        if !self.inline.contains(&inline) {
+            self.inline.push(inline);
+        }
+        pass.caller = Some(input);
+        Some(enter(Some(pass)))
     }
 
     pub(super) fn observe<S: NodeStyle, L>(
         &mut self,
         children: &[Node<S, L>],
         raw: LayoutInput,
-        projected: LayoutInput,
+        super::Request {
+            input: projected,
+            wants_baselines,
+        }: super::Request,
         reads: super::Reads,
         ran: bool,
         out: &LayoutOutput,
@@ -249,14 +321,17 @@ impl Trace {
         if !cfg!(debug_assertions) && self.events.is_none() {
             return;
         }
-        let key = super::TraceKey::observed(&projected, reads);
+        let key = super::TraceKey::observed(&projected, reads).demand(wants_baselines);
         if ran {
             #[cfg(debug_assertions)]
             if raw.run_mode == taffy::RunMode::ComputeSize {
-                let repeated = self.runs.iter().any(|p| same_request(p, &raw));
+                let repeated = self
+                    .runs
+                    .iter()
+                    .any(|p| p.wants_baselines == wants_baselines && same_request(&p.input, &raw));
                 self.summary.observe_measure(&raw, repeated);
                 if !repeated {
-                    self.runs.push(raw);
+                    self.runs.push(super::Request::new(raw, wants_baselines));
                 }
             }
             self.summary.record_projection(&projected, key);
@@ -285,7 +360,11 @@ impl Trace {
             events.push(Question {
                 pass: self.pass,
                 node: self.node,
+                overflow: out.scrollable_overflow_rect,
+                pair: None,
                 raw,
+                wants_baselines,
+                caller: current().and_then(|p| p.caller),
                 projected,
                 source: representative,
                 key,
@@ -349,6 +428,15 @@ fn placements<S: NodeStyle, L>(children: &[Node<S, L>], out: &mut Vec<u32>) {
 }
 
 impl<S: NodeStyle, L> Node<S, L> {
+    /// D440 distinct projected inline limits and started runs in this pass.
+    pub fn edge_work(&self) -> (usize, usize) {
+        if self.trace.valid() {
+            (self.trace.inline.len(), self.trace.questions_started)
+        } else {
+            (0, 0)
+        }
+    }
+
     /// Run a diagnostic parent in one pass. Its child requests use the
     /// ordinary engine entry and cache, including worker dispatch.
     pub fn question_pass(&mut self, parent: &mut dyn FnMut(&mut Self)) {
@@ -393,6 +481,40 @@ impl<S: NodeStyle, L> Node<S, L> {
     }
 }
 
+/// Broken single-child algorithms for R5. Both branches go through
+/// normal projection and caching, including overlapping height requests.
+pub(super) fn branch<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, input: super::In<'_>) -> LayoutOutput {
+    let known = input.known();
+    let mut result = LayoutOutput::HIDDEN;
+    let variant = view.node.trace.variant;
+    let count = match variant {
+        TraceVariant::Repeat(extra) => extra.saturating_add(1),
+        _ => 2,
+    };
+    for index in 0..count {
+        let offset = f32::from(index);
+        let mut size = known;
+        if variant == TraceVariant::BranchWidth {
+            size.width = Some(2. * known.width.unwrap_or(0.) + offset);
+        } else if variant == TraceVariant::BranchHeight {
+            size.height = Some(known.height.unwrap_or(0.) + offset);
+        }
+        let ask = LayoutInput {
+            axis: taffy::RequestedAxis::Both,
+            run_mode: taffy::RunMode::ComputeSize,
+            known_dimensions: size,
+            available_space: if matches!(variant, TraceVariant::Repeat(_)) {
+                input.available()
+            } else {
+                size.map(|v| v.map_or(taffy::AvailableSpace::MaxContent, taffy::AvailableSpace::Definite))
+            },
+            ..LayoutInput::HIDDEN
+        };
+        result = view.child_output(taffy::NodeId::new(0), ask, None);
+    }
+    result
+}
+
 /// Send an actual question to this node with the normal projection and cache.
 pub fn trace_ask<S: NodeStyle, L: Measure>(node: &mut Node<S, L>, input: LayoutInput, cx: &mut L::Cx) -> LayoutOutput {
     node.trace_ask_on(input, cx, Schedule::default())
@@ -405,7 +527,15 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
             pass: current().map_or_else(super::next_run, |p| p.id),
             ..RunStats::default()
         };
-        super::compute(self, input, None, cx, schedule, &mut stats)
+        super::compute_against(
+            self,
+            super::Request::new(input, true),
+            None,
+            cx,
+            schedule,
+            &mut stats,
+            None,
+        )
     }
 }
 
@@ -416,10 +546,11 @@ fn uncached<S: NodeStyle, L>(node: &mut Node<S, L>) {
     }
 }
 
-/// Run a freshly constructed subtree at an unprojected proposal.
+/// Replay the unprojected proposal, including its original baseline demand.
 pub fn cold_answer<S: NodeStyle, L: Measure>(
     node: &mut Node<S, L>,
     input: LayoutInput,
+    wants_baselines: bool,
     cx: &mut L::Cx,
 ) -> LayoutOutput {
     node.recount();
@@ -428,19 +559,29 @@ pub fn cold_answer<S: NodeStyle, L: Measure>(
         return super::intrinsic::width(node, input, cx, Schedule::default(), &mut RunStats::default());
     }
     let input = super::intrinsic::resolve(node, input, cx, Schedule::default(), &mut RunStats::default());
-    node.trace_algorithm(input, cx)
+    node.run_algorithm(super::Request::new(input, wants_baselines), cx)
 }
 
 impl<S: NodeStyle, L: Measure> Node<S, L> {
     /// Ask the underlying algorithm with the supplied limits. Exercises
     /// open axes which the normal adapter may have already resolved.
     pub fn trace_algorithm(&mut self, input: LayoutInput, cx: &mut L::Cx) -> LayoutOutput {
+        self.run_algorithm(super::Request::new(input, true), cx)
+    }
+
+    fn run_algorithm(
+        &mut self,
+        super::Request { input, wants_baselines }: super::Request,
+        cx: &mut L::Cx,
+    ) -> LayoutOutput {
         let mut view = View {
             node: self,
             cx,
             schedule: Schedule::default(),
             stats: &mut RunStats::default(),
             placing_root: false,
+            wants_baselines,
+            reads: super::Reads::default(),
             grid_measure: None,
             oof_area: taffy::Size::NONE,
         };

@@ -171,7 +171,7 @@ pub(super) fn compute_recording(
     // Both sizes known, and the content cannot make either larger: a size
     // probe needs no measure.
     if run_mode == RunMode::ComputeSize
-        && inputs.axis() != taffy::RequestedAxis::Both
+        && !inputs.wants_baselines()
         && has_styles_preventing_being_collapsed_through
         && !ratio.is_some_and(|r| r.content_minimum)
         && let Size {
@@ -237,7 +237,10 @@ pub(super) fn compute_recording(
             .height
             .map(AvailableSpace::from)
             .unwrap_or_else(|| {
-                if reads.available_height || reads.width_reads_height || reads.baseline_reads_height {
+                if reads.available_height
+                    || reads.width_reads_height
+                    || (inputs.wants_baselines() && reads.baseline_reads_height)
+                {
                     inputs.available_height()
                 } else {
                     AvailableSpace::MaxContent

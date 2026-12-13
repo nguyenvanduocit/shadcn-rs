@@ -1,0 +1,40 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Wrapping flex item in an auto-basis row</title>
+<style>
+  * { margin: 0; box-sizing: border-box }
+  .outer, .row, .wrap { display: flex }
+  .outer { flex-direction: column }
+  .row, .sibling { min-height: 0 }
+  .wrap { flex-flow: column wrap; height: 100% }
+  .wrap div { width: 40px; height: 40px }
+  .wrap div:first-child { height: 0; padding-top: 50% }
+  .wrap, .filler { flex-grow: 1 }
+  .filler { width: 40px; height: 1px }
+  .sibling { width: 10px; height: 60px }
+</style>
+<body>
+<script>
+  // Read back the provisional width through the sibling's scaled shrink
+  // share. Read back the placed width independently through the padding.
+  const results = []
+  for (const height of [105, 180]) {
+    for (const width of [160, 140]) {
+      const outer = document.createElement("div")
+      outer.className = "outer"
+      outer.style.width = width + "px"
+      outer.style.height = height + "px"
+      outer.innerHTML = `
+        <div class="row">
+          <div class="wrap"><div></div><div></div><div></div></div>
+          <div class="filler"></div>
+        </div>
+        <div class="sibling"></div>`
+      document.body.append(outer)
+      const [row, wrap, padded, , , filler, sibling] = outer.querySelectorAll("div")
+      results.push([width, height, row.offsetHeight, sibling.offsetHeight,
+                    wrap.offsetWidth, padded.offsetHeight, filler.offsetWidth])
+    }
+  }
+  document.body.innerText = JSON.stringify(results)
+</script>

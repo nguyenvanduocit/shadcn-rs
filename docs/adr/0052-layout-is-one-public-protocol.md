@@ -633,8 +633,10 @@ moved by then.
 
 `crates/gui/tests/typed_layout.rs` (renamed `layout_protocol.rs` at P0) gains user kinds written against the public
 trait only:
-- `Radial`, `Masonry`, `Probe` (asks a seeded question list), `Solver` (two measures, then a layout) and `Doubler`
-  (`2w`/`2w+1`, nested to depth 5);
+- `Radial`, `Masonry`, `Probe` (asks a seeded question list), and two must-fault variants.
+  `Solver` asks two distinct proposals before placement. `Doubler` asks
+  `2w` then lays out at `2w+1`. Both must fault at depth one, including
+  with warm answers and the analogous height pair (D443).
 - edits to values, slots, children and direction;
 - four schedules, plain and `GUI_COLD_CHECK=1`.
 
@@ -732,7 +734,10 @@ trait only:
 - **A local per-child budget as the bound.** It compounds with depth (issue 1045). The per-node cap does not.
 - **Faulting by the last good answer.** It depends on history, and cold cannot reproduce it (issue 1047).
 - **Whole-answer reads.** A parent's reads cannot be told apart (issue 1046). Reads are by field.
-- **Compose's "measure once".** It breaks constraint solvers. Kept questions under a cap give the same work bound.
+- **Allowing constraint solvers to remeasure.** Rejected by D443. Adopt Compose's
+  measure-once rule for user layouts. Width, size and layout may share one projected
+  proposal. Read the cached intrinsic pair first when choosing it. Refuse a second
+  proposal before work as specified in ADR-0055 §6.
 - **Flutter's separate intrinsic, dry and baseline methods.** They can disagree. One function cannot drift.
 - **SwiftUI's unbounded proposals; Masonry's user-driven invalidation.** No bound; gap G1 left to the user.
 - **A public lazy API in which the user creates and recycles children** (WinUI). Its own bug list is the evidence.

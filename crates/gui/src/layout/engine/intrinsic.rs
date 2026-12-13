@@ -150,7 +150,14 @@ impl<S: NodeStyle, L: Measure> IntrinsicCx<'_, S, L> {
             max.available_space.width = AvailableSpace::MaxContent;
             let mut min = input;
             min.available_space.width = AvailableSpace::MinContent;
-            let (a, b) = leaf_width(child, max, Some(min), self.worker, self.stats);
+            let (a, b) = leaf_width(
+                child,
+                max,
+                Some(min),
+                self.worker,
+                self.stats,
+                &mut super::Reads::default(),
+            );
             return Widths { min: b, max: a.max(b) };
         }
         let pair = query(child, input, self.worker, self.schedule, self.stats);
@@ -160,6 +167,34 @@ impl<S: NodeStyle, L: Measure> IntrinsicCx<'_, S, L> {
             child.parent_use.record(false);
         }
         pair
+    }
+}
+
+#[cfg(any(test, feature = "testing"))]
+impl super::cache::user::Run {
+    /// The only free user query. There is no proposal parameter and
+    /// no way to reach a general size probe through this capability.
+    pub fn content_widths<S: NodeStyle, L: Measure>(
+        &self,
+        children: &mut [Node<S, L>],
+        index: usize,
+        worker: &mut L::Cx,
+        counts: &mut super::Stats,
+    ) -> (f32, f32) {
+        let mut stats = RunStats {
+            pass: self.pass,
+            ..RunStats::default()
+        };
+        let mut cx = IntrinsicCx {
+            children,
+            worker,
+            stats: &mut stats,
+            schedule: Schedule::default(),
+            block: None,
+        };
+        let pair = cx.child(index, None);
+        counts.add(stats.counts);
+        (pair.min, pair.max)
     }
 }
 
@@ -256,7 +291,29 @@ pub(super) fn width<S: NodeStyle, L: Measure>(
     schedule: Schedule,
     stats: &mut RunStats,
 ) -> LayoutOutput {
+    width_with_reads(node, input, cx, schedule, stats, &mut super::Reads::default())
+}
+
+// Intrinsic pairs use their own block size. Only direct leaf probes
+// can observe the caller's available height.
+pub(super) fn width_with_reads<S: NodeStyle, L: Measure>(
+    node: &mut Node<S, L>,
+    input: LayoutInput,
+    cx: &mut L::Cx,
+    schedule: Schedule,
+    stats: &mut RunStats,
+    selected: &mut super::Reads,
+) -> LayoutOutput {
     if node.height_reading_leaf() && node.style.display() != Display::None {
+        // A replaced fit-content box needs its intrinsic endpoints. A
+        // definite measurement tells an image to fill the imposed width
+        // instead (Chrome cover-2206).
+        if input.available_space.width.is_definite()
+            && node.leaf.as_ref().is_some_and(Measure::replaced)
+            && node.style.view().size().width.is_sizing_keyword()
+        {
+            return query(node, input, cx, schedule, stats).output(input);
+        }
         let mut other = input;
         let second = match input.available_space.width {
             AvailableSpace::MaxContent => Some(AvailableSpace::MinContent),
@@ -267,7 +324,7 @@ pub(super) fn width<S: NodeStyle, L: Measure>(
             other.available_space.width = limit;
             other
         });
-        let (w, _) = leaf_width(node, input, second, cx, stats);
+        let (w, _) = leaf_width(node, input, second, cx, stats, selected);
         return Widths::fixed(w).output(input);
     }
     query(node, input, cx, schedule, stats).output(input)
@@ -283,12 +340,14 @@ fn leaf_width<S: NodeStyle, L: Measure>(
     second: Option<LayoutInput>,
     cx: &mut L::Cx,
     stats: &mut RunStats,
+    selected: &mut super::Reads,
 ) -> (f32, f32) {
     stats.calls = stats.calls.saturating_add(1);
     let mut ran = false;
     let mut answer = |p: LayoutInput| {
-        if let Some(out) = node.cached(&p, stats.pass) {
-            return out.size.width;
+        if let Some(hit) = node.cached(&p, stats.pass, false) {
+            *selected = hit.reads;
+            return hit.output.size.width;
         }
         ran = true;
         let mut overflow = taffy::Rect::ZERO;
@@ -313,12 +372,15 @@ fn leaf_width<S: NodeStyle, L: Measure>(
                 )
             },
         );
+        *selected = recorder.get();
         #[cfg(any(test, feature = "testing"))]
-        if node.trace.variant == super::TraceVariant::Uncached {
-            return out.size.width;
+        {
+            node.trace.previous_run = *selected;
+            if node.trace.variant == super::TraceVariant::Uncached {
+                return out.size.width;
+            }
         }
-        node.last_reads = recorder.get();
-        node.cache.store(&p, &out, false, node.last_reads);
+        node.cache.store(&p, &out, false, *selected);
         out.size.width
     };
     let b = second.map_or(0., &mut answer);
@@ -331,8 +393,8 @@ fn leaf_width<S: NodeStyle, L: Measure>(
     node.trace.observe(
         &node.children,
         input,
-        input,
-        node.last_reads,
+        super::Request::new(input, false),
+        *selected,
         ran,
         &Widths::fixed(a).output(input),
     );
@@ -544,6 +606,8 @@ fn query<S: NodeStyle, L: Measure>(
         ran = true;
         stats.misses = stats.misses.saturating_add(1);
         stats.ran.count(&input);
+        #[cfg(any(test, feature = "testing"))]
+        let _caller = super::trace::Trace::pair(proposal(None, block));
         let pair = content(node, block, worker, schedule, stats);
         if !bypass {
             node.cache.intrinsic.keep(key, pair, stats.pass);
@@ -558,11 +622,15 @@ fn query<S: NodeStyle, L: Measure>(
     node.trace.observe(
         &node.children,
         input,
-        proposal(None, block),
+        super::Request::new(proposal(None, block), false),
         super::Reads::ALL,
         ran,
         &widths.output(input),
     );
+    #[cfg(any(test, feature = "testing"))]
+    if let Some(q) = node.trace.last() {
+        q.pair = Some([widths.min, widths.max]);
+    }
     #[cfg(not(any(test, feature = "testing")))]
     let _ = ran;
     widths
@@ -630,6 +698,8 @@ fn content<S: NodeStyle, L: Measure>(
         Display::Grid => grid_widths(&mut cx, &node.style),
         Display::Flex => {
             // Only a wrapping column's maximum needs line formation.
+            #[cfg(any(test, feature = "testing"))]
+            let _owner = node.trace.start(proposal(None, block));
             let Widths { min, max: widest } = super::flex::intrinsic(&mut cx, &style, block);
             let block_inset = (style.padding().resolve_or_zero(None, S::calc)
                 + style.border().resolve_or_zero(None, S::calc))
@@ -648,6 +718,8 @@ fn content<S: NodeStyle, L: Measure>(
                 stats,
                 schedule,
                 placing_root: false,
+                wants_baselines: false,
+                reads: super::Reads::default(),
                 grid_measure: None,
                 oof_area: Size::NONE,
             };

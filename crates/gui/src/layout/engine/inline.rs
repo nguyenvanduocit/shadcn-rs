@@ -357,10 +357,17 @@ fn lay<S: NodeStyle, L: Measure>(
     }
     let resolved = super::intrinsic::resolve(c, input, cx, schedule, stats);
     let projected = c.asked(resolved);
-    if let Some(out) = c.cached(&projected, stats.pass) {
+    if let Some(hit) = c.cached(&projected, stats.pass, true) {
+        let out = hit.output;
         #[cfg(any(test, feature = "testing"))]
-        c.trace
-            .observe(&c.children, input, projected, c.last_reads, false, &out);
+        c.trace.observe(
+            &c.children,
+            input,
+            super::Request::new(projected, true),
+            hit.reads,
+            false,
+            &out,
+        );
         c.in_flow = false;
         stats.calls = stats.calls.saturating_add(1);
         return out;
@@ -369,5 +376,12 @@ fn lay<S: NodeStyle, L: Measure>(
     {
         c.trace.raw = Some(input);
     }
-    compute_missed(c, projected, cx, schedule, stats)
+    compute_missed(
+        c,
+        super::Request::new(projected, true),
+        cx,
+        schedule,
+        stats,
+        &mut super::Reads::default(),
+    )
 }

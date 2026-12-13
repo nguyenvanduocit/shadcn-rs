@@ -10,6 +10,11 @@
 //! compared with the old ([`NodeCache::take_check`]): when they agree, the
 //! parent's results, built from them, stand.
 
+// The only caller until PROTO-CORE (#1138) is the protocol harness.
+// Both debug and release run the same admission code.
+#[cfg(any(test, feature = "testing"))]
+pub mod user;
+
 use super::Measured;
 use taffy::{
     AvailableSpace, CollapsibleMarginSet, LayoutInput, LayoutOutput, RequestedAxis, RunMode, Size, SizingMode,
@@ -24,7 +29,7 @@ pub const MEASURE_SLOTS: usize = 16;
 /// inputs share a key whatever their bits (a known `1.5` and an available
 /// `-1.0` once did, folded into one `u32`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Kind {
+pub(super) enum Kind {
     Known,
     Definite,
     MinContent,
@@ -35,7 +40,7 @@ enum Kind {
 /// max-content). Bits, not values: `-0.0` and `0.0`, or two NaNs of other
 /// payloads, are different keys, so such a pair only misses (a node laid
 /// out again), never answers for the other.
-fn axis_key(known: Option<f32>, available: AvailableSpace) -> (Kind, u32) {
+pub(super) fn axis_key(known: Option<f32>, available: AvailableSpace) -> (Kind, u32) {
     match (known, available) {
         (Some(v), _) => (Kind::Known, v.to_bits()),
         (None, AvailableSpace::Definite(v)) => (Kind::Definite, v.to_bits()),
@@ -88,6 +93,7 @@ pub(super) struct Identity {
     key: Key,
     tags: u16,
     reads: Reads,
+    wants_baselines: bool,
 }
 
 impl Identity {
@@ -137,7 +143,15 @@ impl Identity {
             },
             tags,
             reads,
+            wants_baselines: p.axis == RequestedAxis::Both,
         }
+    }
+
+    // D445. This mode bit fits beside the read mask in Identity's padding.
+    #[inline]
+    fn demand(mut self, wanted: bool) -> Self {
+        self.wants_baselines = wanted;
+        self
     }
 
     /// The one projection used for entries and their callers. The
@@ -168,6 +182,7 @@ impl Identity {
     #[inline]
     fn placement(mut self) -> Self {
         self.tags |= Self::PLACEMENT;
+        self.wants_baselines = true;
         self
     }
     fn axis(self) -> u16 {
@@ -190,13 +205,18 @@ impl TraceKey {
     pub(super) fn observed(input: &LayoutInput, reads: Reads) -> Self {
         Self(Identity::new(input, reads).masked(reads))
     }
+    pub(super) fn demand(self, wanted: bool) -> Self {
+        Self(self.0.demand(wanted))
+    }
     pub(super) fn matches(self, other: Self) -> bool {
         self.0.matches(other.0)
     }
     pub(super) fn difference(self, other: Self) -> &'static str {
         let (a, b) = (self.0, other.0);
         let tags = a.tags ^ b.tags;
-        if a.axis() != b.axis() {
+        if a.wants_baselines != b.wants_baselines {
+            "baseline demand"
+        } else if a.axis() != b.axis() {
             "axis"
         } else if tags & (0x1000 | 48) != 0 {
             "mode_or_margins"
@@ -230,6 +250,8 @@ pub(super) struct Hit {
 pub struct Answer<T = LayoutOutput> {
     /// Constraints under which the cached result was computed.
     pub input: LayoutInput,
+    /// D445 demand of the original caller, retained for local verification.
+    pub(super) wants_baselines: bool,
     /// Result reusable for the corresponding layout input.
     pub output: T,
     /// It was laid out in its parent's block formatting context.
@@ -243,7 +265,7 @@ pub struct Answer<T = LayoutOutput> {
 /// answer that carries margins (its cache.rs:320-330); such an answer then
 /// ran again at each ask, and a batched one at the parent's turn too
 /// (issue 95). Kept whole, every size answer is kept, as a final layout's
-/// already is. Both baselines are part of the answer. Overflow belongs to placement.
+/// already is. Both baselines are retained when requested. Overflow belongs to placement.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct SizeAnswer {
     baselines: taffy::Baselines,
@@ -419,6 +441,9 @@ pub struct NodeCache {
     used: u32,
     hand: usize,
     overflow_pass: u64,
+    // D443. The first projected question of the current user run.
+    asked_in: u32,
+    first: u8,
     /// An answer since the last clear is not here (replaced, or never
     /// kept): the entries no longer list everything the parent was told.
     lost: bool,
@@ -1080,6 +1105,14 @@ fn width_key(width: AvailableSpace, exact: bool) -> u64 {
     key | (u64::from(exact) << 34)
 }
 
+#[cfg(any(test, feature = "testing"))]
+impl<S: super::NodeStyle, L> super::Node<S, L> {
+    /// Number of size probes still present, for comparison with an observed cold pass.
+    pub fn measure_entries(&self) -> usize {
+        self.cache.sizes.len()
+    }
+}
+
 impl NodeCache {
     pub(super) fn patch_candidate(&mut self, slot: usize, old: taffy::OofCandidate, new: taffy::OofCandidate) -> bool {
         if !self.layout_valid {
@@ -1154,6 +1187,8 @@ impl NodeCache {
     pub(super) fn begin_pass(&mut self, pass: u64) {
         if self.overflow_pass != pass {
             self.overflow_pass = pass;
+            self.asked_in = 0;
+            self.first = 0;
             if self.sizes.len() > MEASURE_SLOTS {
                 self.evict_sizes();
             }
@@ -1264,6 +1299,7 @@ impl NodeCache {
             .filter(|(k, a)| !covered(k, a))
             .map(|(_, a)| Answer {
                 input: a.input,
+                wants_baselines: a.wants_baselines,
                 output: a.output.output(),
                 in_flow: a.in_flow,
             })
@@ -1292,11 +1328,11 @@ impl NodeCache {
             .map(|(_, a)| &a.output)
     }
 
-    pub(super) fn same_output(&self, input: &LayoutInput, output: &LayoutOutput) -> bool {
+    pub(super) fn same_output(&self, input: &LayoutInput, output: &LayoutOutput, wanted: bool) -> bool {
         match input.run_mode {
             RunMode::PerformLayout => self.layout.as_ref().is_some_and(|(_, a)| a.output == *output),
             RunMode::ComputeSize => {
-                let key = Identity::new(input, Reads::ALL);
+                let key = Identity::new(input, Reads::ALL).demand(wanted);
                 self.sizes
                     .iter()
                     .chain(&self.previous_sizes)
@@ -1315,7 +1351,7 @@ impl NodeCache {
 
     /// Whether the question already has an answer, without marking it used.
     pub(super) fn has(&self, input: &LayoutInput) -> bool {
-        let key = Identity::new(input, Reads::ALL);
+        let key = Identity::new(input, Reads::ALL).demand(input.run_mode == RunMode::PerformLayout);
         match input.run_mode {
             RunMode::PerformLayout => self.placed && self.placement(key).is_some(),
             RunMode::ComputeSize => self.placement(key).is_some() || self.sizes.iter().any(|(k, _)| k.matches(key)),
@@ -1323,14 +1359,15 @@ impl NodeCache {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn get(&mut self, input: &LayoutInput) -> Option<Hit> {
-        self.lookup(input, false)
+        self.lookup(input, false, input.axis == RequestedAxis::Both)
     }
-    pub(super) fn lookup(&mut self, input: &LayoutInput, ignore_mask: bool) -> Option<Hit> {
+    pub(super) fn lookup(&mut self, input: &LayoutInput, ignore_mask: bool, wanted: bool) -> Option<Hit> {
         if !self.layout_valid && (input.run_mode != RunMode::ComputeSize || self.sizes.is_empty()) {
             return None;
         }
-        let want = Identity::new(input, Reads::ALL);
+        let want = Identity::new(input, Reads::ALL).demand(wanted);
         if input.run_mode == RunMode::PerformHiddenLayout {
             return None;
         }
@@ -1344,7 +1381,11 @@ impl NodeCache {
                 output: if place {
                     a.output.clone()
                 } else {
-                    SizeAnswer::of(&a.output).output()
+                    let mut out = SizeAnswer::of(&a.output).output();
+                    if !wanted {
+                        out.baselines = taffy::Baselines::NONE;
+                    }
+                    out
                 },
                 reads: id.reads,
                 #[cfg(any(test, feature = "testing"))]
@@ -1373,13 +1414,24 @@ impl NodeCache {
 
     /// Keep one answer for this projection across mode switches.
     pub(super) fn store(&mut self, input: &LayoutInput, output: &LayoutOutput, in_flow: bool, reads: Reads) {
+        self.store_for(input, output, in_flow, reads, input.axis == RequestedAxis::Both);
+    }
+
+    pub(super) fn store_for(
+        &mut self,
+        input: &LayoutInput,
+        output: &LayoutOutput,
+        in_flow: bool,
+        reads: Reads,
+        wanted: bool,
+    ) {
         #[cfg(any(test, feature = "testing"))]
         let reads = match PRECISION.get() {
             Precision::Broken => Reads(reads.0 & !(Reads::LIMIT | Reads::HEIGHT)),
             Precision::Off => Reads::ALL,
             Precision::On => reads,
         };
-        let key = Identity::new(input, reads);
+        let key = Identity::new(input, reads).demand(wanted);
         match input.run_mode {
             RunMode::PerformLayout => {
                 if self.layout_valid && self.layout.as_ref().is_some_and(|(k, _)| !k.matches(key)) {
@@ -1392,6 +1444,7 @@ impl NodeCache {
                     key,
                     Answer {
                         input: *input,
+                        wants_baselines: true,
                         output: output.clone(),
                         in_flow,
                     },
@@ -1410,6 +1463,7 @@ impl NodeCache {
                 }
                 let answer = Probe {
                     input: *input,
+                    wants_baselines: wanted,
                     output: SizeAnswer::of(output),
                     in_flow,
                 };

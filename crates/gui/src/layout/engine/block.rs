@@ -391,7 +391,7 @@ fn compute_inner<S: NodeStyle, L: Measure>(
     let content = ask.content;
     let known_dimensions = inputs.known();
     let parent_size = inputs.parent();
-    let available_space = inputs.available();
+    let available_width = inputs.width();
     let run_mode = inputs.run_mode();
     let vertical_margins_are_collapsible = inputs.margins();
     let calc = S::calc;
@@ -498,7 +498,7 @@ fn compute_inner<S: NodeStyle, L: Measure>(
 
     // 2. Compute container width
     let container_outer_width = known_dimensions.width.unwrap_or_else(|| {
-        let available_width = available_space.width.maybe_sub(content_box_inset.horizontal_axis_sum());
+        let available_width = available_width.maybe_sub(content_box_inset.horizontal_axis_sum());
         let intrinsic_width = determine_content_based_container_width(view, &items, available_width)
             + content_box_inset.horizontal_axis_sum();
         intrinsic_width
@@ -544,6 +544,7 @@ fn compute_inner<S: NodeStyle, L: Measure>(
     let resolved_border = raw_border.resolve_or_zero(Some(percentage_resolution_width), calc);
     let resolved_content_box_inset = rect_add(rect_add(resolved_padding, resolved_border), scrollbar_gutter);
     let flow = Flow {
+        wants_baselines: inputs.wants_baselines(),
         run_mode,
         container_outer_width,
         container_percentage_resolution_height,
@@ -976,6 +977,7 @@ fn determine_content_based_container_width<S: NodeStyle, L: Measure>(
 
 /// What `perform_final_layout_on_in_flow_children` reads of its container.
 struct Flow {
+    wants_baselines: bool,
     run_mode: RunMode,
     container_outer_width: f32,
     container_percentage_resolution_height: Option<f32>,
@@ -1129,7 +1131,7 @@ fn perform_final_layout_on_in_flow_children<S: NodeStyle, L: Measure>(
                 item_non_auto_margin,
                 Line::FALSE,
             );
-            let mut item_layout = view.child_layout(
+            let mut item_layout = view.child_output(
                 id(item.child),
                 LayoutInput {
                     run_mode: f.run_mode,
@@ -1346,13 +1348,21 @@ fn perform_final_layout_on_in_flow_children<S: NodeStyle, L: Measure>(
                     .collapse_with_margin(item_non_auto_margin.top)
                     .resolve();
             let mut child_block_ctx = block_ctx.sub_context(estimated_y.max(clear_pos), insets);
-            let output = view.child_layout(id(item.child), inputs, Some(&mut child_block_ctx));
+            let output = view.child_output(
+                id(item.child),
+                super::Request::new(inputs, f.wants_baselines && first_baseline.is_none()),
+                Some(&mut child_block_ctx),
+            );
             child_float_contribution = child_block_ctx.floated_content_height_contribution();
             let child_top_adjoining_floats = child_block_ctx.top_adjoining_floats();
             block_ctx.merge_adjoining_floats(child_top_adjoining_floats);
             output
         } else {
-            view.child_layout(id(item.child), inputs, None)
+            view.child_output(
+                id(item.child),
+                super::Request::new(inputs, f.wants_baselines && first_baseline.is_none()),
+                None,
+            )
         };
         item.oof_candidates = item_layout.oof_candidates.take();
         let final_size = item_layout.size;

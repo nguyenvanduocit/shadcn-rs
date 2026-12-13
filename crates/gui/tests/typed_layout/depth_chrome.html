@@ -1,0 +1,240 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>R5 chain controls</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box }
+  body { width: 400px }
+  .word::before { display: block; content: ""; width: 28px; height: 20px }
+  .root { width: fit-content; max-width: 100% }
+  .TypedRow, .TypedColumn, .FlexRow, .FlexColumn, .RowWrap, .ColumnWrap,
+  .Percent, .Ratio, .Baseline { display: flex }
+  .TypedColumn, .FlexColumn, .ColumnWrap, .Ratio { flex-direction: column }
+  .RowWrap, .ColumnWrap { flex-wrap: wrap }
+  .FlowRoot { display: flow-root }
+  .Ratio { aspect-ratio: 2 }
+  .Percent > :first-child { height: 50% }
+  .TypedRow > :last-child, .TypedColumn > :last-child { flex: none }
+  /* The row stretches across the column and always has a hugging word. */
+  .ColumnWrap > .TypedRow { width: 100%; min-width: 28px }
+  .TypedStack { display: grid; position: relative }
+  .TypedStack > * { grid-area: 1 / 1; place-self: start }
+  .Grid, .AutoFrGrid, .FixedGrid, .FrGrid { display: grid }
+  .Grid { grid-template-columns: auto }
+  .AutoFrGrid { grid-template-columns: auto 1fr }
+  .FixedGrid { width: 300px; grid-template-columns: 120px minmax(0,1fr) }
+  .FrGrid { grid-template-columns: 1fr 2fr }
+</style>
+<body><script>
+  // Outer to inner. Trailing fields encode the typed slot from depth.rs.
+  const seed0 = [
+    ["TypedColumn","Start",0,8,"Fill",1,null,null],
+    ["Baseline","Stretch",0,3],
+    ["FlexRow","Stretch",10,0],
+    ["TypedColumn","Start",4,0,"Fill",1000000,null,null],
+    ["AutoFrGrid","End",4,0],
+    ["FlexColumn","Stretch",0,0],
+    ["ColumnWrap","Start",4,0],
+    ["Block","End",10,0],
+    ["Block","Center",0,3],
+    ["TypedStack","Center",0,0,"Child","Start","Start"],
+    ["FlexColumn","End",0,0],
+    ["Block","Center",0,3],
+    ["FrGrid","Center",0,0],
+    ["Block","End",4,0],
+    ["TypedRow","Start",0,3,"Hug",0,30,null],
+    ["Percent","Start",0,3],
+    ["Ratio","End",10,3],
+    ["ColumnWrap","Start",10,8],
+    ["RowWrap","Stretch",0,3],
+    ["TypedStack","End",0,0,"Matching",null,null],
+    ["Baseline","Start",0,0],
+    ["FlexRow","Stretch",0,0],
+    ["Grid","Stretch",10,3],
+    ["Baseline","Start",0,3],
+    ["TypedStack","Center",0,3,"Matching",null,null],
+    ["FlexColumn","Start",10,8],
+    ["TypedStack","Stretch",4,8,"Matching",null,null],
+    ["AutoFrGrid","Center",0,0],
+    ["FlexRow","Center",10,0],
+    ["TypedRow","End",0,8,"Fill",1,null,null],
+    ["Percent","End",0,3],
+    ["Block","Stretch",0,8],
+    ["Block","Center",10,3],
+    ["TypedColumn","End",4,3,"Fill",0,null,50],
+    ["FlexColumn","Start",0,8],
+    ["AutoFrGrid","Stretch",0,8],
+    ["Percent","Stretch",4,8],
+    ["Block","Start",10,0],
+    ["RowWrap","End",10,8],
+    ["Percent","Stretch",10,3],
+    ["TypedStack","Start",10,3,"Child","End","Center"],
+    ["TypedColumn","Start",0,0,"Fill",1000000,null,null],
+    ["Ratio","Start",0,0],
+    ["FlowRoot","Start",4,0],
+    ["ColumnWrap","Center",0,3],
+    ["FrGrid","Stretch",0,3],
+    ["FrGrid","End",0,0],
+    ["Block","Start",4,3],
+    ["Grid","Center",0,0],
+    ["TypedStack","Center",4,0,"Child","End","Center"],
+    ["FlowRoot","Center",0,3],
+    ["ColumnWrap","Center",10,3],
+    ["Block","Center",0,8],
+    ["FrGrid","Start",10,3],
+    ["FlexRow","Start",0,0],
+    ["Ratio","Start",0,0],
+    ["ColumnWrap","Center",0,0],
+    ["Block","Stretch",4,3],
+    ["Baseline","Start",0,0],
+    ["FlexColumn","Start",0,0],
+    ["FlexColumn","Stretch",4,0],
+    ["TypedRow","Center",10,8,"Fit",1000000,5,null],
+    ["FixedGrid","End",4,3],
+    ["Block","Stretch",10,3]
+  ]
+  const pair = Array.from({length:64}, (_,i) => i % 2
+    ? ["ColumnWrap","Stretch",0,0]
+    : ["TypedRow","Stretch",0,0,"Fill",1])
+  // ?case=d445 uses the six identical blocks of the first failing
+  // pair and seed. ?width=0 constrains them, ?width=max leaves them free.
+  const checks = new URLSearchParams(location.search).get("case") === "limits"
+  const repeat = block => Array.from({length:checks ? 128 : 96}, (_,i) => block[i % block.length])
+  const wrapping = repeat([["FlexRow","Stretch",0,0], ["RowWrap","Stretch",0,0]])
+  const seed68 = repeat([
+    ["Baseline","Stretch",10,8],
+    ["Baseline","Stretch",4,8],
+    ["ColumnWrap","Start",4,0],
+    ["TypedColumn","Stretch",0,8,"Hug",0,null,50],
+    ["Grid","Center",0,0],
+    ["Baseline","Start",0,0],
+    ["Grid","Start",0,0],
+    ["TypedStack","Start",0,3,"Child","End","End"],
+    ["FlexRow","Center",0,0],
+    ["Baseline","Center",4,0],
+    ["FrGrid","End",0,8],
+    ["Baseline","Stretch",10,0],
+    ["TypedRow","Start",4,0,"Hug",0,null,50],
+    ["FrGrid","Center",0,8],
+    ["Grid","Start",4,0],
+    ["Percent","Stretch",4,3]
+  ])
+  // D446, gates with a fractional track on the repeated path.
+  const deep = block => Array.from({length:128}, (_,i) => block[i % block.length])
+  const fr = ["FrGrid","Stretch",0,0], col = ["ColumnWrap","Stretch",0,0]
+  const controls = [deep([col,fr]), deep([fr,col]), deep([
+    ["FrGrid","Center",0,8],
+    ["Baseline","Center",0,3],
+    ["Baseline","End",4,0],
+    ["FlexRow","Stretch",0,0],
+    ["FrGrid","End",0,0],
+    ["TypedColumn","End",4,3,"Hug",0,null,null,"Center"],
+    ["FlexColumn","Stretch",0,0],
+    ["Percent","Start",0,0],
+    ["Grid","Center",0,0],
+    ["Percent","Start",0,0],
+    ["ColumnWrap","Center",0,8],
+    ["ColumnWrap","Stretch",4,8],
+    ["FlexColumn","Stretch",0,3],
+    ["ColumnWrap","Stretch",10,8],
+    ["TypedColumn","Center",4,0,"Fill",1,5,null],
+    ["AutoFrGrid","Center",4,0]
+  ]), deep([
+    ["FlowRoot","Start",10,0],
+    ["FlowRoot","Stretch",4,8],
+    ["Ratio","Start",0,8],
+    ["FrGrid","Center",0,3],
+    ["FrGrid","Stretch",4,3],
+    ["FlowRoot","Stretch",0,3],
+    ["Ratio","Start",0,0],
+    ["Grid","Center",10,0],
+    ["FrGrid","Center",10,0],
+    ["RowWrap","End",0,0],
+    ["Percent","Start",4,0],
+    ["FrGrid","Start",0,0],
+    ["TypedColumn","End",10,0,"Fixed",12,70,null],
+    ["FlexRow","End",10,0],
+    ["TypedStack","Start",0,8,"Child","Start","Center"],
+    ["Percent","Start",0,0]
+  ])]
+  const box = name => Object.assign(document.createElement("div"), {className:name})
+  function tree(layers, depth) {
+    let child = box("word")
+    for (let i = depth - 1; i >= 0; i--) {
+      const [kind, align, gap, padding, slot, weight, min, max, self] = layers[i]
+      const p = box(kind)
+      p.style.alignItems = kind === "Baseline" ? "baseline" : align.toLowerCase()
+      p.style.justifyContent = "start"
+      p.style.padding = padding + "px"
+      p.style.gap = gap + "px"
+      if (kind === "TypedStack") {
+        if (slot === "Matching") {
+          Object.assign(child.style, {position:"absolute", inset:padding+"px", placeSelf:"stretch"})
+        } else {
+          child.style.placeSelf = min.toLowerCase() + " " + weight.toLowerCase()
+        }
+      } else if (slot) {
+        const axis = kind === "TypedRow" ? "Width" : "Height"
+        if (self) child.style.alignSelf = self.toLowerCase()
+        child.style.flex = slot === "Fixed" ? "0 0 " + weight + "px" :
+                           slot === "Fill" ? weight + " 1 0%" :
+                           slot === "Fit" ? "0 " + weight + " auto" : "none"
+        child.style["min" + axis] = (min ?? 0) + "px"
+        if (max != null) child.style["max" + axis] = max + "px"
+      }
+      p.append(child,box("word"))
+      child = p
+    }
+    child.classList.add("root")
+    return child
+  }
+  // ?width= is for file: URLs. Default to the generator's 400px limit.
+  // #time measures fresh attachment and forced layout, not request counts.
+  const params = new URLSearchParams(location.search)
+  const d446 = params.get("case") === "d446"
+  const d445 = checks || params.get("case") === "d445"
+  const limit = params.get("width") ?? "400"
+  document.body.style.width = limit === "max" ? "max-content" : Number(limit) + "px"
+  const out = []
+  for (const layers of d446 ? controls : d445 ? [wrapping,seed68] : [pair,seed0]) {
+    for (const depth of d446 ? [128] : d445 ? [layers.length] : [8,16,32,64]) {
+      const n = tree(layers, depth)
+      // An available width is a fit-content limit. A zero limit still
+      // leaves the min-content floor in place (no CSS max-width).
+      if (d445 || d446) n.style.maxWidth = "none"
+      if (limit === "max") Object.assign(n.style, {width:"max-content",maxWidth:"none"})
+      document.body.replaceChildren(n)
+      const origin = n.getBoundingClientRect()
+      const snap = x => Math.round(x * 64) / 64
+      out.push([n,...n.querySelectorAll("div")].map(node => {
+        const r = node.getBoundingClientRect()
+        return [r.left-origin.left,r.top-origin.top,r.width,r.height].map(snap)
+      }))
+    }
+  }
+  function measure(layers, depth) {
+    const batch = document.createDocumentFragment()
+    for (let i = 0; i < 12; i++) batch.append(tree(layers, depth))
+    document.body.replaceChildren()
+    void document.body.offsetHeight
+    const start = performance.now()
+    document.body.append(batch)
+    void document.body.offsetHeight
+    return performance.now() - start
+  }
+  if (location.hash === "#time") {
+    const rows = []
+    for (const layers of [pair, seed0]) {
+      const row = {8:[],16:[],32:[],64:[]}
+      for (let i = 0; i <= 7; i++) {
+        for (const d of (i%2 ? [8,16,32,64] : [64,32,16,8])) {
+          const elapsed = measure(layers,d)
+          if (i) row[d].push(elapsed)
+        }
+      }
+      rows.push(row)
+    }
+    document.body.innerText = JSON.stringify(rows)
+  } else {
+    document.body.innerText = JSON.stringify(out)
+  }
+</script>

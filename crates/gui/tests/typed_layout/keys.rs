@@ -257,7 +257,10 @@ fn margin_cells() {
         assert!(!q[0].same_measure(&q[1]));
         assert!(!n.passes().repeated());
         assert_eq!(n.passes().fault(gui::layout::engine::Bound::RegionRoot, true), None);
-        assert_eq!(ima::inspect(q, |p| ima_answer(margin_box(), p)).merges, 0);
+        assert_eq!(
+            ima::inspect(q, |p, lines| ima_answer_on(&mut margin_box(), p, lines)).merges,
+            0
+        );
     }
 }
 
@@ -276,7 +279,10 @@ fn margin_oracle() {
         q[1].ran = false;
         q[1].source = q[0].source;
         q[1].answer = q[0].answer;
-        assert_eq!(ima::inspect(&q, |p| ima_answer(margin_box(), p)).merges, 1);
+        assert_eq!(
+            ima::inspect(&q, |p, lines| ima_answer_on(&mut margin_box(), p, lines)).merges,
+            1
+        );
     }
 }
 
@@ -313,7 +319,7 @@ fn ask(make: impl Fn() -> N, variant: TraceVariant, asks: &[taffy::LayoutInput])
                 n.trace_ask_on(p, &mut Count::default(), schedule);
             }
         });
-        let f = ima::inspect(n.questions(), |p| ima_answer(make(), p));
+        let f = ima::inspect(n.questions(), |p, lines| ima_answer_on(&mut make(), p, lines));
         let expected = first.get_or_insert((f.measures, f.repeats, f.merges, f.splits));
         assert_eq!(*expected, (f.measures, f.repeats, f.merges, f.splits), "{schedule:?}");
         result = f;
@@ -454,8 +460,7 @@ fn chain_slopes() {
 
 #[test]
 fn generated_proposal_sources() {
-    fn visit(d: &Desc, n: &N, path: &str, bounds: &mut impl Iterator<Item = usize>, issues: &mut Vec<String>) {
-        let model = bounds.next().expect("node bounds");
+    fn visit(d: &Desc, n: &N, path: &str, issues: &mut Vec<String>) {
         let mut label = if d.css {
             format!("{:?}", d.css_kind)
         } else {
@@ -487,28 +492,8 @@ fn generated_proposal_sources() {
                 issues.push(format!("{path} repeated {:?}", run.key));
             }
         }
-        if runs.len() > model {
-            let axes = runs
-                .iter()
-                .map(|q| {
-                    format!(
-                        "{}{:?} {:?}x{:?} {:?}x{:?}⇒{:?}",
-                        if q.intrinsic_origin { "*" } else { "" },
-                        q.raw.axis,
-                        q.raw.known_dimensions.width,
-                        q.raw.known_dimensions.height,
-                        q.raw.available_space.width,
-                        q.raw.available_space.height,
-                        q.answer.size.map(f32::from_bits)
-                    )
-                })
-                .collect::<Vec<_>>();
-            if std::env::var_os("IMA_REPORT").is_some() {
-                eprintln!("IMA over {path} {model} {axes:?}");
-            }
-        }
         for (c, desc) in n.children.iter().zip(&d.children) {
-            visit(desc, c, &path, bounds, issues);
+            visit(desc, c, &path, issues);
         }
     }
     let mut issues = Vec::new();
@@ -518,29 +503,24 @@ fn generated_proposal_sources() {
         n.recount();
         n.trace_questions();
         n.compute_root(space, &mut Count::default(), SEQUENTIAL);
-        let mut model = vec![];
-        ima::bounds(&d, 0, &mut model);
-        visit(&d, &n, &seed.to_string(), &mut model.into_iter(), &mut issues);
+        visit(&d, &n, &seed.to_string(), &mut issues);
     }
     assert!(issues.is_empty(), "{}", issues.join("\n"));
 }
 
 fn verify(n: &N, d: &Desc) {
-    let mut model = vec![];
-    ima::bounds(d, 0, &mut model);
-    fn visit(n: &N, d: &Desc, bounds: &mut impl Iterator<Item = usize>) {
-        let bound = bounds.next().expect("each node settled");
-        let f = ima::inspect(n.questions(), |p| {
+    fn visit(n: &N, d: &Desc) {
+        let f = ima::inspect(n.questions(), |p, lines| {
             let mut fresh = build(d);
             fresh.replay_chain();
-            ima_answer(fresh, p)
+            ima_answer_on(&mut fresh, p, lines)
         });
-        assert!(f.layouts <= 1 && f.repeats == 0 && f.merges == 0, "{bound} {f:?}");
+        assert!(f.layouts <= 1 && f.repeats == 0 && f.merges == 0, "{f:?}");
         for (child, desc) in n.children.iter().zip(&d.children) {
-            visit(child, desc, bounds);
+            visit(child, desc);
         }
     }
-    visit(n, d, &mut model.into_iter());
+    visit(n, d);
 }
 
 fn part(r: &mut Rng) -> Desc {

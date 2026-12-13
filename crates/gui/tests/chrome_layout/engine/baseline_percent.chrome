@@ -1,0 +1,8 @@
+# Chrome's boxes for engine/baseline_percent.html, written by crates/shadcn/verdict/layout.mjs: border boxes
+# (x y width height, logical px) in document order, indented by depth; Chrome 145,
+# a 800x600 window at 1x, gui's Inter.
+div 0 0 100 60
+  div 0 10 40 40
+    div 0 10 20 20
+    div 20 10 20 40
+  div 40 0 20 30

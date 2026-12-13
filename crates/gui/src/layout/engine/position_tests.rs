@@ -112,7 +112,14 @@ fn equal_relayout_answers_are_unchanged_on_each_miss_path() {
                 relayout(&mut node, &mut (), Schedule::default(), &mut stats);
             }
             "compute_missed" => {
-                compute_missed(&mut node, input, &mut (), Schedule::default(), &mut stats);
+                compute_missed(
+                    &mut node,
+                    super::Request::new(input, true),
+                    &mut (),
+                    Schedule::default(),
+                    &mut stats,
+                    &mut super::Reads::default(),
+                );
             }
             _ => {
                 compute(&mut node, input, None, &mut (), Schedule::default(), &mut stats);

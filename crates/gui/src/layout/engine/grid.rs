@@ -432,7 +432,6 @@ fn constants<S: NodeStyle>(style: &super::ratio::StyleView<S::Ref<'_>>, inputs: 
     let calc = S::calc;
     let known_dimensions = inputs.known();
     let parent_size = inputs.parent();
-    let available_space = inputs.available();
     let padding = style.padding().resolve_or_zero(parent_size.width, calc);
     let border = style.border().resolve_or_zero(parent_size.width, calc);
     let padding_border = rect_add(padding, border);
@@ -479,8 +478,10 @@ fn constants<S: NodeStyle>(style: &super::ratio::StyleView<S::Ref<'_>>, inputs: 
     content_box_inset.right += scrollbar_gutter.x;
     let given = known_dimensions.or(preferred_size);
     let constrained = Size {
-        width: given.width.map_or(available_space.width, AvailableSpace::Definite),
-        height: given.height.map_or(available_space.height, AvailableSpace::Definite),
+        width: given.width.map_or(inputs.width(), AvailableSpace::Definite),
+        height: given
+            .height
+            .map_or_else(|| inputs.available_height(), AvailableSpace::Definite),
     }
     .maybe_clamp(min_size, max_size)
     .maybe_max(padding_border_size);
@@ -536,7 +537,7 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(
         constants::<S>(&style, &inputs)
     };
     // Taffy's short-circuits: the size is all that was asked and it is known.
-    if inputs.run_mode() == RunMode::ComputeSize {
+    if inputs.run_mode() == RunMode::ComputeSize && !inputs.wants_baselines() {
         if let Size {
             width: Some(width),
             height: Some(height),
@@ -1015,10 +1016,15 @@ fn content_height<S: NodeStyle, L: Measure>(
         return v;
     }
     let k = known(item, area, calc);
+    let mut reads = super::Reads::default();
     let v = match k.height {
         Some(h) => h,
         None => match planned.or_else(|| content_input(item, area, max, calc)) {
-            Some(input) => view.child_layout(id(item.child), input, None).size.height,
+            Some(input) => {
+                view.child_layout(id(item.child), input.into(), None, &mut reads)
+                    .size
+                    .height
+            }
             None => 0.0,
         },
     };
@@ -1028,13 +1034,7 @@ fn content_height<S: NodeStyle, L: Measure>(
         item.min_content = Some(v);
         // The two probes have identical inline inputs at a known area
         // width. A child with no block limit dependency answers both.
-        if area.width.is_some()
-            && view
-                .node
-                .children
-                .get(item.child)
-                .is_some_and(|n| !n.last_reads.has(super::Reads::LIMIT))
-        {
+        if area.width.is_some() && !reads.has(super::Reads::LIMIT) {
             item.max_content = Some(v);
         }
     }
@@ -1535,7 +1535,12 @@ fn place<S: NodeStyle, L: Measure>(
         inset_horizontal,
         inset_vertical,
     } = p;
-    let mut out = view.child_layout(id(item.child), input, None);
+    let dry = input.run_mode == RunMode::ComputeSize;
+    let mut out = if dry {
+        view.child_baseline(id(item.child), input)
+    } else {
+        view.child_output(id(item.child), input, None)
+    };
     // Something out of flow came up after all: Taffy records its grid for it.
     if !out.oof_candidates.take().is_empty() {
         return None;
@@ -1559,6 +1564,12 @@ fn place<S: NodeStyle, L: Measure>(
         height,
         margin.vertical_components(),
     );
+    item.y = y;
+    item.height = height;
+    item.baseline = child_first_baseline(out.baselines.first, height, overflow.y);
+    if dry {
+        return Some(Rect::ZERO);
+    }
     let location = Point {
         x: x + relative_offset(position, inset_horizontal),
         y: y + relative_offset(position, inset_vertical),
@@ -1595,9 +1606,6 @@ fn place<S: NodeStyle, L: Measure>(
         child.layout = layout;
         child.moved = true;
     }
-    item.y = y;
-    item.height = height;
-    item.baseline = child_first_baseline(out.baselines.first, height, overflow.y);
     let origin = Point {
         x: location.x - c.border.left,
         y: location.y - c.border.top,
@@ -1654,7 +1662,8 @@ fn run<S: NodeStyle, L: Measure>(
             .maybe_clamp(c.min_size.height, c.max_size.height)
             .max(c.padding_border_size.height),
     };
-    if inputs.run_mode() == RunMode::ComputeSize {
+    let dry = inputs.run_mode() == RunMode::ComputeSize;
+    if dry && (!inputs.wants_baselines() || c.contain.suppresses_baseline()) {
         let answer = LayoutOutput::from_outer_size(border_box);
         // The two keywords use the same limited contribution. If no
         // row can grow, this traversal proved both answers. Keep each
@@ -1668,7 +1677,7 @@ fn run<S: NodeStyle, L: Measure>(
             let mut min = inputs.contribution();
             min.available_space.height = AvailableSpace::MinContent;
             if !view.node.has_answer(min) {
-                view.node.last_reads = inputs.recorded();
+                view.reads = inputs.recorded();
                 view.cache_store(NodeId::new(super::SELF), &min, answer.clone());
             }
         }
@@ -1700,7 +1709,7 @@ fn run<S: NodeStyle, L: Measure>(
 
     // 9. Size, align and position the items.
     let mut overflow_rect = Rect::ZERO;
-    if c.is_scroll_container {
+    if !dry && c.is_scroll_container {
         // Track alignment includes the grid lines bounding empty cells.
         let bounds = Rect {
             left: columns.start - c.border.left,
@@ -1718,6 +1727,19 @@ fn run<S: NodeStyle, L: Measure>(
             right: columns.get(item.col.checked_add(1)?)?.offset,
         })
     };
+    if dry {
+        // Same tracks as size and placement, without publishing cells.
+        // This fast path accepts only auto placement and no baseline groups.
+        let mut answer = LayoutOutput::from_outer_size(border_box);
+        if let Some(first) = s.items.first_mut() {
+            let area = cell(first, &s.rows, &s.columns)?;
+            let mut p = placement(view, first, area)?;
+            p.input.run_mode = RunMode::ComputeSize;
+            place(view, first, 0, area, c, p)?;
+            answer.baselines = Baselines::from_first(Some(first.y + first.baseline.unwrap_or(first.height)));
+        }
+        return Some(answer);
+    }
     // The cells' final layouts, worked out once ([`placement`]): put ahead
     // in parallel (ADR-0039), then asked in turn. Where none is put ahead,
     // each is worked out as it is asked.
@@ -1750,7 +1772,7 @@ fn run<S: NodeStyle, L: Measure>(
         if next.next_if_eq(&child).is_some() {
             continue;
         }
-        view.child_layout(id(child), LayoutInput::HIDDEN, None);
+        view.child_output(id(child), LayoutInput::HIDDEN, None);
     }
     // What out-of-flow children would read: none is inside it.
     view.node.info = taffy::DetailedLayoutInfo::None;
@@ -1891,6 +1913,197 @@ pub(super) fn size_tracks(tree: &mut impl taffy::LayoutGridContainer, input: Lay
     taffy::compute_grid_layout(tree, NodeId::new(super::SELF), input)
 }
 
+/// Taffy 0.15.1, grid/mod.rs (step 2) and explicit_grid.rs. Detailed
+/// tracks expose max(template, areas), but omit the resolved repeat
+/// count. Resolve it only for a percentage baseline spanning auto-repeat.
+/// The first copy pays one fewer gutter, subsequent copies pay all of them.
+fn row_repetitions<S: NodeStyle>(grid: &super::ratio::StyleView<S::Ref<'_>>, input: LayoutInput) -> usize {
+    use taffy::{GenericGridTemplateComponent as Part, GenericRepetition, RepetitionCount, TrackSizingFunction};
+    let recorder = std::cell::Cell::default();
+    let c = constants::<S>(grid, &super::In::new(input, &recorder));
+    let bound = c.outer_node_size.height.or(c.max_size.height);
+    let Some(height) = bound.or(c.min_size.height) else {
+        return 1;
+    };
+    let inner = height
+        .maybe_clamp(c.min_size.height, c.max_size.height)
+        .max(c.padding_border_size.height)
+        - c.content_box_inset.vertical_axis_sum();
+    let track = |t: TrackSizingFunction| {
+        let min = t.min.definite_value(Some(inner), S::calc);
+        t.max
+            .definite_value(Some(inner), S::calc)
+            .map(|v| v.maybe_max(min))
+            .or(min)
+            .unwrap_or(0.)
+    };
+    let mut fixed = 0.;
+    let mut count = 0_usize;
+    let mut rows_per_copy = 0_usize;
+    let mut repeated = 0.;
+    for part in grid.grid_template_rows().into_iter().flatten() {
+        match part {
+            Part::Single(t) => {
+                count = count.saturating_add(1);
+                fixed += track(t);
+            }
+            Part::Repeat(r) => match r.count() {
+                RepetitionCount::Count(n) => {
+                    count = count.saturating_add(r.tracks().len().saturating_mul(usize::from(n)));
+                    fixed += r.tracks().map(track).sum::<f32>() * f32::from(n);
+                }
+                _ => {
+                    rows_per_copy = r.tracks().len();
+                    repeated = r.tracks().map(track).sum();
+                }
+            },
+        }
+    }
+    let gap = grid.gap().height.resolve_or_zero(Some(inner), S::calc);
+    let first =
+        fixed + repeated + usize_to_f32(count.min(MAX_TRACKS).saturating_add(rows_per_copy).saturating_sub(1)) * gap;
+    if first > inner {
+        return 1;
+    }
+    let more = (inner - first) / (repeated + usize_to_f32(rows_per_copy) * gap);
+    let copies = if bound.is_some() { more.floor() } else { more.ceil() };
+    usize::try_from(crate::convert::f32_to_u32(copies))
+        .unwrap_or(MAX_TRACKS)
+        .saturating_add(1)
+}
+
+/// Dry cell proposals in Taffy's in-flow order, paired with the placement
+/// map by index. OOF layout and hidden items are outside that map.
+#[derive(Default)]
+pub(super) struct Dry {
+    height: f32,
+    cells: Vec<(NodeId, LayoutInput, f32)>,
+    items: Vec<taffy::DetailedGridItemsInfo>,
+    leading_rows: usize,
+    explicit_rows: usize,
+}
+
+impl Dry {
+    pub(super) fn cell(&mut self, id: NodeId, input: LayoutInput) {
+        self.cells.push((id, input, 0.0));
+    }
+
+    pub(super) fn placed(&mut self, id: NodeId, height: f32) {
+        if let Some((last, _, h)) = self.cells.last_mut()
+            && *last == id
+        {
+            *h = height;
+        }
+    }
+
+    pub(super) fn tracks<I: taffy::CheapCloneStr>(&mut self, info: taffy::DetailedGridInfo<I>) {
+        if let (Some(start), Some(end)) = (info.rows.positions.first(), info.rows.positions.last()) {
+            self.height = end.end - start.start;
+        }
+        self.leading_rows = usize::from(info.rows.negative_implicit_tracks);
+        self.explicit_rows = usize::from(info.rows.explicit_tracks);
+        self.items = info.items;
+    }
+
+    /// GridItem::has_cyclic_block_size_dependency in Taffy 0.15.1.
+    /// A percentage block size cannot contribute to a group that sizes
+    /// its own row. DetailedGridInfo gives the resolved spans but omits
+    /// the track kinds. All candidates start on the same line, so one
+    /// scan of the declarations serves every span, only for percentages.
+    fn first_dependent_row<S: NodeStyle>(
+        &self,
+        grid: &super::ratio::StyleView<S::Ref<'_>>,
+        row: u16,
+        input: LayoutInput,
+    ) -> Option<u16> {
+        use taffy::{GenericGridTemplateComponent as Part, GenericRepetition, RepetitionCount, TrackSizingFunction};
+        fn fixed_count(repeat: &impl GenericRepetition) -> Option<usize> {
+            match repeat.count() {
+                RepetitionCount::Count(n) => Some(usize::from(n).saturating_mul(repeat.tracks().len())),
+                _ => None,
+            }
+        }
+        let mut line = 0_u16;
+        let mut dependent = |track: TrackSizingFunction| {
+            line = line.saturating_add(1);
+            (line >= row && (track.min.is_intrinsic() || track.max.is_intrinsic() || track.max.is_fr())).then_some(line)
+        };
+        // Implicit rows cycle backwards before the template and forwards
+        // after it. The default implicit track is auto.
+        let implicit = grid.grid_auto_rows();
+        let offset = implicit
+            .len()
+            .saturating_sub(self.leading_rows.checked_rem(implicit.len()).unwrap_or(0));
+        let auto = implicit.cycle().chain(std::iter::repeat(taffy::prelude::auto()));
+        if let Some(found) = auto
+            .clone()
+            .skip(offset)
+            .take(self.leading_rows)
+            .find_map(&mut dependent)
+        {
+            return Some(found);
+        }
+        let template = grid.grid_template_rows().into_iter().flatten();
+        let mut left = self.explicit_rows;
+        for part in template {
+            if left == 0 {
+                break;
+            }
+            let found = match part {
+                Part::Single(track) => {
+                    left = left.saturating_sub(1);
+                    dependent(track)
+                }
+                Part::Repeat(r) => {
+                    let n = fixed_count(&r)
+                        .unwrap_or_else(|| row_repetitions::<S>(grid, input).saturating_mul(r.tracks().len()))
+                        .min(left);
+                    left = left.saturating_sub(n);
+                    r.tracks().cycle().take(n).find_map(&mut dependent)
+                }
+            };
+            if found.is_some() {
+                return found;
+            }
+        }
+        let last = self.items.iter().map(|p| p.row_end).max()?;
+        // Area-only tracks start the same auto-row cycle as positive implicit tracks.
+        let trailing = usize::from(last)
+            .saturating_sub(1)
+            .saturating_sub(self.leading_rows)
+            .saturating_sub(self.explicit_rows.saturating_sub(left));
+        auto.take(trailing).find_map(dependent)
+    }
+
+    fn line<S: NodeStyle, L: Measure>(&self, view: &mut View<'_, S, L>, proposal: LayoutInput) -> Option<f32> {
+        let row = self.items.iter().map(|p| p.row_start).min()?;
+        let align = GridContainerStyle::align_items(&view.node.style.view());
+        let mut dependent = None;
+        let mut cells = self.items.iter().zip(&self.cells).filter(|(p, _)| p.row_start == row);
+        // Prefer the first participant in the baseline-sharing group.
+        // With none, use the first in-flow child of this occupied row.
+        let fallback = cells.clone().next()?;
+        let (_, &(id, input, height)) = cells
+            .find(|(item, (id, _, _))| {
+                let style = view.get(*id).style.view();
+                let margin = style.margin();
+                is_baseline(GridItemStyle::align_self(&style).unwrap_or(align))
+                    && !margin.top.is_auto()
+                    && !margin.bottom.is_auto()
+                    && (!style.size().height.into_raw().uses_percentage()
+                        || dependent
+                            .get_or_insert_with(|| {
+                                self.first_dependent_row::<S>(&view.node.style.view(), row, proposal)
+                            })
+                            .is_none_or(|first| item.row_end <= first))
+            })
+            .unwrap_or(fallback);
+        let overflow = view.get(id).style.view().overflow().y;
+        let answer = view.child_baseline(id, input);
+        Some(child_first_baseline(answer.baselines.first, height, overflow).unwrap_or(height))
+    }
+}
+
 /// Taffy exposes the selected first-row baseline only after alignment.
 /// Run that arithmetic in a dry view: child proposals are measures, and
 /// neither cell placements nor detailed tracks reach the retained tree.
@@ -1898,13 +2111,29 @@ fn grid_answer<S: NodeStyle, L: Measure>(
     view: &mut View<'_, S, L>,
     mut inputs: LayoutInput,
 ) -> (LayoutOutput, Option<f32>) {
-    if inputs.run_mode != RunMode::ComputeSize || inputs.axis != RequestedAxis::Both {
+    if inputs.run_mode != RunMode::ComputeSize
+        || inputs.axis != RequestedAxis::Both
+        || (!view.wants_baselines && of(&view.node.style.view()).is_none())
+    {
         return (size_tracks(view, inputs), None);
     }
-    view.grid_measure = Some(0.0);
+    let mut dry = Dry::default();
     inputs.run_mode = RunMode::PerformLayout;
-    let output = size_tracks(view, inputs);
-    (super::cache::SizeAnswer::of(&output).output(), view.grid_measure.take())
+    let mut pass = View {
+        node: view.node,
+        cx: view.cx,
+        stats: view.stats,
+        grid_measure: Some(&mut dry),
+        ..*view
+    };
+    let mut output = size_tracks(&mut pass, inputs);
+    if view.wants_baselines
+        && let Some(y) = output.baselines.first
+        && let Some(line) = dry.line(view, inputs)
+    {
+        output.baselines = Baselines::from_first(Some(y + line));
+    }
+    (super::cache::SizeAnswer::of(&output).output(), Some(dry.height))
 }
 
 fn fallback_layout<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, inputs: super::In<'_>) -> LayoutOutput {

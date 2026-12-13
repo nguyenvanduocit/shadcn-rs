@@ -205,7 +205,7 @@ fn padded_text_uses_content_width_in_either_order() {
         let mut ts = gui::text::TextSystem::new();
         live.question_pass(&mut |n| {
             let actual = asks.map(|q| trace_ask(n, q, &mut ts));
-            let cold = cold_answer(&mut make(), p, &mut gui::text::TextSystem::new());
+            let cold = cold_answer(&mut make(), p, true, &mut gui::text::TextSystem::new());
             for out in actual {
                 assert_eq!((out.size, out.baselines), (cold.size, cold.baselines));
             }
@@ -241,7 +241,7 @@ fn padded_wrap_preserves_last_line_at_fixed_height() {
             let mut live = make();
             live.recount();
             let mut cx = Count::default();
-            let cold = cold_answer(&mut make(), p, &mut cx);
+            let cold = cold_answer(&mut make(), p, true, &mut cx);
             let last = if 80. - padding < 70. { 13. } else { 5. };
             for ask in asks {
                 let out = trace_ask(&mut live, ask, &mut cx);
@@ -275,7 +275,7 @@ fn stretched_custom_leaf_reads_height_for_its_baselines() {
                     let mut cx = Count::default();
                     trace_ask(n, at(20.), &mut cx);
                     let actual = trace_ask(n, at(h), &mut cx);
-                    let fresh = cold_answer(&mut make(), at(h), &mut cx);
+                    let fresh = cold_answer(&mut make(), at(h), true, &mut cx);
                     assert_eq!(fresh.baselines.first, Some(h * 0.5));
                     assert_eq!(actual.baselines == fresh.baselines, precision != Precision::Broken);
                 })

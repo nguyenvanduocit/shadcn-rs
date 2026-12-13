@@ -1,0 +1,18 @@
+# Chrome's boxes for engine/fr_wrap_1139.html, written by crates/shadcn/verdict/layout.mjs: border boxes
+# (x y width height, logical px) in document order, indented by depth; Chrome 145,
+# a 800x600 window at 1x, gui's Inter.
+div 0 0 268 74
+  div 0 0 124 74
+    div 0 0 124 54
+      div 3 3 118 48
+        div 6 6 84 42
+          div 9 9 78 72
+            div 17 17 62 26
+              div 20 20 28 20
+              div 48 20 28 20
+            div 17 53 28 20
+          div 59 91 28 0
+        div 90 6 28 20
+      div 121 3 28 20
+    div 0 54 28 20
+  div 124 27 28 20

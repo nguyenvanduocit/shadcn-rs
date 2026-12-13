@@ -52,6 +52,12 @@ use taffy::{Layout, Point};
 
 #[path = "typed_layout/baseline_edits.rs"]
 mod baseline_edits;
+#[path = "typed_layout/depth.rs"]
+mod depth;
+#[path = "typed_layout/edge.rs"]
+mod edge;
+#[path = "typed_layout/forwarding.rs"]
+mod forwarding;
 #[path = "typed_layout/ima.rs"]
 mod ima;
 #[path = "typed_layout/intrinsic_chrome.rs"]
@@ -82,6 +88,8 @@ enum Leaf {
     /// A box 8 x 8 whose first baseline is 5 px down and whose last is
     /// this far down (as text measures both: issue 1033, review r1).
     Lined(f32),
+    Line(f32),
+    LimitWidth,
     Limit,
 }
 
@@ -141,7 +149,7 @@ impl Measure for Leaf {
     type Cx = Count;
     fn reads(&self) -> MeasureReads {
         match self {
-            Self::Limit => MeasureReads::ALL,
+            Self::Limit | Self::LimitWidth => MeasureReads::ALL,
             Self::Tall(_) => MeasureReads {
                 available_height: true,
                 width_reads_height: true,
@@ -156,6 +164,25 @@ impl Measure for Leaf {
         match self {
             Self::Text(s) => text_size(s, known.width.map_or(available.width, AvailableSpace::Definite)).into(),
             Self::Tall(s) => tall_size(s, known, available).into(),
+            Self::LimitWidth => Size {
+                width: known.width.unwrap_or(match available.height {
+                    AvailableSpace::Definite(h) => h,
+                    AvailableSpace::MaxContent => 76.,
+                    AvailableSpace::MinContent => 7.,
+                }),
+                height: 12.,
+            }
+            .into(),
+            Self::Line(line) => Measured {
+                size: Size {
+                    width: 10.,
+                    height: 10.,
+                },
+                baselines: taffy::Baselines {
+                    first: Some(*line),
+                    last: Some(*line),
+                },
+            },
             Self::Limit => Size {
                 width: 20.,
                 height: match available.height {
@@ -4257,6 +4284,10 @@ fn run_traced(
     let (mut r, mut desc, mut space) = seeded_with(seed, extended);
     let mut ours = build(&desc);
     ours.recount();
+    let report_edges = std::env::var_os("IMA_EDGE").is_some();
+    if report_edges {
+        ours.trace_questions();
+    }
     let check = |ours: &N, desc: &Desc, space: Size<AvailableSpace>, what: &str| -> Option<String> {
         if let Some(fault) = check_passes(ours).first() {
             return Some(format!("seed {seed} {what}: live {fault} ({})", along(desc, fault)));
@@ -4323,17 +4354,24 @@ fn run_traced(
         // describe one complete pass of the same tree.
         let mut fresh = build(desc);
         let report_ima = std::env::var_os("IMA_REPORT").is_some();
-        if report_ima {
+        if report_ima || report_edges {
             fresh.trace_questions();
         }
         fresh.recount();
         fresh.compute_root(space, &mut Count::default(), schedule);
+        if report_edges {
+            edge_report(&fresh, desc, seed, what, schedule, "fresh");
+            edge_report(ours, desc, seed, what, schedule, "live");
+        }
         if report_ima {
-            let mut bounds = Vec::new();
-            ima::bounds(desc, 0, &mut bounds);
-            let mut counts = [0; 6];
-            ima_report_node(&fresh, desc, &mut bounds.into_iter(), &mut counts);
+            let mut counts = [0; 3];
+            ima_report_node(&fresh, desc, &mut counts);
             eprintln!("IMA {seed} {what} {schedule:?} {counts:?}");
+            if counts != [0; 3] {
+                return Some(format!(
+                    "seed {seed} {what} {schedule:?} layouts/repeats/merges {counts:?}"
+                ));
+            }
         }
         if let Some(i) = differ(&engine_boxes(&fresh), &engine_boxes(&cold)) {
             return Some(format!("seed {seed} {what}: box {i} differs between schedules"));
@@ -6219,14 +6257,35 @@ const RATIO_CHAIN: CssLevel = ("flex column with aspect-ratio > flex column", |k
 #[test]
 fn ima_trace_steady_pass_has_no_questions() {
     let mut tree = chain_of(8, false, RATIO_CHAIN.1);
+    let mut traced = chain_of(8, false, RATIO_CHAIN.1);
     let space = Size {
         width: AvailableSpace::Definite(400.0),
         height: AvailableSpace::MaxContent,
     };
     tree.recount();
-    tree.compute_root(space, &mut Count::default(), SEQUENTIAL);
-    assert_eq!(tree.passes().layouts, 1);
-    tree.compute_root(space, &mut Count::default(), SEQUENTIAL);
+    traced.recount();
+    traced.trace_questions();
+    let run = |n: &mut N| n.compute_root(space, &mut Count::default(), SEQUENTIAL);
+    assert_eq!(run(&mut tree), run(&mut traced));
+    assert_eq!(engine_boxes(&tree), engine_boxes(&traced));
+    assert!(tree.questions().is_empty());
+    if cfg!(debug_assertions) {
+        assert_eq!(tree.passes().layouts, 1);
+    } else {
+        assert_eq!(tree.edge_work(), (0, 0));
+    }
+    assert_eq!(
+        traced
+            .questions()
+            .iter()
+            .filter(|q| q.ran && q.kind() == QuestionKind::Layout)
+            .count(),
+        1
+    );
+    assert!(traced.children[0].questions().iter().any(|q| q.caller.is_some()));
+    assert_eq!(run(&mut traced).calls, 0);
+    assert_eq!(run(&mut tree).calls, 0);
+    assert!(traced.questions().is_empty());
     assert_eq!(tree.passes().layouts, 0);
 }
 
@@ -6248,35 +6307,40 @@ fn probe(w: f32, h: f32) -> taffy::LayoutInput {
 }
 
 fn ima_answer(mut node: N, p: taffy::LayoutInput) -> ima::Cold {
-    let output = cold_answer(&mut node, p, &mut Count::default());
-    fn placements(node: &N, out: &mut Vec<u32>) {
-        for child in &node.children {
-            let l = child.layout();
-            out.push(l.order);
-            out.extend(
-                [
-                    l.location.x,
-                    l.location.y,
-                    l.size.width,
-                    l.size.height,
-                    l.scrollbar_size.width,
-                    l.scrollbar_size.height,
-                ]
-                .map(f32::to_bits),
-            );
-            for r in [l.margin, l.border, l.padding, l.scrollable_overflow_rect] {
-                out.extend([r.left, r.right, r.top, r.bottom].map(f32::to_bits));
-            }
-            let (x, y) = child.scroll_reversed();
-            out.extend([u32::from(x), u32::from(y)]);
-            placements(child, out);
-        }
-    }
+    ima_answer_on(&mut node, p, true)
+}
+
+fn ima_answer_on(node: &mut N, p: taffy::LayoutInput, lines: bool) -> ima::Cold {
+    let output = cold_answer(node, p, lines, &mut Count::default());
     let mut boxes = Vec::new();
     if p.run_mode != taffy::RunMode::ComputeSize {
-        placements(&node, &mut boxes);
+        placement_bits(&node.children, &mut boxes);
     }
     ima::Cold { output, boxes }
+}
+
+fn placement_bits(nodes: &[N], out: &mut Vec<u32>) {
+    for child in nodes {
+        let l = child.layout();
+        out.push(l.order);
+        out.extend(
+            [
+                l.location.x,
+                l.location.y,
+                l.size.width,
+                l.size.height,
+                l.scrollbar_size.width,
+                l.scrollbar_size.height,
+            ]
+            .map(f32::to_bits),
+        );
+        for r in [l.margin, l.border, l.padding, l.scrollable_overflow_rect] {
+            out.extend([r.left, r.right, r.top, r.bottom].map(f32::to_bits));
+        }
+        let (x, y) = child.scroll_reversed();
+        out.extend([u32::from(x), u32::from(y)]);
+        placement_bits(&child.children, out);
+    }
 }
 
 fn ima_leaf(variant: TraceVariant, asks: &[taffy::LayoutInput]) -> ima::Findings {
@@ -6290,7 +6354,7 @@ fn ima_leaf(variant: TraceVariant, asks: &[taffy::LayoutInput]) -> ima::Findings
             trace_ask(n, p, &mut Count::default());
         }
     });
-    ima::inspect(n.questions(), |p| ima_answer(make(), p))
+    ima::inspect(n.questions(), |p, lines| ima_answer_on(&mut make(), p, lines))
 }
 
 fn review_answers(make: impl Fn() -> N, asks: &[taffy::LayoutInput]) -> ima::Findings {
@@ -6302,7 +6366,7 @@ fn review_answers(make: impl Fn() -> N, asks: &[taffy::LayoutInput]) -> ima::Fin
             trace_ask(n, p, &mut Count::default());
         }
     });
-    ima::inspect(n.questions(), |p| ima_answer(make(), p))
+    ima::inspect(n.questions(), |p, lines| ima_answer_on(&mut make(), p, lines))
 }
 
 #[test]
@@ -6364,7 +6428,7 @@ fn ima_trace_review_derived_hit() {
                 assert!(same_request(&hit.source, &base));
                 assert_eq!(f32::from_bits(hit.answer.size[0]), 21.0);
             }
-            let result = ima::inspect(n.questions(), |p| ima_answer(make(), p));
+            let result = ima::inspect(n.questions(), |p, lines| ima_answer_on(&mut make(), p, lines));
             assert_eq!(result.merges, expected, "{result:?}");
         });
     }
@@ -6716,9 +6780,14 @@ fn ima_trace_review_observer_modes() {
         for p in [a, b] {
             trace_ask(n, p, &mut Count::default());
         }
-        assert!(n.questions().iter().all(|q| q.ran));
-        assert_eq!(n.passes().measures(), 2);
-        assert_eq!(n.passes().fault(gui::layout::engine::Bound::Strict, false), None);
+        assert!(matches!(n.questions(), [x, y] if x.ran && y.ran
+            && same_request(&x.raw, &a) && same_request(&y.raw, &b)));
+        // Only debug builds keep the legacy D397 counters. The trace
+        // records actual requests and executions in both profiles.
+        if cfg!(debug_assertions) {
+            assert_eq!(n.passes().measures(), 2);
+            assert_eq!(n.passes().fault(gui::layout::engine::Bound::Strict, false), None);
+        }
         trace_ask(n, a, &mut Count::default());
         assert!(!n.passes().repeated());
         assert!(!n.questions()[2].ran, "a mode switch may not evict a probe");
@@ -6729,6 +6798,7 @@ fn ima_trace_review_observer_modes() {
 fn ima_trace_review_distinct_available_widths() {
     let mut n = text("word");
     n.recount();
+    n.trace_questions();
     n.trace_variant(TraceVariant::Uncached);
     let a = probe(40.0, 100.0);
     let mut b = a;
@@ -6740,10 +6810,18 @@ fn ima_trace_review_distinct_available_widths() {
             for p in [a, b] {
                 trace_ask(n, p, &mut Count::default());
             }
-            assert_eq!(n.passes().measures(), 2);
-            assert!(!n.passes().repeated());
+            assert!(matches!(n.questions(), [x, y] if x.ran && y.ran
+                && same_request(&x.raw, &a) && same_request(&y.raw, &b)
+                && !same_request(&x.raw, &y.raw)));
+            if cfg!(debug_assertions) {
+                assert_eq!(n.passes().measures(), 2);
+                assert!(!n.passes().repeated());
+            }
             trace_ask(n, a, &mut Count::default());
-            assert!(n.passes().repeated());
+            assert!(matches!(n.questions(), [x, _, z] if z.ran && same_request(&x.raw, &z.raw)));
+            if cfg!(debug_assertions) {
+                assert!(n.passes().repeated());
+            }
         })
     });
 }
@@ -6920,7 +6998,7 @@ fn baseline_generator_catches_a_dropped_answer() {
                 trace_ask(n, p, &mut Count::default());
                 trace_ask(n, p, &mut Count::default());
             });
-            let f = ima::inspect(n.questions(), |p| ima_answer(make(), p));
+            let f = ima::inspect(n.questions(), |p, lines| ima_answer_on(&mut make(), p, lines));
             assert_eq!(f.merges, expected, "{f:?}");
         }
     }
@@ -7058,7 +7136,7 @@ fn ima_trace_variant_extra_question_per_sixteen_levels() {
 }
 
 #[test]
-fn ima_trace_model_resets_at_a_fixed_ancestor() {
+fn ima_trace_replays_below_a_fixed_ancestor() {
     let mut child = leaf(&mut Rng(91), Item::default());
     child.tall = true;
     child.size = None;
@@ -7071,9 +7149,15 @@ fn ima_trace_model_resets_at_a_fixed_ancestor() {
     grid.css = true;
     grid.css_kind = Css::AutoFrGrid;
     grid.children = vec![child, fixed];
-    let mut bounds = Vec::new();
-    ima::bounds(&grid, 0, &mut bounds);
-    assert_eq!(bounds, [2, 4, 4, 2]);
+    for schedule in FOUR {
+        let mut tree = build(&grid);
+        tree.recount();
+        tree.trace_questions();
+        tree.compute_root(ima_space(), &mut Count::default(), schedule);
+        let mut counts = [0; 3];
+        ima_report_node(&tree, &grid, &mut counts);
+        assert_eq!(counts, [0; 3]);
+    }
 }
 
 #[test]
@@ -7136,6 +7220,7 @@ fn assert_ima_imports(source: &str) {
 #[test]
 fn ima_trace_referee_imports() {
     assert_ima_imports(include_str!("typed_layout/ima.rs"));
+    assert_ima_imports(include_str!("typed_layout/edge.rs"));
 }
 
 #[test]
@@ -7158,93 +7243,56 @@ fn ima_trace_review_lint_super_imports() {
     }
 }
 
-fn ima_report_node(n: &N, d: &Desc, bounds: &mut impl Iterator<Item = usize>, counts: &mut [usize; 6]) {
-    let f = ima::inspect(n.questions(), |p| ima_answer(build(d), p));
-    let bound = bounds.next().expect("every node has a bound");
-    counts[0] += usize::from(f.measures > bound);
-    counts[4] += usize::from(f.measures > bound && f.intrinsic_measures != 0);
-    counts[5] += usize::from(f.measures > bound && d.css && matches!(d.css_kind, Css::RowWrap | Css::FlowRoot));
-    if std::env::var_os("IMA_REPORT").is_some()
-        && let Some(q) = n.questions().first()
-        && (f.measures > bound || f.layouts > 1 || f.merges > 0)
-    {
-        eprintln!(
-            "IMA pass {} node {} bound {bound} distinct {} (M1 origin {}), layouts {}, repeats {}, equal splits {}, unequal merges {}, first unequal raw pair {:?}",
-            q.pass, q.node, f.measures, f.intrinsic_measures, f.layouts, f.repeats, f.splits, f.merges, f.first_unequal
-        );
-    }
-    counts[1] += usize::from(f.layouts > 1);
-    if let Some(q) = n.questions().first()
-        && !f.split_reads.is_empty()
-        && std::env::var_os("IMA_REPORT").is_some()
-    {
-        for read in &f.split_reads {
-            eprintln!("IMA split {} {} {read}", q.pass, q.node);
-        }
-    }
-    counts[2] += f.repeats;
-    counts[3] += f.merges;
+fn ima_report_node(n: &N, d: &Desc, counts: &mut [usize; 3]) {
+    let f = ima::inspect(n.questions(), |p, lines| ima_answer_on(&mut build(d), p, lines));
+    counts[0] += usize::from(f.layouts > 1);
+    counts[1] += f.repeats;
+    counts[2] += f.merges;
     for (c, desc) in n.children.iter().zip(&d.children) {
-        ima_report_node(c, desc, bounds, counts);
+        ima_report_node(c, desc, counts);
     }
 }
 
 #[test]
-fn intrinsic_row_wrap_and_flow_root_stay_within_two_measures() {
-    fn check(n: &N, d: &Desc, bounds: &mut impl Iterator<Item = usize>, kind: Css) -> usize {
-        let bound = bounds.next().expect("model covers each node");
-        let hit = d.css && d.css_kind == kind && bound == 2 && !n.questions().is_empty();
-        if hit {
-            let f = ima::inspect(n.questions(), |p| ima_answer(build(d), p));
-            assert!(f.measures <= bound && f.intrinsic_measures == 0, "{kind:?}: {f:?}");
-        }
-        usize::from(hit)
-            + n.children
-                .iter()
-                .zip(&d.children)
-                .map(|(child, desc)| check(child, desc, bounds, kind))
-                .sum::<usize>()
-    }
+fn intrinsic_row_wrap_and_flow_root_replay_exactly() {
     for (seed, kind) in [(1, Css::RowWrap), (1_000_000, Css::FlowRoot)] {
         let (d, space) = seeded(seed);
-        let mut bounds = Vec::new();
-        ima::bounds(&d, 0, &mut bounds);
         for s in FOUR {
             let mut n = build(&d);
             n.recount();
             n.trace_questions();
             n.compute_root(space, &mut Count::default(), s);
-            assert!(
-                check(&n, &d, &mut bounds.iter().copied(), kind) > 0,
-                "{seed} lost {kind:?}"
-            );
+            fn contains(n: &N, d: &Desc, kind: Css) -> bool {
+                d.css && d.css_kind == kind && !n.questions().is_empty()
+                    || n.children
+                        .iter()
+                        .zip(&d.children)
+                        .any(|(c, item)| contains(c, item, kind))
+            }
+            assert!(contains(&n, &d, kind), "{seed} lost {kind:?}");
+            let mut counts = [0; 3];
+            ima_report_node(&n, &d, &mut counts);
+            assert_eq!(counts, [0; 3], "seed {seed} {s:?}");
         }
     }
 }
 
 #[test]
 fn ima_trace_seeded_model_report() {
-    let mut counts = [0; 6];
+    let mut counts = [0; 3];
     for seed in generator_seeds(8) {
         let (desc, space) = seeded(seed);
-        let mut bounds = Vec::new();
-        ima::bounds(&desc, 0, &mut bounds);
         for s in FOUR {
             let mut n = build(&desc);
             n.recount();
             n.trace_questions();
             n.compute_root(space, &mut Count::default(), s);
-            ima_report_node(&n, &desc, &mut bounds.iter().copied(), &mut counts);
+            ima_report_node(&n, &desc, &mut counts);
         }
     }
-    assert_eq!(counts[1], 0, "a node ran layout twice");
-    assert_eq!(counts[2], 0, "a projected measure ran twice");
-    assert_eq!(counts[3], 0, "an answer differs from fresh replay");
-    eprintln!(
-        "IMA report over bound / M2 layouts / M3 repeats / unequal merges / over with M1 / over row-wrap or flow-root: {counts:?}"
-    );
-    assert_eq!(counts[4], 0, "intrinsic-origin measures exceeded the structural bound");
-    assert_eq!(counts[5], 0, "row-wrap or flow-root exceeded the structural bound");
+    assert_eq!(counts[0], 0, "a node ran layout twice");
+    assert_eq!(counts[1], 0, "a projected measure ran twice");
+    assert_eq!(counts[2], 0, "an answer differs from fresh replay");
 }
 
 fn ima_space() -> Size<AvailableSpace> {
@@ -8848,5 +8896,301 @@ fn a_block_with_a_vertical_margin_does_the_work_of_one_without() {
             (stats.misses, stats.jobs)
         };
         assert_eq!(work(1.0), work(0.0), "{s:?}: (misses, jobs) with a margin, without");
+    }
+}
+
+fn edge_probe_runs(requests: &[taffy::LayoutInput]) -> Vec<taffy::LayoutInput> {
+    let mut n = text("a");
+    n.recount();
+    n.trace_questions();
+    n.question_pass(&mut |node| {
+        for &p in requests {
+            trace_ask(node, p, &mut Count::default());
+        }
+    });
+    n.questions().iter().filter(|q| q.ran).map(|q| q.projected).collect()
+}
+
+#[test]
+fn edge_doubling_widths() {
+    let mut w = vec![1.0];
+    let mut parent = None;
+    for depth in 1..=5 {
+        let p: Vec<_> = w.iter().map(|&v| probe(v, 40.)).collect();
+        let child = edge::work(&edge_probe_runs(&p));
+        if let Some(before) = parent {
+            assert_eq!(
+                edge::fault(before, child, (1, 1)),
+                (depth >= 3).then_some("E1"),
+                "depth {depth}"
+            );
+        }
+        parent = Some(child);
+        w = w.iter().flat_map(|&v| [2. * v, 2. * v + 1.]).collect();
+    }
+}
+
+#[test]
+fn edge_doubling_heights() {
+    // A literal h, h+1 starting at the incoming height has overlapping
+    // siblings. Use disjoint adjacent pairs for the doubling case.
+    for double in [true, false] {
+        let mut heights = vec![1.0];
+        let mut parent = None;
+        for depth in 0..=5 {
+            let p: Vec<_> = heights
+                .iter()
+                .map(|&v| {
+                    let mut a = probe(40., v);
+                    a.known_dimensions.height = Some(v);
+                    a
+                })
+                .collect();
+            let child = edge::work(&edge_probe_runs(&p));
+            if let Some(before) = parent {
+                assert_eq!(
+                    edge::fault(before, child, (1, 1)),
+                    (double && depth >= 3).then_some("E2"),
+                    "depth {depth}"
+                );
+            }
+            parent = Some(child);
+            heights = heights
+                .iter()
+                .flat_map(|&v| {
+                    let h = if double { 2. * v } else { v };
+                    [h, h + 1.]
+                })
+                .collect();
+        }
+    }
+}
+
+#[test]
+fn edge_referee_catches_a_missing_column_probe() {
+    fn caught(n: &N, d: &Desc) -> bool {
+        let parent = edge_work(n, d);
+        n.children.iter().zip(&d.children).any(|(c, desc)| {
+            (!d.css
+                && d.kind == Some(Kind::Column)
+                && edge::fault(parent, edge_work(c, desc), edge::terms(d).1).is_none()
+                && edge::fault(parent, edge_work(c, desc), (1, 0)) == Some("E2"))
+                || caught(c, desc)
+        })
+    }
+    assert!(generator_seeds(300).any(|seed| {
+        let (d, s) = seeded(seed);
+        let mut n = build(&d);
+        n.recount();
+        n.trace_questions();
+        n.compute_root(s, &mut Count::default(), SEQUENTIAL);
+        caught(&n, &d)
+    }));
+}
+
+/// Adapt public observer events to the independent referee. Never count
+/// the second request of a batched measure when it hits on the caller.
+fn edge_runs<'a>(n: &'a N, d: &Desc) -> Vec<&'a Question> {
+    n.questions()
+        .iter()
+        .filter(|q| q.ran && edge::counts(d, q.raw))
+        .collect()
+}
+
+fn edge_work(n: &N, d: &Desc) -> edge::Work {
+    let ran: Vec<_> = edge_runs(n, d).iter().map(|q| q.projected).collect();
+    let w = edge::work(&ran);
+    assert_eq!(n.edge_work(), (w.w, w.q), "{:?} {ran:?}", edge::terms(d));
+    w
+}
+
+fn edge_list(n: &N, d: &Desc) -> String {
+    fn show(p: taffy::LayoutInput) -> String {
+        let number = |v: Option<f32>| v.map_or_else(|| "-".to_owned(), |x| x.to_string());
+        let axis = |known: Option<f32>, space: AvailableSpace| {
+            let limit = match space {
+                AvailableSpace::Definite(v) => v.to_string(),
+                AvailableSpace::MinContent => "min".to_owned(),
+                AvailableSpace::MaxContent => "U".to_owned(),
+            };
+            known.map_or_else(|| format!("<{limit}"), |v| format!("={v}/{limit}"))
+        };
+        let mode = match (p.run_mode, p.axis) {
+            (taffy::RunMode::PerformLayout, _) => "L",
+            (taffy::RunMode::PerformHiddenLayout, _) => "H",
+            (_, taffy::RequestedAxis::Both) => "B",
+            (_, taffy::RequestedAxis::Vertical) => "V",
+            _ => "I",
+        };
+        let definite = p.known_dimensions_are_definite;
+        let margins = p.vertical_margins_are_collapsible;
+        let flags = [
+            p.sizing_mode == taffy::SizingMode::ContentSize,
+            definite.width,
+            definite.height,
+            margins.start,
+            margins.end,
+        ]
+        .map(u8::from);
+        format!(
+            "{mode}({},{},{},{},{}{}{}{}{})",
+            axis(p.known_dimensions.width, p.available_space.width),
+            axis(p.known_dimensions.height, p.available_space.height),
+            number(p.parent_size.width),
+            number(p.parent_size.height),
+            flags[0],
+            flags[1],
+            flags[2],
+            flags[3],
+            flags[4]
+        )
+    }
+    edge_runs(n, d)
+        .into_iter()
+        .map(|q| {
+            let owner = q.caller.map_or_else(|| "root".to_owned(), show);
+            let [w, h] = q.answer.size.map(f32::from_bits);
+            format!("{owner}→{}[{w},{h}]", show(q.projected))
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn edge_report(n: &N, d: &Desc, seed: u64, step: &str, s: Schedule, tree: &str) {
+    let mut totals = [0usize; 3];
+    let mut path = Vec::new();
+    let named = matches!(seed, 2000001 | 3000000 | 45 | 250 | 25)
+        && step == "cold"
+        && !s.parallel
+        && !s.reverse
+        && tree == "fresh";
+    let selected = std::env::var("IMA_EDGE").ok().as_deref() == Some(&format!("seed {seed}"));
+    let mut report = |parent: &N, p: &Desc, child: &N, c: &Desc, wp: edge::Work, wc: edge::Work, path: &[usize]| {
+        let (name, terms) = edge::terms(p);
+        totals[0] += 1;
+        let failure = edge::fault(wp, wc, terms);
+        if let Some(law) = failure {
+            totals[1] += usize::from(law.contains("E1"));
+            totals[2] += usize::from(law.contains("E2"));
+        }
+        if selected || failure.is_some() || (named && wc.q >= 3) {
+            println!(
+                "EDGE {} {name} {} {tree} {seed} {step} {s:?} {path:?} ({},{})→({},{}) P=[{}] c=[{}]",
+                failure.unwrap_or("named"),
+                edge::terms(c).0,
+                wp.w,
+                wp.q,
+                wc.w,
+                wc.q,
+                edge_list(parent, p),
+                edge_list(child, c)
+            );
+        }
+    };
+    type Report<'a> = dyn FnMut(&N, &Desc, &N, &Desc, edge::Work, edge::Work, &[usize]) + 'a;
+    fn walk(n: &N, d: &Desc, wp: edge::Work, path: &mut Vec<usize>, report: &mut Report<'_>) {
+        assert_eq!(n.children.len(), d.children.len());
+        for (i, (child, c)) in n.children.iter().zip(&d.children).enumerate() {
+            let wc = edge_work(child, c);
+            path.push(i);
+            report(n, d, child, c, wp, wc, path);
+            walk(child, c, wc, path, report);
+            path.pop();
+        }
+    }
+    walk(n, d, edge_work(n, d), &mut path, &mut report);
+    println!("EDGES {tree} {} {} {}", totals[0], totals[1], totals[2]);
+}
+
+/// D440 revisit 1. The sibling exposes the row's basis before shrink.
+/// The first child's percentage padding exposes the final width. Both
+/// change with the outer width. Goldens from typed_layout/edge_chrome.html.
+#[test]
+fn edge_flex_auto_basis_and_definite_height() {
+    let block = |w, h| {
+        css_box(
+            Style {
+                size: Size {
+                    width: length(w),
+                    height: length(h),
+                },
+                ..Style::default()
+            },
+            vec![],
+        )
+    };
+    for [w, h, row_h, sibling_h, wrap_w, pad, filler_w] in [
+        [160., 105., 70., 35., 100., 50., 60.],
+        [140., 105., 69., 36., 90., 45., 50.],
+        [160., 180., 120., 60., 80., 40., 80.],
+        [140., 180., 115., 60., 70., 35., 70.],
+    ] {
+        let mut first = block(40., 0.);
+        first.style.padding.top = LengthPercentage::percent(0.5);
+        let wrap = css_box(
+            Style {
+                display: Display::Flex,
+                flex_grow: 1.,
+                flex_direction: FlexDirection::Column,
+                flex_wrap: FlexWrap::Wrap,
+                size: Size {
+                    width: auto(),
+                    height: percent(1.),
+                },
+                ..Style::default()
+            },
+            vec![first, block(40., 40.), block(40., 40.)],
+        );
+        let mut filler = block(40., 1.);
+        filler.style.flex_grow = 1.;
+        let mut line = flex_row(vec![wrap, filler]);
+        line.style.min_size.height = length(0.);
+        let mut sibling = block(10., 60.);
+        sibling.style.min_size.height = length(0.);
+        let mut outer = flex_column(vec![line, sibling]);
+        outer.style.size = Size {
+            width: length(w),
+            height: length(h),
+        };
+        outer.recount();
+        outer.trace_questions();
+        outer.compute_root(Size::MAX_CONTENT, &mut Count::default(), SEQUENTIAL);
+        let row = &outer.children[0];
+        let item = &row.children[0];
+        assert_close(
+            &[
+                row.layout().size.height,
+                outer.children[1].layout().size.height,
+                item.layout().size.width,
+                item.children[0].layout().size.height,
+                row.children[1].layout().size.width,
+            ],
+            &[row_h, sibling_h, wrap_w, pad, filler_w],
+        );
+        let runs = |n: &N| {
+            n.questions()
+                .iter()
+                .filter(|q| q.ran)
+                .map(|q| q.projected)
+                .collect::<Vec<_>>()
+        };
+        let parent = edge::work(&runs(row));
+        let questions = runs(item);
+        let child = edge::work(&questions);
+        assert_eq!(row.edge_work(), (parent.w, parent.q));
+        assert_eq!(item.edge_work(), (child.w, child.q));
+        let widths: Vec<_> = questions.iter().filter_map(|p| p.known_dimensions.width).collect();
+        assert_close(&widths, &[w / 2., wrap_w]);
+        // Both horizontal requests form lines in this wrapping column.
+        // The two concrete widths coincide only in the unshrunk controls.
+        assert_eq!(parent, edge::Work { w: 1, q: 2 });
+        assert_eq!(
+            child,
+            edge::Work {
+                w: if h == 105. { 3 } else { 2 },
+                q: 4
+            }
+        );
+        assert_eq!(edge::fault(parent, child, edge::FLEX_ROW), (h == 105.).then_some("E1"));
     }
 }

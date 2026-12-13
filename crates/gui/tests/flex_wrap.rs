@@ -498,12 +498,21 @@ fn compare_cold(ours: &Ours, desc: &Desc, space: Size<AvailableSpace>) -> Option
 }
 
 fn run(seed: u64, schedule: Schedule, steps: std::ops::Range<usize>) -> Option<String> {
+    run_checked(seed, schedule, steps, compare_cold)
+}
+
+fn run_checked(
+    seed: u64,
+    schedule: Schedule,
+    steps: std::ops::Range<usize>,
+    judge: fn(&Ours, &Desc, Size<AvailableSpace>) -> Option<String>,
+) -> Option<String> {
     let (mut r, mut desc) = positioned_fixture(seed);
     let mut space = space(&mut r);
     let mut ours = build_ours(&desc);
     ours.recount();
     let check = |ours: &Ours, desc: &Desc, space: Size<AvailableSpace>, what: &str| {
-        compare_cold(ours, desc, space).map(|d| format!("seed {seed} {schedule:?} {what}{d}"))
+        judge(ours, desc, space).map(|d| format!("seed {seed} {schedule:?} {what}{d}"))
     };
     ours.compute_root(space, &mut (), schedule);
     if let Some(d) = check(&ours, &desc, space, "cold") {
@@ -568,6 +577,34 @@ const SCHEDULES: [Schedule; 3] = [
         reverse: true,
     },
 ];
+
+#[test]
+fn wrapping_flex_replays_limit_reads() {
+    use gui::layout::engine::{Precision, set_precision};
+    fn cold(n: &Ours, d: &Desc, space: Size<AvailableSpace>) -> Option<String> {
+        fn visit(n: &Ours, c: &Ours, path: &str) -> Option<String> {
+            if !same(n.layout(), c.layout()) {
+                return Some(format!("{path} {:?} vs {:?}", n.layout(), c.layout()));
+            }
+            n.children
+                .iter()
+                .zip(&c.children)
+                .enumerate()
+                .find_map(|(i, (x, y))| visit(x, y, &format!("{path}/{i}")))
+        }
+        let mut fresh = build_ours(d);
+        fresh.recount();
+        let previous = set_precision(Precision::Off);
+        fresh.compute_root(space, &mut (), Schedule::default());
+        set_precision(previous);
+        visit(n, &fresh, "")
+    }
+    gui::layout::engine::set_memo_min(0);
+    let failed: Vec<_> = (0..if cfg!(debug_assertions) { 120 } else { 500 })
+        .filter_map(|seed| run_checked(seed, Schedule::default(), 0..16, cold))
+        .collect();
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
 
 #[test]
 fn wrapping_flex_lays_out_as_taffy_after_every_change() {

@@ -23,6 +23,7 @@
 
 use std::cell::RefCell;
 
+use super::reads::{ChildQ, Fwd, Space};
 use taffy::{
     AlignContent, AlignContentKeyword, AlignItems, AlignItemsKeyword, AlignSelf, AvailableSpace, Baselines,
     BoxGenerationMode, BoxSizing, Contain, CoreStyle, Direction, FlexDirection, FlexWrap, FlexboxContainerStyle,
@@ -83,9 +84,9 @@ struct Item {
 /// ([`base_probes`]), and its final layout ([`final_input`]). Kept apart
 /// from [`Item`], in buffers taken only where a batch runs. The flex
 /// algorithm keeps its items' plans in the same buffers.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Default)]
 pub(super) struct Plan {
-    pub(super) asks: [Option<LayoutInput>; 2],
+    pub(super) asks: [Option<ChildQ>; 2],
     pub(super) place: Option<LayoutInput>,
 }
 
@@ -290,39 +291,27 @@ fn id(child: usize) -> NodeId {
     NodeId::new(u64::try_from(child).unwrap_or(u64::MAX))
 }
 
-/// Taffy's `measure_child_size`: a size probe of `child`.
-fn measure<S: NodeStyle, L: Measure>(
-    view: &mut View<'_, S, L>,
-    child: usize,
-    known: Size<Option<f32>>,
-    parent: Size<Option<f32>>,
-    available: Size<AvailableSpace>,
-    axis: RequestedAxis,
-) -> Size<f32> {
-    view.child_layout(id(child), probe(known, parent, available, axis), None)
-        .size
-}
-
-/// The size probe [`measure`] asks.
-fn probe(
-    known: Size<Option<f32>>,
-    parent: Size<Option<f32>>,
-    available: Size<AvailableSpace>,
-    axis: RequestedAxis,
-) -> LayoutInput {
-    LayoutInput {
-        known_dimensions: known,
-        known_dimensions_are_definite: Size {
-            width: true,
-            height: true,
+/// A main-size probe, with its cross limit still attached.
+fn probe(known: Size<Option<f32>>, parent: Size<Option<f32>>, width: AvailableSpace, cross: Fwd) -> ChildQ {
+    ChildQ::forwarding(
+        LayoutInput {
+            known_dimensions: known,
+            known_dimensions_are_definite: Size {
+                width: true,
+                height: true,
+            },
+            parent_size: parent,
+            available_space: Size {
+                width,
+                height: AvailableSpace::MaxContent,
+            },
+            sizing_mode: SizingMode::ContentSize,
+            axis: RequestedAxis::Horizontal,
+            run_mode: RunMode::ComputeSize,
+            vertical_margins_are_collapsible: Line::FALSE,
         },
-        parent_size: parent,
-        available_space: available,
-        sizing_mode: SizingMode::ContentSize,
-        axis,
-        run_mode: RunMode::ComputeSize,
-        vertical_margins_are_collapsible: Line::FALSE,
-    }
+        cross,
+    )
 }
 
 /// Lay `view`'s node out as a flex row for `inputs`, as
@@ -374,7 +363,7 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(
             .maybe_max(padding_border_sum));
         (styled, contain)
     };
-    if run_mode == RunMode::ComputeSize && inputs.axis() != RequestedAxis::Both {
+    if run_mode == RunMode::ComputeSize && !inputs.wants_baselines() {
         if let Size {
             width: Some(width),
             height: Some(height),
@@ -635,7 +624,12 @@ fn generate<S: NodeStyle, L: Measure>(view: &View<'_, S, L>, c: &Constants, item
 /// alike (ADR-0039): kept in `item.asks` where a batch puts them ahead,
 /// handed straight to the loop where none does.
 #[inline]
-fn base_probes(c: &Constants, available: Size<AvailableSpace>, item: &Item) -> [Option<LayoutInput>; 2] {
+fn base_probes<S: NodeStyle, L: Measure>(
+    children: &[super::Node<S, L>],
+    c: &Constants,
+    available: Space<'_>,
+    item: &Item,
+) -> [Option<ChildQ>; 2] {
     let cross_parent = c.node_inner_size.height;
     let child_parent_size = Size {
         width: None,
@@ -643,21 +637,11 @@ fn base_probes(c: &Constants, available: Size<AvailableSpace>, item: &Item) -> [
     };
     let min_cross = item.min_size.height;
     let max_cross = item.max_size.height;
-    let cross_available: AvailableSpace = match available.height {
-        AvailableSpace::Definite(val) => AvailableSpace::Definite(
-            (cross_parent.unwrap_or(val) - item.margin.vertical_axis_sum())
-                .max(0.0)
-                .maybe_clamp(min_cross, max_cross),
-        ),
-        AvailableSpace::MinContent => match min_cross {
-            Some(min) => AvailableSpace::Definite(min),
-            None => AvailableSpace::MinContent,
-        },
-        AvailableSpace::MaxContent => match max_cross {
-            Some(max) => AvailableSpace::Definite(max),
-            None => AvailableSpace::MaxContent,
-        },
-    };
+    let cross_available = cross_parent
+        .map_or(available.cross, |h| Fwd::local(h.into()))
+        .minus(item.margin.vertical_axis_sum())
+        .clamp_by(min_cross, max_cross)
+        .or_keyword(min_cross, max_cross);
     let known = {
         let mut ckd = Size {
             width: None,
@@ -668,31 +652,25 @@ fn base_probes(c: &Constants, available: Size<AvailableSpace>, item: &Item) -> [
             && !item.margin_is_auto.top
             && !item.margin_is_auto.bottom
             && ckd.height.is_none()
+            && children
+                .get(item.child)
+                .is_some_and(super::Node::intrinsic_depends_on_block)
         {
-            ckd.height = cross_available.into_option();
+            ckd.height = cross_available.value(available.input).into_option();
         }
         ckd
     };
+    let ask = |width| probe(known, child_parent_size, width, cross_available);
     let basis = item.styled_basis.is_none().then(|| {
-        let space = Size {
-            width: if available.width == AvailableSpace::MinContent {
-                AvailableSpace::MinContent
-            } else {
-                AvailableSpace::MaxContent
-            },
-            height: cross_available,
-        };
-        probe(known, child_parent_size, space, RequestedAxis::Horizontal)
+        ask(if available.main == AvailableSpace::MinContent {
+            AvailableSpace::MinContent
+        } else {
+            AvailableSpace::MaxContent
+        })
     });
     let min = flex_item::minimum(item.min_size.width, item.overflow.x)
         .is_none()
-        .then(|| {
-            let space = Size {
-                width: AvailableSpace::MinContent,
-                height: cross_available,
-            };
-            probe(known, child_parent_size, space, RequestedAxis::Horizontal)
-        });
+        .then(|| ask(AvailableSpace::MinContent));
     [basis, min]
 }
 
@@ -718,9 +696,9 @@ fn final_input(c: &Constants, item: &Item) -> LayoutInput {
 fn flex_base_size<S: NodeStyle, L: Measure>(
     view: &mut View<'_, S, L>,
     item: &mut Item,
-    [basis, min]: [Option<LayoutInput>; 2],
+    [basis, min]: [Option<ChildQ>; 2],
 ) {
-    let mut ask = |p| view.child_layout(id(item.child), p, None).size.width;
+    let mut ask = |p| view.child_output(id(item.child), p, None).size.width;
     item.flex_basis_is_definite = item.styled_basis.is_some();
     (item.flex_basis, item.inner_flex_basis) = flex_item::flex_basis(
         item.styled_basis.or_else(|| basis.map(&mut ask)).unwrap_or(0.0),
@@ -767,7 +745,7 @@ fn flex_base_size<S: NodeStyle, L: Measure>(
 fn content_contribution<S: NodeStyle, L: Measure>(
     view: &mut View<'_, S, L>,
     c: &Constants,
-    available: Size<AvailableSpace>,
+    available: Space<'_>,
     item: &Item,
 ) -> f32 {
     let contribution = flex_item::Contribution {
@@ -788,31 +766,29 @@ fn content_contribution<S: NodeStyle, L: Measure>(
         return size;
     }
     let cross_parent = c.node_inner_size.height;
-    let cross = available
-        .height
-        .map_definite_value(|val| (cross_parent.unwrap_or(val) - item.margin.vertical_axis_sum()).max(0.0))
-        .maybe_clamp(item.min_size.height, item.max_size.height);
-    let space = Size {
-        width: available.width,
-        height: cross,
-    };
+    let cross = cross_parent
+        .map_or(available.cross, |h| Fwd::local(h.into()))
+        .minus(item.margin.vertical_axis_sum())
+        .clamp_by(item.min_size.height, item.max_size.height);
     let mut known = Size {
         width: None,
         height: item.size.height,
     };
     known.height = known.height.maybe_clamp(item.min_size.height, item.max_size.height);
-    if item.align_self == AlignSelf::STRETCH && known.height.is_none() {
-        known.height = cross.into_option();
+    if item.align_self == AlignSelf::STRETCH
+        && known.height.is_none()
+        && view.get(id(item.child)).intrinsic_depends_on_block()
+    {
+        known.height = cross.value(available.input).into_option();
     }
-    let measured = measure(
-        view,
-        item.child,
-        known,
-        c.node_inner_size,
-        space,
-        RequestedAxis::Horizontal,
-    )
-    .width;
+    let measured = view
+        .child_output(
+            id(item.child),
+            probe(known, c.node_inner_size, available.main, cross),
+            None,
+        )
+        .size
+        .width;
     contribution.clamp(measured)
 }
 
@@ -820,13 +796,13 @@ fn content_contribution<S: NodeStyle, L: Measure>(
 fn container_main_size<S: NodeStyle, L: Measure>(
     view: &mut View<'_, S, L>,
     c: &mut Constants,
-    available: Size<AvailableSpace>,
+    available: Space<'_>,
     items: &mut [Item],
 ) {
     let inset = c.content_box_inset.horizontal_axis_sum();
     let outer: f32 = match c.node_outer_size.width {
         Some(width) => width,
-        None => match available.width {
+        None => match available.main {
             AvailableSpace::Definite(_) => {
                 let gap = c.gap.width;
                 let line = {
@@ -998,7 +974,7 @@ fn hypothetical_cross_size<S: NodeStyle, L: Measure>(
     view: &mut View<'_, S, L>,
     c: &Constants,
     node_size: Size<Option<f32>>,
-    available: Size<AvailableSpace>,
+    available: Space<'_>,
     item: &mut Item,
 ) {
     let line_cross_size_is_known = node_size.height.is_some();
@@ -1017,31 +993,34 @@ fn hypothetical_cross_size<S: NodeStyle, L: Measure>(
         .maybe_clamp(min_cross, max_cross)
         .maybe_max(padding_border_sum);
     let child_available_cross = available
-        .height
-        .map_definite_value(|val| (val - item.margin.vertical_axis_sum()).max(0.0))
-        .maybe_clamp(min_cross, max_cross)
-        .maybe_max(padding_border_sum);
+        .cross
+        .minus(item.margin.vertical_axis_sum())
+        .clamp_by(min_cross, max_cross)
+        .clamp_by(Some(padding_border_sum), None);
     let inner_cross = match child_cross {
         Some(cross) => cross,
         None => view
-            .child_layout(
+            .child_output(
                 id(item.child),
-                LayoutInput {
-                    run_mode: RunMode::ComputeSize,
-                    sizing_mode: SizingMode::ContentSize,
-                    axis: RequestedAxis::Vertical,
-                    known_dimensions: Size {
-                        width: Some(item.target_size.width),
-                        height: child_cross,
+                ChildQ::forwarding(
+                    LayoutInput {
+                        run_mode: RunMode::ComputeSize,
+                        sizing_mode: SizingMode::ContentSize,
+                        axis: RequestedAxis::Vertical,
+                        known_dimensions: Size {
+                            width: Some(item.target_size.width),
+                            height: child_cross,
+                        },
+                        known_dimensions_are_definite: definiteness(c, item),
+                        parent_size: c.node_inner_size,
+                        available_space: Size {
+                            width: child_available_main,
+                            height: AvailableSpace::MaxContent,
+                        },
+                        vertical_margins_are_collapsible: Line::FALSE,
                     },
-                    known_dimensions_are_definite: definiteness(c, item),
-                    parent_size: c.node_inner_size,
-                    available_space: Size {
-                        width: child_available_main,
-                        height: child_available_cross,
-                    },
-                    vertical_margins_are_collapsible: Line::FALSE,
-                },
+                    child_available_cross,
+                ),
                 None,
             )
             .size
@@ -1089,40 +1068,17 @@ fn preliminary<S: NodeStyle, L: Measure>(
     if !generate(view, &c, items) {
         return None;
     }
-    // A terminal item's content query gets exactly the space its
-    // measure accepts. No cross limit needs to be sent to text or
-    // empty atoms. A nested formatting context gets the full proposal.
-    let available_space = Size {
-        width: inputs.width(),
-        height: if known_dimensions.height.is_some()
-            || view.node.children.iter().all(|n| {
-                n.children.is_empty()
-                    && n.leaf.as_ref().is_none_or(|l| {
-                        let m = l.reads();
-                        !m.available_height && !m.width_reads_height && !m.baseline_reads_height
-                    })
-            }) {
-            AvailableSpace::MaxContent
-        } else {
-            inputs.available_height()
-        },
-    };
-    // 9.2. Line length determination.
-    let available = Size {
-        width: match known_dimensions.width {
-            Some(w) => AvailableSpace::Definite((w - c.content_box_inset.horizontal_axis_sum()).max(0.0)),
-            None => available_space
-                .width
-                .maybe_sub(c.content_box_inset.horizontal_axis_sum())
-                .maybe_max(0.0),
-        },
-        height: match known_dimensions.height {
-            Some(h) => AvailableSpace::Definite((h - c.content_box_inset.vertical_axis_sum()).max(0.0)),
-            None => available_space
-                .height
-                .maybe_sub(c.content_box_inset.vertical_axis_sum())
-                .maybe_max(0.0),
-        },
+    let available = Space {
+        input: &inputs,
+        main: known_dimensions
+            .width
+            .map_or(inputs.width(), AvailableSpace::Definite)
+            .maybe_sub(c.content_box_inset.horizontal_axis_sum())
+            .maybe_max(0.),
+        cross: known_dimensions
+            .height
+            .map_or_else(|| inputs.forward_height(), |h| Fwd::local(h.into()))
+            .minus(c.content_box_inset.vertical_axis_sum()),
     };
     if run_mode == RunMode::PerformLayout {
         view.node.scroll_reversed = (c.reverse, false);
@@ -1133,10 +1089,10 @@ fn preliminary<S: NodeStyle, L: Measure>(
     let mut plans = if ahead { take_plans() } else { Vec::new() };
     if ahead {
         plans.extend(items.iter().map(|item| Plan {
-            asks: base_probes(&c, available, item),
+            asks: base_probes(&view.node.children, &c, available, item),
             place: None,
         }));
-        view.batch(
+        view.batch_probes(
             items
                 .iter()
                 .zip(&plans)
@@ -1146,7 +1102,7 @@ fn preliminary<S: NodeStyle, L: Measure>(
     for (k, item) in items.iter_mut().enumerate() {
         let asks = match plans.get(k) {
             Some(p) => p.asks,
-            None => base_probes(&c, available, item),
+            None => base_probes(&view.node.children, &c, available, item),
         };
         flex_base_size(view, item, asks);
     }
@@ -1282,7 +1238,7 @@ fn preliminary<S: NodeStyle, L: Measure>(
         .max(cross_inset - c.scrollbar_gutter.y);
     c.container_size.height = outer_cross;
     c.inner_container_size.height = f32::max(outer_cross - cross_inset, 0.0);
-    if run_mode == RunMode::ComputeSize && inputs.axis() != RequestedAxis::Both {
+    if run_mode == RunMode::ComputeSize && !inputs.wants_baselines() {
         return Some(LayoutOutput::from_outer_size(c.container_size));
     }
     let line_offset_cross = {
@@ -1299,7 +1255,7 @@ fn preliminary<S: NodeStyle, L: Measure>(
         let first = items.first().map(|item| {
             let mut input = final_input(&c, item);
             input.run_mode = RunMode::ComputeSize;
-            let out = view.child_layout(id(item.child), input, None);
+            let out = view.child_baseline(id(item.child), input);
             let height = out.size.height;
             let line = child_first_baseline(out.baselines.first, height, item.overflow.y).unwrap_or(height);
             (total_offset_cross + item.offset_cross + line_offset_cross + item.margin.top) + line
@@ -1344,7 +1300,7 @@ fn preliminary<S: NodeStyle, L: Measure>(
             None => Some(final_input(&c, item)),
         };
         let Some(input) = input else { continue };
-        let mut out = view.child_layout(id(item.child), input, None);
+        let mut out = view.child_output(id(item.child), input, None);
         let size = out.size;
         let main = if c.rtl {
             total_offset_main - item.offset_main - item.margin.right
@@ -1484,7 +1440,7 @@ fn preliminary<S: NodeStyle, L: Measure>(
             child.layout = layout;
             child.moved = true;
         }
-        view.child_layout(
+        view.child_output(
             id(order),
             LayoutInput {
                 known_dimensions: Size::NONE,

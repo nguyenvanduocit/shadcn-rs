@@ -119,11 +119,13 @@ fn intrinsic_flags_skip_the_leaf_pair_shortcut() {
         schedule: Schedule::default(),
         stats: &mut stats,
         placing_root: false,
+        wants_baselines: true,
+        reads: Default::default(),
         grid_measure: None,
         oof_area: taffy::Size::NONE,
     };
     for p in [max, min] {
-        view.child_layout(taffy::NodeId::new(0), p, None);
+        view.child_output(taffy::NodeId::new(0), p, None);
     }
     assert_eq!(view.stats.measures, 0);
     view.node
@@ -133,7 +135,7 @@ fn intrinsic_flags_skip_the_leaf_pair_shortcut() {
         .style
         .width_ignores_content = false;
     for p in [max, min] {
-        view.child_layout(taffy::NodeId::new(0), p, None);
+        view.child_output(taffy::NodeId::new(0), p, None);
     }
     assert_eq!(view.stats.measures, 1);
 }

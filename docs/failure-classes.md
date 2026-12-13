@@ -311,6 +311,10 @@ Each class names the question to ask and where it bit us.
     Give two axes equal travel and different input permissions. Exercise a wheel on each axis, a diagonal
     wheel and a programmatic jump. In issue 148 a vertical ScrollArea exposed 300 px of horizontal travel
     for a wide label. Its hidden axis accepted a 120 px sideways wheel because routing checked the range.
+50. **A second projected child question in a user run.** Does a warm answer let a
+    layout measure at `2w` and place at `2w+1`? Exercise both call orders, height
+    and width differences, and a legal escalation that changes only unread fields.
+    Refuse before entering the child. The run cannot publish (ADR-0055 §6).
 57. **A skip certified by inputs the engine cannot observe.** Can a callback read a captured cell, an
     untracked value or another object's state outside the inputs a cache compares? If so, the engine
     cannot safely skip it. Publish observable values on change and let readers track their own inputs.
@@ -362,9 +366,15 @@ Each class names the question to ask and where it bit us.
     the wrong baseline, when the height changes? Vary one input at a time. Count runs and compare the
     requested fields with a fresh subtree. Flip definiteness at identical sizes, vary the available height
     of a fixed paragraph and ask for all four margin modes. Record each optional input at its getter,
-    including forwarded values. Give a leaf neutral values for undeclared inputs. Compare both margin
+    propagating a forwarded block limit only when consumed (D446). Under D454, stretch reads the token
+    when it creates a known height. For every forwarded probe the parent inherits the selected answer's
+    limit read, including on a hit after a different run. Prime a keyword item, change only the limit and check sibling positions
+    even when the outer size stays fixed. An unused forward must still reuse one entry.
+    Give a leaf neutral values for undeclared inputs. Compare both margin
     sets and collapse-through, and reject duplicate insertions. Cross the slot limit in one pass and
     re-ask its first question before trimming at invalidation.
     *D441. A missed definiteness read returned a 20 px baseline instead of 50. A forwarded limit left
     an inline child at 60 px after its parent grew to 90.*
+    *IMA-EDGE r1. A wrapped row reused 20×80 at a limit of 80 instead of 10×80. A keyword
+    item left its sibling at x = 16 instead of 68. See `typed_layout/forwarding.rs`.*
     *IMA-KEYS (#1126, D439). Seeds 3 and 1000000 split equal vertical answers at 66 and 6 px respectively.*

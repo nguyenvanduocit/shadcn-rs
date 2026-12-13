@@ -14,8 +14,8 @@ Relations to other ADRs:
   within a pass.
 - **ADR-0052 (proposed).** This ADR is the core of that protocol:
   - `Ask::Width` becomes `Ask::Intrinsic`;
-  - P1's "guides in every answer" is §2 below;
-  - the §3 cap becomes `2 + 2·e(v)` (D421, issue 1098).
+  - P1 uses the baseline demand in §2 below,
+  - §6 gives the user rule for §3 (D442–D443 supersede D421, issue 1098).
 
 Research: [research-2026-12-12-layout-bridge-root.md](../research-2026-12-12-layout-bridge-root.md). The five whys,
 the peer citations, the mental models and the referee audit are there.
@@ -80,7 +80,7 @@ multipliers in that protocol produce every finding:
    which gives wrong boxes.
 3. **Answer-equivalence cache rules only** (Blink's size-based reuse; D397's revisit candidate). These lower
    repeated work, but each needs its own flag and does not bound distinct inputs.
-4. **IMA:** remove the three multipliers by construction, and judge what remains against a structural model. Chosen.
+4. **IMA:** remove the three multipliers by construction, and check remaining growth on repeated chains. Chosen.
 
 ## Decision
 
@@ -89,7 +89,7 @@ multipliers in that protocol produce every finding:
 | Ask | Answer | May ask children | Key | Runs per node per pass |
 | --- | --- | --- | --- | --- |
 | `Intrinsic` | `(min, max)` inline widths, as a contribution, plus `depends_on_block` | `Intrinsic` only. `IntrinsicCx` has no `measure` or `layout`. Declared exceptions: column-wrap, and a box whose inline size depends on its block size, asked at its own definite block size | None; or its own definite block size where `depends_on_block` | 1, plus at most one per distinct own definite block size |
-| `Measure(proposal)` | Size, margins, collapse-through, first and last baselines | `Intrinsic`, `Measure` | The projection (§3) | By the model (§5) |
+| `Measure(proposal)` | Size, margins, collapse-through and requested baselines | `Intrinsic`, `Measure` | The projection (§3) | Once per projected question (§5) |
 | `Layout(proposal)` | The same answer, plus placements | All three, and `Layout` at most once per child per parent run | The projection | 1 |
 
 - **Width-alone questions become reads of the pair.**
@@ -103,25 +103,22 @@ multipliers in that protocol produce every finding:
   `layout_box_hot.cc:98-105`).
 - **A second `Layout` to one child in one parent run is refused and faulted** (Compose's rule).
 
-### 2. Baselines are in every answer (D402, D418)
+### 2. Baselines on demand (D402, D418, D430, D445)
 
-- **The answer.** `SizeAnswer` carries the first and last baselines. They are compared by `verify`, the cold check
-  and `cache::moved`.
-- **The key (D430).**
-  - A baseline-carrying answer is keyed on what the whole answer reads. Its height is dropped only when neither
-    the size nor the baselines read the block size. Example: a centred line's baseline is 11 at height 20 and 21
-    at height 40.
-  - `Reads::baseline_reads_height` is:
-    - false for Text, Input and Image. A custom leaf declares the dependency in
-      `MeasureReads`. Without a declaration the engine assumes it reads height.
-    - false for a typed container whose block-axis content is start-aligned and has no child on its baseline path
-      sized from its height;
-    - true for every CSS container, until IMA-KEYS declares it.
-  - D372's known-height answer applies only where both `width_reads_height` and `baseline_reads_height` are false.
-  - D397(b)'s cell is this projected key.
-  - The cold `Precision::Off` referee is judged by its own question identity: no repeat, one layout, strict mode
-    and the tripwire. It is not judged against the live cell or `Below(R)`.
-- **The flex and grid baseline passes** ask a `Measure` at the item's provisional proposal.
+A placement supplies alignment lines. A measure requests them only for alignment or to
+supply a line its caller requested. The demand belongs to the question. With demand
+clear, the answer has no lines and no child is probed solely to supply a line.
+A placement may satisfy a measure at the same projection. Strip its lines for a
+size-only caller. Verification compares both requested lines, the margin sets and
+collapse-through as well as size.
+
+A centred line can move from 11 to 21 as its height goes from 20 to 40.
+Keep that height in the key when a line consumes it. A custom leaf declares this
+through `MeasureReads`. D397(b) uses the same projection during the transition.
+
+- Flex measures the participating children for line alignment. A grid supplying
+  its own first line uses the baseline group of the first occupied row or, without
+  a group, the first item there. Placement order comes from track sizing.
 - **A ratio.** `with_ratio` measures the node itself at the ratio's height, then lays it out once at the settled
   height.
 - **Deleted:**
@@ -133,13 +130,41 @@ multipliers in that protocol produce every finding:
 
 ### 3. The key is the projection onto declared reads (D416)
 
-- **One projection for every node.** `Node::asked` projects typed nodes only today. It becomes the projection for
-  every node, driven by flags each layout declares and propagates up from its descendants:
-  - `depends_on_block` replaces the heuristic `width_reads_height`;
-  - `reads_percent_block` and `reads_percent_inline` mean the percentage basis is keyed only on such an axis.
-- **The available block size is not a measure input** unless the layout declares that it reads it. Column-wrap is
-  the only CSS case (Blink `flex_layout_algorithm.cc:799-810`). `Reads::available_height` is deleted.
-- **D372 stays** as one projection rule.
+- **One projection per answer (D441, D446).** Record optional inputs at the point
+  of use. Compare with the stored answer's mask. A container that merely passes
+  along the available block limit inherits the received answer's limit read,
+  including on hits. A local use such as column-wrap line breaking records a read
+  directly. Leaves receive neutral values for undeclared inputs. External Taffy
+  code conservatively records every input. D372 uses this same projection.
+- **A forwarded limit is a typed token (D454, after IMA-EDGE-A r1, class 62 a second time).**
+  - **The problem.** D446's untracked `forwarded_height()`, its manual `consume_limit()`, and propagation from the
+    child's `last_reads` let three uses escape in one round:
+    - a stretched item handed the forward as its known height (`flex.rs:1018-1035`, `1059-1119`);
+    - a probe whose read was dropped when only the main size was kept (`flex.rs:1180-1189`, `1330`);
+    - a keyword substitution that skipped propagation (`flex.rs:1928-1933`).
+  - **The token.** `In::forward_height()` returns `Fwd`, a newtype with no getter and no `Deref`, `PartialEq` or
+    `Into`. It can be used in three ways only:
+    1. **Passed into a child's question unchanged**, by a single constructor, `ChildQ::forwarding(fwd)`.
+       `View::child_layout` is the only function that answers a child. When the answer it uses (a run, or a hit
+       entry's stored `Reads`, never the node's `last_reads`) has `LIMIT`, and the question carried a forward,
+       it ORs `LIMIT` into the running parent's reads. This one place covers every probe, basis, minimum and
+       cross question, on hits too. It is Blink's shape: a result carries its dependency, and the parent that
+       uses it inherits it (`block_node.cc:1163-1166`).
+    2. **Transformed and kept a token**, by a closed set of pure methods that take only child-local values:
+       `clamp_by(min, max)`, `minus(edges)`, `or_keyword(kind)`. A transformed forward is still a forward, so
+       the child's read of it still propagates.
+    3. **Turned into a number** by `fwd.value(parent_in)`, which records the parent's `LIMIT` there. Stretch,
+       known-height substitution, arithmetic that leaves the token, comparison and line forming all use this.
+  - **A forward used as a child's known height** is case 3: the parent records `LIMIT` when it makes the number.
+    The child records `HEIGHT` as usual. No HEIGHT-to-LIMIT mapping exists afterwards, because a mapping would be
+    one more step a call site can forget.
+  - **What stays the same.** D446's property holds: a forward no child reads and no local code turns into a number
+    splits no key.
+  - **What is deleted:** `forwarded_height`, `consume_limit`, and every `last_reads.has(LIMIT)` decision
+    (`flex.rs:1930`, `2046`; `row.rs:1055`; `grid.rs:1037`). Code that needs a child's reads takes them from
+    that child's answer.
+  - **Cost.** `Fwd` is a zero-cost newtype. Each answer costs one branch, and there is no allocation, inside
+    D443's ×1.002.
 - **No eviction within a pass.** Entries past the 16 slots are trimmed by second chance at the next invalidation,
   not during the pass. A question repeated within a pass is a hit by construction.
 
@@ -165,54 +190,74 @@ already computes.
 - **The pair's cold referee** is the node laid out under `MinContent` and `MaxContent` widths, never
   `intrinsic.rs`. Chrome's goldens decide where it and Chrome disagree.
 
-### 5. Gates (D417, D420)
+### 5. Gates (D417, D420, D442, D444–D446)
 
-**By construction**, checked by engine debug asserts and compile-fail tests:
-- one layout per node per pass;
-- no question repeated in a pass;
-- no measure or layout inside an `Intrinsic` run;
-- the bound on `Intrinsic` runs per node.
+**By construction.** One layout per node per pass. Each distinct projected
+question runs once and remains available throughout the pass. The intrinsic
+phase has only the pair capability and the exceptions in §1. R3 compares the
+requested fields and placements with a fresh subtree at the original proposal.
 
-**Referees**, computed outside the engine:
-- **The structural model.**
-  - The bound is `M(v) ≤ 2 + 2·e(v)` distinct measures.
-  - `e(v)` counts the ancestors that introduce a proposal under the spec, up to the nearest ancestor whose
-    proposals all project to one (a fixed size on both axes, or the root). These are:
-    - a grid with an intrinsic track and a `depends_on_block` item;
-    - a column-wrap;
-    - a ratio box with a content minimum;
-    - a user layout that declares more than one measure per child.
-  - The constants are derived from the protocol, never calibrated.
-  - A node past the bound with no repeat is an architect finding with its named source.
-- **The complexity referee.**
-  - Depths 8, 16, 32 and 64; widths 10, 100 and 1,000.
-  - The same labels at every level.
-  - Judged by the marginal slope.
-  - A broken variant that adds one extra question per node per 16 levels must be caught.
-- **Unchanged:**
-  - the cold rebuild;
-  - G4, schedule invariance;
-  - G1(a), the `layout_bench` misses ratchet;
-  - the Chrome goldens.
+**Growth on built-in chains.** R5 counts requests including hits on the main
+path of one tree. Repeat a 16-level pattern eight times with a word at the
+bottom. Exercise all ordered kind pairs and the seeded patterns on four
+schedules, plain and cold. Pin the available width at MaxContent and at zero.
+Report 400 px separately. For each pinned run compare work in blocks 2 through
+6, numbered from zero. Two or more increases across these four transitions
+fail. Report a single increase for diagnosis. The buffers limit root and leaf
+effects. Growth slower than one extra request per node per 64 levels can escape
+this test, as can a pattern outside the generator.
 
-**How referees are built** (research note §5, R1–R7):
-- **R1.** A pass-scoped `Trace`, outside `NodeCache` (issue 1087).
-- **R2.** A model independent of the engine's modules.
-- **R3.** Merges are judged by their cold answers.
-- **R4.** Every gate goes red on an engine variant.
-- **R5.** The complexity referee above.
-- **R6.** No waivers.
-- **R7.** Derived constants.
+An extra question per block or per same-kind ancestor and branching on
+`2w/2w+1` or `h/h+1` must all fail. The pass trace (R1) and independent
+referee (R2) retain per-node and per-edge counts for diagnosis only. No
+calibrated bounds or waivers apply. Keep G4 schedule invariance, cold rebuilds,
+the G1(a) misses ratchet, Chrome controls and broken variants (R4).
+See [the evidence and rule changes](../research-2026-12-13-measure-bound.md#11-k0-result-no-count-law-is-sound-here-the-guarantee-is-checked-as-growth-d442-supersedes-46-and-10).
 
-### 6. The cap of ADR-0052 §3 (D421)
+### 6. User layouts in ADR-0052 §3 (D442, D443)
 
-The cap is:
-- `2 + 2·e(v)` measures;
-- 1 layout;
-- the allowed `Intrinsic` runs.
+One projected question per child per user run. A caller may escalate from width
+to size to placement at that proposal. Compare against the first answer's read
+mask even if a different proposal is already warm. Only the cached intrinsic
+pair via `content_widths` is exempt. The engine alone selects built-ins.
 
-The engine computes it at settle. The generator compares it with the referee's `e(v)`. It is set after IMA-KEYS,
-and is not D095's maxima.
+Refuse a different proposal before work in every build. Exact axes answer their
+exact sizes and other axes answer their floors. Discard the run's placements,
+hide its children for the frame and report class 50 with layout, child, both
+questions and caller location. Report once until value, slots or children change.
+The child stamp resets lazily with the pass. A run starts without scanning children.
+Public dispatch and fault publication belong to ADR-0052 P0/P2 (#1138).
+
+### 7. The numeric domain of a length (D447 contract, D449)
+
+**Contract (D447, kept).** A layout length is finite and lies in `[−E, E]`, where `E = 2^25 px` (33,554,432).
+That is Blink's `LayoutUnit` maximum as f32, the same extent as WebKit and Ladybird, and the size D358 names.
+NaN is outside the domain, and a user layout that returns it gets §6's fault answer.
+
+**Implementation (D449; supersedes D447's boundary clamp).** IMA-EXTENT delivers the contract by a producer
+audit. Overflow is handled at the operation that produces it, as Blink does:
+- it declines a saturated fr expansion (`grid_track_sizing_algorithm.cc:1298-1307`);
+- it zeroes a saturated grid area (`grid_item.cc:495-497`).
+
+A Chrome control pins each site. A clamp on every crossing was measured and rejected (#1148). It cost ×1.030
+against D448's ×1.003. It also created new values: E/3^k ladders, such as 568.24725 next to a 560 px track.
+Whether some crossings still need ±E once a range invariant is shown is IMA-EXTENT's design question. Arithmetic
+inside a run stays f32, in Taffy's order. Failure class 63.
+
+**Chrome beyond E.** Chrome controls attribute every differing box. A box whose path never reached `E` is a
+correctness bug, and it is filed with its golden. Seed 1000045's four boxes belong to IMA-EXTENT.
+
+**R5 by domain (D449, amends §5).**
+- The four mutations on the stationary chains must fail.
+- D446's rule, unchanged, gates in-domain chains. A chain is in-domain when the referee's own walk of its lengths
+  sees every length finite and below `E`.
+- Out-of-domain chains still run. They are gated on the by-construction properties: one layout, no repeated
+  projected question, no eviction within a pass, R3, cold equality and schedule invariance.
+- The out-of-domain set is pinned as an exact list. A chain that changes class fails.
+- IMA-COVER proves that every adjacent kind pair occurs in some in-domain chain of depth 128, and adds a fifth
+  mutation through such a chain.
+
+Evidence: [research §15–§16](../research-2026-12-13-measure-bound.md#16-d447-falsified-r5-gates-in-domain-chains-and-finiteness-is-a-producer-audit-d449-supersedes-d447s-implementation).
 
 ## Migration (one engineer at a time, D340)
 
@@ -256,7 +301,7 @@ Order: **L2F-FIX → IMA-TRACE → L2F-BASELINE → IMA-INTRINSIC → IMA-KEYS �
   - the pair per node;
   - a per-pass store past 16 entries, only on nodes past 16 questions.
   - The expected direction is fewer misses.
-- **ADR-0052's cap becomes safe for CSS.**
+- **CSS stays on the built-in growth gate.**
 
 ## Alternatives rejected
 
@@ -270,6 +315,14 @@ Order: **L2F-FIX → IMA-TRACE → L2F-BASELINE → IMA-INTRINSIC → IMA-KEYS �
    it goes back to the architect with the spec citation and Chrome's count (D419).
 2. A Chrome golden needs a height at an intrinsic width outside the declared exceptions. Then the exceptions grow
    by a spec citation, never by a constant.
-3. After IMA-KEYS, a generated node exceeds `2 + 2·e(v)` with no repeat.
+3. A deep chain shows recurring growth unexplained by Chrome, a shipped user
+   layout needs distinct questions in one run, or the referee misses a compounding variant.
 4. `layout_bench` instructions exceed issue 1097's margin, or its misses rise.
 5. A pass store passes 64 entries on any node in a shipped demo or in the generator.
+6. (D449) Any of the following happens:
+   - an in-domain chain rises twice under D446's rule. That is a real growth finding, and the single-computation
+     design of research §15.5 (b) is the first candidate;
+   - a pinned chain changes domain class;
+   - IMA-COVER cannot place a kind pair in any in-domain chain;
+   - IMA-EXTENT's producer audit cannot meet D448;
+   - Chrome sub-pixel identity becomes a requirement. That reopens Blink's `LayoutUnit` as the internal domain.

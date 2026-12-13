@@ -22,7 +22,7 @@
 //!   would be stretched to as known unless that size is definite: its
 //!   ratio would make the probe's main size from a size it does not have.
 
-use taffy::style_helpers::{TaffyMaxContent, TaffyMinContent};
+use taffy::style_helpers::TaffyMaxContent;
 use taffy::{
     AbsoluteAxis, AlignContent, AlignContentKeyword, AlignItems, AlignItemsKeyword, AlignSelf, AlignmentSafety,
     AvailableSpace, AxisStaticAlign, AxisStaticEdge, AxisStaticPosition, Baselines, BoxGenerationMode, BoxSizing,
@@ -43,6 +43,7 @@ use super::intrinsic::{IntrinsicCx, Widths};
 use super::ratio::{
     Ratio, column_content, geometry, initial_block_size, of, transfer, transferred_min_max, with_ratio,
 };
+use super::reads::{ChildQ, Fwd, Space};
 use super::row::{Plan, alignment_offset, give_plans, resolve_normal_alignment, sum_axis_gaps, take_plans};
 use super::sizing::{Keyword, keyword};
 use super::{Measure, NodeStyle, View};
@@ -106,14 +107,16 @@ impl Item {
     fn cross_limit(
         &self,
         dir: FlexDirection,
-        space: AvailableSpace,
+        space: Fwd,
+        input: &super::In<'_>,
         parent: Option<f32>,
         calc: fn(*const (), f32) -> f32,
-    ) -> AvailableSpace {
+    ) -> Fwd {
         if !is_row(dir)
-            && let Some(Keyword::Measure(limit)) = keyword(self.size_style.width, space.into_option(), parent, calc)
+            && let Some(Keyword::Measure(limit)) =
+                keyword(self.size_style.width, space.value(input).into_option(), parent, calc)
         {
-            return limit;
+            return Fwd::local(limit);
         }
         space
     }
@@ -256,7 +259,7 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, input
     let contain = view.node.style.view().contain();
     let (styled, ratio) = geometry(view, &inputs, super::intrinsic::own_width);
 
-    if run_mode == RunMode::ComputeSize && inputs.axis() != RequestedAxis::Both {
+    if run_mode == RunMode::ComputeSize && !inputs.wants_baselines() {
         if let Size {
             width: Some(width),
             height: Some(height),
@@ -323,10 +326,12 @@ pub(super) fn column_wrap_width<S: NodeStyle, L: Measure>(view: &mut View<'_, S,
         input.known_dimensions_are_definite,
         None,
         input.parent_size,
-        input.available_space,
+        input.available_space.width,
     );
     debug_assert!(constants.is_column && constants.is_wrap);
-    let space = determine_available_space(input.known_dimensions, input.available_space, &constants);
+    let recorder = std::cell::Cell::default();
+    let inputs = super::In::new(input, &recorder);
+    let space = determine_available_space(input.known_dimensions, &inputs, &constants);
     let (mut items, mut lines, _) = form_lines(view, &mut constants, space, false);
     size_lines(view, &constants, input.known_dimensions, space, &mut items, &mut lines);
     lines.iter().map(|l| l.cross_size).sum::<f32>() + sum_axis_gaps(constants.gap.width, lines.len())
@@ -336,7 +341,7 @@ pub(super) fn column_wrap_width<S: NodeStyle, L: Measure>(view: &mut View<'_, S,
 fn form_lines<S: NodeStyle, L: Measure>(
     view: &mut View<'_, S, L>,
     constants: &mut Constants,
-    available_space: Size<AvailableSpace>,
+    available_space: Space<'_>,
     reports: bool,
 ) -> (Vec<Item>, Vec<FlexLine>, Option<f32>) {
     let dir = constants.dir;
@@ -398,7 +403,7 @@ fn size_lines<S: NodeStyle, L: Measure>(
     view: &mut View<'_, S, L>,
     constants: &Constants,
     known_dimensions: Size<Option<f32>>,
-    available_space: Size<AvailableSpace>,
+    available_space: Space<'_>,
     items: &mut [Item],
     lines: &mut [FlexLine],
 ) {
@@ -435,7 +440,6 @@ fn preliminary<S: NodeStyle, L: Measure>(
     );
     let known_dimensions = inputs.known();
     let parent_size = inputs.parent();
-    let available_space = inputs.available();
     let run_mode = inputs.run_mode();
 
     let mut constants = constants::<S>(
@@ -444,7 +448,7 @@ fn preliminary<S: NodeStyle, L: Measure>(
         inputs.definite(),
         basis,
         parent_size,
-        available_space,
+        inputs.width(),
     );
     let dir = constants.dir;
     if run_mode == RunMode::PerformLayout {
@@ -455,7 +459,7 @@ fn preliminary<S: NodeStyle, L: Measure>(
         return (empty_container_layout(inputs, constants), None);
     }
 
-    let available_space = determine_available_space(known_dimensions, available_space, &constants);
+    let available_space = determine_available_space(known_dimensions, &inputs, &constants);
     let (mut items, mut lines, mut content) = form_lines(view, &mut constants, available_space, reports);
 
     if run_mode == RunMode::ComputeSize && main_axis_is_requested_axis(dir, inputs.axis()) {
@@ -487,7 +491,7 @@ fn preliminary<S: NodeStyle, L: Measure>(
     resolve_cross_axis_auto_margins(&lines, &mut items, &constants);
     let total_line_cross_size = determine_container_cross_size(&lines, known_dimensions, &mut constants);
 
-    if run_mode == RunMode::ComputeSize && inputs.axis() != RequestedAxis::Both {
+    if run_mode == RunMode::ComputeSize && !inputs.wants_baselines() {
         return (LayoutOutput::from_outer_size(constants.container_size), content);
     }
 
@@ -495,13 +499,12 @@ fn preliminary<S: NodeStyle, L: Measure>(
     if run_mode == RunMode::ComputeSize {
         let mut out = LayoutOutput::from_outer_size(constants.container_size);
         if let Some(item) = baseline_item(&lines, &items, &constants) {
-            let child = view.child_layout(
+            let child = view.child_baseline(
                 id(item.child),
                 LayoutInput {
                     run_mode: RunMode::ComputeSize,
                     ..final_input(item, &constants)
                 },
-                None,
             );
             let inner = child_first_baseline(child.baselines.first, child.size.height, item.overflow.y)
                 .unwrap_or(child.size.height);
@@ -663,7 +666,7 @@ fn constants<S: NodeStyle>(
     known_dimensions_are_definite: Size<bool>,
     basis: Option<f32>,
     parent_size: Size<Option<f32>>,
-    available_space: Size<AvailableSpace>,
+    available_width: AvailableSpace,
 ) -> Constants {
     let calc = S::calc;
     let dir = style.flex_direction();
@@ -718,8 +721,7 @@ fn constants<S: NodeStyle>(
     let known_main_size_is_definite = known_dimensions_are_definite.main(dir);
     let has_definite_main_size = known_main_size_is_definite && known_dimensions.main(dir).is_some();
     let has_definite_cross_size = known_dimensions_are_definite.cross(dir) && known_dimensions.cross(dir).is_some();
-    let cross_axis_available_space_is_definite =
-        has_definite_cross_size || matches!(available_space.cross(dir), AvailableSpace::Definite(_));
+    let cross_axis_available_space_is_definite = has_definite_cross_size || available_width.is_definite();
     let initial_height = basis.map(|height| (height - content_box_inset.vertical_axis_sum()).max(0.0));
     let percent = Size {
         height: initial_height.or(node_inner_size.height),
@@ -891,58 +893,89 @@ fn generate_anonymous_flex_items<S: NodeStyle, L: Measure>(
 }
 
 /// Taffy's `determine_available_space`.
-fn determine_available_space(
-    known_dimensions: Size<Option<f32>>,
-    outer_available_space: Size<AvailableSpace>,
-    constants: &Constants,
-) -> Size<AvailableSpace> {
-    let width = match known_dimensions.width {
-        Some(node_width) => {
-            AvailableSpace::Definite((node_width - constants.content_box_inset.horizontal_axis_sum()).max(0.0))
+fn determine_available_space<'a>(known: Size<Option<f32>>, input: &'a super::In<'a>, c: &Constants) -> Space<'a> {
+    let width = known
+        .width
+        .map_or(input.width(), AvailableSpace::Definite)
+        .maybe_sub(c.content_box_inset.horizontal_axis_sum())
+        .maybe_max(0.);
+    let height = known
+        .height
+        .map_or_else(|| input.forward_height(), |h| Fwd::local(h.into()))
+        .minus(c.content_box_inset.vertical_axis_sum());
+    if c.is_row {
+        Space {
+            main: width,
+            cross: height,
+            input,
         }
-        None => outer_available_space
-            .width
-            .maybe_sub(constants.content_box_inset.horizontal_axis_sum())
-            .maybe_max(0.0),
-    };
-    let height = match known_dimensions.height {
-        Some(node_height) => {
-            AvailableSpace::Definite((node_height - constants.content_box_inset.vertical_axis_sum()).max(0.0))
+    } else {
+        Space {
+            main: height.value(input),
+            cross: Fwd::local(width),
+            input,
         }
-        None => outer_available_space
-            .height
-            .maybe_sub(constants.content_box_inset.vertical_axis_sum())
-            .maybe_max(0.0),
-    };
-    Size { width, height }
+    }
+}
+
+impl Space<'_> {
+    fn item_limit(self, c: &Constants, parent: Option<f32>, margins: f32) -> Fwd {
+        // Dividing up a definite line or substituting the parent's
+        // cross size inspects the kind of limit.
+        let cross = if parent.is_some() || c.line_count.is_some_and(|n| n > 1) {
+            Fwd::local(
+                self.cross
+                    .value(self.input)
+                    .map_definite_value(|v| c.divided_cross_space(parent.unwrap_or(v))),
+            )
+        } else {
+            self.cross
+        };
+        cross.minus(margins)
+    }
+
+    fn question(self, mut input: LayoutInput, dir: FlexDirection, cross: Fwd) -> ChildQ {
+        if is_row(dir) {
+            ChildQ::forwarding(input, cross)
+        } else {
+            input.available_space.width = cross.value(self.input);
+            input.into()
+        }
+    }
 }
 
 /// The size probe of an item's main size Taffy's `measure_child_size` asks.
 fn size_probe(
     known: Size<Option<f32>>,
     parent: Size<Option<f32>>,
-    available: Size<AvailableSpace>,
+    available: Space<'_>,
+    main: AvailableSpace,
+    cross: Fwd,
     dir: FlexDirection,
-) -> LayoutInput {
-    LayoutInput {
-        known_dimensions: known,
-        known_dimensions_are_definite: Size {
-            width: true,
-            // A column item's base and content-size suggestion start at
-            // indefinite block size, including for percentage descendants.
-            height: is_row(dir),
+) -> ChildQ {
+    available.question(
+        LayoutInput {
+            known_dimensions: known,
+            known_dimensions_are_definite: Size {
+                width: true,
+                // A column item's base and content-size suggestion start at
+                // indefinite block size, including for percentage descendants.
+                height: is_row(dir),
+            },
+            parent_size: if is_row(dir) {
+                parent
+            } else {
+                Size { height: None, ..parent }
+            },
+            available_space: Size::MAX_CONTENT.with_main(dir, main),
+            sizing_mode: SizingMode::ContentSize,
+            axis: main_axis(dir).into(),
+            run_mode: RunMode::ComputeSize,
+            vertical_margins_are_collapsible: Line::FALSE,
         },
-        parent_size: if is_row(dir) {
-            parent
-        } else {
-            Size { height: None, ..parent }
-        },
-        available_space: available,
-        sizing_mode: SizingMode::ContentSize,
-        axis: main_axis(dir).into(),
-        run_mode: RunMode::ComputeSize,
-        vertical_margins_are_collapsible: Line::FALSE,
-    }
+        dir,
+        cross,
+    )
 }
 
 /// The first half of Taffy's `determine_flex_base_size` for one item: its
@@ -958,9 +991,9 @@ fn size_probe(
 fn base_probes<S: NodeStyle, L: Measure>(
     children: &[super::Node<S, L>],
     constants: &Constants,
-    available_space: Size<AvailableSpace>,
+    available_space: Space<'_>,
     child: &mut Item,
-) -> ([Option<LayoutInput>; 2], Option<f32>) {
+) -> ([Option<ChildQ>; 2], Option<f32>) {
     let dir = constants.dir;
     let calc = S::calc;
     let cross_axis_parent_size = constants.percentage_size().cross(dir);
@@ -971,23 +1004,11 @@ fn base_probes<S: NodeStyle, L: Measure>(
     let child_min_cross = transferred_min_size.cross(dir);
     let child_max_cross = transferred_max_size.cross(dir);
 
-    let cross_axis_available_space = match available_space.cross(dir) {
-        AvailableSpace::Definite(val) => AvailableSpace::Definite(
-            (constants.divided_cross_space(cross_axis_parent_size.unwrap_or(val)) - cross_sum(child.margin, dir))
-                .max(0.0)
-                .maybe_clamp(child_min_cross, child_max_cross),
-        ),
-        AvailableSpace::MinContent => match child_min_cross {
-            Some(min) => AvailableSpace::Definite(min),
-            None => AvailableSpace::MinContent,
-        },
-        AvailableSpace::MaxContent => match child_max_cross {
-            Some(max) => AvailableSpace::Definite(max),
-            None => AvailableSpace::MaxContent,
-        },
-    };
-
-    let cross_axis_available_space = child.cross_limit(dir, cross_axis_available_space, cross_axis_parent_size, calc);
+    let cross = available_space
+        .item_limit(constants, cross_axis_parent_size, cross_sum(child.margin, dir))
+        .clamp_by(child_min_cross, child_max_cross)
+        .or_keyword(child_min_cross, child_max_cross);
+    let cross_axis_available_space = child.cross_limit(dir, cross, available_space.input, cross_axis_parent_size, calc);
     let mut child_cross_size_is_definite = child.size.cross(dir).is_some();
     let child_known_dimensions = {
         let mut ckd = child.size.with_main(dir, None);
@@ -1001,8 +1022,19 @@ fn base_probes<S: NodeStyle, L: Measure>(
             // An item with a ratio is not given a stretched size its
             // line may not have: its ratio would turn it into its main
             // size.
-            if child.preferred.is_none() || definite {
-                ckd.set_cross(dir, cross_axis_available_space.into_option());
+            // A height-independent inline pair has no block argument.
+            // Do not construct a stretched height for such a question.
+            if definite
+                || (child.preferred.is_none()
+                    && (constants.is_column
+                        || children
+                            .get(child.child)
+                            .is_some_and(super::Node::intrinsic_depends_on_block)))
+            {
+                ckd.set_cross(
+                    dir,
+                    cross_axis_available_space.value(available_space.input).into_option(),
+                );
                 child_cross_size_is_definite = definite;
             }
         }
@@ -1075,32 +1107,29 @@ fn base_probes<S: NodeStyle, L: Measure>(
         }
 
         // E. Measure it.
-        let child_available_space = Size::MAX_CONTENT
-            .with_main(
-                dir,
-                keyword_main_available_space.unwrap_or(if available_space.main(dir) == AvailableSpace::MinContent {
-                    AvailableSpace::MinContent
-                } else {
-                    AvailableSpace::MaxContent
-                }),
-            )
-            .with_cross(dir, cross_axis_available_space);
-
+        let main = keyword_main_available_space.unwrap_or(if available_space.main == AvailableSpace::MinContent {
+            AvailableSpace::MinContent
+        } else {
+            AvailableSpace::MaxContent
+        });
         basis = Some(size_probe(
             child_known_dimensions,
             child_parent_size,
-            child_available_space,
+            available_space,
+            main,
+            cross_axis_available_space,
             dir,
         ));
         0.0
     };
     let style_min_main_size = flex_item::minimum(child.min_size.main(dir), point_main(child.overflow, dir));
     let min = style_min_main_size.is_none().then(|| {
-        let space = Size::MIN_CONTENT;
         size_probe(
             child_known_dimensions,
             child_parent_size,
-            space.with_cross(dir, cross_axis_available_space),
+            available_space,
+            AvailableSpace::MinContent,
+            cross_axis_available_space,
             dir,
         )
     });
@@ -1112,14 +1141,14 @@ fn base_probes<S: NodeStyle, L: Measure>(
 trait Asks<S: NodeStyle, L: Measure> {
     type Summary: Default;
     fn children(&self) -> &[super::Node<S, L>];
-    fn prepare(&mut self, _items: &mut [Item], _constants: &Constants, _space: Size<AvailableSpace>) -> Vec<Plan> {
+    fn prepare(&mut self, _items: &mut [Item], _constants: &Constants, _space: Space<'_>) -> Vec<Plan> {
         Vec::new()
     }
     fn answers(
         &mut self,
         index: usize,
         dir: FlexDirection,
-        probes: [Option<LayoutInput>; 2],
+        probes: [Option<ChildQ>; 2],
         height: Option<f32>,
     ) -> (Option<f32>, f32, Widths);
     fn collect(_summary: &mut Self::Summary, _constants: &Constants, _child: &Item, _widths: Widths) {}
@@ -1130,7 +1159,7 @@ impl<S: NodeStyle, L: Measure> Asks<S, L> for View<'_, S, L> {
     fn children(&self) -> &[super::Node<S, L>] {
         &self.node.children
     }
-    fn prepare(&mut self, items: &mut [Item], constants: &Constants, space: Size<AvailableSpace>) -> Vec<Plan> {
+    fn prepare(&mut self, items: &mut [Item], constants: &Constants, space: Space<'_>) -> Vec<Plan> {
         if !self.parallel() {
             return Vec::new();
         }
@@ -1141,7 +1170,7 @@ impl<S: NodeStyle, L: Measure> Asks<S, L> for View<'_, S, L> {
                 place: None,
             });
         }
-        self.batch(
+        self.batch_probes(
             items
                 .iter()
                 .zip(&plans)
@@ -1153,10 +1182,10 @@ impl<S: NodeStyle, L: Measure> Asks<S, L> for View<'_, S, L> {
         &mut self,
         index: usize,
         dir: FlexDirection,
-        [basis, min]: [Option<LayoutInput>; 2],
+        [basis, min]: [Option<ChildQ>; 2],
         _: Option<f32>,
     ) -> (Option<f32>, f32, Widths) {
-        let mut ask = |probe| self.child_layout(id(index), probe, None).size.main(dir);
+        let mut ask = |probe| self.child_output(id(index), probe, None).size.main(dir);
         (basis.map(&mut ask), min.map_or(0., ask), Widths::default())
     }
 }
@@ -1179,13 +1208,13 @@ impl<S: NodeStyle, L: Measure> Asks<S, L> for IntrinsicCx<'_, S, L> {
         &mut self,
         index: usize,
         dir: FlexDirection,
-        [basis, minimum]: [Option<LayoutInput>; 2],
+        [basis, minimum]: [Option<ChildQ>; 2],
         height: Option<f32>,
     ) -> (Option<f32>, f32, Widths) {
         let w = self.contribution(index, height);
         // A column's main size is immaterial for the inline maximum.
         // Only a wrapping column proceeds to line formation.
-        let base = basis.filter(|_| is_row(dir)).map(|p| w.select(p.available_space.width));
+        let base = basis.filter(|_| is_row(dir)).map(|p| w.select(p.width()));
         // A definite basis can make the hypothetical size decisive.
         // Its automatic minimum reads content, before the preferred
         // width or keyword caps the contribution.
@@ -1198,7 +1227,7 @@ impl<S: NodeStyle, L: Measure> Asks<S, L> for IntrinsicCx<'_, S, L> {
                         !s.size().width.is_auto() && !s.flex_basis().is_auto()
                     })
             })
-            .map_or(w.min, |p| self.pair(index, p).min);
+            .map_or(w.min, |p| p.intrinsic_min(self, index));
         (base, content, w)
     }
 
@@ -1248,7 +1277,7 @@ pub(super) fn intrinsic<S: NodeStyle, L: Measure>(
         },
         None,
         Size::NONE,
-        Size::MAX_CONTENT,
+        AvailableSpace::MaxContent,
     );
     let height = block.map(|h| h + c.content_box_inset.vertical_axis_sum());
     if height.is_some() {
@@ -1261,10 +1290,19 @@ pub(super) fn intrinsic<S: NodeStyle, L: Measure>(
             },
             None,
             Size::NONE,
-            Size::MAX_CONTENT,
+            AvailableSpace::MaxContent,
         );
     }
-    let space = determine_available_space(c.node_outer_size, Size::MAX_CONTENT, &c);
+    let recorder = std::cell::Cell::default();
+    let input = super::In::new(
+        LayoutInput {
+            available_space: Size::MAX_CONTENT,
+            ..LayoutInput::HIDDEN
+        },
+        &recorder,
+    )
+    .open();
+    let space = determine_available_space(c.node_outer_size, &input, &c);
     let (_, Contributions { mut pair, balanced, .. }) = construct_items(cx, &c, space);
     if !balanced.is_empty() {
         let gap = c.gap.width;
@@ -1288,7 +1326,7 @@ pub(super) fn intrinsic<S: NodeStyle, L: Measure>(
 fn construct_items<S: NodeStyle, L: Measure, A: Asks<S, L>>(
     cx: &mut A,
     constants: &Constants,
-    available_space: Size<AvailableSpace>,
+    available_space: Space<'_>,
 ) -> (Vec<Item>, A::Summary) {
     let dir = constants.dir;
     let mut items = generate_anonymous_flex_items(cx.children(), constants);
@@ -1345,11 +1383,11 @@ fn construct_items<S: NodeStyle, L: Measure, A: Asks<S, L>>(
 
 /// The main space a multi-line container's items wrap against (Taffy's,
 /// shared by greedy and balanced collection).
-fn wrap_space(constants: &Constants, available_space: Size<AvailableSpace>) -> AvailableSpace {
+fn wrap_space(constants: &Constants, available_space: Space<'_>) -> AvailableSpace {
     let dir = constants.dir;
     match constants.max_size.main(dir) {
         Some(max_size) => AvailableSpace::Definite({
-            let available = available_space.main(dir).into_option().unwrap_or(max_size);
+            let available = available_space.main.into_option().unwrap_or(max_size);
             let available = if constants.has_definite_main_size {
                 available
             } else {
@@ -1357,10 +1395,10 @@ fn wrap_space(constants: &Constants, available_space: Size<AvailableSpace>) -> A
             };
             available.maybe_max(constants.min_size.main(dir))
         }),
-        None if !is_row(dir) && !constants.has_definite_main_size && available_space.main(dir).is_definite() => {
+        None if !is_row(dir) && !constants.has_definite_main_size && available_space.main.is_definite() => {
             AvailableSpace::MaxContent
         }
-        None => available_space.main(dir),
+        None => available_space.main,
     }
 }
 
@@ -1372,7 +1410,7 @@ fn single_item_lines(items: &[Item]) -> Vec<FlexLine> {
 }
 
 /// Taffy's `collect_flex_lines`.
-fn collect_flex_lines(constants: &Constants, available_space: Size<AvailableSpace>, items: &[Item]) -> Vec<FlexLine> {
+fn collect_flex_lines(constants: &Constants, available_space: Space<'_>, items: &[Item]) -> Vec<FlexLine> {
     if !constants.is_wrap || !constants.known_main_size_is_definite {
         return vec![FlexLine::new(0, items.len())];
     }
@@ -1405,11 +1443,7 @@ fn collect_flex_lines(constants: &Constants, available_space: Size<AvailableSpac
 }
 
 /// Taffy's `collect_balanced_flex_lines`.
-fn collect_balanced_flex_lines(
-    constants: &Constants,
-    available_space: Size<AvailableSpace>,
-    items: &[Item],
-) -> Vec<FlexLine> {
+fn collect_balanced_flex_lines(constants: &Constants, available_space: Space<'_>, items: &[Item]) -> Vec<FlexLine> {
     if items.is_empty() {
         return Vec::new();
     }
@@ -1478,7 +1512,7 @@ fn item_main_length(child: &Item, dir: FlexDirection) -> f32 {
 )]
 fn determine_container_main_size<S: NodeStyle, L: Measure>(
     view: &mut View<'_, S, L>,
-    available_space: Size<AvailableSpace>,
+    available_space: Space<'_>,
     lines: &[FlexLine],
     items: &mut [Item],
     constants: &mut Constants,
@@ -1495,7 +1529,7 @@ fn determine_container_main_size<S: NodeStyle, L: Measure>(
                 .sum::<f32>();
             total + sum_axis_gaps(constants.gap.main(dir), items.len()) + main_content_box_inset
         }
-        None => match available_space.main(dir) {
+        None => match available_space.main {
             AvailableSpace::Definite(main_axis_available_space) => {
                 let main_axis_gap = constants.gap.main(dir);
                 let longest_line_length: f32 = lines
@@ -1598,7 +1632,7 @@ fn determine_container_main_size<S: NodeStyle, L: Measure>(
 fn content_contribution<S: NodeStyle, L: Measure>(
     view: &mut View<'_, S, L>,
     item: &Item,
-    available_space: Size<AvailableSpace>,
+    available_space: Space<'_>,
     constants: &Constants,
 ) -> f32 {
     let dir = constants.dir;
@@ -1622,16 +1656,11 @@ fn content_contribution<S: NodeStyle, L: Measure>(
     let cross_axis_parent_size = constants.percentage_size().cross(dir);
     let child_min_cross = item.min_size.cross(dir);
     let child_max_cross = item.max_size.cross(dir);
-    let cross_axis_available_space = available_space
-        .cross(dir)
-        .map_definite_value(|val| {
-            (constants.divided_cross_space(cross_axis_parent_size.unwrap_or(val)) - cross_sum(item.margin, dir))
-                .max(0.0)
-        })
-        .maybe_clamp(child_min_cross, child_max_cross);
-    let cross_axis_available_space = item.cross_limit(dir, cross_axis_available_space, cross_axis_parent_size, S::calc);
-    let child_available_space = available_space.with_cross(dir, cross_axis_available_space);
-
+    let cross = available_space
+        .item_limit(constants, cross_axis_parent_size, cross_sum(item.margin, dir))
+        .clamp_by(child_min_cross, child_max_cross);
+    let cross_axis_available_space =
+        item.cross_limit(dir, cross, available_space.input, cross_axis_parent_size, S::calc);
     let child_known_dimensions = {
         let mut ckd = item.size.with_main(dir, None);
         ckd.set_cross(
@@ -1641,20 +1670,28 @@ fn content_contribution<S: NodeStyle, L: Measure>(
         );
         if item.is_stretched(dir) && ckd.cross(dir).is_none() {
             let definite = !constants.is_wrap && constants.has_definite_cross_size && cross_axis_parent_size.is_some();
-            if item.preferred.is_none() || definite {
-                ckd.set_cross(dir, cross_axis_available_space.into_option());
+            if definite
+                || (item.preferred.is_none()
+                    && (constants.is_column || view.get(id(item.child)).intrinsic_depends_on_block()))
+            {
+                ckd.set_cross(
+                    dir,
+                    cross_axis_available_space.value(available_space.input).into_option(),
+                );
             }
         }
         ckd
     };
 
     let measured_main_size = view
-        .child_layout(
+        .child_output(
             id(item.child),
             size_probe(
                 child_known_dimensions,
                 constants.percentage_size(),
-                child_available_space,
+                available_space,
+                available_space.main,
+                cross_axis_available_space,
                 dir,
             ),
             None,
@@ -1802,7 +1839,7 @@ fn determine_hypothetical_cross_size<S: NodeStyle, L: Measure>(
     items: &mut [Item],
     constants: &Constants,
     node_size: Size<Option<f32>>,
-    available_space: Size<AvailableSpace>,
+    available_space: Space<'_>,
 ) {
     let dir = constants.dir;
     let line_cross_size_is_known = !constants.is_wrap && node_size.cross(dir).is_some();
@@ -1826,11 +1863,9 @@ fn determine_hypothetical_cross_size<S: NodeStyle, L: Measure>(
             .maybe_max(padding_border_sum);
 
         let child_available_cross = available_space
-            .cross(dir)
-            .map_definite_value(|val| (constants.divided_cross_space(val) - cross_sum(child.margin, dir)).max(0.0))
-            .maybe_clamp(transferred_min_cross, transferred_max_cross)
-            .maybe_max(padding_border_sum);
-
+            .item_limit(constants, None, cross_sum(child.margin, dir))
+            .clamp_by(transferred_min_cross, transferred_max_cross)
+            .clamp_by(Some(padding_border_sum), None);
         let cross_stretch_size = constants
             .node_inner_size
             .cross(dir)
@@ -1843,53 +1878,47 @@ fn determine_hypothetical_cross_size<S: NodeStyle, L: Measure>(
             constants.percentage_size().cross(dir),
             S::calc,
         ) {
-            Some(Keyword::Measure(available)) => available,
+            Some(Keyword::Measure(available)) => Fwd::local(available),
             _ => child_available_cross,
         };
 
         let child_inner_cross = child_cross.unwrap_or_else(|| {
-            view.compute_child_layout(
+            view.child_output(
                 id(child.child),
-                LayoutInput {
-                    run_mode: RunMode::ComputeSize,
-                    sizing_mode: SizingMode::ContentSize,
-                    axis: cross_axis(dir).into(),
-                    known_dimensions: Size {
-                        width: if constants.is_row {
-                            child.target_size.width.into()
-                        } else {
-                            child_cross
+                available_space.question(
+                    LayoutInput {
+                        run_mode: RunMode::ComputeSize,
+                        sizing_mode: SizingMode::ContentSize,
+                        axis: cross_axis(dir).into(),
+                        known_dimensions: Size {
+                            width: if constants.is_row {
+                                child.target_size.width.into()
+                            } else {
+                                child_cross
+                            },
+                            height: if constants.is_row {
+                                child_cross
+                            } else {
+                                child.target_size.height.into()
+                            },
                         },
-                        height: if constants.is_row {
-                            child_cross
-                        } else {
-                            child.target_size.height.into()
+                        known_dimensions_are_definite: {
+                            let mut definite = item_known_dimension_definiteness(constants, child);
+                            // The row asks for the natural cross size. A ratio
+                            // supplies a percentage basis in this measurement.
+                            if constants.is_row && child_cross.is_none() {
+                                definite.height = true;
+                            }
+                            definite
                         },
+                        parent_size: constants.item_parent(child),
+                        available_space: Size::MAX_CONTENT.with_main(dir, child_available_main),
+                        vertical_margins_are_collapsible: Line::FALSE,
                     },
-                    known_dimensions_are_definite: {
-                        let mut definite = item_known_dimension_definiteness(constants, child);
-                        // The row asks for the natural cross size. A ratio
-                        // supplies a percentage basis in this measurement.
-                        if constants.is_row && child_cross.is_none() {
-                            definite.height = true;
-                        }
-                        definite
-                    },
-                    parent_size: constants.item_parent(child),
-                    available_space: Size {
-                        width: if constants.is_row {
-                            child_available_main
-                        } else {
-                            child_available_cross
-                        },
-                        height: if constants.is_row {
-                            child_available_cross
-                        } else {
-                            child_available_main
-                        },
-                    },
-                    vertical_margins_are_collapsible: Line::FALSE,
-                },
+                    dir,
+                    child_available_cross,
+                ),
+                None,
             )
             .size
             .get_abs(cross_axis(dir))
@@ -1933,7 +1962,7 @@ pub fn set_layout_baseline_probe(on: bool) -> bool {
 fn calculate_children_base_lines<S: NodeStyle, L: Measure>(
     view: &mut View<'_, S, L>,
     node_size: Size<Option<f32>>,
-    available_space: Size<AvailableSpace>,
+    available_space: Space<'_>,
     lines: &[FlexLine],
     items: &mut [Item],
     constants: &Constants,
@@ -1962,42 +1991,38 @@ fn calculate_children_base_lines<S: NodeStyle, L: Measure>(
             } else {
                 run_mode
             };
-            let measured_size_and_baselines = view.compute_child_layout(
+            let wanted = true;
+            #[cfg(any(test, feature = "testing"))]
+            let wanted = wanted && view.node.trace.variant != super::TraceVariant::SkipBaselineDemand;
+            let cross = node_size
+                .height
+                .map_or(available_space.cross, |h| Fwd::local(h.into()))
+                .minus(child.margin.vertical_axis_sum());
+            let measured_size_and_baselines = view.child_output(
                 id(child.child),
-                LayoutInput {
-                    run_mode,
-                    sizing_mode: SizingMode::ContentSize,
-                    axis: RequestedAxis::Both,
-                    known_dimensions: Size {
-                        width: if constants.is_row {
-                            child.target_size.width.into()
-                        } else {
-                            child.hypothetical_inner_size.width.into()
+                ChildQ::forwarding(
+                    LayoutInput {
+                        run_mode,
+                        sizing_mode: SizingMode::ContentSize,
+                        axis: RequestedAxis::Both,
+                        known_dimensions: Size {
+                            width: Some(child.target_size.width),
+                            height: Some(child.hypothetical_inner_size.height),
                         },
-                        height: if constants.is_row {
-                            child.hypothetical_inner_size.height.into()
-                        } else {
-                            child.target_size.height.into()
+                        known_dimensions_are_definite: item_known_dimension_definiteness(constants, child),
+                        parent_size: constants.percentage_size(),
+                        available_space: Size {
+                            width: AvailableSpace::Definite(
+                                (constants.container_size.width - child.margin.horizontal_axis_sum()).max(0.),
+                            ),
+                            height: AvailableSpace::MaxContent,
                         },
+                        vertical_margins_are_collapsible: Line::FALSE,
                     },
-                    known_dimensions_are_definite: item_known_dimension_definiteness(constants, child),
-                    parent_size: constants.percentage_size(),
-                    available_space: Size {
-                        width: if constants.is_row {
-                            constants.container_size.width.into()
-                        } else {
-                            available_space.width.maybe_set(node_size.width)
-                        },
-                        height: if constants.is_row {
-                            available_space.height.maybe_set(node_size.height)
-                        } else {
-                            constants.container_size.height.into()
-                        },
-                    }
-                    .maybe_sub(child.margin.sum_axes())
-                    .maybe_max(Size::ZERO),
-                    vertical_margins_are_collapsible: Line::FALSE,
-                },
+                    cross,
+                )
+                .with_lines(wanted),
+                None,
             );
             let height = measured_size_and_baselines.size.height;
             let baseline = child_first_baseline(measured_size_and_baselines.baselines.first, height, child.overflow.y)

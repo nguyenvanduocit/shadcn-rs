@@ -309,7 +309,7 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(
             .maybe_max(padding_border_sum));
         (styled, contain)
     };
-    if run_mode == RunMode::ComputeSize && inputs.axis() != RequestedAxis::Both {
+    if run_mode == RunMode::ComputeSize && !inputs.wants_baselines() {
         if let Size {
             width: Some(width),
             height: Some(height),
@@ -566,7 +566,7 @@ fn probe_input(known: Size<Option<f32>>, parent: Size<Option<f32>>, available: S
 
 /// Item `i`'s height for `input`.
 fn ask<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, i: usize, input: LayoutInput) -> f32 {
-    view.child_layout(taffy::NodeId::new(u64::try_from(i).unwrap_or(u64::MAX)), input, None)
+    view.child_output(taffy::NodeId::new(u64::try_from(i).unwrap_or(u64::MAX)), input, None)
         .size
         .height
 }
@@ -685,6 +685,11 @@ fn base_size<S: NodeStyle, L: Measure>(
 #[expect(clippy::too_many_lines, reason = "Taffy's algorithm, step by step, in its order")]
 fn preliminary<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, inputs: super::In<'_>) -> Option<LayoutOutput> {
     let known_dimensions = inputs.known();
+    let inputs = if known_dimensions.height.is_some() {
+        inputs.open()
+    } else {
+        inputs
+    };
     let available_space = inputs.available();
     let run_mode = inputs.run_mode();
     let calc = S::calc;
@@ -828,14 +833,18 @@ fn preliminary<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, inputs: supe
     c.inner_container_size.width = (outer_cross - cross_pb).max(0.0);
     if run_mode == RunMode::ComputeSize {
         let size = c.container_size;
-        let first = items.first().zip(flex.first()).map(|(item, f)| {
-            let (mut input, _) = final_plan(item, f, &c, None);
-            input.run_mode = RunMode::ComputeSize;
-            let out = view.child_layout(taffy::NodeId::new(0), input, None);
-            let height = out.size.height;
-            let line = child_first_baseline(out.baselines.first, height, item.overflow.y).unwrap_or(height);
-            (c.content_box_inset.top + f.offset_main + item.margin.top) + line
-        });
+        let first = items
+            .first()
+            .zip(flex.first())
+            .filter(|_| inputs.wants_baselines())
+            .map(|(item, f)| {
+                let (mut input, _) = final_plan(item, f, &c, None);
+                input.run_mode = RunMode::ComputeSize;
+                let out = view.child_baseline(taffy::NodeId::new(0), input);
+                let height = out.size.height;
+                let line = child_first_baseline(out.baselines.first, height, item.overflow.y).unwrap_or(height);
+                (c.content_box_inset.top + f.offset_main + item.margin.top) + line
+            });
         memo.put(entry);
         if keep {
             view.node.stack = Some(memo);
@@ -899,14 +908,17 @@ fn preliminary<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, inputs: supe
                 (last.size, rect, last.first_baseline, OofCandidates::NONE)
             }
             None => {
-                let mut out = view.child_layout(taffy::NodeId::new(u64::try_from(i).unwrap_or(u64::MAX)), input, None);
+                let mut reads = super::Reads::default();
+                let mut out = view.child_layout(
+                    taffy::NodeId::new(u64::try_from(i).unwrap_or(u64::MAX)),
+                    input.into(),
+                    None,
+                    &mut reads,
+                );
                 let oof = out.oof_candidates.take();
                 let serial = view.node.children.get(i).map_or(0, |n| n.cache.serial());
                 item.last = oof.is_empty().then_some(Final {
-                    key: super::cache::Identity::new(
-                        &input,
-                        view.node.children.get(i).map_or(super::Reads::ALL, |n| n.last_reads),
-                    ),
+                    key: super::cache::Identity::new(&input, reads),
                     serial,
                     size: out.size,
                     first_baseline: out.baselines.first,

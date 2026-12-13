@@ -1,106 +1,5 @@
 //! ADR-0055 referees. The adapter supplies proposals and fresh answers.
-use super::{Css, Desc};
 use taffy::{LayoutInput, LayoutOutput, RunMode};
-
-/// Count proposal-introducing ancestors from the generated styles. A
-/// fixed box terminates the path even when its parent is a grid.
-pub(super) fn bounds(d: &Desc, ancestors: usize, out: &mut Vec<usize>) {
-    walk(d, ancestors, 0, out);
-}
-
-fn walk(d: &Desc, inline: usize, block: usize, out: &mut Vec<usize>) {
-    let e = inline + if block != 0 && reads_block(d) { block } else { 0 };
-    out.push(2 + 2 * e);
-    let fixed = d.size.is_some() && !d.auto_height && d.percent_height.is_none();
-    let grid = d.css && matches!(d.css_kind, Css::Grid | Css::FrGrid | Css::AutoFrGrid);
-    let new_width =
-        d.css && !d.hidden && (d.css_kind == Css::ColumnWrap || grid && d.children.iter().any(depends_on_block));
-    let new_height =
-        d.css && !d.hidden && (d.ratio.is_some() || d.baseline && matches!(d.css_kind, Css::FlexRow | Css::RowWrap));
-    let next = if fixed {
-        (0, 0)
-    } else {
-        (
-            inline + usize::from(new_width),
-            block + usize::from(new_height && !new_width),
-        )
-    };
-    for child in &d.children {
-        walk(child, next.0, next.1, out);
-    }
-}
-
-// A typed container's line can depend on an offset, its children's
-// percentage sizes, or a slot distributing remaining height.
-fn reads_block(d: &Desc) -> bool {
-    use super::{Align, Justify, Kind, Slot};
-    if d.percent_height.is_some() || d.max_height_percent.is_some() {
-        return true;
-    }
-    if d.hidden {
-        return false;
-    }
-    if d.children.is_empty() {
-        return d.tall && d.text.is_some() || d.ratio.is_some();
-    }
-    if d.css {
-        return true;
-    }
-    if d.kind == Some(Kind::Column) && (d.reverse || !matches!(d.justify, Justify::Start)) {
-        return true;
-    }
-    d.children.iter().any(|c| {
-        if reads_width_from_height(c) {
-            return true;
-        }
-        if c.hidden || matches!(c.item.slot, Slot::Overlay(_)) {
-            return false;
-        }
-        if c.percent_height.is_some() || c.max_height_percent.is_some() || c.ratio.is_some() {
-            return true;
-        }
-        match d.kind {
-            Some(Kind::Column) => matches!(c.item.slot, Slot::Fill(_) | Slot::Fit(_) | Slot::Spacer),
-            Some(Kind::Stack) => {
-                matches!(c.item.slot, Slot::Matching)
-                    || matches!(c.item.slot,Slot::Child(p) if matches!(p.y,Align::Center|Align::End))
-            }
-            Some(Kind::Row) => match c.item.align.unwrap_or(d.align) {
-                Align::Start => false,
-                Align::Stretch => !c.children.is_empty() && reads_block(c),
-                _ => true,
-            },
-            None => false,
-        }
-    })
-}
-
-fn reads_width_from_height(d: &Desc) -> bool {
-    if d.hidden {
-        return false;
-    }
-    if d.children.is_empty() {
-        return d.size.is_none() && (d.ratio.is_some() || d.tall && d.text.is_some());
-    }
-    if d.css {
-        return d.css_kind == Css::ColumnWrap
-            || d.ratio.is_some()
-            || d.children
-                .iter()
-                .any(|c| !c.hidden && (c.ratio.is_some() || c.tall && c.text.is_some() || reads_width_from_height(c)));
-    }
-    d.children.iter().any(reads_width_from_height)
-}
-
-fn depends_on_block(d: &Desc) -> bool {
-    if d.size.is_some() && !d.auto_height && d.percent_height.is_none() {
-        return false;
-    }
-    d.tall && d.text.is_some()
-        || d.ratio.is_some()
-        || !d.hidden && d.css && d.css_kind == Css::ColumnWrap
-        || d.children.iter().any(depends_on_block)
-}
 
 #[derive(Default, Debug)]
 pub(super) struct Findings {
@@ -140,11 +39,11 @@ fn requested(
     }
 }
 
-pub(super) fn inspect(events: &[super::Question], cold: impl Fn(LayoutInput) -> Cold) -> Findings {
+pub(super) fn inspect(events: &[super::Question], mut cold: impl FnMut(LayoutInput, bool) -> Cold) -> Findings {
     let mut result = Findings::default();
     let mut runs: Vec<(&super::Question, Requested, Vec<u32>)> = Vec::new();
     for q in events {
-        let answer = cold(q.raw);
+        let answer = cold(q.raw, q.wants_baselines);
         let size = [answer.output.size.width, answer.output.size.height].map(f32::to_bits);
         let lines = answer.output.baselines;
         let expected = requested(
@@ -170,10 +69,9 @@ pub(super) fn inspect(events: &[super::Question], cold: impl Fn(LayoutInput) -> 
             continue;
         }
         result.layouts += usize::from(q.raw.run_mode == RunMode::PerformLayout);
-        if runs
-            .iter()
-            .any(|(p, _, _)| p.same_measure(q) || super::same_request(&p.raw, &q.raw))
-        {
+        if runs.iter().any(|(p, _, _)| {
+            p.same_measure(q) || (p.wants_baselines == q.wants_baselines && super::same_request(&p.raw, &q.raw))
+        }) {
             result.repeats += 1;
             continue;
         }
@@ -184,6 +82,7 @@ pub(super) fn inspect(events: &[super::Question], cold: impl Fn(LayoutInput) -> 
         for (p, size, boxes) in &runs {
             if p.raw.run_mode == q.raw.run_mode
                 && p.raw.axis == q.raw.axis
+                && p.wants_baselines == q.wants_baselines
                 && *size == expected
                 && *boxes == answer.boxes
             {

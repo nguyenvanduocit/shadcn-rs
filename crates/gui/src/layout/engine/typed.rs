@@ -661,6 +661,8 @@ enum Q {
     Width,
     /// A measure of both sizes.
     Both,
+    /// The selected child at the proposal used to place it (D445).
+    Line,
     /// Its final layout.
     Layout,
 }
@@ -961,7 +963,11 @@ fn ask<S: NodeStyle, L: Measure>(
     q: Q,
 ) -> LayoutOutput {
     let input = question(limits, parent, q);
-    view.child_layout(NodeId::new(u64::try_from(i).unwrap_or(u64::MAX)), input, None)
+    view.child_output(
+        NodeId::new(u64::try_from(i).unwrap_or(u64::MAX)),
+        super::Request::new(input, q == Q::Line),
+        None,
+    )
 }
 
 /// Put the questions `plan` gives the in-line children ahead, in a
@@ -1044,6 +1050,12 @@ fn run<S: NodeStyle, L: Measure>(
         let style = view.node.style.view();
         frame(&style, &input, S::calc)
     };
+    if q == Q::Both
+        && !input.wants_baselines()
+        && let (Some(width), Some(height)) = (f.w.known(), f.h.known())
+    {
+        return LayoutOutput::from_outer_size(Size { width, height });
+    }
     let x = typed.kind != Kind::Column;
     if q == Q::Layout {
         view.node.scroll_reversed = (
@@ -1111,10 +1123,20 @@ fn list_column<S: NodeStyle, L: Measure>(
         height: Some(height),
     };
     let limits = |c: &Member| (Limit::Exact(c.clamp_cross(width)), Limit::Unbounded);
-    batch(view, cells, parent, |c| Some((limits(c), q)));
+    let mut need_line = q == Q::Both && view.wants_baselines;
+    if !need_line {
+        batch(view, cells, parent, |c| Some((limits(c), q)));
+    }
     let left = f.border.left + f.padding.left;
     for (i, c) in cells.iter_mut().enumerate().filter(|(_, c)| !c.hidden) {
-        let mut out = ask(view, i, limits(c), parent, q);
+        let mut out = ask(
+            view,
+            i,
+            limits(c),
+            parent,
+            if need_line && c.in_line() { Q::Line } else { q },
+        );
+        need_line &= out.baselines.first.is_none();
         c.size = out.size;
         c.keep(&mut out);
         c.pos.x = left;
@@ -1531,6 +1553,19 @@ fn line<S: NodeStyle, L: Measure>(
         let (w, h) = wh(x, Some(inner_main), cross.known());
         Size { width: w, height: h }
     };
+    // With both axes assigned there is no cross size left to discover.
+    // The first contributing child's baseline is requested below.
+    if q == Q::Both && matches!(cross, Limit::Exact(_)) {
+        for c in cells
+            .iter_mut()
+            .filter(|c| c.in_line() && !c.is_spacer() && !c.measured_cross)
+        {
+            if let (Limit::Exact(_), (Limit::Exact(v), _)) = (c.main_limit(), child_cross(x, c, cross)) {
+                c.cross = c.clamp_cross(v);
+                c.measured_cross = true;
+            }
+        }
+    }
     let across = |c: &Member| {
         let ml = c.main_limit();
         if c.is_spacer() {
@@ -1606,33 +1641,20 @@ fn line<S: NodeStyle, L: Measure>(
         }
     };
     batch(view, cells, parent, last);
-    let mut need_line = q == Q::Both;
+    let mut need_line = q == Q::Both && view.wants_baselines;
     for i in 0..cells.len() {
         let Some(c) = cells.get_mut(i) else { continue };
         if !c.in_line() || c.is_spacer() {
             continue;
         }
-        if need_line && c.baseline.is_some() {
-            // An open row has only just learned its stretch height.
-            // A bounded column slot may likewise have changed height
-            // since the content probe that supplied its width.
-            let stretched = open_line && c.stretch;
-            let resized = !x && needs(c) && !c.hugged;
-            if (stretched || resized)
-                && view
-                    .node
-                    .children
-                    .get(i)
-                    .is_some_and(|n| !x && stretched || n.last_reads.has(super::Reads::HEIGHT | super::Reads::LIMIT))
-            {
-                let cl = if stretched {
-                    Limit::Exact(target(c))
-                } else {
-                    child_cross(x, c, cross).0
-                };
-                let out = ask(view, i, wh(x, c.main_limit(), cl), parent, Q::Both);
-                c.baseline = out.baselines.first;
-            }
+        if need_line {
+            let cl = if open_line && c.stretch {
+                Limit::Exact(target(c))
+            } else {
+                child_cross(x, c, cross).0
+            };
+            let out = ask(view, i, wh(x, c.main_limit(), cl), parent, Q::Line);
+            c.baseline = out.baselines.first;
             need_line = c.baseline.is_none();
         }
         if open_line && c.stretch && c.laid && c.free_cross {
@@ -1912,7 +1934,10 @@ fn stack<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, f: &Frame, q: Q, c
             q,
         ))
     };
-    batch(view, cells, inner, matching);
+    let mut need_line = q == Q::Both && view.wants_baselines;
+    if !need_line {
+        batch(view, cells, inner, matching);
+    }
     for i in 0..cells.len() {
         let Some(c) = cells.get_mut(i) else { continue };
         if !c.in_line() {
@@ -1920,7 +1945,8 @@ fn stack<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, f: &Frame, q: Q, c
         }
         let (mx, my) = (c.margin.left + c.margin.right, c.margin.top + c.margin.bottom);
         if let Some((limits, aq)) = matching(c) {
-            let mut out = ask(view, i, limits, inner, aq);
+            let mut out = ask(view, i, limits, inner, if need_line { Q::Line } else { aq });
+            need_line &= out.baselines.first.is_none();
             c.size = out.size;
             c.keep(&mut out);
             c.pos = Point {
@@ -1928,6 +1954,10 @@ fn stack<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, f: &Frame, q: Q, c
                 y: start.y + c.margin.top,
             };
             continue;
+        }
+        if need_line && let Some((limits, _)) = first(c) {
+            c.baseline = ask(view, i, limits, parent, Q::Line).baselines.first;
+            need_line = c.baseline.is_none();
         }
         let place = match c.item.slot {
             Slot::Child(p) => p,
@@ -2043,7 +2073,7 @@ fn finish<S: NodeStyle, L: Measure>(
                 run_mode: RunMode::PerformHiddenLayout,
                 ..LayoutInput::HIDDEN
             };
-            view.child_layout(NodeId::new(u64::from(order)), hidden, None);
+            view.child_output(NodeId::new(u64::from(order)), hidden, None);
             continue;
         }
         if !c.laid {

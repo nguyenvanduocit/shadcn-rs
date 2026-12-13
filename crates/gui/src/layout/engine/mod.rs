@@ -947,8 +947,6 @@ pub struct Node<S: NodeStyle, L> {
     /// A leaf with children: its children's boxes in its lines, as its
     /// last final layout laid them ([`inline`]).
     inline: Vec<InlineBox>,
-    /// Mask of the last delivered answer, including cache hits.
-    last_reads: Reads,
     /// The component path that made it (ADR-0051 §3.1): where its layout
     /// runs are charged. Written once, by its owner.
     pub(crate) site: crate::profile::site::Site,
@@ -1259,7 +1257,6 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
             grid: grid::Memo::default(),
             inline_hidden: false,
             inline: Vec::new(),
-            last_reads: Reads::ALL,
             site: crate::profile::site::Site::ROOT,
             row_stamp: attr::RowStamp::default(),
             cause: crate::profile::Cause::UNKNOWN,
@@ -1335,30 +1332,24 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
         typed::limits(&style, input, S::calc)
     }
 
-    /// Read the cached answer, observing the selected entry when tracing.
-    fn cached(&mut self, input: &LayoutInput, pass: u64) -> Option<LayoutOutput> {
+    /// Return the selected entry with its own read mask. Trace::observe
+    /// synchronizes with the pass once, after the answer is selected.
+    fn cached(&mut self, input: &LayoutInput, pass: u64, wanted: bool) -> Option<cache::Hit> {
         self.cache.begin_pass(pass);
         #[cfg(any(test, feature = "testing"))]
-        {
-            self.trace.sync();
-            if self.trace.variant == TraceVariant::Uncached {
-                return None;
-            }
+        if self.trace.variant == TraceVariant::Uncached {
+            return None;
         }
         #[cfg(any(test, feature = "testing"))]
-        let hit = if self.trace.variant == TraceVariant::IgnoreMask {
-            self.cache.lookup(input, true)
-        } else {
-            self.cache.get(input)
-        }?;
+        let ignore_mask = self.trace.variant == TraceVariant::IgnoreMask;
         #[cfg(not(any(test, feature = "testing")))]
-        let hit = self.cache.get(input)?;
-        self.last_reads = hit.reads;
+        let ignore_mask = false;
+        let hit = self.cache.lookup(input, ignore_mask, wanted)?;
         #[cfg(any(test, feature = "testing"))]
         {
             self.trace.served = Some(hit.source);
         }
-        Some(hit.output)
+        Some(hit)
     }
 
     /// Whether the cache can answer the projected input.
@@ -1821,6 +1812,8 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
             schedule,
             stats: &mut stats,
             placing_root: true,
+            wants_baselines: false,
+            reads: Reads::default(),
             grid_measure: None,
             oof_area: taffy::Size::NONE,
         };
@@ -1965,6 +1958,8 @@ fn replace_positioned<S: NodeStyle, L: Measure>(
         schedule,
         stats,
         placing_root: false,
+        wants_baselines: false,
+        reads: Reads::default(),
         grid_measure: None,
         oof_area: taffy::Size::NONE,
     };
@@ -2258,7 +2253,7 @@ fn verify<S: NodeStyle, L: Measure>(
             let mut ctx = root.sub_context(0.0, [0.0, 0.0]);
             compute_against(
                 node,
-                answer.input,
+                Request::new(answer.input, answer.wants_baselines),
                 Some(&mut ctx),
                 cx,
                 schedule,
@@ -2266,7 +2261,15 @@ fn verify<S: NodeStyle, L: Measure>(
                 Some(&answer.output),
             )
         } else {
-            compute_against(node, answer.input, None, cx, schedule, stats, Some(&answer.output))
+            compute_against(
+                node,
+                Request::new(answer.input, answer.wants_baselines),
+                None,
+                cx,
+                schedule,
+                stats,
+                Some(&answer.output),
+            )
         };
         let same = match answer.input.run_mode {
             // The complete measure includes both lines and all margins.
@@ -2354,6 +2357,24 @@ fn jobs_run<'a, S: NodeStyle, L: Measure>(
     stats
 }
 
+/// D445 adds an output demand to Taffy's proposal. Placement always
+/// supplies lines. Size-only callers cannot observe them, even on a hit.
+#[derive(Clone, Copy, Debug)]
+struct Request {
+    input: LayoutInput,
+    wants_baselines: bool,
+}
+
+impl Request {
+    fn new(input: LayoutInput, lines: bool) -> Self {
+        Self {
+            input,
+            wants_baselines: input.run_mode == RunMode::PerformLayout
+                || (lines && input.run_mode == RunMode::ComputeSize && input.axis == taffy::RequestedAxis::Both),
+        }
+    }
+}
+
 /// Lay `node` out for `input`, from its cache when it holds the answer.
 fn compute<S: NodeStyle, L: Measure>(
     node: &mut Node<S, L>,
@@ -2363,12 +2384,12 @@ fn compute<S: NodeStyle, L: Measure>(
     schedule: Schedule,
     stats: &mut RunStats,
 ) -> LayoutOutput {
-    compute_against(node, input, block, cx, schedule, stats, None)
+    compute_against(node, Request::new(input, false), block, cx, schedule, stats, None)
 }
 
 fn compute_against<S: NodeStyle, L: Measure>(
     node: &mut Node<S, L>,
-    input: LayoutInput,
+    Request { input, wants_baselines }: Request,
     block: Option<&mut BlockContext<'_>>,
     cx: &mut L::Cx,
     schedule: Schedule,
@@ -2406,15 +2427,26 @@ fn compute_against<S: NodeStyle, L: Measure>(
         schedule,
         stats,
         placing_root: false,
+        wants_baselines,
+        reads: Reads::default(),
         grid_measure: None,
         oof_area: taffy::Size::NONE,
     };
     if input.run_mode == RunMode::PerformHiddenLayout {
+        #[cfg(any(test, feature = "testing"))]
+        let run = view.node.trace.start(input);
         let out = taffy::compute_hidden_layout(&mut view, NodeId::new(SELF));
         #[cfg(any(test, feature = "testing"))]
-        view.node
-            .trace
-            .observe(&view.node.children, raw, input, view.node.last_reads, true, &out);
+        drop(run);
+        #[cfg(any(test, feature = "testing"))]
+        view.node.trace.observe(
+            &view.node.children,
+            raw,
+            Request::new(input, wants_baselines),
+            view.reads,
+            true,
+            &out,
+        );
         return out;
     }
     // In a block formatting context with floats, a box's layout reads where
@@ -2430,9 +2462,14 @@ fn compute_against<S: NodeStyle, L: Measure>(
         }
         let out = run(&mut view, input, block, previous);
         #[cfg(any(test, feature = "testing"))]
-        view.node
-            .trace
-            .observe(&view.node.children, raw, input, view.node.last_reads, true, &out);
+        view.node.trace.observe(
+            &view.node.children,
+            raw,
+            Request::new(input, wants_baselines),
+            view.reads,
+            true,
+            &out,
+        );
         return out;
     }
     #[cfg(any(test, feature = "testing"))]
@@ -2445,9 +2482,14 @@ fn compute_against<S: NodeStyle, L: Measure>(
         run(view, input, block, previous)
     });
     #[cfg(any(test, feature = "testing"))]
-    view.node
-        .trace
-        .observe(&view.node.children, raw, input, view.node.last_reads, ran, &out);
+    view.node.trace.observe(
+        &view.node.children,
+        raw,
+        Request::new(input, wants_baselines),
+        view.reads,
+        ran,
+        &out,
+    );
     out
 }
 
@@ -2456,10 +2498,11 @@ fn compute_against<S: NodeStyle, L: Measure>(
 /// answer is kept (`compute` without looking it up a second time).
 fn compute_missed<S: NodeStyle, L: Measure>(
     node: &mut Node<S, L>,
-    input: LayoutInput,
+    Request { input, wants_baselines }: Request,
     cx: &mut L::Cx,
     schedule: Schedule,
     stats: &mut RunStats,
+    selected: &mut Reads,
 ) -> LayoutOutput {
     #[cfg(any(test, feature = "testing"))]
     let raw = {
@@ -2475,16 +2518,24 @@ fn compute_missed<S: NodeStyle, L: Measure>(
         schedule,
         stats,
         placing_root: false,
+        wants_baselines,
+        reads: Reads::default(),
         grid_measure: None,
         oof_area: taffy::Size::NONE,
     };
     view.node.in_flow = false;
     let output = run(&mut view, input, None, None);
+    *selected = view.reads;
     view.cache_store(NodeId::new(SELF), &input, output.clone());
     #[cfg(any(test, feature = "testing"))]
-    view.node
-        .trace
-        .observe(&view.node.children, raw, input, view.node.last_reads, true, &output);
+    view.node.trace.observe(
+        &view.node.children,
+        raw,
+        Request::new(input, wants_baselines),
+        view.reads,
+        true,
+        &output,
+    );
     output
 }
 
@@ -2518,7 +2569,7 @@ fn run<S: NodeStyle, L: Measure>(
         op.active()
             && still
             && previous.map_or_else(
-                || view.node.cache.same_output(&input, &output),
+                || view.node.cache.same_output(&input, &output, view.wants_baselines),
                 |old| {
                     if input.run_mode == RunMode::ComputeSize {
                         cache::SizeAnswer::of(&output) == cache::SizeAnswer::of(old)
@@ -2537,9 +2588,11 @@ fn run_own<S: NodeStyle, L: Measure>(
     input: LayoutInput,
     block: Option<&mut BlockContext<'_>>,
 ) -> LayoutOutput {
+    #[cfg(any(test, feature = "testing"))]
+    let _owner = view.node.trace.start(input);
     view.stats.ran.count(&input);
     let recorded = std::cell::Cell::new(Reads::default());
-    let input = In::new(input, &recorded);
+    let input = In::new(input, &recorded).with_baselines(view.wants_baselines);
     #[cfg(any(test, feature = "testing"))]
     let input = input.variant(view.node.trace.variant);
     let placements = view.stats.placements;
@@ -2562,11 +2615,17 @@ fn run_own<S: NodeStyle, L: Measure>(
     }
     let me = NodeId::new(SELF);
     let inlines = view.node.children.iter().any(|child| !child.span_overlay);
-    // Both-axis probes need the baseline-contributing item at its resolved
-    // proposal. The size-only shortcuts remain for single-axis questions.
-    let guides = input.run_mode() == RunMode::ComputeSize && input.axis() == taffy::RequestedAxis::Both;
     let mut output = match (view.node.style.display(), !inlines) {
         (Display::None, _) => taffy::compute_hidden_layout(view, me),
+        #[cfg(any(test, feature = "testing"))]
+        (_, false)
+            if matches!(
+                view.node.trace.variant,
+                TraceVariant::BranchHeight | TraceVariant::BranchWidth | TraceVariant::Repeat(_)
+            ) =>
+        {
+            trace::branch(view, input)
+        }
         // A typed container: its own algorithm, named by its caller
         // (ADR-0027), and no other.
         (_, false) if view.node.typed.is_some() => typed::compute(view, input),
@@ -2586,7 +2645,7 @@ fn run_own<S: NodeStyle, L: Measure>(
             },
         },
         (Display::Grid, true) if view.node.leaf.is_none() && view.node.typed.is_none() => grid::fallback(view, input),
-        (Display::Grid, false) if guides || ratio::of(&view.node.style.view()).is_some() => grid::fallback(view, input),
+        (Display::Grid, false) if ratio::of(&view.node.style.view()).is_some() => grid::fallback(view, input),
         (Display::Grid, false) => match grid::compute(view, input) {
             Some(out) => out,
             None => grid::fallback(view, input),
@@ -2599,10 +2658,12 @@ fn run_own<S: NodeStyle, L: Measure>(
             let alone = leaf.is_some_and(|l| l.reads().width_alone);
             #[cfg(any(test, feature = "testing"))]
             let alone = alone && node.trace.variant != TraceVariant::Uncached;
+            let mut reads = leaf.map_or(MeasureReads::WIDTH_ONLY, Measure::reads);
+            reads.baseline_reads_height &= input.wants_baselines();
             leaf::compute_recording(
                 input,
                 &style,
-                leaf.map_or(MeasureReads::WIDTH_ONLY, Measure::reads),
+                reads,
                 S::calc,
                 leaf.is_some_and(Measure::replaced),
                 &mut node.overflow_union.base,
@@ -2614,7 +2675,7 @@ fn run_own<S: NodeStyle, L: Measure>(
                             return m;
                         }
                         stats.measures = stats.measures.saturating_add(1);
-                        let (known, available) = leaf.reads().filter(known, available);
+                        let (known, available) = reads.filter(known, available);
                         let m = leaf.measure(cx, known, available);
                         if alone {
                             cache.keep_measured(width, exact, m);
@@ -2626,7 +2687,14 @@ fn run_own<S: NodeStyle, L: Measure>(
             )
         }
     };
-    view.node.last_reads = recorded.get();
+    if !input.wants_baselines() {
+        output.baselines = taffy::Baselines::NONE;
+    }
+    view.reads.0 |= recorded.get().0;
+    #[cfg(any(test, feature = "testing"))]
+    {
+        view.node.trace.previous_run = view.reads;
+    }
     if input.run_mode() == RunMode::PerformLayout {
         #[cfg(any(debug_assertions, test))]
         view.node.overflow_union.finish();
@@ -2681,7 +2749,11 @@ struct View<'a, S: NodeStyle, L: Measure> {
     /// Only Taffy's outer compute_root_layout adapter places against the viewport.
     placing_root: bool,
     /// In a dry Taffy grid pass capture the row span instead of publishing tracks.
-    grid_measure: Option<f32>,
+    grid_measure: Option<&'a mut grid::Dry>,
+    /// The current answer's mask. During a run this collects inherited
+    /// LIMIT reads until the local recorder is folded in.
+    reads: Reads,
+    wants_baselines: bool,
     oof_area: Size<Option<f32>>,
 }
 
@@ -2716,7 +2788,7 @@ impl<S: NodeStyle, L: Measure> View<'_, S, L> {
         axis: taffy::AbsoluteAxis,
         vertical_margins_are_collapsible: taffy::Line<bool>,
     ) -> f32 {
-        self.child_layout(
+        self.child_output(
             id,
             LayoutInput {
                 known_dimensions,
@@ -2747,7 +2819,7 @@ impl<S: NodeStyle, L: Measure> View<'_, S, L> {
         sizing_mode: taffy::SizingMode,
         vertical_margins_are_collapsible: taffy::Line<bool>,
     ) -> LayoutOutput {
-        self.child_layout(
+        self.child_output(
             id,
             LayoutInput {
                 known_dimensions,
@@ -2766,11 +2838,19 @@ impl<S: NodeStyle, L: Measure> View<'_, S, L> {
         )
     }
 
-    fn child_layout(
+    fn child_baseline(&mut self, id: NodeId, input: LayoutInput) -> LayoutOutput {
+        self.child_output(id, Request::new(input, true), None)
+    }
+
+    fn answer_child(
         &mut self,
         id: NodeId,
-        mut input: LayoutInput,
+        Request {
+            mut input,
+            wants_baselines,
+        }: Request,
         block: Option<&mut BlockContext<'_>>,
+        selected: &mut Reads,
     ) -> LayoutOutput {
         #[cfg(any(test, feature = "testing"))]
         let sent = input;
@@ -2822,10 +2902,12 @@ impl<S: NodeStyle, L: Measure> View<'_, S, L> {
                 schedule: self.schedule,
                 stats: &mut *self.stats,
                 placing_root: false,
+                wants_baselines: false,
+                reads: Reads::default(),
                 grid_measure: None,
                 oof_area: taffy::Size::NONE,
             };
-            let mut out = view.child_layout(NodeId::new(inner), input, block);
+            let mut out = view.child_output(NodeId::new(inner), input, block);
             self.adopt(child, &mut out);
             return out;
         }
@@ -2849,12 +2931,13 @@ impl<S: NodeStyle, L: Measure> View<'_, S, L> {
             if c.trace.variant == TraceVariant::Uncached
                 && input.run_mode == RunMode::ComputeSize
                 && block.is_none()
-                && let Some((_, out)) = c
-                    .trace
-                    .replay
-                    .as_ref()
-                    .and_then(|v| v.probes.iter().find(|(p, _)| trace::same_request(p, &sent)))
+                && let Some((_, out, mask)) = c.trace.replay.as_ref().and_then(|v| {
+                    v.probes
+                        .iter()
+                        .find(|(p, _, _)| p.wants_baselines == wants_baselines && trace::same_request(&p.input, &sent))
+                })
             {
+                *selected = *mask;
                 return out.clone();
             }
         }
@@ -2872,7 +2955,7 @@ impl<S: NodeStyle, L: Measure> View<'_, S, L> {
         }
         if intrinsic::horizontal(parent_input) {
             c.parent_use.record(false);
-            return intrinsic::width(c, parent_input, self.cx, self.schedule, self.stats);
+            return intrinsic::width_with_reads(c, parent_input, self.cx, self.schedule, self.stats, selected);
         }
         let input = intrinsic::resolve(c, input, self.cx, self.schedule, self.stats);
         let input = c.asked(input);
@@ -2887,12 +2970,19 @@ impl<S: NodeStyle, L: Measure> View<'_, S, L> {
             && !input.vertical_margins_are_collapsible.end
             && !baseline
             && !c.style.baseline();
+        // A batch has already installed this placement. Inspect coverage
+        // after installation in both schedules so replacing an old entry
+        // cannot change the relayout boundary (seed 625).
+        let record_placement = |c: &mut Node<S, L>| {
+            if input.run_mode == RunMode::PerformLayout {
+                let probe = LayoutInput {
+                    run_mode: RunMode::ComputeSize,
+                    ..input
+                };
+                c.parent_use.record(fixed && c.cache.covered_by(&probe));
+            }
+        };
         if input.run_mode == RunMode::PerformLayout {
-            let probe = LayoutInput {
-                run_mode: RunMode::ComputeSize,
-                ..input
-            };
-            c.parent_use.record(fixed && c.cache.covered_by(&probe));
             // A width supplied by containment is still an answer the
             // parent depends on, so it cannot make a relayout boundary.
             c.input = Some(if fixed { input } else { parent_input });
@@ -2911,9 +3001,18 @@ impl<S: NodeStyle, L: Measure> View<'_, S, L> {
         // (and nothing has laid it out since): it is not looked up again.
         let mut missed = false;
         if block.is_none() && input.run_mode != RunMode::PerformHiddenLayout {
-            if let Some(mut out) = c.cached(&input, self.stats.pass) {
+            if let Some(hit) = c.cached(&input, self.stats.pass, wants_baselines) {
+                let mut out = hit.output;
+                *selected = hit.reads;
                 #[cfg(any(test, feature = "testing"))]
-                c.trace.observe(&c.children, sent, input, c.last_reads, false, &out);
+                c.trace.observe(
+                    &c.children,
+                    sent,
+                    Request::new(input, wants_baselines),
+                    hit.reads,
+                    false,
+                    &out,
+                );
                 c.in_flow = false;
                 self.stats.calls = self.stats.calls.saturating_add(1);
                 self.adopt(i, &mut out);
@@ -2926,9 +3025,24 @@ impl<S: NodeStyle, L: Measure> View<'_, S, L> {
             c.trace.raw = Some(sent);
         }
         let mut out = if missed {
-            compute_missed(c, input, self.cx, self.schedule, self.stats)
+            compute_missed(
+                c,
+                Request::new(input, wants_baselines),
+                self.cx,
+                self.schedule,
+                self.stats,
+                selected,
+            )
         } else {
-            compute(c, input, block, self.cx, self.schedule, self.stats)
+            compute_against(
+                c,
+                Request::new(input, wants_baselines),
+                block,
+                self.cx,
+                self.schedule,
+                self.stats,
+                None,
+            )
         };
         #[cfg(any(test, feature = "testing"))]
         if missed
@@ -2936,8 +3050,10 @@ impl<S: NodeStyle, L: Measure> View<'_, S, L> {
             && sent.run_mode == RunMode::ComputeSize
             && let Some(v) = &mut c.trace.replay
         {
-            v.probes.push((sent, out.clone()));
+            v.probes
+                .push((Request::new(sent, wants_baselines), out.clone(), *selected));
         }
+        record_placement(c);
         self.adopt(i, &mut out);
         out
     }
@@ -3079,7 +3195,8 @@ impl<S: NodeStyle, L: Measure> LayoutPartialTree for View<'_, S, L> {
     }
 
     fn set_unrounded_layout(&mut self, id: NodeId, layout: &Layout) {
-        if self.grid_measure.is_some() {
+        if let Some(dry) = self.grid_measure.as_mut() {
+            dry.placed(id, layout.size.height);
             return;
         }
         let mut moved = false;
@@ -3109,9 +3226,24 @@ impl<S: NodeStyle, L: Measure> LayoutPartialTree for View<'_, S, L> {
                     return LayoutOutput::HIDDEN;
                 }
                 input.run_mode = RunMode::ComputeSize;
+                if input.available_space == Size::MIN_CONTENT {
+                    // Track sizing asked for a baseline shim.
+                    return self.child_baseline(id, input);
+                }
+                if self.wants_baselines
+                    && let Some(dry) = self.grid_measure.as_mut()
+                {
+                    dry.cell(id, input);
+                    let mut size = self.child_output(id, input, None);
+                    // A zero line leaves Taffy's unshifted row offset in
+                    // the answer. Add the contributor's real line once the
+                    // placement map identifies it (CSS Grid §11.6).
+                    size.baselines = taffy::Baselines::from_first(Some(0.0));
+                    return size;
+                }
             }
         }
-        self.child_layout(id, input, None)
+        self.child_output(id, input, None)
     }
 }
 
@@ -3165,7 +3297,9 @@ impl<S: NodeStyle, L: Measure> CacheTree for View<'_, S, L> {
             return None;
         }
         let n = self.node.resolve_mut(u64::from(id))?;
-        n.cached(input, self.stats.pass)
+        let hit = n.cached(input, self.stats.pass, self.wants_baselines)?;
+        self.reads = hit.reads;
+        Some(hit.output)
     }
 
     fn cache_store(&mut self, id: NodeId, input: &LayoutInput, output: LayoutOutput) {
@@ -3196,7 +3330,8 @@ impl<S: NodeStyle, L: Measure> CacheTree for View<'_, S, L> {
             if n.trace.variant == TraceVariant::Uncached {
                 return;
             }
-            n.cache.store(input, &output, in_flow, n.last_reads);
+            n.cache
+                .store_for(input, &output, in_flow, self.reads, self.wants_baselines);
         }
     }
 
@@ -3227,10 +3362,8 @@ impl<S: NodeStyle, L: Measure> LayoutGridContainer for View<'_, S, L> {
     }
 
     fn set_detailed_grid_info(&mut self, id: NodeId, info: taffy::DetailedGridInfo<S::Ident>) {
-        if let Some(height) = self.grid_measure.as_mut() {
-            if let (Some(start), Some(end)) = (info.rows.positions.first(), info.rows.positions.last()) {
-                *height = end.end - start.start;
-            }
+        if let Some(dry) = self.grid_measure.as_mut() {
+            dry.tracks(info);
         } else if let Some(n) = self.node.resolve_mut(u64::from(id)) {
             n.info = taffy::DetailedLayoutInfo::Grid(Box::new(info));
         }
