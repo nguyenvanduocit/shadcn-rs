@@ -125,3 +125,48 @@ fn coding_agent_shows_the_error() {
     click(&mut s, "message-error-details-toggle");
     assert!(shows(&s, "Host is not connected"));
 }
+
+fn tool(id: &str, name: &str, input: serde_json::Value, output: Option<chatcn::Json>) -> chatcn::ChatcnPart {
+    let mut t = chatcn::contract::ToolPart::new(id, name);
+    t.state = chatcn::ToolState::OutputAvailable;
+    t.input = Some(input);
+    t.output = output;
+    chatcn::ChatcnPart::Tool(Box::new(t))
+}
+
+#[test]
+fn coding_agent_workspace_reads_claude_code_tools() {
+    let s = mount_sized(1000, 650, || {
+        let messages = vec![
+            chatcn::ChatcnMessage::new("a1", chatcn::Role::Assistant)
+                .part(tool(
+                    "t1",
+                    "Edit",
+                    serde_json::json!({ "file_path": "src/a.rs", "old_string": "x", "new_string": "y" }),
+                    None,
+                ))
+                .part(tool(
+                    "t2",
+                    "TodoWrite",
+                    serde_json::json!({ "todos": [
+                        { "content": "Write tests", "status": "in_progress", "activeForm": "Writing tests" }
+                    ] }),
+                    None,
+                ))
+                .part(tool(
+                    "t3",
+                    "Bash",
+                    serde_json::json!({ "command": "cargo test" }),
+                    Some(chatcn::Json::String("ok".to_owned())),
+                )),
+        ];
+        div().height(580.0).child(coding_agent(
+            CodingAgentProps::default()
+                .messages(messages)
+                .follow_activity(false)
+                .actions(BlockChatActions::default().on_send(|_| true)),
+        ))
+    });
+    assert!(has(&s, "changed-files-row"));
+    assert!(has(&s, "todo-list"));
+}

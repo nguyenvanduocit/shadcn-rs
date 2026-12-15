@@ -3,7 +3,10 @@ use super::chatbot::{
     BlockChatActions, BlockPrompt, BlockSlot, ChatSlots, ChatbotHeader, ChatbotProps, KeyHook, chat_surface, column,
     control, row, title_of,
 };
-use crate::agents::{RunState, RunStatusProps, ToolRenderers, run_status};
+use crate::agents::renderers::loose_name;
+use crate::agents::{
+    RunState, RunStatusProps, TOOL_BASH_NAMES, TOOL_FILE_EDIT_NAMES, TOOL_FILE_WRITE_NAMES, ToolRenderers, run_status,
+};
 use crate::code::{
     ChangedFile, ChangedFilesProps, DiffFile, DiffViewerProps, TerminalProps, changed_files, diff_viewer, parse_patch,
     terminal,
@@ -310,13 +313,15 @@ fn workspace(
     let mut terminal_view = None;
     let mut todos = None;
     let mut touched = None;
+    let named = |names: &[&str], name: &str| names.iter().any(|n| loose_name(n) == name);
     for tool in messages.iter().flat_map(ChatcnMessage::tools) {
-        if matches!(tool.name.as_str(), "todo_write" | "update_plan")
+        let name = loose_name(&tool.name);
+        if matches!(name.as_str(), "todowrite" | "updateplan")
             && let Some(input) = &tool.input
         {
             todos = Some(TodoItem::from_todo_write(input));
         }
-        if matches!(tool.name.as_str(), "bash" | "run_command" | "shell" | "execute_command") {
+        if named(TOOL_BASH_NAMES, &name) {
             let output = field(tool, "output")
                 .or_else(|| field(tool, "stdout"))
                 .or_else(|| tool.output.as_ref()?.as_str().map(str::to_owned))
@@ -337,17 +342,19 @@ fn workspace(
             );
             touched = Some((tool.tool_call_id.clone(), CodingWorkspaceTab::Terminal));
         }
-        if matches!(
-            tool.name.as_str(),
-            "edit_file" | "write_file" | "apply_patch" | "file_edit" | "file_write"
-        ) {
+        if named(TOOL_FILE_EDIT_NAMES, &name) || named(TOOL_FILE_WRITE_NAMES, &name) {
             if let Some(patch) = field(tool, "patch").or_else(|| field(tool, "diff")) {
                 for diff in parse_patch(&patch, tool.display_state().is_running()) {
                     files.insert(diff.path.clone(), (diff.changed(), diff));
                 }
             } else if let Some(path) = field(tool, "path").or_else(|| field(tool, "file_path")) {
-                let old = field(tool, "old_text").unwrap_or_default();
-                if let Some(new) = field(tool, "content").or_else(|| field(tool, "new_text")) {
+                let old = field(tool, "old_text")
+                    .or_else(|| field(tool, "old_string"))
+                    .unwrap_or_default();
+                if let Some(new) = field(tool, "content")
+                    .or_else(|| field(tool, "new_text"))
+                    .or_else(|| field(tool, "new_string"))
+                {
                     let diff = DiffViewerProps::of_texts(path.clone(), old, new).shown_file();
                     files.insert(path, (diff.changed(), diff));
                 }
