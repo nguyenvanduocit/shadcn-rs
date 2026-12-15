@@ -94,6 +94,20 @@ pub struct CodingAgentProps {
     pub mode_while_busy: bool,
     /// The composer's draft when the caller owns it, to put an edited request back; the block's own otherwise.
     pub draft: Option<Signal<String>>,
+    /// Extends how each message's parts draw, e.g. the caller's data parts with
+    /// [`MessagePartsProps::data`](crate::conversation::MessagePartsProps::data).
+    #[expect(
+        clippy::type_complexity,
+        reason = "the parts hook's whole signature, read at the call site"
+    )]
+    pub message_parts: Option<
+        Rc<
+            dyn Fn(
+                gui::Computed<ChatcnMessage>,
+                crate::conversation::MessagePartsProps,
+            ) -> crate::conversation::MessagePartsProps,
+        >,
+    >,
     /// Permission modes.
     pub permission_modes: Value<Vec<PermissionModeOption>>,
     /// Permission mode.
@@ -144,6 +158,7 @@ impl Default for CodingAgentProps {
             steer: true,
             mode_while_busy: false,
             draft: None,
+            message_parts: None,
             permission_modes: Value::Fixed(permission_modes()),
             permission_mode: Bind::default_value("ask".to_owned()),
             context: Value::Fixed(None),
@@ -216,6 +231,21 @@ impl CodingAgentProps {
     #[must_use]
     pub const fn steer(mut self, on: bool) -> Self {
         self.steer = on;
+        self
+    }
+
+    /// Extend how each message's parts draw: `f` gets the message and the block's props and returns them, e.g.
+    /// with the caller's data renderers added.
+    #[must_use]
+    pub fn message_parts(
+        mut self,
+        f: impl Fn(
+            gui::Computed<ChatcnMessage>,
+            crate::conversation::MessagePartsProps,
+        ) -> crate::conversation::MessagePartsProps
+        + 'static,
+    ) -> Self {
+        self.message_parts = Some(Rc::new(f));
         self
     }
 
@@ -636,6 +666,7 @@ pub fn coding_agent(p: CodingAgentProps) -> Element {
                 ChatSlots {
                     draft: Some(draft),
                     before_thread: props.before_thread.clone(),
+                    parts: props.message_parts.clone(),
                     before_composer: Some(dock.clone()),
                     tools: Some(tools.clone()),
                     key: Some(key.clone()),
