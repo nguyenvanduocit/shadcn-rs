@@ -1,7 +1,7 @@
 //! Coding thread, workspace, permission modes and turn queue.
 use super::chatbot::{
-    BlockChatActions, BlockPrompt, BlockSlot, ChatSlots, ChatbotHeader, ChatbotProps, chat_surface, column, control,
-    row, title_of,
+    BlockChatActions, BlockPrompt, BlockSlot, ChatSlots, ChatbotHeader, ChatbotProps, KeyHook, chat_surface, column,
+    control, row, title_of,
 };
 use crate::agents::{RunState, RunStatusProps, ToolRenderers, run_status};
 use crate::code::{
@@ -277,10 +277,10 @@ fn workspace(
     let mut todos = None;
     let mut touched = None;
     for tool in messages.iter().flat_map(ChatcnMessage::tools) {
-        if matches!(tool.name.as_str(), "todo_write" | "update_plan") {
-            if let Some(input) = &tool.input {
-                todos = Some(TodoItem::from_todo_write(input));
-            }
+        if matches!(tool.name.as_str(), "todo_write" | "update_plan")
+            && let Some(input) = &tool.input
+        {
+            todos = Some(TodoItem::from_todo_write(input));
         }
         if matches!(tool.name.as_str(), "bash" | "run_command" | "shell" | "execute_command") {
             let output = field(tool, "output")
@@ -357,10 +357,12 @@ pub fn coding_agent(p: CodingAgentProps) -> Element {
         let _follow = gui::watch(
             move || (current.with(|x| x.1.clone()), read(&follow)),
             move |(touched, follow), _| {
-                if !manual.get_untracked() && *follow && !tab.is_controlled() {
-                    if let Some((_, next)) = touched {
-                        tab.set(*next);
-                    }
+                if !manual.get_untracked()
+                    && *follow
+                    && !tab.is_controlled()
+                    && let Some((_, next)) = touched
+                {
+                    tab.set(*next);
                 }
             },
         );
@@ -430,7 +432,7 @@ pub fn coding_agent(p: CodingAgentProps) -> Element {
             )
             .into_element()
         });
-        let key: Rc<dyn Fn(&gui::KeyEvent) -> bool> = Rc::new(move |e| {
+        let key: KeyHook = Rc::new(move |e| {
             if e.modifiers.control && matches!(&e.key,Key::Character(k) if k.as_str().as_bytes()==[96]) {
                 manual.set(true);
                 tab.set(CodingWorkspaceTab::Terminal);

@@ -1,4 +1,12 @@
-Status: CODED
+Status: CODED (chatbot and coding_agent wired and verified; six blocks still unwired)
+
+## Wired
+
+`chatbot` and `coding_agent` are declared in `blocks/mod.rs`, listed in the gallery's Blocks category and tested
+in `tests/it/blocks.rs` (plain and `GUI_COLD_CHECK=1`). Their fixes: the composer test clicks
+`prompt-input-textarea`; `chat_surface` uses `ToolRenderers::all()` (the media renderers are unwired); clippy
+findings; `ChatSlots::key` is a `KeyHook`. Still unwired, for their verifier: ai_product_hero, ai_pricing, faq,
+research_agent, agent_ops, app_builder. Their scenarios wait in `tests/it/blocks_unwired.rs` (not declared).
 
 ## Wiring
 
