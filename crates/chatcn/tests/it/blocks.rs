@@ -1,9 +1,15 @@
+use std::{
+    cell::{Cell, OnceCell, RefCell},
+    rc::Rc,
+};
+
 use chatcn::StreamStatus;
-use chatcn::blocks::{BlockChatActions, ChatbotProps, CodingAgentProps, chatbot, coding_agent};
+use chatcn::blocks::{BlockChatActions, BlockPrompt, ChatbotProps, CodingAgentProps, chatbot, coding_agent};
+use chatcn::composer::{ComposerFile, FileDrop, FileSource};
 use gui::prelude::*;
 use gui::{NamedKey, Signal, div, text_bound};
 
-use crate::support::{click, has, mount, mount_sized, press, shows, text_in, type_text, with_role};
+use crate::support::{act, click, has, mount, mount_sized, press, shows, text_in, type_text, with_role};
 
 #[test]
 fn chatbot_starter_submits_once_while_awaiting_the_runtime() {
@@ -46,4 +52,76 @@ fn coding_agent_enter_queues_a_request_while_the_active_run_continues() {
     press(&mut s, NamedKey::Enter);
     assert!(shows(&s, "Run the docs checks"));
     assert!(has(&s, "coding-agent-changes"));
+}
+
+#[test]
+#[expect(
+    clippy::disallowed_types,
+    reason = "the rig's `RefCell` records what on_send heard; only this test touches it"
+)]
+fn coding_agent_sends_attachments_when_enabled() {
+    let sent: Rc<RefCell<Vec<BlockPrompt>>> = Rc::default();
+    let slot: Rc<OnceCell<FileDrop>> = Rc::default();
+    let mut s = mount_sized(1000, 650, {
+        let (sent, slot) = (sent.clone(), slot.clone());
+        move || {
+            let drop = FileDrop::new();
+            slot.get_or_init(|| drop);
+            div().height(580.0).child(coding_agent(
+                CodingAgentProps::default()
+                    .attachments(true)
+                    .file_drop(Some(drop))
+                    .actions(BlockChatActions::default().on_send(move |prompt| {
+                        sent.borrow_mut().push(prompt);
+                        true
+                    })),
+            ))
+        }
+    });
+    act(&mut s, || {
+        if let Some(drop) = slot.get() {
+            drop.land(
+                vec![ComposerFile::new("notes.pdf", "application/pdf", 52)],
+                FileSource::Drop,
+            );
+        }
+    });
+    click(&mut s, "prompt-input-textarea");
+    type_text(&mut s, "Read the notes");
+    press(&mut s, NamedKey::Enter);
+    let sent = sent.borrow();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].attachments.len(), 1);
+}
+
+#[test]
+fn coding_agent_offers_the_file_picker() {
+    let picked = Rc::new(Cell::new(0_u32));
+    let mut s = mount_sized(1000, 650, {
+        let picked = picked.clone();
+        move || {
+            div().height(580.0).child(coding_agent(
+                CodingAgentProps::default()
+                    .attachments(true)
+                    .on_pick_files(move |_| picked.set(picked.get() + 1))
+                    .actions(BlockChatActions::default().on_send(|_| true)),
+            ))
+        }
+    });
+    click(&mut s, "prompt-input-attach");
+    assert_eq!(picked.get(), 1);
+}
+
+#[test]
+fn coding_agent_shows_the_error() {
+    let mut s = mount_sized(1000, 650, || {
+        div().height(580.0).child(coding_agent(
+            CodingAgentProps::default()
+                .status(StreamStatus::Error)
+                .error(Some("Host is not connected".to_owned())),
+        ))
+    });
+    assert!(has(&s, "message-error"));
+    click(&mut s, "message-error-details-toggle");
+    assert!(shows(&s, "Host is not connected"));
 }

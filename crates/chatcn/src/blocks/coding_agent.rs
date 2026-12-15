@@ -8,6 +8,7 @@ use crate::code::{
     ChangedFile, ChangedFilesProps, DiffFile, DiffViewerProps, TerminalProps, changed_files, diff_viewer, parse_patch,
     terminal,
 };
+use crate::composer::FileDrop;
 use crate::planning::{
     ContextMeterProps, QueuedMessage, TodoItem, TodoListProps, context_meter, queued_messages, todo_list,
 };
@@ -88,6 +89,14 @@ pub struct CodingAgentProps {
     pub split_at: Value<f32>,
     /// Full height.
     pub full_height: Value<bool>,
+    /// Whether the composer takes files (default off).
+    pub attachments: Value<bool>,
+    /// The failure the thread shows, if any.
+    pub error: Value<Option<String>>,
+    /// The host's channel for files dropped or pasted on the composer.
+    pub file_drop: Option<FileDrop>,
+    /// Opens the host's file picker; the picked files land on the given channel.
+    pub on_pick_files: Option<Callback<FileDrop>>,
 }
 impl Default for CodingAgentProps {
     fn default() -> Self {
@@ -113,11 +122,15 @@ impl Default for CodingAgentProps {
             empty_description: Value::Fixed("Describe a change or ask about this workspace.".to_owned()),
             split_at: Value::Fixed(768.0),
             full_height: Value::Fixed(false),
+            attachments: Value::Fixed(false),
+            error: Value::Fixed(None),
+            file_drop: None,
+            on_pick_files: None,
         }
     }
 }
 impl CodingAgentProps {
-    setters!(actions: BlockChatActions, header_actions: Option<BlockSlot>, tool_renderers: Option<ToolRenderers>, workspace_tab: Bind<CodingWorkspaceTab>, permission_mode: Bind<String>, queue: Bind<Vec<QueuedMessage>>);
+    setters!(actions: BlockChatActions, header_actions: Option<BlockSlot>, tool_renderers: Option<ToolRenderers>, workspace_tab: Bind<CodingWorkspaceTab>, permission_mode: Bind<String>, queue: Bind<Vec<QueuedMessage>>, file_drop: Option<FileDrop>);
     /// Bind messages to a value or getter.
     #[must_use]
     pub fn messages<M>(mut self, value: impl IntoValue<Vec<ChatcnMessage>, M>) -> Self {
@@ -220,6 +233,27 @@ impl CodingAgentProps {
     #[must_use]
     pub fn full_height<M>(mut self, value: impl IntoValue<bool, M>) -> Self {
         self.full_height = value.into_value();
+        self
+    }
+
+    /// Bind attachments to a value or getter.
+    #[must_use]
+    pub fn attachments<M>(mut self, value: impl IntoValue<bool, M>) -> Self {
+        self.attachments = value.into_value();
+        self
+    }
+
+    /// Bind error to a value or getter.
+    #[must_use]
+    pub fn error<M>(mut self, value: impl IntoValue<Option<String>, M>) -> Self {
+        self.error = value.into_value();
+        self
+    }
+
+    /// Open the host's file picker from the composer's attach button.
+    #[must_use]
+    pub fn on_pick_files(mut self, f: impl Fn(FileDrop) + 'static) -> Self {
+        self.on_pick_files = Some(Callback::from(f));
         self
     }
 }
@@ -497,9 +531,12 @@ pub fn coding_agent(p: CodingAgentProps) -> Element {
                 ChatbotProps {
                     empty_title: props.empty_title.clone(),
                     empty_description: props.empty_description.clone(),
+                    attachments: props.attachments.clone(),
+                    error: props.error.clone(),
+                    file_drop: props.file_drop,
+                    on_pick_files: props.on_pick_files.clone(),
                     ..ChatbotProps::default()
                         .header(ChatbotHeader::Hidden)
-                        .attachments(false)
                         .messages(move || Some(read(&messages)))
                         .status(move || Some(status.get()))
                         .actions(actions.clone())
