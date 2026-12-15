@@ -109,6 +109,7 @@ pub struct QueuedMessages {
     items: Bind<Vec<QueuedMessage>>,
     on_retry: Option<Callback<String>>,
     undo: Duration,
+    modes: bool,
 }
 
 /// A queue of messages, its own until [`items`](QueuedMessages::items) binds it to the caller's.
@@ -117,6 +118,7 @@ pub fn queued_messages() -> QueuedMessages {
         items: Bind::default_value(Vec::new()),
         on_retry: None,
         undo: UNDO,
+        modes: true,
     }
 }
 
@@ -142,6 +144,13 @@ impl QueuedMessages {
     /// Shows Retry on failed deliveries; hears the message's id.
     pub fn on_retry(mut self, f: impl Into<Callback<String>>) -> Self {
         self.on_retry = Some(f.into());
+        self
+    }
+
+    /// Whether each message's bullet switches it between steering and waiting for the run (on by default). Off,
+    /// the bullet only shows the message's state: for a runtime that delivers everything after the run.
+    pub const fn modes(mut self, on: bool) -> Self {
+        self.modes = on;
         self
     }
 
@@ -187,6 +196,8 @@ struct Queue {
     /// The last mode switch came from the keyboard: the glyphs swap without motion.
     by_key: Signal<bool>,
     undo: Signal<Duration>,
+    /// Whether the bullets switch modes.
+    modes: bool,
     scope: Scope,
 }
 
@@ -419,7 +430,12 @@ impl Queue {
 
 impl IntoElement for QueuedMessages {
     fn into_element(self) -> Element {
-        let Self { items, on_retry, undo } = self;
+        let Self {
+            items,
+            on_retry,
+            undo,
+            modes,
+        } = self;
         once::component(move || {
             let c = use_chatcn();
             let scope = Scope::new();
@@ -435,6 +451,7 @@ impl IntoElement for QueuedMessages {
                 said: Signal::new(String::new()),
                 by_key: Signal::new(false),
                 undo: Signal::new(undo),
+                modes,
                 scope,
             };
             let entries = move || {
@@ -626,6 +643,35 @@ fn message_row(
     let editing = move || key.with_untracked(|id| q.editing.with(|e| e.as_ref() == Some(id)));
     let sending = move || msg().status == QueueStatus::Sending;
     let failed = move || msg().status == QueueStatus::Failed;
+    let glyph = move || {
+        dynamic_view(
+            move || match msg() {
+                m if m.status == QueueStatus::Sending => Bullet::Sending,
+                m if m.mode == QueueMode::Steer => Bullet::Arrow,
+                _ => Bullet::Clock,
+            },
+            move |b: &Bullet| {
+                let layer = div()
+                    .position(Position::Absolute)
+                    .inset(0.0)
+                    .display(Display::Flex)
+                    .align_items(Align::Center)
+                    .justify_content(Justify::Center);
+                let layer = if gui::untrack(|| q.by_key.get()) {
+                    layer
+                } else {
+                    layer
+                        .animation(motion::swap_in(0.6))
+                        .exit_animation(motion::exit(motion::exit_of(motion::FAST)))
+                };
+                match b {
+                    Bullet::Clock => layer.named("queued-bullet-clock").child(icon(Icon::Clock)),
+                    Bullet::Arrow => layer.named("queued-bullet-steer").child(icon(Icon::Send)),
+                    Bullet::Sending => layer.named("queued-bullet-sending").child(shadcn::spinner().size(14.0)),
+                }
+            },
+        )
+    };
     let bullet_i = Interaction::new();
     let (toggle_id, key_id) = (id.clone(), id.clone());
     let bullet = div()
@@ -666,41 +712,28 @@ fn message_row(
                 q.toggle(&toggle_id, false);
             }
         })
-        .child(dynamic_view(
-            move || match msg() {
-                m if m.status == QueueStatus::Sending => Bullet::Sending,
-                m if m.mode == QueueMode::Steer => Bullet::Arrow,
-                _ => Bullet::Clock,
-            },
-            move |b: &Bullet| {
-                let layer = div()
-                    .position(Position::Absolute)
-                    .inset(0.0)
-                    .display(Display::Flex)
-                    .align_items(Align::Center)
-                    .justify_content(Justify::Center);
-                let layer = if gui::untrack(|| q.by_key.get()) {
-                    layer
-                } else {
-                    layer
-                        .animation(motion::swap_in(0.6))
-                        .exit_animation(motion::exit(motion::exit_of(motion::FAST)))
-                };
-                match b {
-                    Bullet::Clock => layer.named("queued-bullet-clock").child(icon(Icon::Clock)),
-                    Bullet::Arrow => layer.named("queued-bullet-steer").child(icon(Icon::Send)),
-                    Bullet::Sending => layer.named("queued-bullet-sending").child(shadcn::spinner().size(14.0)),
-                }
-            },
-        ));
-    let bullet = shadcn::tooltip(
-        bullet,
-        text_bound(move || match msg().mode {
-            QueueMode::AfterRun => "Sends when this run ends. Click to steer now.".to_owned(),
-            QueueMode::Steer => "Steers at the next step. Click to send after this run.".to_owned(),
-        })
-        .text_size(12.0),
-    );
+        .child(glyph());
+    let bullet: Element = if q.modes {
+        shadcn::tooltip(
+            bullet,
+            text_bound(move || match msg().mode {
+                QueueMode::AfterRun => "Sends when this run ends. Click to steer now.".to_owned(),
+                QueueMode::Steer => "Steers at the next step. Click to send after this run.".to_owned(),
+            })
+            .text_size(12.0),
+        )
+        .into_element()
+    } else {
+        div()
+            .named("queued-bullet")
+            .size(24.0)
+            .flex_shrink(0.0)
+            .position(Position::Relative)
+            .icon_size(14.0)
+            .text_color(move || c.get().fg_subtle)
+            .child(glyph())
+            .into_element()
+    };
     // The editor is a session of its own: its field is made in its setup and goes when the edit ends.
     let body = show(editing, {
         let id = id.clone();

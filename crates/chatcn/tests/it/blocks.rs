@@ -170,3 +170,40 @@ fn coding_agent_workspace_reads_claude_code_tools() {
     assert!(has(&s, "changed-files-row"));
     assert!(has(&s, "todo-list"));
 }
+
+#[test]
+fn coding_agent_hands_busy_sends_to_the_callers_queue() {
+    let status = Rc::new(OnceCell::new());
+    let (sent, queued) = (Rc::new(Cell::new(0_u32)), Rc::new(Cell::new(0_u32)));
+    let mut s = mount_sized(1000, 650, {
+        let (status, sent, queued) = (status.clone(), sent.clone(), queued.clone());
+        move || {
+            let now = Signal::new(StreamStatus::Streaming);
+            status.get_or_init(|| now);
+            div().height(580.0).child(coding_agent(
+                CodingAgentProps::default().status(move || now.get()).actions(
+                    BlockChatActions::default()
+                        .on_send(move |_| {
+                            sent.set(sent.get() + 1);
+                            true
+                        })
+                        .on_enqueue(move |_| {
+                            queued.set(queued.get() + 1);
+                            true
+                        }),
+                ),
+            ))
+        }
+    });
+    click(&mut s, "prompt-input-textarea");
+    type_text(&mut s, "Run the docs checks");
+    press(&mut s, NamedKey::Enter);
+    assert_eq!(queued.get(), 1);
+    assert!(!has(&s, "queued-message"));
+    act(&mut s, || {
+        if let Some(now) = status.get() {
+            now.set(StreamStatus::Ready);
+        }
+    });
+    assert_eq!(sent.get(), 0);
+}

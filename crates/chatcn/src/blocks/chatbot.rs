@@ -99,11 +99,27 @@ pub struct BlockChatActions {
     pub approve: Option<Callback<(String, ApprovalScope)>>,
     /// Deny a pending call, with an optional reason.
     pub deny: Option<Callback<(String, Option<String>)>>,
+    /// Hand a request sent while a run is busy to the caller's queue, and return whether it was taken. Set, the
+    /// coding block keeps no queue of its own and delivers nothing when the run ends: the caller's queue is the
+    /// truth.
+    pub enqueue: Option<Callback<BlockPrompt, bool>>,
+    /// Edit a sent request: hears the message's id and its text. Set, user messages show Edit.
+    pub edit: Option<Callback<(String, String)>>,
 }
 impl BlockChatActions {
     /// Register a sender whose result decides whether the draft clears.
     pub fn on_send(mut self, f: impl Fn(BlockPrompt) -> bool + 'static) -> Self {
         self.send = Some(Callback::new(f));
+        self
+    }
+    /// Register an editor for sent requests; it hears the message's id and text.
+    pub fn on_edit(mut self, f: impl Fn((String, String)) + 'static) -> Self {
+        self.edit = Some(Callback::new(f));
+        self
+    }
+    /// Register the caller's queue for requests sent while a run is busy.
+    pub fn on_enqueue(mut self, f: impl Fn(BlockPrompt) -> bool + 'static) -> Self {
+        self.enqueue = Some(Callback::new(f));
         self
     }
     setters!(stop:Option<Callback<()>>,regenerate:Option<Callback<Option<String>>>,
@@ -415,6 +431,8 @@ pub(crate) type KeyHook = Rc<dyn Fn(&gui::KeyEvent) -> bool>;
 /// Optional composition used by the agent blocks.
 #[derive(Clone, Default)]
 pub(crate) struct ChatSlots {
+    /// Shown above the thread.
+    pub(crate) before_thread: Option<BlockSlot>,
     /// The before composer for this record.
     pub(crate) before_composer: Option<BlockSlot>,
     /// The tools for this record.
@@ -929,6 +947,7 @@ pub(crate) fn chat_surface(p: ChatbotProps, slots: ChatSlots) -> Element {
         let variant = p.tool_variant;
         let parts_next = slots.parts.clone();
         let feedback = p.on_feedback.clone();
+        let edit = actions.edit.clone();
         let retry = actions.regenerate;
         let feedback_retry = retry.clone();
         let head = p.title.clone();
@@ -980,6 +999,7 @@ pub(crate) fn chat_surface(p: ChatbotProps, slots: ChatSlots) -> Element {
                 ChatbotHeader::Custom(f) => f(),
                 ChatbotHeader::Hidden => Element::Empty,
             })
+            .children(slots.before_thread.as_ref().map(|f| f()))
             .child(thread(
                 c,
                 &chat,
@@ -1023,7 +1043,19 @@ pub(crate) fn chat_surface(p: ChatbotProps, slots: ChatSlots) -> Element {
                 .below(move |m, _| {
                     let feedback = feedback.clone();
                     let retry = feedback_retry.clone();
+                    let edit = edit.clone();
                     column(2.0)
+                        .when_some(edit, |d, f| {
+                            d.child(show(
+                                move || m.with(|m| m.role == crate::Role::User),
+                                move || {
+                                    let f = f.clone();
+                                    control("chatbot-edit", "Edit message", move || {
+                                        f.call(m.with(|m| (m.id.clone(), m.text())));
+                                    })
+                                },
+                            ))
+                        })
                         .child(feedback_row(
                             m,
                             move || status.get(),
