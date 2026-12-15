@@ -1791,6 +1791,25 @@ pub struct WindowHooks {
     /// the default) or hide the window while the app runs on
     /// ([`CloseAction::Hide`]).
     pub close: CloseAction,
+    /// How the window's title bar looks: the platform's own
+    /// ([`TitleBar::Native`], the default) or the app's content drawn under
+    /// it ([`TitleBar::Transparent`]).
+    pub title_bar: TitleBar,
+}
+
+/// How the window's title bar looks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TitleBar {
+    /// The platform's title bar, with the window's title, above the app.
+    #[default]
+    Native,
+    /// On macOS the app fills the whole window and the title bar draws
+    /// nothing over it but the close, minimize and zoom buttons at the top
+    /// left; the title is hidden. The bar still moves the window by its strip
+    /// and zooms it on a double click, so the app keeps that strip (about 28
+    /// points) and the buttons' corner clear. Elsewhere it is
+    /// [`TitleBar::Native`].
+    Transparent,
 }
 
 /// What closing the window (its close button, ⌘W, the client-drawn
@@ -2622,6 +2641,16 @@ impl ApplicationHandler<UserEvent> for Platform {
             .with_inner_size(LogicalSize::new(1280.0, 820.0))
             .with_visible(false)
             .with_active(!self.hooks.open_inactive);
+        #[cfg(target_os = "macos")]
+        let attrs = if self.hooks.title_bar == TitleBar::Transparent {
+            use winit::platform::macos::WindowAttributesExtMacOS;
+            attrs
+                .with_titlebar_transparent(true)
+                .with_title_hidden(true)
+                .with_fullsize_content_view(true)
+        } else {
+            attrs
+        };
         let window = match event_loop.create_window(attrs) {
             Ok(w) => Arc::new(w),
             Err(e) => {
