@@ -9,16 +9,19 @@
 /// declarations (extern blocks, impls, functions) it may hold. Each of them
 /// is lifted by one `#[expect(unsafe_code, …)]` on its own function or
 /// extern block, so the count of those is the sum.
-const SITES: [(&str, &str, usize, usize); 8] = [
+const SITES: [(&str, &str, usize, usize); 9] = [
     ("lib.rs", include_str!("../src/lib.rs"), 0, 0),
+    ("app.rs", include_str!("../src/app.rs"), 0, 0),
     // Site 21: the thread_selfcounts declaration.
     ("counts.rs", include_str!("../src/counts.rs"), 0, 1),
     ("ticks.rs", include_str!("../src/ticks.rs"), 0, 0),
     ("gamut.rs", include_str!("../src/gamut.rs"), 0, 0),
     ("edid.rs", include_str!("../src/edid.rs"), 0, 0),
     ("scroll.rs", include_str!("../src/scroll.rs"), 0, 0),
-    // Sites 1–9 and 12–19, the ColorSync declaration and the Mach clock declaration (20).
-    ("macos.rs", include_str!("../src/macos.rs"), 17, 2),
+    // Sites 1–9 and 12–19, the ColorSync declaration, the Mach clock declaration (20), the two application
+    // activity notification names (22, 23) and the reopen handler's registration (25). Site 24, the reopen handler's
+    // class, is objc2's `define_class!` syntax, which the lint does not see.
+    ("macos.rs", include_str!("../src/macos.rs"), 20, 2),
     // Xlib's XCB connection, and adopting it (ADR-0029's table, 10 and 11).
     ("x11.rs", include_str!("../src/x11.rs"), 2, 0),
 ];
@@ -225,6 +228,9 @@ const MACOS_CALLS: &[(&str, (u32, u32))] = &[
     ("removeMonitor", (10, 6)),
     // The tapped window, held weakly (NSApplication).
     ("sharedApplication", (10, 0)),
+    // The application's activity and its reopen Apple Event (NSApplication, NSAppleEventManager).
+    ("isActive", (10, 0)),
+    ("sharedAppleEventManager", (10, 0)),
     ("windows", (10, 0)),
     ("window", (10, 0)),
     ("locationInWindow", (10, 0)),

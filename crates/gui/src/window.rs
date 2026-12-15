@@ -387,6 +387,12 @@ pub(crate) enum UserEvent {
     /// The render thread retired a lost Metal surface. AppKit creates its replacement.
     #[cfg(target_os = "macos")]
     MakeSurface,
+    /// The application became active (`true`) or stopped being active
+    /// ([`gui_display::watch_activity`]).
+    Activity(bool),
+    /// The user asked the running app to reopen, a click on its Dock icon
+    /// ([`gui_display::on_reopen`]): a hidden window shows again.
+    Reopen,
 }
 
 impl From<accesskit_winit::Event> for UserEvent {
@@ -1649,6 +1655,10 @@ struct WindowState {
     /// more than winit (macOS): winit then sees none of them. First, so it
     /// is dropped (its monitor removed) before the window is.
     _scrolls: Option<gui_display::ScrollTap>,
+    /// The application's activity, told while the window lives.
+    _activity: Option<gui_display::AppActivity>,
+    /// Reopens taken while the window lives, when closing hides it.
+    _reopen: Option<gui_display::Reopen>,
     window: Arc<Window>,
     /// Tells the platform's accessibility API what the window shows.
     access: accesskit_winit::Adapter,
@@ -1777,6 +1787,26 @@ pub struct WindowHooks {
     /// Called outside any window message whenever the frame on screen
     /// changes whether an input that takes typed keys has focus.
     pub on_typing: Option<Box<dyn FnMut(bool)>>,
+    /// What closing the window does: end the app ([`CloseAction::Exit`],
+    /// the default) or hide the window while the app runs on
+    /// ([`CloseAction::Hide`]).
+    pub close: CloseAction,
+}
+
+/// What closing the window (its close button, ⌘W, the client-drawn
+/// decorations' close) does.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CloseAction {
+    /// The event loop ends and the app with it.
+    #[default]
+    Exit,
+    /// The window is hidden and everything else runs on: the UI and render
+    /// threads, signals, timers, mailboxes. A click on the app's Dock icon
+    /// (macOS's reopen) shows it again, as a document-less Mac app does;
+    /// quitting (⌘Q, the app menu's Quit) still ends the app. Elsewhere
+    /// nothing asks to reopen: an app that hides its window there brings it
+    /// back by its own means or ends itself.
+    Hide,
 }
 
 struct Platform {
@@ -1807,7 +1837,11 @@ struct Platform {
     chrome: Chrome,
     /// `GUI_DECORATIONS` chose who draws them.
     forced: Option<bool>,
+    /// The window is key (winit's focus).
     focused: bool,
+    /// The application is active ([`gui_display::app_active`]): with
+    /// [`Self::focused`], whether the window has the keyboard focus.
+    app_active: bool,
     /// The OS's displays (ADR-0029), where it reads them: made with the
     /// window, on this thread, which owns them.
     displays: Option<gui_display::Displays>,
@@ -1915,6 +1949,7 @@ pub(crate) fn run_field_until_closed_with(
         chrome: Chrome::default(),
         forced: forced_decorations(),
         focused: true,
+        app_active: true,
         displays: None,
         told: Told::default(),
         tapped: Rc::default(),
@@ -2356,7 +2391,7 @@ impl Platform {
             title: self.title.clone(),
             maximized: w.is_maximized(),
             fullscreen: w.fullscreen().is_some(),
-            active: self.focused,
+            active: self.focused && self.app_active,
             dark: w.theme() == Some(Theme::Dark),
             resizable: w.is_resizable(),
         };
@@ -2367,7 +2402,7 @@ impl Platform {
     }
 
     /// Do what the window's own decorations asked.
-    fn act(&self, event_loop: &ActiveEventLoop, action: WindowAction) {
+    fn act(&mut self, event_loop: &ActiveEventLoop, action: WindowAction) {
         let Some(s) = &self.state else { return };
         let w = &s.window;
         let done = match action {
@@ -2382,7 +2417,7 @@ impl Platform {
                 Ok(())
             }
             WindowAction::Close => {
-                self.close(event_loop);
+                self.close_requested(event_loop);
                 Ok(())
             }
             WindowAction::Menu { x, y } => {
@@ -2393,6 +2428,27 @@ impl Platform {
         if let Err(e) = done {
             eprintln!("window {action:?}: {e}");
         }
+    }
+
+    /// The user closed the window: the app ends, or the window hides
+    /// ([`WindowHooks::close`]).
+    fn close_requested(&mut self, event_loop: &ActiveEventLoop) {
+        match self.hooks.close {
+            CloseAction::Exit => self.close(event_loop),
+            CloseAction::Hide => self.show(false),
+        }
+    }
+
+    /// Show or hide the window, telling the UI thread it can be seen or
+    /// not; a minimized window shown comes back from the Dock.
+    fn show(&mut self, shown: bool) {
+        let Some(s) = &mut self.state else { return };
+        if shown && s.window.is_minimized() == Some(true) {
+            s.window.set_minimized(false);
+        }
+        s.window.set_visible(shown);
+        s.visible = shown;
+        self.tell(Said::Visible(shown));
     }
 
     fn close(&self, event_loop: &ActiveEventLoop) {
@@ -2581,7 +2637,11 @@ impl ApplicationHandler<UserEvent> for Platform {
         if client {
             window.set_decorations(false);
         }
+        // The window has the keyboard focus when it is key in an active app:
+        // shown from the background (`open -g`) it is made key, and told so,
+        // in an app that is not active.
         self.focused = window.has_focus();
+        self.app_active = gui_display::app_active().unwrap_or(true);
         // The surface is made here, on the main thread, as Metal wants;
         // the render thread draws into it from then on.
         let gpu = match GpuRenderer::for_window(Arc::clone(&window)) {
@@ -2674,11 +2734,25 @@ impl ApplicationHandler<UserEvent> for Platform {
             tapped.borrow_mut().push_back(s);
             wake.send_event(UserEvent::Scrolled).ok();
         });
+        let wake = self.proxy.clone();
+        let activity = gui_display::watch_activity(move |active| {
+            wake.send_event(UserEvent::Activity(active)).ok();
+        });
+        let wake = self.proxy.clone();
+        let reopen = (self.hooks.close == CloseAction::Hide)
+            .then(|| {
+                gui_display::on_reopen(move || {
+                    wake.send_event(UserEvent::Reopen).ok();
+                })
+            })
+            .flatten();
         self.state = Some(WindowState {
             window,
             access,
             threads,
             _scrolls: scrolls,
+            _activity: activity,
+            _reopen: reopen,
             resize,
             #[cfg(target_os = "macos")]
             resize_layers,
@@ -2769,7 +2843,7 @@ impl ApplicationHandler<UserEvent> for Platform {
             self.follow_display();
         }
         match event {
-            WindowEvent::CloseRequested => self.close(event_loop),
+            WindowEvent::CloseRequested => self.close_requested(event_loop),
             WindowEvent::Focused(focused) => {
                 self.focused = focused;
                 if focused {
@@ -2872,6 +2946,11 @@ impl ApplicationHandler<UserEvent> for Platform {
                     s.refresh_resize_layers();
                 }
             }
+            UserEvent::Activity(active) => {
+                self.app_active = active;
+                self.follow_chrome();
+            }
+            UserEvent::Reopen => self.show(true),
             #[cfg(any(target_os = "macos", windows))]
             UserEvent::PresentLateResize => {
                 if let Some(s) = &mut self.state

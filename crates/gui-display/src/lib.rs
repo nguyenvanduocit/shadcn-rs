@@ -25,6 +25,7 @@
 //! later notification gives a later difference. [`Output`]s are plain data
 //! and [`Ticks`] may go to any thread.
 
+mod app;
 #[cfg(target_os = "macos")]
 mod counts;
 pub mod edid;
@@ -36,6 +37,7 @@ mod ticks;
 #[cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))]
 mod x11;
 
+pub use app::{AppActivity, Reopen, app_active, on_reopen, watch_activity};
 pub use scroll::{Scroll, ScrollModifiers, ScrollPhase, ScrollTap, tap_scrolls};
 
 #[cfg(target_os = "macos")]

@@ -51,8 +51,9 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
 use objc2::{MainThreadMarker, available};
 use objc2_app_kit::{
-    NSApplication, NSApplicationDidChangeScreenParametersNotification, NSEvent, NSEventMask, NSEventModifierFlags,
-    NSEventPhase, NSEventType, NSScreen, NSScreenColorSpaceDidChangeNotification, NSWindow,
+    NSApplication, NSApplicationDidBecomeActiveNotification, NSApplicationDidChangeScreenParametersNotification,
+    NSApplicationDidResignActiveNotification, NSEvent, NSEventMask, NSEventModifierFlags, NSEventPhase, NSEventType,
+    NSScreen, NSScreenColorSpaceDidChangeNotification, NSWindow,
 };
 use objc2_core_foundation::{CFRetained, CFUUID};
 use objc2_core_graphics::{CGDirectDisplayID, CGDisplayCopyDisplayMode, CGDisplayMode};
@@ -1382,6 +1383,185 @@ fn scroll_phase(p: NSEventPhase) -> crate::ScrollPhase {
         P::Cancelled
     } else {
         P::None
+    }
+}
+
+/// The name of the notification AppKit posts when the application becomes
+/// the active one.
+#[expect(unsafe_code, reason = "reads an extern static of AppKit (ADR-0029, site 22)")]
+fn became_active() -> &'static NSNotificationName {
+    // SAFETY: AppKit defines the constant and initializes it when the
+    // framework loads, before any code of ours runs; it is never written.
+    unsafe { NSApplicationDidBecomeActiveNotification }
+}
+
+/// The name of the notification AppKit posts when the application stops
+/// being the active one.
+#[expect(unsafe_code, reason = "reads an extern static of AppKit (ADR-0029, site 23)")]
+fn resigned_active() -> &'static NSNotificationName {
+    // SAFETY: AppKit defines the constant and initializes it when the
+    // framework loads, before any code of ours runs; it is never written.
+    unsafe { NSApplicationDidResignActiveNotification }
+}
+
+/// Whether the application is active ([`crate::app_active`]); `None` off
+/// the main thread.
+pub(crate) fn app_active() -> Option<bool> {
+    let mtm = MainThreadMarker::new()?;
+    Some(NSApplication::sharedApplication(mtm).isActive())
+}
+
+/// The observers of the application's activity ([`crate::AppActivity`]),
+/// removed when this is dropped.
+pub(crate) struct Activity {
+    observers: Vec<Retained<ProtocolObject<dyn NSObjectProtocol>>>,
+}
+
+impl Drop for Activity {
+    fn drop(&mut self) {
+        let centre = NSNotificationCenter::defaultCenter();
+        for observer in &self.observers {
+            unobserve(&centre, observer);
+        }
+    }
+}
+
+/// Tell `on` each change of the application's activity
+/// ([`crate::watch_activity`]); `None` off the main thread.
+pub(crate) fn watch_activity(on: std::sync::Arc<dyn Fn(bool) + Send + Sync>) -> Option<Activity> {
+    MainThreadMarker::new()?;
+    let centre = NSNotificationCenter::defaultCenter();
+    let observers = [(became_active(), true), (resigned_active(), false)]
+        .into_iter()
+        .map(|(name, active)| {
+            let on = std::sync::Arc::clone(&on);
+            let block = RcBlock::new(move |_: NonNull<NSNotification>| on(active));
+            observe(&centre, name, &block)
+        })
+        .collect();
+    Some(Activity { observers })
+}
+
+/// `kCoreEventClass` ('aevt'), the class of the reopen Apple Event.
+const CORE_EVENT_CLASS: u32 = u32::from_be_bytes(*b"aevt");
+/// `kAEReopenApplication` ('rapp').
+const REOPEN_APPLICATION: u32 = u32::from_be_bytes(*b"rapp");
+
+thread_local! {
+    /// What a reopen calls: the live [`Reopen`]'s, by its number. Read and
+    /// written on the main thread only (each [`Reopen`] is made there and
+    /// is not `Send`; the Apple Event manager calls its handler there).
+    static REOPEN: RefCell<Option<ReopenTo>> = const { RefCell::new(None) };
+    /// The handler the Apple Event manager calls for a reopen, installed
+    /// once per process and never removed or released: the manager keeps
+    /// no reference to it.
+    static REOPEN_HANDLER: std::cell::OnceCell<Retained<objc2_foundation::NSObject>> =
+        const { std::cell::OnceCell::new() };
+}
+
+/// A live [`Reopen`]'s number and what it calls.
+type ReopenTo = (u64, std::rc::Rc<dyn Fn()>);
+
+/// The number of the latest [`Reopen`] made.
+static REOPENS: AtomicU64 = AtomicU64::new(0);
+
+/// Reopens going to one handler ([`crate::Reopen`]).
+pub(crate) struct Reopen {
+    number: u64,
+    _main: std::marker::PhantomData<std::rc::Rc<()>>,
+}
+
+impl Drop for Reopen {
+    fn drop(&mut self) {
+        REOPEN.with(|r| {
+            let mut r = r.borrow_mut();
+            if r.as_ref().is_some_and(|(n, _)| *n == self.number) {
+                *r = None;
+            }
+        });
+    }
+}
+
+/// Send reopens to `on` ([`crate::on_reopen`]); `None` off the main
+/// thread.
+pub(crate) fn on_reopen(on: std::rc::Rc<dyn Fn()>) -> Option<Reopen> {
+    MainThreadMarker::new()?;
+    REOPEN_HANDLER.with(|h| {
+        h.get_or_init(|| {
+            let handler = reopen_handler();
+            install_reopen(&handler);
+            handler
+        });
+    });
+    let number = REOPENS.fetch_add(1, Ordering::Relaxed);
+    REOPEN.with(|r| *r.borrow_mut() = Some((number, on)));
+    Some(Reopen {
+        number,
+        _main: std::marker::PhantomData,
+    })
+}
+
+/// The user asked to reopen: the live handler runs. A panic in it never
+/// unwinds into the Apple Event manager, which would abort the process.
+fn reopened() {
+    let Some(on) = REOPEN.with(|r| r.borrow().as_ref().map(|(_, on)| std::rc::Rc::clone(on))) else {
+        return;
+    };
+    if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| on())).is_err() {
+        eprintln!("gui-display: a panic handling a reopen");
+    }
+}
+
+/// The object the Apple Event manager calls for a reopen: an `NSObject`
+/// whose one method, `handleReopen:withReplyEvent:`, calls [`reopened`].
+/// ADR-0029 site 24: its `unsafe(...)` attributes are objc2's macro
+/// syntax, which the `unsafe_code` lint does not see; each states its
+/// SAFETY here.
+fn reopen_handler() -> Retained<objc2_foundation::NSObject> {
+    objc2::define_class!(
+        // SAFETY: NSObject has no subclassing requirements, and the class
+        // has no ivars and no `Drop`.
+        #[unsafe(super(objc2_foundation::NSObject))]
+        #[name = "GuiDisplayReopenHandler"]
+        struct ReopenHandler;
+
+        impl ReopenHandler {
+            // SAFETY: the signature of an Apple Event handler method,
+            // `- (void)handleEvent:(NSAppleEventDescriptor *)event
+            // withReplyEvent:(NSAppleEventDescriptor *)reply`, each
+            // argument an object (read as one, never used).
+            #[unsafe(method(handleReopen:withReplyEvent:))]
+            fn handle_reopen(&self, _event: Option<&AnyObject>, _reply: Option<&AnyObject>) {
+                reopened();
+            }
+        }
+    );
+    impl ReopenHandler {
+        objc2::extern_methods!(
+            // SAFETY: `+new` of NSObject, which the class inherits: no
+            // arguments, a new retained instance.
+            #[unsafe(method(new))]
+            fn new() -> Retained<Self>;
+        );
+    }
+    ReopenHandler::new().into_super()
+}
+
+/// Make `handler` the Apple Event manager's handler of the reopen event
+/// (`setEventHandler:andSelector:forEventClass:andEventID:`, macOS 10.0).
+#[expect(
+    unsafe_code,
+    reason = "registers the reopen handler with the Apple Event manager (ADR-0029, site 25)"
+)]
+fn install_reopen(handler: &objc2_foundation::NSObject) {
+    let manager = objc2_foundation::NSAppleEventManager::sharedAppleEventManager();
+    let selector = objc2::sel!(handleReopen:withReplyEvent:);
+    // SAFETY: the selector names the handler's method of an Apple Event
+    // handler's signature ([`reopen_handler`]); the two codes are
+    // `FourCharCode`s (`UInt32`). The manager keeps no reference to the
+    // handler: it is kept in `REOPEN_HANDLER` for the life of the process.
+    unsafe {
+        objc2::msg_send![&*manager, setEventHandler: handler, andSelector: selector, forEventClass: CORE_EVENT_CLASS, andEventID: REOPEN_APPLICATION]
     }
 }
 

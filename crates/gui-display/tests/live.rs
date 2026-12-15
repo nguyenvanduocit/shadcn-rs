@@ -5,12 +5,128 @@
 //! display, it says so and passes.
 
 fn main() {
+    match app() {
+        Ok(what) => println!("live: {what}"),
+        Err(why) => {
+            eprintln!("live: FAILED: {why}");
+            std::process::exit(1);
+        }
+    }
     match run() {
         Ok(what) => println!("live: {what}"),
         Err(why) => {
             eprintln!("live: FAILED: {why}");
             std::process::exit(1);
         }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn app() -> Result<String, String> {
+    Ok("skipped (no application apart from its windows off macOS)".to_owned())
+}
+
+/// The application's activity and reopen, through the OS: the two
+/// activity notifications posted reach the watcher, and the reopen Apple
+/// Event, sent to this process as the Dock sends it to an app, reaches the
+/// reopen handler; dropped, neither is told any more.
+#[cfg(target_os = "macos")]
+fn app() -> Result<String, String> {
+    use std::cell::Cell;
+    use std::rc::Rc;
+    use std::sync::{Arc, Mutex};
+
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let theirs = Arc::clone(&told);
+    let watch = gui_display::watch_activity(move |active| {
+        theirs.lock().map(|mut t| t.push(active)).ok();
+    })
+    .ok_or("no activity watch on the main thread")?;
+    let active = gui_display::app_active().ok_or("no activity read on the main thread")?;
+    post("NSApplicationDidBecomeActiveNotification");
+    post("NSApplicationDidResignActiveNotification");
+    drop(watch);
+    post("NSApplicationDidBecomeActiveNotification");
+    let seen = told.lock().map_err(|e| e.to_string())?.clone();
+    if seen != [true, false] {
+        return Err(format!("activity told {seen:?}, not [true, false]"));
+    }
+
+    let reopened = Rc::new(Cell::new(0_u32));
+    let count = Rc::clone(&reopened);
+    let first = gui_display::on_reopen(move || count.set(count.get().saturating_add(1)))
+        .ok_or("no reopen handler on the main thread")?;
+    send_reopen()?;
+    if reopened.get() != 1 {
+        return Err(format!("reopen handled {} times, not once", reopened.get()));
+    }
+    // A later handler takes over; dropping the earlier one leaves it.
+    let later = Rc::new(Cell::new(0_u32));
+    let count = Rc::clone(&later);
+    let second =
+        gui_display::on_reopen(move || count.set(count.get().saturating_add(1))).ok_or("no second reopen handler")?;
+    drop(first);
+    send_reopen()?;
+    drop(second);
+    send_reopen()?;
+    if (reopened.get(), later.get()) != (1, 1) {
+        return Err(format!("reopens went {}, {}, not 1, 1", reopened.get(), later.get()));
+    }
+    Ok(format!(
+        "app active {active}; activity told; reopen Apple Event handled by the live handler only"
+    ))
+}
+
+/// Post an AppKit notification by its name, as AppKit does.
+#[cfg(target_os = "macos")]
+#[expect(unsafe_code, reason = "a test: posts a notification with no object")]
+fn post(name: &str) {
+    let name = objc2_foundation::NSString::from_str(name);
+    let centre = objc2_foundation::NSNotificationCenter::defaultCenter();
+    // SAFETY: no object is given, so there is no object type to match.
+    unsafe { centre.postNotificationName_object(&name, None) }
+}
+
+/// Send the reopen Apple Event (`aevt`/`rapp`) to this process and wait for
+/// its reply: an event to the current process is dispatched to its handler
+/// within the send.
+#[cfg(target_os = "macos")]
+#[expect(
+    unsafe_code,
+    reason = "a test: builds and sends an Apple Event with objc2's checked message sends"
+)]
+fn send_reopen() -> Result<(), String> {
+    use objc2::rc::Retained;
+    use objc2::runtime::AnyObject;
+    use objc2::{class, msg_send};
+
+    let class = u32::from_be_bytes(*b"aevt");
+    let id = u32::from_be_bytes(*b"rapp");
+    // Each block: the selector is NSAppleEventDescriptor's, with its
+    // argument types (`FourCharCode`s, `AEReturnID` = SInt16,
+    // `AETransactionID` = SInt32, `NSAppleEventSendOptions` = NSUInteger,
+    // `NSTimeInterval`, an error out-pointer); each returns an object.
+    // SAFETY: a class method with no arguments, returning an object.
+    let target: Retained<AnyObject> = unsafe { msg_send![class!(NSAppleEventDescriptor), currentProcessDescriptor] };
+    // SAFETY: as above.
+    let event: Retained<AnyObject> = unsafe {
+        msg_send![
+            class!(NSAppleEventDescriptor),
+            appleEventWithEventClass: class,
+            eventID: id,
+            targetDescriptor: &*target,
+            returnID: -1_i16,
+            transactionID: 0_i32
+        ]
+    };
+    let mut error: Option<Retained<AnyObject>> = None;
+    // SAFETY: as above; kAEWaitReply.
+    let reply: Option<Retained<AnyObject>> =
+        unsafe { msg_send![&*event, sendEventWithOptions: 3_usize, timeout: 5.0_f64, error: &mut error] };
+    match (reply, error) {
+        (_, Some(e)) => Err(format!("sending the reopen event: {e:?}")),
+        (None, None) => Err("the reopen event had no reply".to_owned()),
+        (Some(_), None) => Ok(()),
     }
 }
 

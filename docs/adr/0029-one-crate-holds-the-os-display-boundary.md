@@ -210,8 +210,23 @@ ticks.latest(); ticks.wait(after, timeout); ticks.run(wanted); ticks.generation(
   (`a_link_whose_callback_could_not_be_set_is_released`, through a fault hook on the setter).
 - The link's output time becomes an `Instant` by reading both clocks at once (they are one clock in two units).
 
-**macOS has seventeen unsafe blocks and two extern declarations in `src/macos.rs`.**
-The blocks are sites 1–9 and 12–19. The declarations cover ColorSync and the Mach clock (site 20).
+**macOS has twenty unsafe blocks and two extern declarations in `src/macos.rs`.**
+The blocks are sites 1–9, 12–19, 22, 23 and 25. The declarations cover ColorSync and the Mach clock (site 20).
+Site 24 is objc2's `define_class!` and `extern_methods!`, whose `unsafe(...)` attributes the `unsafe_code` lint does
+not see, so `tests/sites.rs` does not count it; it is listed below to be reviewed as the others are.
+
+**The application's activity and its reopen (sites 22 to 25, 2026-12-15).** A window shown from the background
+(`open -g`) is made key in an app that is not active, and winit tells it `Focused(true)`; nothing tells it
+`Focused(false)` until the app is activated and left once. Whether the user works in the window is the window being
+key and the app being active: `gui_display::app_active` reads `NSApp.isActive`, and `watch_activity` observes
+`NSApplicationDidBecomeActiveNotification` and `NSApplicationDidResignActiveNotification` (through `observe`,
+site 2). A click on the Dock icon of a running app is the `rapp` Apple Event, which AppKit turns into the
+delegate's `applicationShouldHandleReopen:hasVisibleWindows:`; winit 0.30 owns the application delegate, exposes
+no reopen and reads its delegate back as its own, so another delegate cannot be set. `gui_display::on_reopen`
+registers a handler object with `NSAppleEventManager` for `kCoreEventClass`/`kAEReopenApplication` instead; it is
+installed once per process, after AppKit installed its own at launch, and never removed (the manager keeps no
+reference; a `thread_local` of the main thread keeps it). The live check sends the reopen event to its own process
+and checks the handler ran, and posts the two activity notifications and checks they were told.
 
 **The scroll tap (sites 13 to 15, wave C (a) round 6).** winit 0.30 folds a macOS scroll event's two phases
 (`phase`, `momentumPhase`) into one `TouchPhase` and drops its timestamp, and hands on nothing that identifies
@@ -250,6 +265,10 @@ running app, as the live check does not create a window.
 | 18 | `sublayers_of` | `CALayer::sublayers()` | AppKit and raw-window-metal change the tree on the main thread, witnessed by `MainThreadMarker`. The retained snapshot is walked immediately and Metal layers are checked by downcast (ADR-0049). |
 | 19 | `post_app_event` | `-[NSApplication postEvent:atStart:]` | The test records the initialized AppKit singleton on main. AppKit permits queuing from another thread and retains the event. |
 | 20 | Mach clock declaration (D317) | `mach_absolute_time` and `mach_timebase_info` from `mach/mach_time.h` | The tick read takes no arguments and is valid on every thread. The timebase query writes two C-layout `uint32_t` fields through an exclusive reference for the duration of the call. A safe `OnceLock` caches the result for the process. |
+| 22 | `became_active` | read AppKit's extern static `NSApplicationDidBecomeActiveNotification` | as site 1 |
+| 23 | `resigned_active` | read AppKit's extern static `NSApplicationDidResignActiveNotification` | as site 1 |
+| 24 | `reopen_handler` | `define_class!` of an `NSObject` subclass with one method, `handleReopen:withReplyEvent:`, and `+new` | no ivars, no `Drop`; the method has an Apple Event handler's signature, two objects in, nothing out; its body catches unwinds |
+| 25 | `install_reopen` | `setEventHandler:andSelector:forEventClass:andEventID:` by `msg_send!` (objc2-foundation binds it only with `objc2-core-services`) | the selector is the handler's method; the codes are `UInt32`; the handler lives for the process |
 | – | declaration | `unsafe extern "C"` for the one ColorSync function no binding crate in the tree has | its C signature from `ColorSyncDevice.h` |
 
 Everything else goes through objc2's generated bindings, which check each message's signature.
