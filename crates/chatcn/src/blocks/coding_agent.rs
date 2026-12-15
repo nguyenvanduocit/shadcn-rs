@@ -24,7 +24,7 @@ use gui::component::{dynamic_view, once::use_model, show};
 use gui::prelude::*;
 use gui::value::{IntoValue, Value};
 use gui::{Bind, Computed, Key, NamedKey, Signal};
-use gui::{Callback, Element, div, text, text_bound};
+use gui::{Callback, Element, div, text_bound};
 use std::{collections::BTreeMap, rc::Rc};
 
 /// The pane a narrow block shows.
@@ -735,8 +735,7 @@ pub fn coding_agent(p: CodingAgentProps) -> Element {
                                                 file.map_or_else(DiffViewerProps::default, DiffViewerProps::of)
                                             })
                                         },
-                                    ))
-                                    .child(show(move || path.with(Option::is_none), || text("No changes yet"))),
+                                    )),
                             )
                             .finish(),
                         cx.content(CodingWorkspaceTab::Terminal)
