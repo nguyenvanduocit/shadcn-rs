@@ -831,6 +831,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn top_center_hangs_the_newest_toast_from_the_top_with_the_older_peeking_below() -> Result<(), gui::ScenarioError> {
+        let mut scene = gui::Scenario::measuring(|| toaster_at(ToasterPosition::TopCenter), 640, 480, 1.0)?;
+        scene.settle()?;
+        scene.act("two", || {
+            toast(Toast::new(ToastKind::Loading, "Older"));
+            toast(Toast::new(ToastKind::Loading, "Newer"));
+        });
+        scene.settle()?;
+        scene.wait(Duration::from_millis(500));
+        scene.settle()?;
+        let cards: Vec<_> = scene
+            .last()
+            .walk()
+            .filter(|n| n.name == Some("toast"))
+            .map(|n| n.bounds(gui::inspect::OUTSIDE))
+            .collect();
+        let [back, front] = cards.as_slice() else {
+            panic!("expected two toasts")
+        };
+        assert_eq!(front.y, OFFSET);
+        assert_eq!(front.x + front.width / 2.0, 320.0);
+        assert_eq!(back.y - front.y, GAP);
+        Ok(())
+    }
+
+    #[test]
     fn tall_back_toast_peeks_then_grows_to_fit_its_description() -> Result<(), gui::ScenarioError> {
         let mut scene = gui::Scenario::measuring(toaster, 640, 480, 1.0)?;
         scene.settle()?;
