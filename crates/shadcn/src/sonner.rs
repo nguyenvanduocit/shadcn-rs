@@ -363,14 +363,59 @@ fn fresh_id() -> ToastId {
     ToastId::new(gui::engine::unique_id(&NEXT))
 }
 
+/// Where the toaster holds its toasts (`<Toaster position="…" />`).
+/// At the top, the newest toast is the topmost, the ones behind peek out
+/// below it and toasts come in from above; at the bottom, the other way up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum ToasterPosition {
+    /// The window's top-left corner.
+    TopLeft,
+    /// The middle of the window's top edge.
+    TopCenter,
+    /// The window's top-right corner.
+    TopRight,
+    /// The window's bottom-left corner.
+    BottomLeft,
+    /// The middle of the window's bottom edge.
+    BottomCenter,
+    /// The window's bottom-right corner (vue-sonner's default).
+    #[default]
+    BottomRight,
+}
+
+impl ToasterPosition {
+    /// Whether the toasts hang from the window's top edge.
+    fn top(self) -> bool {
+        matches!(self, Self::TopLeft | Self::TopCenter | Self::TopRight)
+    }
+
+    /// The overlay anchor, `OFFSET` in from the edges it touches.
+    fn anchor(self) -> Anchor {
+        let (start, end, centre) = (Edge::Start(Offset::px(OFFSET)), Edge::End(Offset::px(OFFSET)), Edge::Center(Offset::px(0.0)));
+        let x = match self {
+            Self::TopLeft | Self::BottomLeft => start,
+            Self::TopCenter | Self::BottomCenter => centre,
+            Self::TopRight | Self::BottomRight => end,
+        };
+        Anchor { x, y: if self.top() { start } else { end } }
+    }
+}
+
 /// The toaster (`<Toaster />`): the toasts over the window's bottom-right
 /// corner, nothing while there are none. Place it once, last in the window's
 /// tree; [`toast()`] goes to the one mounted last.
 #[must_use]
 pub fn toaster() -> Element {
+    toaster_at(ToasterPosition::default())
+}
+
+/// The toaster at `position` (`<Toaster position="…" />`); otherwise as
+/// [`toaster`].
+#[must_use]
+pub fn toaster_at(position: ToasterPosition) -> Element {
     gui::component::show(
         || true,
-        || {
+        move || {
             let store = Store {
                 toasts: Toaster::new(
                     ToasterOptions::default().duration(Some(LIFETIME)).hotkey(
@@ -389,7 +434,7 @@ pub fn toaster() -> Element {
                     TOASTERS.try_with(|t| t.with_mut(|t| t.forget(&n))).ok();
                 }
             });
-            gui::component::show(move || store.toasts.with(|all| !all.is_empty()), move || stack(store))
+            gui::component::show(move || store.toasts.with(|all| !all.is_empty()), move || stack(store, position))
         },
     )
     .into_element()
@@ -412,7 +457,9 @@ impl Eq for ToastRow {}
 type ToastItem = gui::component::Row<ToastRow, ToastId>;
 
 /// What `store` shows.
-fn stack(store: Store) -> Element {
+fn stack(store: Store, position: ToasterPosition) -> Element {
+    // Away from the edge the toasts hang from: down from the top, up from the bottom.
+    let away = if position.top() { 1.0 } else { -1.0 };
     let theme = use_theme();
     let design = crate::use_design();
     let expanded = move || store.toasts.region_interaction().hovered();
@@ -465,9 +512,9 @@ fn stack(store: Store) -> Element {
                 } else {
                     0.0
                 };
-                let style = toast_style(theme, design, store, id)
-                    .top(-slot_offset)
-                    .translate_y(Calc::px(-GAP * depth()))
+                let style = toast_style(theme, design, store, id, away)
+                    .top(away * slot_offset)
+                    .translate_y(Calc::px(away * GAP * depth()))
                     .scale(1.0 - SHRINK * depth());
                 match row.with_item(|item| item.content.class.clone()) {
                     Some(class) => class(style),
@@ -531,11 +578,12 @@ fn stack(store: Store) -> Element {
             div().named("toaster").position(Position::Relative).width(WIDTH),
             "Notifications alt+T",
         )
-        // All tracks share one bottom-aligned cell. While gathered, grid
-        // sizes it to the front toast without a second binding run on open.
+        // All tracks share one cell, aligned to the edge the toasts hang
+        // from. While gathered, grid sizes it to the front toast without a
+        // second binding run on open.
         .display(Display::Grid)
-        .align_content(Justify::End)
-        .align_items(Align::End)
+        .align_content(if position.top() { Justify::Start } else { Justify::End })
+        .align_items(if position.top() { Align::Start } else { Align::End })
         .height(move || {
             if expanded() {
                 px(spread(VISIBLE) - GAP)
@@ -544,9 +592,8 @@ fn stack(store: Store) -> Element {
             }
         })
         .child(rows);
-    let end = Edge::End(Offset::px(OFFSET));
     let corner = gui::stack(|slots| {
-        slots.overlay(Anchor { x: end, y: end }, stack);
+        slots.overlay(position.anchor(), stack);
     })
     .named("toaster-viewport")
     .size(pct(100.0))
@@ -554,8 +601,15 @@ fn stack(store: Store) -> Element {
     deferred(Positioning::Fill, corner).into_element()
 }
 
-/// The surface every toast has.
-fn toast_style(t: crate::theme::ThemeHandle, design: crate::DesignHandle, store: Store, id: ToastId) -> gui::Style {
+/// The surface every toast has; it comes in from, and goes out to, the
+/// edge it hangs from (`away` points from that edge into the window).
+fn toast_style(
+    t: crate::theme::ThemeHandle,
+    design: crate::DesignHandle,
+    store: Store,
+    id: ToastId,
+    away: f32,
+) -> gui::Style {
     let swipe = store.toasts.swipe_offset(id);
     gui::Style::default()
         .background(t.color(ColorRole::Popover))
@@ -568,10 +622,10 @@ fn toast_style(t: crate::theme::ThemeHandle, design: crate::DesignHandle, store:
         .transition(Properties::TRANSFORM | Properties::OPACITY | Properties::HEIGHT | Properties::INSET)
         .duration_ms(if swipe.is_some() { 0.0 } else { 400.0 })
         .ease(Easing::EASE)
-        .animation(Animation::enter().slide(Slide::Y(Calc::fraction(1.0))).fade(0.0))
+        .animation(Animation::enter().slide(Slide::Y(Calc::fraction(-away))).fade(0.0))
         .exit_animation(
             Animation::exit()
-                .slide(Slide::Y(Calc::fraction(1.0)))
+                .slide(Slide::Y(Calc::fraction(-away)))
                 .fade(0.0)
                 .iterations(Some(0.5)),
         )
