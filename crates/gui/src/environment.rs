@@ -45,6 +45,26 @@ pub fn window_visible() -> bool {
     crate::focus::window_signals().visible.get()
 }
 
+/// Where the current window's close, minimize and zoom buttons are over the
+/// app, in logical pixels from its top-left corner (tracked): only under a
+/// transparent title bar ([`crate::window::TitleBar`]), and not in full
+/// screen. A header that runs up beside them starts after their right edge
+/// and centres on their line.
+#[must_use]
+pub fn window_buttons() -> Option<crate::Bounds> {
+    crate::focus::window_signals().window_buttons.get()
+}
+
+/// The current window's buttons are at `at` (or it shows none over the
+/// app), in the turn `t`.
+pub(crate) fn put_window_buttons(t: &Turn, at: Option<crate::Bounds>) {
+    // Under a closed window's code after its close, no window (D083).
+    let Some(s) = crate::focus::window_signals_to_write() else {
+        return;
+    };
+    commit(t, |c| s.window_buttons.put(at, c));
+}
+
 /// Whether motion is reduced (tracked).
 #[must_use]
 pub fn reduced_motion() -> bool {

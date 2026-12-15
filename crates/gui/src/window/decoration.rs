@@ -79,6 +79,11 @@ pub struct Chrome {
     pub dark: bool,
     /// Whether the platform permits resizing this window.
     pub resizable: bool,
+    /// Where the platform's window buttons are over the app, under a
+    /// transparent title bar ([`crate::window::TitleBar`]): `[left, top,
+    /// width, height]` in points. `None` with a native or client-drawn bar,
+    /// and in full screen.
+    pub window_buttons: Option<[u32; 4]>,
 }
 
 impl Chrome {

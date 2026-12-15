@@ -53,7 +53,7 @@ use objc2::{MainThreadMarker, available};
 use objc2_app_kit::{
     NSApplication, NSApplicationDidBecomeActiveNotification, NSApplicationDidChangeScreenParametersNotification,
     NSApplicationDidResignActiveNotification, NSEvent, NSEventMask, NSEventModifierFlags, NSEventPhase, NSEventType,
-    NSScreen, NSScreenColorSpaceDidChangeNotification, NSWindow,
+    NSScreen, NSScreenColorSpaceDidChangeNotification, NSToolbar, NSWindow, NSWindowButton, NSWindowToolbarStyle,
 };
 use objc2_core_foundation::{CFRetained, CFUUID};
 use objc2_core_graphics::{CGDirectDisplayID, CGDisplayCopyDisplayMode, CGDisplayMode};
@@ -1358,6 +1358,44 @@ fn point_of(e: &NSEvent, mtm: MainThreadMarker) -> ((f64, f64), bool) {
 /// size is outside).
 fn within(p: (f64, f64), size: (f64, f64)) -> bool {
     !(p.0.is_sign_negative() || p.1.is_sign_negative() || p.0 > size.0 || p.1 > size.1)
+}
+
+/// Give the window whose address winit's `WindowId` is (`window`) an empty
+/// toolbar in the unified style: its title bar grows to a toolbar's height
+/// (52 points) and AppKit centres the close, minimize and zoom buttons in
+/// it, further from the corner, through resizes and full screen. With a
+/// transparent title bar over a full-size content view the toolbar draws
+/// nothing; the app's content shows through it. Nothing happens off the
+/// main thread or when no window has that address.
+pub fn unified_title_bar(window: u64) {
+    if let Some((mtm, window)) = MainThreadMarker::new().and_then(|mtm| Some((mtm, window_named(window, mtm)?.load()?)))
+    {
+        window.setToolbar(Some(&NSToolbar::new(mtm)));
+        window.setToolbarStyle(NSWindowToolbarStyle::Unified);
+    }
+}
+
+/// Where the close, minimize and zoom buttons of the window whose address
+/// winit's `WindowId` is (`window`) are: `[left, top, width, height]` in
+/// points from the window's top-left corner, from the close button's left
+/// edge to the zoom button's right. `None` off the main thread, when no
+/// window has that address, or when it has no buttons.
+pub fn window_buttons(window: u64) -> Option<[u32; 4]> {
+    let mtm = MainThreadMarker::new()?;
+    let window = window_named(window, mtm)?.load()?;
+    // In window coordinates, whose origin is the bottom-left corner.
+    let close = window.standardWindowButton(NSWindowButton::CloseButton)?;
+    let zoom = window.standardWindowButton(NSWindowButton::ZoomButton)?;
+    let close = close.convertRect_toView(close.bounds(), None);
+    let zoom = zoom.convertRect_toView(zoom.bounds(), None);
+    let top = window.frame().size.height - close.origin.y - close.size.height;
+    // Rounded to whole points, a negative one 0, as `pixels` saturates.
+    Some([
+        pixels(close.origin.x),
+        pixels(top),
+        pixels(zoom.origin.x + zoom.size.width - close.origin.x),
+        pixels(close.size.height),
+    ])
 }
 
 /// The window an event goes to, by the key winit's `WindowId` has on

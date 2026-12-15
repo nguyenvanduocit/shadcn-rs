@@ -1793,7 +1793,7 @@ pub struct WindowHooks {
     pub close: CloseAction,
     /// How the window's title bar looks: the platform's own
     /// ([`TitleBar::Native`], the default) or the app's content drawn under
-    /// it ([`TitleBar::Transparent`]).
+    /// it ([`TitleBar::Transparent`], [`TitleBar::Unified`]).
     pub title_bar: TitleBar,
 }
 
@@ -1805,11 +1805,17 @@ pub enum TitleBar {
     Native,
     /// On macOS the app fills the whole window and the title bar draws
     /// nothing over it but the close, minimize and zoom buttons at the top
-    /// left; the title is hidden. The bar still moves the window by its strip
-    /// and zooms it on a double click, so the app keeps that strip (about 28
-    /// points) and the buttons' corner clear. Elsewhere it is
-    /// [`TitleBar::Native`].
+    /// left; the title is hidden. The bar is 28 points tall, the buttons
+    /// centred in it: the app keeps their corner clear. A click on the bar
+    /// reaches the app, and a drag of it still moves the window. Elsewhere it
+    /// is [`TitleBar::Native`].
     Transparent,
+    /// [`TitleBar::Transparent`] with the bar as tall as a window toolbar's
+    /// in macOS's unified style (52 points), the buttons centred in it and
+    /// further from the corner, as an app with a toolbar has them: room for
+    /// the app's own header beside them. Elsewhere it is
+    /// [`TitleBar::Native`].
+    Unified,
 }
 
 /// What closing the window (its close button, ⌘W, the client-drawn
@@ -2398,6 +2404,17 @@ impl Platform {
         self.state.as_ref().map_or(1.0, |s| f64_to_f32(s.window.scale_factor()))
     }
 
+    /// Where `w`'s buttons are over the app, under its transparent title
+    /// bar (macOS); none in full screen, where the bar is not over it.
+    fn window_buttons(&self, w: &Window) -> Option<[u32; 4]> {
+        #[cfg(target_os = "macos")]
+        if self.hooks.title_bar != TitleBar::Native && w.fullscreen().is_none() {
+            return gui_display::window_buttons(u64::from(w.id()));
+        }
+        let _ = w;
+        None
+    }
+
     /// Tell the UI thread what the decorations show, when that changed.
     fn follow_chrome(&mut self) {
         let Some(s) = &self.state else { return };
@@ -2413,6 +2430,7 @@ impl Platform {
             active: self.focused && self.app_active,
             dark: w.theme() == Some(Theme::Dark),
             resizable: w.is_resizable(),
+            window_buttons: self.window_buttons(w),
         };
         if chrome != self.chrome {
             self.tell(Said::Chrome(chrome.clone()));
@@ -2642,7 +2660,7 @@ impl ApplicationHandler<UserEvent> for Platform {
             .with_visible(false)
             .with_active(!self.hooks.open_inactive);
         #[cfg(target_os = "macos")]
-        let attrs = if self.hooks.title_bar == TitleBar::Transparent {
+        let attrs = if self.hooks.title_bar != TitleBar::Native {
             use winit::platform::macos::WindowAttributesExtMacOS;
             attrs
                 .with_titlebar_transparent(true)
@@ -2659,6 +2677,12 @@ impl ApplicationHandler<UserEvent> for Platform {
                 return;
             }
         };
+        // The content view is the whole window already, so the taller bar
+        // resizes nothing.
+        #[cfg(target_os = "macos")]
+        if self.hooks.title_bar == TitleBar::Unified {
+            gui_display::unified_title_bar(u64::from(window.id()));
+        }
         // winit has the compositor's first configure by now, so whether it
         // took the decorations is known before the first frame: if not, the
         // window draws its own and hides winit's.

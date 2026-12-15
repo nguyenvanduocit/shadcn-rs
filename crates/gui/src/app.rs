@@ -2482,6 +2482,16 @@ impl WindowHandler for Live {
         let signal = self.chrome;
         self.pipeline.turn_with(|p, t| {
             p.window_active_in(t, chrome.active);
+            let buttons = chrome.window_buttons.map(|[x, y, width, height]| {
+                use crate::convert::u32_to_f32 as f;
+                crate::Bounds {
+                    x: f(x),
+                    y: f(y),
+                    width: f(width),
+                    height: f(height),
+                }
+            });
+            crate::environment::put_window_buttons(t, buttons);
             signal.set(chrome);
         });
         true

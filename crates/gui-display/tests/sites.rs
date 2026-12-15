@@ -256,6 +256,13 @@ const MACOS_CALLS: &[(&str, (u32, u32))] = &[
     ("inLiveResize", (10, 6)),
     ("windowNumber", (10, 0)),
     ("makeKeyAndOrderFront", (10, 0)),
+    // The unified title bar: an empty toolbar and its style.
+    ("setToolbar", (10, 0)),
+    ("setToolbarStyle", (11, 0)),
+    // Where the window's buttons are (NSWindow, NSView).
+    ("standardWindowButton", (10, 2)),
+    ("convertRect_toView", (10, 0)),
+    ("bounds", (10, 0)),
     ("CGEvent", (10, 5)),
     ("eventWithCGEvent", (10, 5)),
     (
