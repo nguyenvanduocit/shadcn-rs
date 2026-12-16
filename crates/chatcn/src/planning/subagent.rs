@@ -132,6 +132,8 @@ pub struct SubagentProps {
     pub icon: Option<Icon>,
     /// Shows Retry on a failure.
     pub on_retry: Option<Callback<()>>,
+    /// Shows Open in the trace: opens the subagent's own run.
+    pub on_open: Option<Callback<()>>,
 }
 
 impl SubagentProps {
@@ -164,6 +166,13 @@ impl SubagentProps {
     #[must_use]
     pub fn on_retry(mut self, f: impl Fn() + 'static) -> Self {
         self.on_retry = Some(Callback::new(move |()| f()));
+        self
+    }
+
+    /// Set [`on_open`](Self::on_open).
+    #[must_use]
+    pub fn on_open(mut self, f: impl Into<Callback<()>>) -> Self {
+        self.on_open = Some(f.into());
         self
     }
 
@@ -565,6 +574,22 @@ fn trace(c: ChatcnHandle, data: Computed<SubagentProps>, latest: Latest<Subagent
         .child(show(
             move || data.with(|p| p.status == SubagentStatus::Failed),
             move || failure(c, data, latest),
+        ))
+        .child(show(
+            move || data.with(|p| p.on_open.is_some()),
+            move || {
+                div().margin_left(-8.0).child(
+                    button(ButtonVariant::Ghost, ButtonSize::Xs)
+                        .named("subagent-open")
+                        .icon_start(icon(Icon::ExternalLink))
+                        .child("Open")
+                        .on_click(move |_| {
+                            if let Some(f) = latest.now(|p| p.on_open.clone()) {
+                                let _ = f.call(());
+                            }
+                        }),
+                )
+            },
         ))
 }
 

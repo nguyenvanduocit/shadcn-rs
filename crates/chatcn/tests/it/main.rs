@@ -15,6 +15,7 @@ mod app_builder;
 mod apps_sdk;
 mod apps_sdk_batch31;
 mod billing;
+mod blocks;
 mod chat_layouts;
 mod code;
 mod collaboration;

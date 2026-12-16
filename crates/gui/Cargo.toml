@@ -54,7 +54,7 @@ winit = { version = "0.30", default-features = false, features = ["rwh_06", "x11
 # its compositor thread (ADR-0015): a QoS class on macOS, a thread priority on
 # Windows, a nice value (or rtkit) on Linux, behind a safe API.
 gdt-cpus = "0.2606"
-# The GPU renderer: wgpu (Metal on macOS, Vulkan on Linux, DX12 on Windows;
+# The GPU renderer: wgpu (Metal on macOS, Vulkan on Linux, Vulkan then DX12 on Windows;
 # no OpenGL: compute is required, ADR-0016), etagere to pack glyphs and icons into atlas pages as GPUI does,
 # pollster to wait on the adapter and on read-backs.
 wgpu = "30"

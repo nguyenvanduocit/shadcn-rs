@@ -1,13 +1,17 @@
 //! Coding thread, workspace, permission modes and turn queue.
 use super::chatbot::{
-    BlockChatActions, BlockPrompt, BlockSlot, ChatSlots, ChatbotHeader, ChatbotProps, chat_surface, column, control,
-    row, title_of,
+    BlockChatActions, BlockPrompt, BlockSlot, ChatSlots, ChatbotHeader, ChatbotProps, KeyHook, chat_surface, column,
+    control, row, title_of,
 };
-use crate::agents::{RunState, RunStatusProps, ToolRenderers, run_status};
+use crate::agents::renderers::loose_name;
+use crate::agents::{
+    RunState, RunStatusProps, TOOL_BASH_NAMES, TOOL_FILE_EDIT_NAMES, TOOL_FILE_WRITE_NAMES, ToolRenderers, run_status,
+};
 use crate::code::{
     ChangedFile, ChangedFilesProps, DiffFile, DiffViewerProps, TerminalProps, changed_files, diff_viewer, parse_patch,
     terminal,
 };
+use crate::composer::FileDrop;
 use crate::planning::{
     ContextMeterProps, QueuedMessage, TodoItem, TodoListProps, context_meter, queued_messages, todo_list,
 };
@@ -20,8 +24,16 @@ use gui::component::{dynamic_view, once::use_model, show};
 use gui::prelude::*;
 use gui::value::{IntoValue, Value};
 use gui::{Bind, Computed, Key, NamedKey, Signal};
-use gui::{Callback, Element, div, text, text_bound};
+use gui::{Callback, Element, div, text_bound};
 use std::{collections::BTreeMap, rc::Rc};
+
+/// The pane a narrow block shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NarrowPane {
+    Chat,
+    Workspace,
+    Side,
+}
 
 /// Component state or visual treatment.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -60,6 +72,14 @@ pub struct CodingAgentProps {
     pub model: Value<String>,
     /// Header actions.
     pub header_actions: Option<BlockSlot>,
+    /// Shown above the thread.
+    pub before_thread: Option<BlockSlot>,
+    /// Shown above the todo, queue and context dock, under the thread.
+    pub banner: Option<BlockSlot>,
+    /// A third pane after the workspace, shown while [`side_panel_open`](Self::side_panel_open) holds.
+    pub side_panel: Option<BlockSlot>,
+    /// Whether the side panel is open.
+    pub side_panel_open: Bind<bool>,
     /// Workspace.
     pub workspace: Value<CodingWorkspace>,
     /// Tool renderers.
@@ -68,6 +88,26 @@ pub struct CodingAgentProps {
     pub workspace_tab: Bind<CodingWorkspaceTab>,
     /// Follow activity.
     pub follow_activity: Value<bool>,
+    /// Whether queued messages can be switched to steer the run (on by default).
+    pub steer: bool,
+    /// Whether the permission mode can change while a run is busy (off by default).
+    pub mode_while_busy: bool,
+    /// The composer's draft when the caller owns it, to put an edited request back; the block's own otherwise.
+    pub draft: Option<Signal<String>>,
+    /// Extends how each message's parts draw, e.g. the caller's data parts with
+    /// [`MessagePartsProps::data`](crate::conversation::MessagePartsProps::data).
+    #[expect(
+        clippy::type_complexity,
+        reason = "the parts hook's whole signature, read at the call site"
+    )]
+    pub message_parts: Option<
+        Rc<
+            dyn Fn(
+                gui::Computed<ChatcnMessage>,
+                crate::conversation::MessagePartsProps,
+            ) -> crate::conversation::MessagePartsProps,
+        >,
+    >,
     /// Permission modes.
     pub permission_modes: Value<Vec<PermissionModeOption>>,
     /// Permission mode.
@@ -88,6 +128,14 @@ pub struct CodingAgentProps {
     pub split_at: Value<f32>,
     /// Full height.
     pub full_height: Value<bool>,
+    /// Whether the composer takes files (default off).
+    pub attachments: Value<bool>,
+    /// The failure the thread shows, if any.
+    pub error: Value<Option<String>>,
+    /// The host's channel for files dropped or pasted on the composer.
+    pub file_drop: Option<FileDrop>,
+    /// Opens the host's file picker; the picked files land on the given channel.
+    pub on_pick_files: Option<Callback<FileDrop>>,
 }
 impl Default for CodingAgentProps {
     fn default() -> Self {
@@ -99,10 +147,18 @@ impl Default for CodingAgentProps {
             branch: Value::Fixed("".to_owned()),
             model: Value::Fixed("".to_owned()),
             header_actions: None,
+            before_thread: None,
+            banner: None,
+            side_panel: None,
+            side_panel_open: Bind::default_value(false),
             workspace: Value::Fixed(CodingWorkspace::default()),
             tool_renderers: None,
             workspace_tab: Bind::default(),
             follow_activity: Value::Fixed(true),
+            steer: true,
+            mode_while_busy: false,
+            draft: None,
+            message_parts: None,
             permission_modes: Value::Fixed(permission_modes()),
             permission_mode: Bind::default_value("ask".to_owned()),
             context: Value::Fixed(None),
@@ -113,11 +169,15 @@ impl Default for CodingAgentProps {
             empty_description: Value::Fixed("Describe a change or ask about this workspace.".to_owned()),
             split_at: Value::Fixed(768.0),
             full_height: Value::Fixed(false),
+            attachments: Value::Fixed(false),
+            error: Value::Fixed(None),
+            file_drop: None,
+            on_pick_files: None,
         }
     }
 }
 impl CodingAgentProps {
-    setters!(actions: BlockChatActions, header_actions: Option<BlockSlot>, tool_renderers: Option<ToolRenderers>, workspace_tab: Bind<CodingWorkspaceTab>, permission_mode: Bind<String>, queue: Bind<Vec<QueuedMessage>>);
+    setters!(actions: BlockChatActions, header_actions: Option<BlockSlot>, before_thread: Option<BlockSlot>, banner: Option<BlockSlot>, side_panel: Option<BlockSlot>, side_panel_open: Bind<bool>, tool_renderers: Option<ToolRenderers>, workspace_tab: Bind<CodingWorkspaceTab>, permission_mode: Bind<String>, queue: Bind<Vec<QueuedMessage>>, file_drop: Option<FileDrop>);
     /// Bind messages to a value or getter.
     #[must_use]
     pub fn messages<M>(mut self, value: impl IntoValue<Vec<ChatcnMessage>, M>) -> Self {
@@ -164,6 +224,42 @@ impl CodingAgentProps {
     #[must_use]
     pub fn follow_activity<M>(mut self, value: impl IntoValue<bool, M>) -> Self {
         self.follow_activity = value.into_value();
+        self
+    }
+
+    /// Whether queued messages can be switched to steer the run.
+    #[must_use]
+    pub const fn steer(mut self, on: bool) -> Self {
+        self.steer = on;
+        self
+    }
+
+    /// Extend how each message's parts draw: `f` gets the message and the block's props and returns them, e.g.
+    /// with the caller's data renderers added.
+    #[must_use]
+    pub fn message_parts(
+        mut self,
+        f: impl Fn(
+            gui::Computed<ChatcnMessage>,
+            crate::conversation::MessagePartsProps,
+        ) -> crate::conversation::MessagePartsProps
+        + 'static,
+    ) -> Self {
+        self.message_parts = Some(Rc::new(f));
+        self
+    }
+
+    /// Own the composer's draft.
+    #[must_use]
+    pub const fn draft(mut self, draft: Signal<String>) -> Self {
+        self.draft = Some(draft);
+        self
+    }
+
+    /// Whether the permission mode can change while a run is busy: for a runtime that applies it mid-run.
+    #[must_use]
+    pub const fn mode_while_busy(mut self, on: bool) -> Self {
+        self.mode_while_busy = on;
         self
     }
 
@@ -222,6 +318,39 @@ impl CodingAgentProps {
         self.full_height = value.into_value();
         self
     }
+
+    /// Bind attachments to a value or getter.
+    #[must_use]
+    pub fn attachments<M>(mut self, value: impl IntoValue<bool, M>) -> Self {
+        self.attachments = value.into_value();
+        self
+    }
+
+    /// Bind error to a value or getter.
+    #[must_use]
+    pub fn error<M>(mut self, value: impl IntoValue<Option<String>, M>) -> Self {
+        self.error = value.into_value();
+        self
+    }
+
+    /// Open the host's file picker from the composer's attach button.
+    #[must_use]
+    pub fn on_pick_files(mut self, f: impl Fn(FileDrop) + 'static) -> Self {
+        self.on_pick_files = Some(Callback::from(f));
+        self
+    }
+}
+impl CodingAgentProps {
+    /// Whether the side panel starts open when locally owned.
+    pub fn default_side_panel_open(mut self, value: bool) -> Self {
+        self.side_panel_open = self.side_panel_open.with_default(value);
+        self
+    }
+    /// Observe the side panel opening and closing.
+    pub fn on_side_panel_open_change(mut self, action: impl Into<Callback<bool>>) -> Self {
+        self.side_panel_open = self.side_panel_open.on_change(action);
+        self
+    }
 }
 impl CodingAgentProps {
     /// Initial workspace tab when locally owned.
@@ -276,13 +405,15 @@ fn workspace(
     let mut terminal_view = None;
     let mut todos = None;
     let mut touched = None;
+    let named = |names: &[&str], name: &str| names.iter().any(|n| loose_name(n) == name);
     for tool in messages.iter().flat_map(ChatcnMessage::tools) {
-        if matches!(tool.name.as_str(), "todo_write" | "update_plan") {
-            if let Some(input) = &tool.input {
-                todos = Some(TodoItem::from_todo_write(input));
-            }
+        let name = loose_name(&tool.name);
+        if matches!(name.as_str(), "todowrite" | "updateplan")
+            && let Some(input) = &tool.input
+        {
+            todos = Some(TodoItem::from_todo_write(input));
         }
-        if matches!(tool.name.as_str(), "bash" | "run_command" | "shell" | "execute_command") {
+        if named(TOOL_BASH_NAMES, &name) {
             let output = field(tool, "output")
                 .or_else(|| field(tool, "stdout"))
                 .or_else(|| tool.output.as_ref()?.as_str().map(str::to_owned))
@@ -303,17 +434,19 @@ fn workspace(
             );
             touched = Some((tool.tool_call_id.clone(), CodingWorkspaceTab::Terminal));
         }
-        if matches!(
-            tool.name.as_str(),
-            "edit_file" | "write_file" | "apply_patch" | "file_edit" | "file_write"
-        ) {
+        if named(TOOL_FILE_EDIT_NAMES, &name) || named(TOOL_FILE_WRITE_NAMES, &name) {
             if let Some(patch) = field(tool, "patch").or_else(|| field(tool, "diff")) {
                 for diff in parse_patch(&patch, tool.display_state().is_running()) {
                     files.insert(diff.path.clone(), (diff.changed(), diff));
                 }
             } else if let Some(path) = field(tool, "path").or_else(|| field(tool, "file_path")) {
-                let old = field(tool, "old_text").unwrap_or_default();
-                if let Some(new) = field(tool, "content").or_else(|| field(tool, "new_text")) {
+                let old = field(tool, "old_text")
+                    .or_else(|| field(tool, "old_string"))
+                    .unwrap_or_default();
+                if let Some(new) = field(tool, "content")
+                    .or_else(|| field(tool, "new_text"))
+                    .or_else(|| field(tool, "new_string"))
+                {
                     let diff = DiffViewerProps::of_texts(path.clone(), old, new).shown_file();
                     files.insert(path, (diff.changed(), diff));
                 }
@@ -347,7 +480,10 @@ pub fn coding_agent(p: CodingAgentProps) -> Element {
             move |q, _| listed.set(q.clone().unwrap_or_default()),
         );
         let manual = Signal::new(false);
-        let narrow_workspace = Signal::new(false);
+        let narrow_pane = Signal::new(NarrowPane::Chat);
+        let side_open = use_model(p.side_panel_open.clone());
+        let has_side = p.side_panel.is_some();
+        let side_shown = move || has_side && side_open.get().unwrap_or(false);
         let measured = Signal::new(0.0_f32);
         let threshold = p.split_at.clone();
         let wide = move || measured.get() >= read(&threshold).max(480.0);
@@ -357,10 +493,12 @@ pub fn coding_agent(p: CodingAgentProps) -> Element {
         let _follow = gui::watch(
             move || (current.with(|x| x.1.clone()), read(&follow)),
             move |(touched, follow), _| {
-                if !manual.get_untracked() && *follow && !tab.is_controlled() {
-                    if let Some((_, next)) = touched {
-                        tab.set(*next);
-                    }
+                if !manual.get_untracked()
+                    && *follow
+                    && !tab.is_controlled()
+                    && let Some((_, next)) = touched
+                {
+                    tab.set(*next);
                 }
             },
         );
@@ -368,11 +506,15 @@ pub fn coding_agent(p: CodingAgentProps) -> Element {
         let status = Computed::new(move || read(&source));
         let serial = Signal::new(0_u64);
         let out = p.actions.send.clone();
-        let queued_ready = out.clone();
+        let enqueue = p.actions.enqueue.clone();
+        let queued_ready = out.clone().filter(|_| enqueue.is_none());
         let mut actions = p.actions.clone();
         actions.send = out.map(|out| {
             Callback::new(move |prompt: BlockPrompt| {
                 if status.get_untracked().is_busy() {
+                    if let Some(enqueue) = &enqueue {
+                        return enqueue.call(prompt).unwrap_or(false);
+                    }
                     let mut next = queue.get_untracked().unwrap_or_default();
                     let id = loop {
                         let n = serial.get_untracked();
@@ -417,11 +559,12 @@ pub fn coding_agent(p: CodingAgentProps) -> Element {
             },
         );
         let permits = p.permission_modes.clone();
+        let mode_while_busy = p.mode_while_busy;
         let permit_keys = permits.clone();
         let tools: BlockSlot = Rc::new(move || {
             let permits = permits.clone();
             dynamic_view(
-                move || (read(&permits), status.get().is_busy()),
+                move || (read(&permits), !mode_while_busy && status.get().is_busy()),
                 move |(modes, busy)| {
                     permission_mode(PermissionModeProps::default().modes(modes.clone()).disabled(*busy))
                         .value(move || permission.get().unwrap_or_default())
@@ -430,13 +573,14 @@ pub fn coding_agent(p: CodingAgentProps) -> Element {
             )
             .into_element()
         });
-        let key: Rc<dyn Fn(&gui::KeyEvent) -> bool> = Rc::new(move |e| {
+        let key: KeyHook = Rc::new(move |e| {
             if e.modifiers.control && matches!(&e.key,Key::Character(k) if k.as_str().as_bytes()==[96]) {
                 manual.set(true);
                 tab.set(CodingWorkspaceTab::Terminal);
-                narrow_workspace.set(true);
+                narrow_pane.set(NarrowPane::Workspace);
                 true
-            } else if e.is(NamedKey::Tab) && e.modifiers.shift && !status.get_untracked().is_busy() {
+            } else if e.is(NamedKey::Tab) && e.modifiers.shift && (mode_while_busy || !status.get_untracked().is_busy())
+            {
                 let modes = read(&permit_keys);
                 let old = permission.get_untracked().unwrap_or_default();
                 let next = next_permission_mode(&modes, &old);
@@ -449,8 +593,11 @@ pub fn coding_agent(p: CodingAgentProps) -> Element {
             }
         });
         let context = p.context.clone();
+        let steer = p.steer;
+        let banner = p.banner.clone();
         let dock: BlockSlot = Rc::new(move || {
             column(6.0)
+                .children(banner.as_ref().map(|f| f()))
                 .child(show(
                     move || current.with(|x| x.0.todos.as_ref().is_some_and(|v| !v.is_empty())),
                     move || {
@@ -460,10 +607,13 @@ pub fn coding_agent(p: CodingAgentProps) -> Element {
                 .child(show(
                     move || listed.with(|v| !v.is_empty()),
                     move || {
-                        queued_messages().items(listed).on_items_change(move |new| {
-                            queue.set(new);
-                            listed.set(queue.get_untracked().unwrap_or_default());
-                        })
+                        queued_messages()
+                            .modes(steer)
+                            .items(listed)
+                            .on_items_change(move |new| {
+                                queue.set(new);
+                                listed.set(queue.get_untracked().unwrap_or_default());
+                            })
                     },
                 ))
                 .child(show(
@@ -484,7 +634,7 @@ pub fn coding_agent(p: CodingAgentProps) -> Element {
         let title = p.clone();
         let header_meta = p.clone();
         let props = p.clone();
-        let draft = Signal::new(String::new());
+        let draft = p.draft.unwrap_or_else(|| Signal::new(String::new()));
         let chat = move || {
             let (messages, placeholder, queued) = (
                 props.messages.clone(),
@@ -495,9 +645,12 @@ pub fn coding_agent(p: CodingAgentProps) -> Element {
                 ChatbotProps {
                     empty_title: props.empty_title.clone(),
                     empty_description: props.empty_description.clone(),
+                    attachments: props.attachments.clone(),
+                    error: props.error.clone(),
+                    file_drop: props.file_drop,
+                    on_pick_files: props.on_pick_files.clone(),
                     ..ChatbotProps::default()
                         .header(ChatbotHeader::Hidden)
-                        .attachments(false)
                         .messages(move || Some(read(&messages)))
                         .status(move || Some(status.get()))
                         .actions(actions.clone())
@@ -512,6 +665,8 @@ pub fn coding_agent(p: CodingAgentProps) -> Element {
                 },
                 ChatSlots {
                     draft: Some(draft),
+                    before_thread: props.before_thread.clone(),
+                    parts: props.message_parts.clone(),
                     before_composer: Some(dock.clone()),
                     tools: Some(tools.clone()),
                     key: Some(key.clone()),
@@ -580,8 +735,7 @@ pub fn coding_agent(p: CodingAgentProps) -> Element {
                                                 file.map_or_else(DiffViewerProps::default, DiffViewerProps::of)
                                             })
                                         },
-                                    ))
-                                    .child(show(move || path.with(Option::is_none), || text("No changes yet"))),
+                                    )),
                             )
                             .finish(),
                         cx.content(CodingWorkspaceTab::Terminal)
@@ -605,6 +759,8 @@ pub fn coding_agent(p: CodingAgentProps) -> Element {
         let show_meta = wide.clone();
         let narrow = wide.clone();
         let chat_wide = wide.clone();
+        let side_wide = wide.clone();
+        let side = p.side_panel.clone();
         column(0.0)
             .named("coding-agent")
             .width(pct(100.0))
@@ -663,10 +819,15 @@ pub fn coding_agent(p: CodingAgentProps) -> Element {
                     row(4.0)
                         .padding(6.0)
                         .child(control("coding-agent-show-chat", "Chat", move || {
-                            narrow_workspace.set(false)
+                            narrow_pane.set(NarrowPane::Chat)
                         }))
                         .child(control("coding-agent-show-workspace", "Workspace", move || {
-                            narrow_workspace.set(true)
+                            narrow_pane.set(NarrowPane::Workspace)
+                        }))
+                        .child(show(side_shown, move || {
+                            control("coding-agent-show-side", "Panel", move || {
+                                narrow_pane.set(NarrowPane::Side)
+                            })
                         }))
                 },
             ))
@@ -677,14 +838,26 @@ pub fn coding_agent(p: CodingAgentProps) -> Element {
                             resizable_panel(chat)
                                 .default_size(55.0)
                                 .min_size(28.0)
-                                .shown(move || chat_wide() || !narrow_workspace.get()),
+                                .shown(move || chat_wide() || narrow_pane.get() == NarrowPane::Chat),
                         )
                         .handle(resizable_handle())
                         .panel(
                             resizable_panel(editor)
                                 .default_size(45.0)
                                 .min_size(24.0)
-                                .shown(move || wide() || narrow_workspace.get()),
+                                .shown(move || wide() || narrow_pane.get() == NarrowPane::Workspace),
+                        )
+                        .handle(resizable_handle())
+                        .panel(
+                            resizable_panel(move || {
+                                div()
+                                    .named("coding-agent-side")
+                                    .height(pct(100.0))
+                                    .children(side.as_ref().map(|f| f()))
+                            })
+                            .default_size(30.0)
+                            .min_size(18.0)
+                            .shown(move || side_shown() && (side_wide() || narrow_pane.get() == NarrowPane::Side)),
                         ),
                 ),
             )

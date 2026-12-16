@@ -847,10 +847,14 @@ fn told_text(t: &Told) -> String {
         Told::Visible(false) => "hidden".to_owned(),
         Told::Chrome(c) => {
             let on = [c.client, c.maximized, c.fullscreen, c.active, c.dark, c.resizable];
+            let buttons = c
+                .window_buttons
+                .map(|b| format!("buttons{}", b.map(|v| v.to_string()).join(",")));
             let flags: Vec<&str> = CHROME_FLAGS
                 .iter()
                 .zip(on)
                 .filter_map(|(n, on)| on.then_some(*n))
+                .chain(buttons.as_deref())
                 .collect();
             let flags = if flags.is_empty() {
                 "none".to_owned()
@@ -912,6 +916,15 @@ fn parse_told(w: &[&str]) -> Result<Option<Told>, String> {
                 ..crate::window::Chrome::default()
             };
             for flag in flags.split('+').filter(|f| *f != "none") {
+                if let Some(at) = flag.strip_prefix("buttons") {
+                    let at: Vec<u32> = at
+                        .split(',')
+                        .map(str::parse)
+                        .collect::<Result<_, _>>()
+                        .map_err(|_| format!("not window buttons: {flag}"))?;
+                    c.window_buttons = Some(at.try_into().map_err(|_| format!("not window buttons: {flag}"))?);
+                    continue;
+                }
                 let on = match flag {
                     "client" => &mut c.client,
                     "maximized" => &mut c.maximized,
@@ -2498,6 +2511,22 @@ mod tests {
             Ok(mut back) if back.events.len() == 1 => back.events.remove(0).event,
             other => panic!("{text} read back as {other:?}"),
         }
+    }
+
+    #[test]
+    fn window_buttons_round_trip_and_an_older_chrome_line_reads_as_none() {
+        let chrome = crate::window::Chrome {
+            title: "cove".to_owned(),
+            active: true,
+            window_buttons: Some([19, 19, 60, 14]),
+            ..crate::window::Chrome::default()
+        };
+        let told = Event::Told(Told::Chrome(chrome));
+        assert_eq!(round_trip(told.clone()), told);
+        let older = InputLog::parse("gui-input-log 3\n0 chrome active \"cove\"\n").expect("an older chrome line");
+        assert!(
+            matches!(&older.events[..], [Stamped { event: Event::Told(Told::Chrome(c)), .. }] if c.window_buttons.is_none() && c.active)
+        );
     }
 
     #[test]

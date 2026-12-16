@@ -131,6 +131,9 @@ pub struct Pipeline {
     /// The renderer lost what it held (a render panic): the next commit
     /// carries everything (ADR-0015's invariant 7).
     resend: bool,
+    /// What a frame is cleared to where the root does not cover it with an
+    /// opaque background: white, unless [`RunOptions::background`] says.
+    background: Color,
     /// The frame HUD as last painted, drawn over every commit until the next.
     hud: Option<Scene>,
     input_state: InputState,
@@ -330,6 +333,7 @@ impl Pipeline {
             held: Held::default(),
             commits: 0,
             resend: false,
+            background: Color::WHITE,
             hud: None,
             input_state: InputState::default(),
             diff: LayoutDiff::default(),
@@ -1435,6 +1439,7 @@ impl Pipeline {
         // Commit what changed since the last commit, with the glyph tables
         // it needs (all of them to a renderer that has none yet), into the
         // commit the renderer last gave back.
+        let clear = self.background;
         let full = self.commits == 0 || std::mem::take(&mut self.resend);
         let mut commit = target.spare().unwrap_or_default();
         // The reach's and the pull's buffers go back with the commit, for
@@ -1452,7 +1457,7 @@ impl Pipeline {
         crate::profile::wire::settle_binding();
         let ((), recorded) = heap::measure(|| {
             reactive::in_phase(reactive::Phase::Paint, false, || {
-                let background = crate::paint::window_background(frame, size, scale, Color::WHITE);
+                let background = crate::paint::window_background(frame, size, scale, clear);
                 paint.track(|| {
                     crate::layout::publication_step(|| {
                         painter.record(frame, text, size, scale, background, full, &mut commit);
@@ -1786,6 +1791,7 @@ impl Pipeline {
         // is dropped inside it. A build that panicked keeps its panic,
         // raised before any of a drop: a dropped sample raises it, never
         // skipped with it.
+        let clear = self.background;
         let (motion, size_now, input, text, tree, painter) = (
             &self.motion,
             self.size,
@@ -1822,7 +1828,7 @@ impl Pipeline {
                         Some(tree),
                     );
                     crate::engine::cancel_point();
-                    let background = crate::paint::window_background(&cold, size, scale, Color::WHITE);
+                    let background = crate::paint::window_background(&cold, size, scale, clear);
                     let scene = painter.cold(&cold, text, size, scale, background);
                     crate::engine::cancel_point();
                     let live = tree.frame();
@@ -2286,7 +2292,7 @@ impl PartialEq for FrameObserver {
 impl Eq for FrameObserver {}
 
 /// How the app runs in its window.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 #[non_exhaustive]
 pub struct RunOptions {
     /// Debug tools used while this window runs.
@@ -2303,6 +2309,10 @@ pub struct RunOptions {
     /// Where the UI thread's frame records go (ADR-0051 §4): the UI side
     /// of a [`crate::profile::pool`], attached as the window starts.
     pub profile: Option<crate::profile::Sink>,
+    /// What each frame is cleared to where the app's root does not paint an
+    /// opaque background; white when unset. A transparent colour leaves those
+    /// pixels transparent, for an offscreen app shown in a layered window.
+    pub background: Option<Color>,
 }
 
 impl RunOptions {
@@ -2319,6 +2329,8 @@ impl RunOptions {
         field: Option<crate::field::FieldConfig> => [],
         /// Set [`profile`](Self::profile).
         profile: Option<crate::profile::Sink> => [],
+        /// Set [`background`](Self::background).
+        background: Option<Color> => [],
     );
 }
 
@@ -2633,6 +2645,16 @@ impl WindowHandler for Live {
         let signal = self.chrome;
         self.pipeline.turn_with(|p, t| {
             p.window_active_in(t, chrome.active);
+            let buttons = chrome.window_buttons.map(|[x, y, width, height]| {
+                use crate::convert::u32_to_f32 as f;
+                crate::Bounds {
+                    x: f(x),
+                    y: f(y),
+                    width: f(width),
+                    height: f(height),
+                }
+            });
+            crate::environment::put_window_buttons(t, buttons);
             signal.set(chrome);
         });
         true
@@ -2788,6 +2810,34 @@ where
     )
 }
 
+/// [`run_until_closed`] with `hooks` into the native window: opened
+/// without activating it, its handle handed to the app, told when typing
+/// starts and ends.
+///
+/// # Errors
+///
+/// As [`run_until_closed`].
+pub fn run_until_closed_with<C>(
+    title: &str,
+    setup: impl FnOnce() -> C + Send + 'static,
+    mut options: RunOptions,
+    hooks: window::WindowHooks,
+) -> Result<(), String>
+where
+    C: FnOnce() -> Element + Clone + 'static,
+{
+    if let Some(log) = std::env::var_os("GUI_REPLAY") {
+        crate::field::run_replay(log, setup, options);
+    }
+    let field = crate::field::FieldConfig::configured(options.field.take());
+    window::run_field_until_closed_with(
+        title,
+        window::UiStart::App(Box::new(move || live(setup, options))),
+        field,
+        hooks,
+    )
+}
+
 /// The app as [`run`] runs it, on its UI and render threads with no window
 /// (ADR-0015): the render thread draws `size` physical pixels at `scale`
 /// every `interval`, and the caller is the platform thread, sending input
@@ -2852,6 +2902,9 @@ where
         pipeline.toggle_overlay();
     }
     pipeline.motion().set_reduced(options.reduced_motion);
+    if let Some(c) = options.background {
+        pipeline.background = c;
+    }
     Box::new(Live {
         pipeline,
         log: debug.log,

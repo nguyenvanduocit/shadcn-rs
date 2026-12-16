@@ -538,6 +538,7 @@ pub(crate) struct WindowSignals {
     pub(crate) active: Owned<bool>,
     pub(crate) size: Owned<Option<(f32, f32)>>,
     pub(crate) visible: Owned<bool>,
+    pub(crate) window_buttons: Owned<Option<crate::Bounds>>,
 }
 
 impl WindowSignals {
@@ -547,6 +548,7 @@ impl WindowSignals {
             active: Owned::labeled("window active", true),
             size: Owned::labeled("window size", None),
             visible: Owned::labeled("window visible", true),
+            window_buttons: Owned::labeled("window buttons", None),
         }
     }
 
@@ -555,6 +557,7 @@ impl WindowSignals {
         self.active.dispose_quietly();
         self.size.dispose_quietly();
         self.visible.dispose_quietly();
+        self.window_buttons.dispose_quietly();
     }
 }
 

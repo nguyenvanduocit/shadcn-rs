@@ -20,7 +20,7 @@ use gui::component::once::component;
 use gui::component::{dynamic_view, each, once::use_model, show};
 use gui::prelude::*;
 use gui::value::{IntoValue, Value};
-use gui::{Bind, Computed, Div, Key, Role, Signal, TextField};
+use gui::{Bind, Computed, Div, Key, Signal, TextField};
 use gui::{Callback, Element, div, text, text_bound};
 use shadcn::{ButtonSize, ButtonVariant, button};
 use std::rc::Rc;
@@ -99,11 +99,27 @@ pub struct BlockChatActions {
     pub approve: Option<Callback<(String, ApprovalScope)>>,
     /// Deny a pending call, with an optional reason.
     pub deny: Option<Callback<(String, Option<String>)>>,
+    /// Hand a request sent while a run is busy to the caller's queue, and return whether it was taken. Set, the
+    /// coding block keeps no queue of its own and delivers nothing when the run ends: the caller's queue is the
+    /// truth.
+    pub enqueue: Option<Callback<BlockPrompt, bool>>,
+    /// Edit a sent request: hears the message's id and its text. Set, user messages show Edit.
+    pub edit: Option<Callback<(String, String)>>,
 }
 impl BlockChatActions {
     /// Register a sender whose result decides whether the draft clears.
     pub fn on_send(mut self, f: impl Fn(BlockPrompt) -> bool + 'static) -> Self {
         self.send = Some(Callback::new(f));
+        self
+    }
+    /// Register an editor for sent requests; it hears the message's id and text.
+    pub fn on_edit(mut self, f: impl Fn((String, String)) + 'static) -> Self {
+        self.edit = Some(Callback::new(f));
+        self
+    }
+    /// Register the caller's queue for requests sent while a run is busy.
+    pub fn on_enqueue(mut self, f: impl Fn(BlockPrompt) -> bool + 'static) -> Self {
+        self.enqueue = Some(Callback::new(f));
         self
     }
     setters!(stop:Option<Callback<()>>,regenerate:Option<Callback<Option<String>>>,
@@ -409,9 +425,14 @@ impl ChatbotProps {
     }
 }
 
+/// A composer key hook: true when it handled the key.
+pub(crate) type KeyHook = Rc<dyn Fn(&gui::KeyEvent) -> bool>;
+
 /// Optional composition used by the agent blocks.
 #[derive(Clone, Default)]
 pub(crate) struct ChatSlots {
+    /// Shown above the thread.
+    pub(crate) before_thread: Option<BlockSlot>,
     /// The before composer for this record.
     pub(crate) before_composer: Option<BlockSlot>,
     /// The tools for this record.
@@ -419,7 +440,7 @@ pub(crate) struct ChatSlots {
     /// The parts for this record.
     pub(crate) parts: Option<crate::chat_layouts::core::Parts>,
     /// The key for this record.
-    pub(crate) key: Option<Rc<dyn Fn(&gui::KeyEvent) -> bool>>,
+    pub(crate) key: Option<KeyHook>,
     /// The queue while busy for this record.
     pub(crate) queue_while_busy: bool,
     /// Whether to hide the composer.
@@ -627,7 +648,7 @@ pub(crate) fn chat_surface(p: ChatbotProps, slots: ChatSlots) -> Element {
         let files = Signal::new(Vec::<BlockAttachment>::new());
         let serial = Signal::new(0_u64);
         let file_error = Signal::new(String::new());
-        let drop = p.file_drop.clone().unwrap_or_default();
+        let drop = p.file_drop.unwrap_or_default();
         let attachment_props = p.clone();
         let uploads = Computed::new(move || read(&attachment_props.uploads));
         let send_guard = OnePress::new(|| ());
@@ -660,8 +681,9 @@ pub(crate) fn chat_surface(p: ChatbotProps, slots: ChatSlots) -> Element {
         let queue = slots.queue_while_busy;
         let allow_attachments = p.attachments.clone();
         let uploader = p.upload_file.is_some();
+        let can_send = send_action.is_some();
         let ready = move || {
-            send_action.is_some()
+            can_send
                 && !waiting.get()
                 && (queue || !status.get().is_busy())
                 && (!read(&allow_attachments)
@@ -743,7 +765,7 @@ pub(crate) fn chat_surface(p: ChatbotProps, slots: ChatSlots) -> Element {
         let prompt_label = p.placeholder.clone();
         let files_present = p.attachments.clone();
         let incoming = p.attachments.clone();
-        let drop_for_host = drop.clone();
+        let drop_for_host = drop;
         let picker = p.on_pick_files.clone();
         let upload = p.upload_file.clone();
         let rejected = p.clone();
@@ -759,7 +781,7 @@ pub(crate) fn chat_surface(p: ChatbotProps, slots: ChatSlots) -> Element {
                 }
             })
             .placeholder(move || read(&prompt_label))
-            .ready(move || ready())
+            .ready(ready)
             .has_content(move || read(&files_present) && files.with(|v| !v.is_empty()))
             .clear_on_submit(false)
             .rules(FileRules::accept(&p.accept).max_size(Some(p.max_file_size)))
@@ -792,7 +814,7 @@ pub(crate) fn chat_surface(p: ChatbotProps, slots: ChatSlots) -> Element {
             })
             .on_pick(move || {
                 if let Some(f) = &picker {
-                    f.call(drop_for_host.clone());
+                    f.call(drop_for_host);
                 }
             })
             .on_stop(move || {
@@ -803,7 +825,7 @@ pub(crate) fn chat_surface(p: ChatbotProps, slots: ChatSlots) -> Element {
         let can_pick = p.on_pick_files.is_some();
         let model_opts = Computed::new(move || (read(&picker_props.models), read(&picker_props.providers)));
         let custom_tools = slots.tools.clone();
-        let live_stop = stop.clone();
+        let live_stop = stop;
         let send_files = p.attachments.clone();
         let prompt = prompt_input(composer_props);
         let prompt = match draft {
@@ -851,8 +873,8 @@ pub(crate) fn chat_surface(p: ChatbotProps, slots: ChatSlots) -> Element {
                                 .on_change(move |v| effort.set(Some(v)))
                         },
                     ))
-                    .child(show(
-                        move || can_stop && queue && status.get().is_busy(),
+                    .child(show(move || can_stop && queue && status.get().is_busy(), {
+                        let live_stop = live_stop.clone();
                         move || {
                             control("chatbot-stop", "Stop", {
                                 let f = live_stop.clone();
@@ -860,8 +882,8 @@ pub(crate) fn chat_surface(p: ChatbotProps, slots: ChatSlots) -> Element {
                                     f();
                                 }
                             })
-                        },
-                    ))
+                        }
+                    }))
             })
             .attachments(
                 move || read(&send_files) && files.with(|v| !v.is_empty()),
@@ -888,7 +910,7 @@ pub(crate) fn chat_surface(p: ChatbotProps, slots: ChatSlots) -> Element {
                                     })
                                 })
                                 .into_value();
-                                let matches = id.clone();
+                                let matches = id;
                                 a.progress = (move || {
                                     uploads.with(|u| {
                                         u.iter()
@@ -907,7 +929,7 @@ pub(crate) fn chat_surface(p: ChatbotProps, slots: ChatSlots) -> Element {
                 },
             );
         let source = p.clone();
-        let empty_send = send.clone();
+        let empty_send = send;
         let chat = Chat {
             messages: (move || messages.get()).into_value(),
             status: (move || {
@@ -920,19 +942,17 @@ pub(crate) fn chat_surface(p: ChatbotProps, slots: ChatSlots) -> Element {
             .into_value(),
             ..Chat::default()
         };
-        let renderers = p
-            .tool_renderers
-            .clone()
-            .unwrap_or_else(|| ToolRenderers::all().extend(crate::media::tool_image_gen_renderers()));
+        let renderers = p.tool_renderers.clone().unwrap_or_else(ToolRenderers::all);
         let part_actions = actions.clone();
         let variant = p.tool_variant;
         let parts_next = slots.parts.clone();
         let feedback = p.on_feedback.clone();
-        let retry = actions.regenerate.clone();
+        let edit = actions.edit.clone();
+        let retry = actions.regenerate;
         let feedback_retry = retry.clone();
         let head = p.title.clone();
         let bar = p.header_actions.clone();
-        let reset_button = new_chat.clone();
+        let reset_button = new_chat;
         let latest = Computed::new(move || messages.with(|m| m.last().map(|x| x.id.clone())));
         let stopped = Computed::new(move || last_stopped.get());
         let error_slot = error;
@@ -979,6 +999,7 @@ pub(crate) fn chat_surface(p: ChatbotProps, slots: ChatSlots) -> Element {
                 ChatbotHeader::Custom(f) => f(),
                 ChatbotHeader::Hidden => Element::Empty,
             })
+            .children(slots.before_thread.as_ref().map(|f| f()))
             .child(thread(
                 c,
                 &chat,
@@ -1005,7 +1026,7 @@ pub(crate) fn chat_surface(p: ChatbotProps, slots: ChatSlots) -> Element {
                                     Vec::new()
                                 }
                             })
-                            .on_suggestion(move |text| send(text)),
+                            .on_suggestion(send),
                         Element::Empty,
                     )
                     .into_element()
@@ -1022,7 +1043,19 @@ pub(crate) fn chat_surface(p: ChatbotProps, slots: ChatSlots) -> Element {
                 .below(move |m, _| {
                     let feedback = feedback.clone();
                     let retry = feedback_retry.clone();
+                    let edit = edit.clone();
                     column(2.0)
+                        .when_some(edit, |d, f| {
+                            d.child(show(
+                                move || m.with(|m| m.role == crate::Role::User),
+                                move || {
+                                    let f = f.clone();
+                                    control("chatbot-edit", "Edit message", move || {
+                                        f.call(m.with(|m| (m.id.clone(), m.text())));
+                                    })
+                                },
+                            ))
+                        })
                         .child(feedback_row(
                             m,
                             move || status.get(),

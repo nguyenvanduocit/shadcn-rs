@@ -24,6 +24,7 @@
 pub mod decoration;
 
 pub use decoration::{Chrome, Edge, WindowAction};
+pub use winit::raw_window_handle::RawWindowHandle;
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -37,6 +38,7 @@ use winit::dpi::{LogicalPosition, LogicalSize};
 use winit::event::{DeviceId, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{NativeKeyCode, PhysicalKey};
+use winit::raw_window_handle::HasWindowHandle;
 use winit::window::{CursorIcon, Theme, Window, WindowAttributes, WindowId};
 
 use crate::clock;
@@ -386,6 +388,12 @@ pub(crate) enum UserEvent {
     /// The render thread retired a lost Metal surface. AppKit creates its replacement.
     #[cfg(target_os = "macos")]
     MakeSurface,
+    /// The application became active (`true`) or stopped being active
+    /// ([`gui_display::watch_activity`]).
+    Activity(bool),
+    /// The user asked the running app to reopen, a click on its Dock icon
+    /// ([`gui_display::on_reopen`]): a hidden window shows again.
+    Reopen,
 }
 
 impl From<accesskit_winit::Event> for UserEvent {
@@ -1690,6 +1698,10 @@ struct WindowState {
     /// more than winit (macOS): winit then sees none of them. First, so it
     /// is dropped (its monitor removed) before the window is.
     _scrolls: Option<gui_display::ScrollTap>,
+    /// The application's activity, told while the window lives.
+    _activity: Option<gui_display::AppActivity>,
+    /// Reopens taken while the window lives, when closing hides it.
+    _reopen: Option<gui_display::Reopen>,
     window: Arc<Window>,
     /// Tells the platform's accessibility API what the window shows.
     access: accesskit_winit::Adapter,
@@ -1802,8 +1814,72 @@ impl NativeKeyPairs {
     }
 }
 
+/// Ways into the native window for an app that needs more than the window
+/// itself gives, such as one that must never take focus from another app.
+/// The handle lets the app change the window natively (this crate forbids
+/// `unsafe`, so that code lives in the app). Each runs on the platform
+/// thread, the one that called [`run_until_closed_with`].
+#[derive(Default)]
+pub struct WindowHooks {
+    /// Show the window without activating it, so opening it leaves the
+    /// foreground window where it is.
+    pub open_inactive: bool,
+    /// Called once with the native handle (`HWND` on Windows), before the
+    /// window first shows.
+    pub on_open: Option<Box<dyn FnOnce(RawWindowHandle)>>,
+    /// Called outside any window message whenever the frame on screen
+    /// changes whether an input that takes typed keys has focus.
+    pub on_typing: Option<Box<dyn FnMut(bool)>>,
+    /// What closing the window does: end the app ([`CloseAction::Exit`],
+    /// the default) or hide the window while the app runs on
+    /// ([`CloseAction::Hide`]).
+    pub close: CloseAction,
+    /// How the window's title bar looks: the platform's own
+    /// ([`TitleBar::Native`], the default) or the app's content drawn under
+    /// it ([`TitleBar::Transparent`], [`TitleBar::Unified`]).
+    pub title_bar: TitleBar,
+}
+
+/// How the window's title bar looks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TitleBar {
+    /// The platform's title bar, with the window's title, above the app.
+    #[default]
+    Native,
+    /// On macOS the app fills the whole window and the title bar draws
+    /// nothing over it but the close, minimize and zoom buttons at the top
+    /// left; the title is hidden. The bar is 28 points tall, the buttons
+    /// centred in it: the app keeps their corner clear. A click on the bar
+    /// reaches the app, and a drag of it still moves the window. Elsewhere it
+    /// is [`TitleBar::Native`].
+    Transparent,
+    /// [`TitleBar::Transparent`] with the bar as tall as a window toolbar's
+    /// in macOS's unified style (52 points), the buttons centred in it and
+    /// further from the corner, as an app with a toolbar has them: room for
+    /// the app's own header beside them. Elsewhere it is
+    /// [`TitleBar::Native`].
+    Unified,
+}
+
+/// What closing the window (its close button, ⌘W, the client-drawn
+/// decorations' close) does.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CloseAction {
+    /// The event loop ends and the app with it.
+    #[default]
+    Exit,
+    /// The window is hidden and everything else runs on: the UI and render
+    /// threads, signals, timers, mailboxes. A click on the app's Dock icon
+    /// (macOS's reopen) shows it again, as a document-less Mac app does;
+    /// quitting (⌘Q, the app menu's Quit) still ends the app. Elsewhere
+    /// nothing asks to reopen: an app that hides its window there brings it
+    /// back by its own means or ends itself.
+    Hide,
+}
+
 struct Platform {
     title: String,
+    hooks: WindowHooks,
     start: Option<UiStart>,
     state: Option<WindowState>,
     /// The pointer and the modifiers, which input is routed with.
@@ -1829,7 +1905,11 @@ struct Platform {
     chrome: Chrome,
     /// `GUI_DECORATIONS` chose who draws them.
     forced: Option<bool>,
+    /// The window is key (winit's focus).
     focused: bool,
+    /// The application is active ([`gui_display::app_active`]): with
+    /// [`Self::focused`], whether the window has the keyboard focus.
+    app_active: bool,
     /// The OS's displays (ADR-0029), where it reads them: made with the
     /// window, on this thread, which owns them.
     displays: Option<gui_display::Displays>,
@@ -1875,6 +1955,24 @@ pub fn run_until_closed(
     )
 }
 
+/// [`run_until_closed`] with `hooks` into the native window.
+///
+/// # Errors
+///
+/// As [`run_until_closed`].
+pub fn run_until_closed_with(
+    title: &str,
+    start: impl FnOnce() -> Box<dyn WindowHandler> + Send + 'static,
+    hooks: WindowHooks,
+) -> Result<(), String> {
+    run_field_until_closed_with(
+        title,
+        UiStart::Custom(Box::new(start)),
+        crate::field::FieldConfig::configured(None),
+        hooks,
+    )
+}
+
 pub(crate) fn run_field(title: &str, start: UiStart, field: Option<crate::field::FieldConfig>) -> ! {
     match run_field_until_closed(title, start, field) {
         Ok(()) => std::process::exit(0),
@@ -1890,11 +1988,21 @@ pub(crate) fn run_field_until_closed(
     start: UiStart,
     field: Option<crate::field::FieldConfig>,
 ) -> Result<(), String> {
+    run_field_until_closed_with(title, start, field, WindowHooks::default())
+}
+
+pub(crate) fn run_field_until_closed_with(
+    title: &str,
+    start: UiStart,
+    field: Option<crate::field::FieldConfig>,
+    hooks: WindowHooks,
+) -> Result<(), String> {
     let event_loop = EventLoop::<UserEvent>::with_user_event()
         .build()
         .map_err(|e| format!("failed to create event loop: {e}"))?;
     let mut platform = Platform {
         title: title.to_owned(),
+        hooks,
         start: Some(start),
         state: None,
         router: Router::default(),
@@ -1909,6 +2017,7 @@ pub(crate) fn run_field_until_closed(
         chrome: Chrome::default(),
         forced: forced_decorations(),
         focused: true,
+        app_active: true,
         displays: None,
         told: Told::default(),
         tapped: Rc::default(),
@@ -2338,6 +2447,17 @@ impl Platform {
         self.state.as_ref().map_or(1.0, |s| f64_to_f32(s.window.scale_factor()))
     }
 
+    /// Where `w`'s buttons are over the app, under its transparent title
+    /// bar (macOS); none in full screen, where the bar is not over it.
+    fn window_buttons(&self, w: &Window) -> Option<[u32; 4]> {
+        #[cfg(target_os = "macos")]
+        if self.hooks.title_bar != TitleBar::Native && w.fullscreen().is_none() {
+            return gui_display::window_buttons(u64::from(w.id()));
+        }
+        let _ = w;
+        None
+    }
+
     /// Tell the UI thread what the decorations show, when that changed.
     fn follow_chrome(&mut self) {
         let Some(s) = &self.state else { return };
@@ -2350,9 +2470,10 @@ impl Platform {
             title: self.title.clone(),
             maximized: w.is_maximized(),
             fullscreen: w.fullscreen().is_some(),
-            active: self.focused,
+            active: self.focused && self.app_active,
             dark: w.theme() == Some(Theme::Dark),
             resizable: w.is_resizable(),
+            window_buttons: self.window_buttons(w),
         };
         if chrome != self.chrome {
             self.tell(Said::Chrome(chrome.clone()));
@@ -2361,7 +2482,7 @@ impl Platform {
     }
 
     /// Do what the window's own decorations asked.
-    fn act(&self, event_loop: &ActiveEventLoop, action: WindowAction) {
+    fn act(&mut self, event_loop: &ActiveEventLoop, action: WindowAction) {
         let Some(s) = &self.state else { return };
         let w = &s.window;
         let done = match action {
@@ -2376,7 +2497,7 @@ impl Platform {
                 Ok(())
             }
             WindowAction::Close => {
-                self.close(event_loop);
+                self.close_requested(event_loop);
                 Ok(())
             }
             WindowAction::Menu { x, y } => {
@@ -2387,6 +2508,27 @@ impl Platform {
         if let Err(e) = done {
             eprintln!("window {action:?}: {e}");
         }
+    }
+
+    /// The user closed the window: the app ends, or the window hides
+    /// ([`WindowHooks::close`]).
+    fn close_requested(&mut self, event_loop: &ActiveEventLoop) {
+        match self.hooks.close {
+            CloseAction::Exit => self.close(event_loop),
+            CloseAction::Hide => self.show(false),
+        }
+    }
+
+    /// Show or hide the window, telling the UI thread it can be seen or
+    /// not; a minimized window shown comes back from the Dock.
+    fn show(&mut self, shown: bool) {
+        let Some(s) = &mut self.state else { return };
+        if shown && s.window.is_minimized() == Some(true) {
+            s.window.set_minimized(false);
+        }
+        s.window.set_visible(shown);
+        s.visible = shown;
+        self.tell(Said::Visible(shown));
     }
 
     fn close(&self, event_loop: &ActiveEventLoop) {
@@ -2528,6 +2670,11 @@ impl Platform {
         if target == self.ime {
             return;
         }
+        if target.is_some() != self.ime.is_some()
+            && let Some(on_typing) = self.hooks.on_typing.as_mut()
+        {
+            on_typing(target.is_some());
+        }
         let moved = target.map(|t| t.field) != self.ime.map(|t| t.field);
         if moved && self.ime.is_some() {
             state.window.set_ime_allowed(false);
@@ -2553,7 +2700,18 @@ impl ApplicationHandler<UserEvent> for Platform {
         let attrs = WindowAttributes::default()
             .with_title(self.title.clone())
             .with_inner_size(LogicalSize::new(1280.0, 820.0))
-            .with_visible(false);
+            .with_visible(false)
+            .with_active(!self.hooks.open_inactive);
+        #[cfg(target_os = "macos")]
+        let attrs = if self.hooks.title_bar != TitleBar::Native {
+            use winit::platform::macos::WindowAttributesExtMacOS;
+            attrs
+                .with_titlebar_transparent(true)
+                .with_title_hidden(true)
+                .with_fullsize_content_view(true)
+        } else {
+            attrs
+        };
         let window = match event_loop.create_window(attrs) {
             Ok(w) => Arc::new(w),
             Err(e) => {
@@ -2562,6 +2720,12 @@ impl ApplicationHandler<UserEvent> for Platform {
                 return;
             }
         };
+        // The content view is the whole window already, so the taller bar
+        // resizes nothing.
+        #[cfg(target_os = "macos")]
+        if self.hooks.title_bar == TitleBar::Unified {
+            gui_display::unified_title_bar(u64::from(window.id()));
+        }
         // winit has the compositor's first configure by now, so whether it
         // took the decorations is known before the first frame: if not, the
         // window draws its own and hides winit's.
@@ -2569,7 +2733,11 @@ impl ApplicationHandler<UserEvent> for Platform {
         if client {
             window.set_decorations(false);
         }
+        // The window has the keyboard focus when it is key in an active app:
+        // shown from the background (`open -g`) it is made key, and told so,
+        // in an app that is not active.
         self.focused = window.has_focus();
+        self.app_active = gui_display::app_active().unwrap_or(true);
         // The surface is made here, on the main thread, as Metal wants;
         // the render thread draws into it from then on.
         let gpu = match GpuRenderer::for_window(Arc::clone(&window)) {
@@ -2636,6 +2804,12 @@ impl ApplicationHandler<UserEvent> for Platform {
                 return;
             }
         };
+        if let Some(on_open) = self.hooks.on_open.take() {
+            match window.window_handle() {
+                Ok(handle) => on_open(handle.as_raw()),
+                Err(e) => eprintln!("window handle: {e}"),
+            }
+        }
         window.set_visible(true);
         if !self.recording
             && let Some(r) = record_input(&window)
@@ -2656,11 +2830,25 @@ impl ApplicationHandler<UserEvent> for Platform {
             tapped.borrow_mut().push_back(s);
             wake.send_event(UserEvent::Scrolled).ok();
         });
+        let wake = self.proxy.clone();
+        let activity = gui_display::watch_activity(move |active| {
+            wake.send_event(UserEvent::Activity(active)).ok();
+        });
+        let wake = self.proxy.clone();
+        let reopen = (self.hooks.close == CloseAction::Hide)
+            .then(|| {
+                gui_display::on_reopen(move || {
+                    wake.send_event(UserEvent::Reopen).ok();
+                })
+            })
+            .flatten();
         self.state = Some(WindowState {
             window,
             access,
             threads,
             _scrolls: scrolls,
+            _activity: activity,
+            _reopen: reopen,
             resize,
             #[cfg(target_os = "macos")]
             resize_layers,
@@ -2751,7 +2939,7 @@ impl ApplicationHandler<UserEvent> for Platform {
             self.follow_display();
         }
         match event {
-            WindowEvent::CloseRequested => self.close(event_loop),
+            WindowEvent::CloseRequested => self.close_requested(event_loop),
             WindowEvent::Focused(focused) => {
                 self.focused = focused;
                 if focused {
@@ -2854,6 +3042,11 @@ impl ApplicationHandler<UserEvent> for Platform {
                     s.refresh_resize_layers();
                 }
             }
+            UserEvent::Activity(active) => {
+                self.app_active = active;
+                self.follow_chrome();
+            }
+            UserEvent::Reopen => self.show(true),
             #[cfg(any(target_os = "macos", windows))]
             UserEvent::PresentLateResize => {
                 if let Some(s) = &mut self.state
@@ -3087,6 +3280,14 @@ impl Offscreen {
         let shown = self.threads.presented.seen_at(clock::nanos(now));
         track_pointer(&self.threads.presented, &input);
         self.threads.input(input, now, shown, None);
+    }
+
+    /// Draw `size` physical pixels at `scale` from now on, as a window
+    /// resized or moved to another display is.
+    pub fn resize(&mut self, size: (u32, u32), scale: f32) {
+        let now = Instant::now();
+        let shown = self.threads.presented.seen_at(clock::nanos(now));
+        self.threads.told(Said::Resized { size, scale }, now, shown, self.recording);
     }
 
     /// Turn the wheel at the pointer by `delta` (a trackpad's when `precise`).

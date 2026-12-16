@@ -147,7 +147,7 @@ impl ToolRenderers {
 }
 
 /// A tool name with case and separators (`_`, `-`, `.`, space) dropped: `readFile` and `read_file` are `readfile`.
-fn loose_name(name: &str) -> String {
+pub(crate) fn loose_name(name: &str) -> String {
     name.chars()
         .filter(|c| !matches!(c, '_' | '-' | '.' | ' '))
         .flat_map(char::to_lowercase)

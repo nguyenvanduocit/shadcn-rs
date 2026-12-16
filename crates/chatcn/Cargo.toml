@@ -21,9 +21,69 @@ shadcn = { path = "../shadcn" }
 serde_json = { version = "1", features = ["preserve_order"] }
 
 [features]
-default = []
+# One feature per category module (D466), each enabling the categories its code uses, so a consumer compiles only
+# what it needs: `default-features = false, features = ["conversation"]` builds conversation and what it reaches.
+# The foundation modules (contract, stream, theme, motion, hooks, icons, primitives) are always built. Default is
+# `full`, every category, as before.
+default = ["full"]
+# Every category.
+full = [
+    "adapters", "agents", "app_builder", "apps_sdk", "audio", "billing", "blocks", "chat_layouts", "code",
+    "collaboration", "commerce", "composer", "computer_use", "content", "conversation", "data", "effects", "evals",
+    "frames", "generative_ui", "image_studio", "knowledge", "marketing", "media", "microinteractions",
+    "observability", "planning", "playground", "research", "runs", "safety", "settings", "shell", "templates",
+    "video", "voice", "workspace", "writing",
+]
+adapters = ["agents", "composer", "content", "conversation", "evals", "workspace"]
+agents = ["composer", "content", "conversation"]
+app_builder = ["agents", "composer", "computer_use", "observability"]
+apps_sdk = ["agents", "commerce", "composer", "evals", "generative_ui", "observability"]
+audio = ["agents", "composer", "conversation", "data", "evals", "observability"]
+billing = ["agents", "commerce", "composer", "evals", "generative_ui", "observability"]
+blocks = [
+    "agents", "app_builder", "chat_layouts", "code", "composer", "computer_use", "content", "conversation",
+    "evals", "generative_ui", "planning", "research", "runs", "workspace",
+]
+chat_layouts = ["agents", "composer", "content", "conversation"]
+code = ["agents", "composer", "content"]
+collaboration = ["agents", "composer", "evals"]
+commerce = ["agents", "composer", "evals", "generative_ui", "observability"]
+composer = ["content", "planning"]
+computer_use = ["chat_layouts", "composer", "observability", "research"]
+content = []
+conversation = ["agents", "composer", "content", "workspace"]
+data = ["composer", "content", "generative_ui"]
+effects = ["agents", "composer", "data", "evals", "observability"]
+evals = ["composer", "content", "data", "generative_ui", "playground"]
+frames = ["agents", "composer", "conversation", "evals", "voice"]
+generative_ui = ["agents", "composer", "research"]
+image_studio = ["composer", "conversation", "observability"]
+knowledge = ["agents", "code", "composer", "content", "data", "playground"]
+marketing = ["agents", "code", "composer", "content", "conversation", "evals", "generative_ui"]
+media = ["agents", "composer", "conversation", "evals", "observability"]
+microinteractions = [
+    "agents", "code", "commerce", "composer", "content", "conversation", "data", "evals", "generative_ui",
+]
+observability = ["agents", "code", "composer", "content", "data", "generative_ui"]
+planning = []
+playground = ["code", "composer", "content", "conversation", "research"]
+research = ["agents", "composer", "content"]
+runs = ["agents", "content", "planning"]
+safety = [
+    "agents", "chat_layouts", "composer", "computer_use", "evals", "generative_ui", "observability", "research",
+]
+settings = ["agents", "commerce", "composer", "evals", "generative_ui", "observability"]
+shell = ["composer", "conversation", "observability"]
+templates = [
+    "audio", "billing", "commerce", "composer", "content", "conversation", "evals", "generative_ui", "knowledge",
+    "marketing", "media", "observability", "playground", "settings", "shell", "video", "voice",
+]
+video = ["agents", "commerce", "composer", "conversation", "evals", "generative_ui", "observability"]
+voice = ["agents", "composer", "conversation", "evals", "observability"]
+workspace = ["content"]
+writing = ["agents", "composer", "computer_use", "conversation", "evals", "observability"]
 # The gallery pages (D181): `chatcn::gallery`, gui types only, linked by the gallery shell and later the docs crate.
-gallery = []
+gallery = ["full"]
 
 [[example]]
 name = "gallery"

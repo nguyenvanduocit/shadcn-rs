@@ -13,6 +13,9 @@
 //! - [`hooks`]: elapsed time and copy confirmation,
 //! - [`primitives`]: chatcn's menu, popover and dialog over shadcn's.
 //!
+//! Each category is a feature of the same name that enables the categories it uses (D466); `full`, the default,
+//! is every category. The foundation is always built.
+//!
 //! With the `gallery` feature, [`gallery`] holds a page and a script per built element.
 
 /// A JSON value: tool input and output and data parts (D183).
@@ -48,43 +51,81 @@ pub mod primitives;
 pub mod stream;
 pub mod theme;
 
+#[cfg(feature = "adapters")]
 pub mod adapters;
+#[cfg(feature = "agents")]
 pub mod agents;
+#[cfg(feature = "app_builder")]
 pub mod app_builder;
+#[cfg(feature = "apps_sdk")]
 pub mod apps_sdk;
+#[cfg(feature = "audio")]
 pub mod audio;
+#[cfg(feature = "billing")]
 pub mod billing;
+#[cfg(feature = "blocks")]
 pub mod blocks;
+#[cfg(feature = "chat_layouts")]
 pub mod chat_layouts;
+#[cfg(feature = "code")]
 pub mod code;
+#[cfg(feature = "collaboration")]
 pub mod collaboration;
+#[cfg(feature = "commerce")]
 pub mod commerce;
+#[cfg(feature = "composer")]
 pub mod composer;
+#[cfg(feature = "computer_use")]
 pub mod computer_use;
+#[cfg(feature = "content")]
 pub mod content;
+#[cfg(feature = "conversation")]
 pub mod conversation;
+#[cfg(feature = "data")]
 pub mod data;
+#[cfg(feature = "effects")]
 pub mod effects;
+#[cfg(feature = "evals")]
 pub mod evals;
+#[cfg(feature = "frames")]
 pub mod frames;
+#[cfg(feature = "generative_ui")]
 pub mod generative_ui;
+#[cfg(feature = "image_studio")]
 pub mod image_studio;
+#[cfg(feature = "knowledge")]
 pub mod knowledge;
+#[cfg(feature = "marketing")]
 pub mod marketing;
+#[cfg(feature = "media")]
 pub mod media;
+#[cfg(feature = "microinteractions")]
 pub mod microinteractions;
+#[cfg(feature = "observability")]
 pub mod observability;
+#[cfg(feature = "planning")]
 pub mod planning;
+#[cfg(feature = "playground")]
 pub mod playground;
+#[cfg(feature = "research")]
 pub mod research;
+#[cfg(feature = "runs")]
 pub mod runs;
+#[cfg(feature = "safety")]
 pub mod safety;
+#[cfg(feature = "settings")]
 pub mod settings;
+#[cfg(feature = "shell")]
 pub mod shell;
+#[cfg(feature = "templates")]
 pub mod templates;
+#[cfg(feature = "video")]
 pub mod video;
+#[cfg(feature = "voice")]
 pub mod voice;
+#[cfg(feature = "workspace")]
 pub mod workspace;
+#[cfg(feature = "writing")]
 pub mod writing;
 
 #[cfg(feature = "gallery")]
