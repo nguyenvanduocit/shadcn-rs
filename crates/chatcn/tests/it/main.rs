@@ -8,6 +8,7 @@
 //! process globals are caches (fonts, icons, the GPU instance) and id counters, already shared by the tests of one
 //! category, which run on parallel threads.
 
+mod markdown_flow;
 mod support;
 mod table_layout;
 

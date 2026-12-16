@@ -260,11 +260,28 @@ impl<P: Clone + 'static> IntoElement for ModalRoot<P> {
             let panel = self.panel;
             let (d, overlay) = (self.mount)(self.props, self.open, panel.description.is_some());
             gui::provide(d);
+            // Radix `Dialog.Root` renders no box; only its trigger sits in flow. With no shown trigger the
+            // root leaves the flow (absolute, no inset: zero size, no flex gap), since the panel presents on
+            // a layer.
+            let root = match (&self.trigger, &self.trigger_when) {
+                (None, _) => self.root.position(Position::Absolute),
+                (Some(_), Some(shown)) => {
+                    let shown = shown.clone();
+                    self.root.position(move || {
+                        if shown() {
+                            Position::Relative
+                        } else {
+                            Position::Absolute
+                        }
+                    })
+                }
+                (Some(_), None) => self.root,
+            };
             let trigger = self.trigger.map(|node| match self.trigger_when {
                 Some(shown) => gui::component::show(move || shown(), move || d.trigger(node.clone())).into_element(),
                 None => d.trigger(node).into_element(),
             });
-            self.root.child(trigger).child(gui::component::show(
+            root.child(trigger).child(gui::component::show(
                 move || d.is_open(),
                 move || panel.present(d, overlay.clone()),
             ))
