@@ -6,7 +6,7 @@
     python3 tools/score.py --measure       # also run the measure harnesses in tools/measures.txt (release build)
     python3 tools/score.py --measure --only GUI-SPAN  # select by command's agent label, Cargo target or test name
     python3 tools/score.py --test-measure-parser      # run the measure parser and ratchet fixtures
-    python3 tools/score.py --mono          # collect chatcn mono-stats for GATE, K8 or RELEASE
+    python3 tools/score.py --mono          # collect shadcn mono-stats for GATE, K8 or RELEASE
     python3 tools/score.py --test-mono     # run the mono parser and ratchet fixtures
     python3 tools/score.py --write --note "PORT-form done"   # append the row to docs/m10/score.tsv
     python3 tools/score.py --family form   # that family's legacy sites as file:line (a port task's to-do)
@@ -330,8 +330,8 @@ def test_mono() -> None:
     ], notes
 
     stats = """[
-        {"name":"chatcn::a","instantiation_count":2,"size_estimate":20,"total_estimate":40},
-        {"name":"<chatcn::B>::f","instantiation_count":3,"size_estimate":20,"total_estimate":60},
+        {"name":"shadcn::a","instantiation_count":2,"size_estimate":20,"total_estimate":40},
+        {"name":"<shadcn::B>::f","instantiation_count":3,"size_estimate":20,"total_estimate":60},
         {"name":"gui::c","instantiation_count":95,"size_estimate":1,"total_estimate":95}
     ]"""
     prev = {"mono_inst": "100", "mono_size": "195", "mono_own": "100", "mono_amp": "1.95"}
@@ -589,9 +589,9 @@ def parse_mono(source: str) -> dict[str, str]:
         raise ValueError("expected a mono-stats JSON list")
     instances = sum(item["instantiation_count"] for item in items)
     size = sum(item["total_estimate"] for item in items)
-    own = sum(item["total_estimate"] for item in items if item["name"].startswith(("chatcn::", "<chatcn::")))
+    own = sum(item["total_estimate"] for item in items if item["name"].startswith(("shadcn::", "<shadcn::")))
     if own == 0:
-        raise ValueError("mono-stats contains no chatcn size estimate")
+        raise ValueError("mono-stats contains no shadcn size estimate")
     return {"mono_inst": str(instances), "mono_size": str(size), "mono_own": str(own),
             "mono_amp": f"{size / own:.2f}"}
 
@@ -601,9 +601,9 @@ def collect_mono() -> tuple[dict[str, str], list[str]]:
         target = subprocess.check_output([ROOT / "tools/bin/target-dir"], cwd=ROOT, text=True)
         directory = Path(target.strip()) / "mono-stats"
         directory.mkdir(parents=True, exist_ok=True)
-        stats = directory / "chatcn.mono_items.json"
+        stats = directory / "shadcn.mono_items.json"
         stats.unlink(missing_ok=True)
-        command = ["cargo", "rustc", "-q", "--locked", "-p", "chatcn", "--lib", "--features", "gallery",
+        command = ["cargo", "rustc", "-q", "--locked", "-p", "shadcn", "--lib",
                    "--", f"-Zdump-mono-stats={directory}", "-Zdump-mono-stats-format=json"]
         cargo = subprocess.Popen(command, cwd=ROOT, env={**os.environ, "RUSTC_BOOTSTRAP": "1"},
                                  start_new_session=True)

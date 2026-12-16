@@ -46,16 +46,4 @@ export const APPS = [
     shot: { light: "/apps/release-board.webp" },
     featured: true,
   },
-  {
-    id: "chatcn-gallery",
-    name: "chatcn Gallery",
-    author: "aiocean",
-    description: "The chatcn.dev elements for AI apps (messages, tools, agents, commerce and safety) by category, with ⌘K search and ten theme presets.",
-    category: "AI & Chat",
-    platforms: ["macOS", "Windows", "Linux"],
-    published: "2026-12-03",
-    source: `${REPO}/tree/master/crates/chatcn`,
-    status: "In development",
-    featured: true,
-  },
 ];

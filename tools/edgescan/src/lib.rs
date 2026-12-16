@@ -38,7 +38,7 @@
 //! (`props!`, `format!` arguments, a `macro_rules!` that defines fns); a closure stored in a struct field and passed
 //! later; a closure returned from a helper fn and then passed; a callee that is generic only through a trait it
 //! cannot resolve (a by-value closure to a non-generic `fn` pointer parameter is reported anyway); and an edge trait
-//! that is not in [`EDGE_TRAITS`]. The backstop for all of them is the `score.py` mono-stats ratchet on chatcn's lib
+//! that is not in [`EDGE_TRAITS`]. The backstop for all of them is the `score.py` mono-stats ratchet on shadcn's lib
 //! (handoff-gui-mono.md "Pending for score.py/measures.txt"), which measures instantiations directly.
 
 use std::collections::{BTreeMap, HashMap, HashSet};

@@ -18,50 +18,10 @@ fail=0
 step() { printf '\n== %s\n' "$1"; }
 skip() { printf '\n== %s: skipped (%s)\n' "$1" "$2"; }
 
-# D378 (CHECK-SLIM, issue 969b): the workspace check skips chatcn unless one of these triggers fires. They read
-# $mode, $files (changed files in scope), $changed (the changed .rs files) and $crates (touched crate names), and
-# the two helpers below read the shared tree; tools/test_check_triggers.sh overrides the helpers and calls
-# chatcn_reason on fixture inputs. A pipe into `grep -q` is avoided: with pipefail its early exit reads as failure.
-api_snapshot_changed() {
-  { git diff --name-only HEAD -- docs/api; git ls-files --others --exclude-standard -- docs/api; } \
-    | grep '^docs/api/[^/]*\.txt$' >/dev/null
-}
-# Added lines of the given .rs files: the diff's added lines, and every line of an untracked file.
-added_lines() {
-  git diff -U0 HEAD -- "$@" | grep '^+' | grep -v '^+++ ' || true
-  local f
-  while IFS= read -r f; do [ -f "$f" ] && cat "$f"; done < <(git ls-files --others --exclude-standard -- "$@")
-  return 0
-}
 # The changed files in scope, one per line, with a rename listed at both ends (K2) and names unquoted (K3).
 scope_files() {
   { git -c core.quotePath=false diff --name-only --no-renames HEAD -- "$@"; git -c core.quotePath=false ls-files --others --exclude-standard -- "$@"; } | sort -u
 }
-# Prints the reason and returns 0 when chatcn must be checked; returns 1 when it may be skipped.
-chatcn_reason() {
-  if [ "$mode" = "--full" ]; then echo "--full"; return 0; fi
-  if printf '%s\n' "$files" | grep '^crates/chatcn/' >/dev/null; then echo "a path under crates/chatcn/ changed"; return 0; fi
-  if api_snapshot_changed; then echo "docs/api/*.txt differs from HEAD"; return 0; fi
-  if printf '%s\n' "$files" | grep -E '(^|/)(Cargo\.toml|Cargo\.lock|rust-toolchain\.toml)$|(^|/)\.cargo/config\.toml$' >/dev/null; then
-    echo "Cargo.toml, Cargo.lock, rust-toolchain.toml or .cargo/config.toml changed"; return 0
-  fi
-  local c
-  for c in $crates; do
-    case "$c" in gui-display|gui-tls|gui-telemetry) echo "touched crate $c is a chatcn dependency without an API snapshot"; return 0 ;; esac
-  done
-  local lib f
-  lib="$(printf '%s\n' "$changed" | grep -E "${CHECK_LIB_RE:-^crates/(gui|primitives|shadcn)/.*\.rs\$}" || true)"
-  if [ -n "$lib" ]; then
-    local libs=()
-    while IFS= read -r f; do
-      libs+=("$f")
-      if [ -f "$f" ] && grep -F '#[macro_export]' "$f" >/dev/null; then echo "$f contains #[macro_export]"; return 0; fi
-    done <<<"$lib"
-    if added_lines "${libs[@]}" | grep -E 'must_use|deprecated' >/dev/null; then echo "an added line matches must_use or deprecated"; return 0; fi
-  fi
-  return 1
-}
-
 # D374 (CHECK-SLIM, issue 969c): a passing run leaves a stamp in this agent's own target dir (not in the repo).
 # The stamp is the hash of HEAD, the path arguments, tools/check.sh itself and the content of every changed file in
 # scope (a deleted one by name). The merger runs under the task's key (D348), so it finds the engineer's stamp.
@@ -79,11 +39,15 @@ stamp_hash() {
     done <<<"$files"
   } | git hash-object --stdin
 }
-# What the workspace check does (K1): "all <reason>" with chatcn when a trigger fires, even with no crate touched
-# (a root Cargo.toml has no crate); "exclude" without chatcn when a crate is touched; "none" otherwise.
+# Whether the workspace check runs (K1): "all <reason>" for --full, a touched crate, or a manifest, lock or toolchain
+# change even with no crate touched (a root Cargo.toml has no crate); "none" otherwise.
 workspace_plan() {
-  local why
-  if why="$(chatcn_reason)"; then echo "all $why"; elif [ -n "$crates" ]; then echo exclude; else echo none; fi
+  if [ "$mode" = "--full" ]; then echo "all --full"; return 0; fi
+  if [ -n "$crates" ]; then echo "all touched: $crates"; return 0; fi
+  if printf '%s\n' "$files" | grep -E '(^|/)(Cargo\.toml|Cargo\.lock|rust-toolchain\.toml)$|(^|/)\.cargo/config\.toml$' >/dev/null; then
+    echo "all Cargo.toml, Cargo.lock, rust-toolchain.toml or .cargo/config.toml changed"; return 0
+  fi
+  echo none
 }
 stamp_file() { printf '%s/check-stamp' "$(tools/bin/target-dir --used)"; }
 
@@ -107,7 +71,7 @@ remind() {
 
 -- reminder (D238) ----------------------------------------------------------------------------------------
  * The tree is shared: other agents' unfinished files are dirty too. Pass your task's paths so this check
-   (and your commit) covers only your work:  tools/check.sh crates/chatcn/src/writing crates/chatcn/tests/writing.rs
+   (and your commit) covers only your work:  tools/check.sh crates/shadcn/src/table.rs crates/shadcn/tests/table.rs
  * Tests: run only the tests you just wrote or changed, filtered by name, plus your repro and your scenarios
    (also GUI_COLD_CHECK=1). Never cargo test --workspace, an unfiltered cargo test -p <crate>, stress,
    all-page bench or full verdict: those run only at RELEASE.
@@ -176,12 +140,8 @@ else
   plan="$(workspace_plan)"
   case "$plan" in
     "all "*)
-      step "check (workspace libraries and binaries, no linking; chatcn: ${plan#all })"
+      step "check (workspace libraries and binaries, no linking; ${plan#all })"
       cargo check -q --workspace --locked || fail=1 ;;
-    exclude)
-      step "check (workspace libraries and binaries except chatcn, no linking)"
-      cargo check -q --workspace --exclude chatcn --locked || fail=1
-      skip "check chatcn" "no chatcn path, API snapshot, manifest, dependency crate, macro_export or must_use/deprecated change (D378)" ;;
   esac
 fi
 
