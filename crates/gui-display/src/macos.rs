@@ -1555,8 +1555,10 @@ pub fn window_buttons(window: u64) -> Option<[u32; 4]> {
 )]
 fn window_buttons_bar(button: &NSView) -> Option<Retained<NSView>> {
     // SAFETY: called on the main thread (the caller holds a
-    // `MainThreadMarker`) with a button the window keeps alive; objc2 retains
-    // the returned superview before it can be released.
+    // `MainThreadMarker`) with a button of a window the caller holds
+    // retained; the window's attached view hierarchy keeps the button's
+    // superview alive through the getter until objc2 retains it. A button
+    // with no superview gives `None`.
     unsafe { button.superview() }
 }
 
@@ -1669,10 +1671,15 @@ fn is_the_press(left_down: bool, to: Option<u64>, window: u64, at: (f64, f64), p
 /// handler, the window would grow on screen with the app's last frame and get
 /// all its sizes at once when the animation is over.
 pub fn title_bar_double_click(window: u64) {
-    let Some(mtm) = MainThreadMarker::new() else { return };
-    let Some(window) = window_named(window, mtm) else { return };
-    let act = RcBlock::new(move || {
-        let Some(window) = window.load() else { return };
+    if MainThreadMarker::new().is_none() {
+        return;
+    }
+    // The block holds the window's address, not the window: AppKit objects
+    // stay on the main thread, and the queue may release the block elsewhere.
+    on_main_queue(move || {
+        let Some(window) = MainThreadMarker::new().and_then(|mtm| window_named(window, mtm)?.load()) else {
+            return;
+        };
         if !window.isVisible() {
             return;
         }
@@ -1685,18 +1692,17 @@ pub fn title_bar_double_click(window: u64) {
             crate::DoubleClickAction::Nothing => {}
         }
     });
-    on_main_queue(mtm, &act);
 }
 
-/// Run `block` on the main thread after the current call stack returns, from
+/// Run `run` on the main thread after the current call stack returns, from
 /// the main operation queue.
 #[expect(unsafe_code, reason = "queues a block on the main operation queue (ADR-0029, site 28)")]
-fn on_main_queue(_main_thread: MainThreadMarker, block: &block2::DynBlock<dyn Fn()>) {
-    // SAFETY: the main queue runs its operations on the main thread, the
-    // thread that made `block` (the marker proves it), so the block is never
-    // sent to another thread; the queue copies the block and keeps it until it
-    // has run.
-    unsafe { NSOperationQueue::mainQueue().addOperationWithBlock(block) }
+fn on_main_queue(run: impl Fn() + Send + Sync + 'static) {
+    let block = RcBlock::new(run);
+    // SAFETY: `addOperationWithBlock:` requires a sendable block: `run` is
+    // `Send + Sync + 'static`, so the queue may copy, run and release the
+    // block on any thread; the queue keeps its copy until it has run.
+    unsafe { NSOperationQueue::mainQueue().addOperationWithBlock(&block) }
 }
 
 /// Make AppKit leave the title-bar strip of a window with a transparent
