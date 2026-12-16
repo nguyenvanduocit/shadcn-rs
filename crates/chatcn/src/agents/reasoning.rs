@@ -451,7 +451,7 @@ impl IntoElement for Reasoning {
 fn text_body(c: ChatcnHandle, data: Computed<ReasoningProps>, streaming: Computed<bool>) -> Div {
     let parts = Computed::new(move || data.with(|p| blocks(&p.text)));
     let scroll = ScrollHandle::new();
-    crate::research::research_progress::follow_while(scroll, move || streaming.get());
+    crate::hooks::follow_while(scroll, move || streaming.get());
     div()
         .named("reasoning-text")
         .track_scroll(&scroll)

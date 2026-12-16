@@ -615,7 +615,7 @@ pub fn ansi_output(props: AnsiOutputProps) -> Element {
         };
         let scroll = ScrollHandle::new();
         let busy = is_streaming.clone();
-        crate::research::research_progress::follow_while(scroll, is_streaming);
+        crate::hooks::follow_while(scroll, is_streaming);
         let wrap = props.wrap.clone();
         let max_height = props.max_height.clone();
         let on_link = props.on_link.clone();

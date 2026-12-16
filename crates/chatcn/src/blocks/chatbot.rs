@@ -12,7 +12,7 @@ use crate::conversation::{
     EmptyStateProps, Feedback, MessageErrorKind, MessageErrorProps, MessagePartsProps, ScrollToBottomProps, Suggestion,
     ThinkingIndicatorProps, empty_state, message_error, message_feedback, scroll_to_bottom, thinking_indicator,
 };
-use crate::evals::scores_parts::OnePress;
+use crate::one_press::OnePress;
 use crate::workspace::ChatcnChat;
 use crate::{ChatcnMessage, ChatcnPart, Json, StreamStatus, ToolDisplayState};
 use crate::{read, use_chatcn};

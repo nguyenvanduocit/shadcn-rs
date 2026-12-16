@@ -938,15 +938,5 @@ fn log(c: ChatcnHandle, data: Computed<ResearchProgressProps>) -> Div {
 
 /// Follow the bottom while the reader is there: entries added while it is at the bottom scroll it to the end.
 pub(crate) fn follow(scroll: ScrollHandle) {
-    follow_while(scroll, || true);
-}
-
-/// Streaming panes resume following within two logical pixels of the end.
-pub(crate) fn follow_while(scroll: ScrollHandle, live: impl Fn() -> bool + 'static) {
-    scroll.set_end_tolerance(2.0);
-    let live = Computed::new(live);
-    if live.get_untracked() {
-        scroll.scroll_to_end();
-    }
-    gui::Effect::new(move || scroll.follow_end(live.get()));
+    crate::hooks::follow_while(scroll, || true);
 }

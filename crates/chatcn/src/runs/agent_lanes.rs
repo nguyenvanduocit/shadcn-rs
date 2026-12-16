@@ -616,7 +616,7 @@ fn metrics_table(l: Lanes, me: Computed<AgentLane>, id: String) -> Div {
 /// The output, Markdown in a box that scrolls and follows the bottom while it streams; the error under it.
 fn output(c: ChatcnHandle, me: Computed<AgentLane>, status: Computed<LaneStatus>) -> Div {
     let scroll = ScrollHandle::new();
-    crate::research::research_progress::follow_while(scroll, move || status.get().is_live());
+    crate::hooks::follow_while(scroll, move || status.get().is_live());
     div()
         .named("agent-lane-output")
         .track_scroll(&scroll)

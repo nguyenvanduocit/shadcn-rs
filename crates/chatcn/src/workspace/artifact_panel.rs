@@ -388,7 +388,7 @@ fn plain_code(c: ChatcnHandle, ctx: &ArtifactSource, labels: &ArtifactPanelLabel
     let st = ctx.streaming.clone();
     let streaming = Computed::new(move || crate::read(&st));
     let scroll = ScrollHandle::new();
-    crate::research::research_progress::follow_while(scroll, move || streaming.get());
+    crate::hooks::follow_while(scroll, move || streaming.get());
     let lang = ctx.language.clone();
     let region = labels.code_region.clone();
     let gutter = Computed::new(move || count.get().to_string().len().max(2));

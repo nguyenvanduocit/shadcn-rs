@@ -46,6 +46,8 @@ blocks = [
 ]
 chat_layouts = ["agents", "composer", "content", "conversation"]
 code = ["agents", "composer", "content"]
+# Coding Agent and its shared chat surface without the rest of the Blocks dependencies.
+coding-agent = ["agents", "chat_layouts", "code", "composer", "content", "conversation", "planning", "runs", "workspace"]
 collaboration = ["agents", "composer", "evals"]
 commerce = ["agents", "composer", "evals", "generative_ui", "observability"]
 composer = ["content", "planning"]

@@ -47,6 +47,8 @@ pub mod contract;
 pub mod hooks;
 pub mod icons;
 pub mod motion;
+#[cfg(any(feature = "evals", feature = "coding-agent"))]
+mod one_press;
 pub mod primitives;
 pub mod stream;
 pub mod theme;
@@ -63,7 +65,7 @@ pub mod apps_sdk;
 pub mod audio;
 #[cfg(feature = "billing")]
 pub mod billing;
-#[cfg(feature = "blocks")]
+#[cfg(any(feature = "blocks", feature = "coding-agent"))]
 pub mod blocks;
 #[cfg(feature = "chat_layouts")]
 pub mod chat_layouts;
