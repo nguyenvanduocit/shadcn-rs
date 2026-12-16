@@ -53,7 +53,7 @@ use objc2::{MainThreadMarker, available};
 use objc2_app_kit::{
     NSApplication, NSApplicationDidBecomeActiveNotification, NSApplicationDidChangeScreenParametersNotification,
     NSApplicationDidResignActiveNotification, NSEvent, NSEventMask, NSEventModifierFlags, NSEventPhase, NSEventType,
-    NSScreen, NSScreenColorSpaceDidChangeNotification, NSToolbar, NSWindow, NSWindowButton, NSWindowStyleMask,
+    NSScreen, NSScreenColorSpaceDidChangeNotification, NSToolbar, NSView, NSWindow, NSWindowButton, NSWindowStyleMask,
     NSWindowToolbarStyle,
 };
 use objc2_core_foundation::{CFRetained, CFUUID};
@@ -1507,12 +1507,22 @@ pub fn unified_title_bar(window: u64) {
 pub fn window_buttons(window: u64) -> Option<[u32; 4]> {
     let mtm = MainThreadMarker::new()?;
     let window = window_named(window, mtm)?.load()?;
-    // In window coordinates, whose origin is the bottom-left corner.
     let close = window.standardWindowButton(NSWindowButton::CloseButton)?;
     let zoom = window.standardWindowButton(NSWindowButton::ZoomButton)?;
+    // The top comes from the title bar the buttons sit in, which is the
+    // window's top strip: in a resize AppKit gives the window its new frame
+    // before it moves that bar, so against the window frame the buttons are
+    // off by the size change until the bar catches up.
+    let bar = window_buttons_bar(&close)?;
+    let in_bar = close.frame();
+    let top = if bar.isFlipped() {
+        in_bar.origin.y
+    } else {
+        bar.bounds().size.height - in_bar.origin.y - in_bar.size.height
+    };
+    // Left and width in window coordinates (a resize does not move them).
     let close = close.convertRect_toView(close.bounds(), None);
     let zoom = zoom.convertRect_toView(zoom.bounds(), None);
-    let top = window.frame().size.height - close.origin.y - close.size.height;
     // Rounded to whole points, a negative one 0, as `pixels` saturates.
     Some([
         pixels(close.origin.x),
@@ -1520,6 +1530,19 @@ pub fn window_buttons(window: u64) -> Option<[u32; 4]> {
         pixels(zoom.origin.x + zoom.size.width - close.origin.x),
         pixels(close.size.height),
     ])
+}
+
+/// The view a window button is laid out in: the title bar AppKit pins to the
+/// window's top edge.
+#[expect(
+    unsafe_code,
+    reason = "reads the title bar a window button sits in (ADR-0029, site 27)"
+)]
+fn window_buttons_bar(button: &NSView) -> Option<Retained<NSView>> {
+    // SAFETY: called on the main thread (the caller holds a
+    // `MainThreadMarker`) with a button the window keeps alive; objc2 retains
+    // the returned superview before it can be released.
+    unsafe { button.superview() }
 }
 
 /// What [`drag_window`] did with the press AppKit is dispatching
