@@ -402,7 +402,8 @@ pub(crate) enum UserEvent {
     /// ([`gui_display::on_reopen`]): a hidden window shows again.
     Reopen,
     /// A double click on a part of the window marked to move it: the
-    /// title-bar action runs now, a turn of the loop after the press
+    /// title-bar action is queued now, a turn of the loop after the press,
+    /// and runs once winit's handler has returned
     /// (`gui_display::title_bar_double_click`).
     #[cfg(target_os = "macos")]
     TitleBarDoubleClick,
