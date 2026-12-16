@@ -48,7 +48,10 @@ pub use macos::{
     use_mouse_resize_check,
 };
 #[cfg(target_os = "macos")]
-pub use macos::{ResizeLayers, host_ticks, host_timebase, transaction, unified_title_bar, window_buttons};
+pub use macos::{
+    ResizeLayers, host_ticks, host_timebase, show_unified_toolbar, transaction, unified_title_bar,
+    window_buttons,
+};
 #[cfg(target_os = "macos")]
 pub use macos::{DragCounts, WindowDrag, drag_counts, drag_window, own_title_bar_drags, title_bar_double_click};
 #[cfg(all(target_os = "macos", feature = "testing"))]

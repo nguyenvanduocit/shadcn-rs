@@ -2613,6 +2613,10 @@ impl Platform {
             window_buttons: self.window_buttons(w),
         };
         if chrome != self.chrome {
+            #[cfg(target_os = "macos")]
+            if self.hooks.title_bar == TitleBar::Unified && chrome.fullscreen != self.chrome.fullscreen {
+                gui_display::show_unified_toolbar(u64::from(w.id()), !chrome.fullscreen);
+            }
             self.tell(Said::Chrome(chrome.clone()));
             self.chrome = chrome;
         }

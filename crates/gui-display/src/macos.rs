@@ -1499,6 +1499,21 @@ pub fn unified_title_bar(window: u64) {
     }
 }
 
+/// Show or hide the empty toolbar [`unified_title_bar`] gave the window whose
+/// address winit's `WindowId` is (`window`). In full screen AppKit draws a
+/// window's toolbar as an opaque bar over the top of the content, which here
+/// covers the app's own title row, so the toolbar is hidden there. Nothing
+/// happens off the main thread, when no window has that address or when it has
+/// no toolbar.
+pub fn show_unified_toolbar(window: u64, shown: bool) {
+    if let Some(toolbar) = MainThreadMarker::new()
+        .and_then(|mtm| window_named(window, mtm)?.load())
+        .and_then(|window| window.toolbar())
+    {
+        toolbar.setVisible(shown);
+    }
+}
+
 /// Where the close, minimize and zoom buttons of the window whose address
 /// winit's `WindowId` is (`window`) are: `[left, top, width, height]` in
 /// points from the window's top-left corner, from the close button's left

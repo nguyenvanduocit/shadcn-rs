@@ -260,6 +260,8 @@ const MACOS_CALLS: &[(&str, (u32, u32))] = &[
     // The unified title bar: an empty toolbar and its style.
     ("setToolbar", (10, 0)),
     ("setToolbarStyle", (11, 0)),
+    ("toolbar", (10, 0)),
+    ("setVisible", (10, 0)),
     // Where the window's buttons are (NSWindow, NSView).
     ("standardWindowButton", (10, 2)),
     ("superview", (10, 0)),
