@@ -207,8 +207,11 @@ Built in `crates/gui/src/layout/` (`mod.rs` the reconciler and the frame, `engin
   until 6,144 remain, about once per 2,048 new runs and never in a steady frame. This is a change to the
   list-window contract, with these rules:
   - **Never dropped.** Every row the current plan builds (window, prefetch, compositor reach, pins, item-aligned
-    extension), the anchor row (or the request target while a request is pending, ADR-0054 D413) and the
-    `Stick::Row` row.
+    extension; the window's whole span, gaps included, so no row in view moves), the anchor row (or the request
+    target while a request is pending, ADR-0054 D413) and the `Stick::Row` row. These take precedence: when they
+    alone hold more than 8,192 runs, every other measured run goes and the bound is `max(8,192, protected runs)`; the
+    next measure write after the protected set shrinks evicts as usual. A loan of the heights live at an eviction
+    ends, so its commit is refused as after any write it did not see.
   - **When.** Eviction happens inside the list's measure write, before that step computes the next window and the
     placement. The existing measured-height rebase compensates for it in the same step. It never happens on the last
     permitted pass (ADR-0054 D432); it waits for the next frame.
@@ -217,10 +220,13 @@ Built in `crates/gui/src/layout/` (`mod.rs` the reconciler and the frame, `engin
     index. Protected runs are skipped.
   - **What may move.** Rows in the viewport move 0 px. `at_end` and the follow arm state do not change. Offsets
     above the anchor, the extent and the thumb move only through the estimate, as a new measure moves them.
-  - **Verification.** The list-window generator has a variant with a cap of 64. Its model computes the expected
-    eviction set independently, and the cold rebuild takes the post-eviction tree as state (class 11). Broken
-    variants that must be caught: dropping a window row, skipping the compensation, dropping a request target, and
-    evicting on the last pass.
+  - **Verification.** The list-window generator has a variant with a cap of 64
+    (`windowed/tests/extent_cap.rs`). Its model records the rows measured from the rows' own setups and cleanups and
+    works out each eviction over a plain vector (`extent_tree::model`); the list tells it only the anchor or target
+    row, whether a request is pending and whether the pass is the last permitted one. The cold rebuild takes the
+    post-eviction tree as state (class 11). A request's row is always built by the time a measure write runs, so its
+    part is the origin: a probe sets up a tie only the target decides. Broken variants caught: dropping a window
+    row, skipping the compensation, dropping a request target, and evicting on the last pass.
   - **The window is bounded in rows as well as pixels (D452, D455, D457, issue 1154).** A row of zero height adds no pixels, so a
     window bounded in pixels alone builds every such row it crosses. Every peer does this: Compose, Flutter and gpui
     all fill by pixels. The rules:
@@ -232,12 +238,16 @@ Built in `crates/gui/src/layout/` (`mod.rs` the reconciler and the frame, `engin
       its identity case, not a second rule. r1 cut the pixel window to one block ending at the anchor row, a second
       bound from a different input (failure class 64): a zero run longer than the budget left visible rows unbuilt, froze
       the wheel, landed a jump 160 px off and made the source disagree with the mount.
-    - **Visible rows.** The visible window builds at most `V = ceil(viewport height in device pixels) + 1` rows: every
-      intersecting row at least one device pixel tall (these always fit), then intersecting rows below one device
-      pixel in index order from the top until V is spent.
+    - **Visible rows (D459, amending D457).** The visible window builds at most `V = ceil(viewport height in device
+      pixels) + 1` rows: every row with `y < top + viewport` that intersects and is at least one device pixel tall
+      (these always fit), then the other intersecting rows (zero-height rows at `y = top` included) in index order from
+      the top until V is spent. A row that starts at `y = top + viewport` shows 0 px and never spends V.
     - **Prefetch and reach.** Each side takes the planner's margin rows nearest the viewport, at most P_ROWS = 256
-      (D453), whether or not they are built already: no hysteresis (D457). A margin of 0 builds none. Rows an
-      item-aligned opening needs while in flight are held only by its prepared-window pins, released when it settles.
+      (D453), whether or not they are built already: no hysteresis (D457). The planner's edge rows (those it counts at
+      `y = top + viewport`) are the head of the side below, in index order: with a margin they are the first of its
+      P_ROWS, and at a margin of 0 that side is exactly those rows and nothing past them (D459), so the row a 1 px
+      scroll reveals is built. A margin of 0 above builds none. Rows an item-aligned opening needs while in flight are
+      held only by its prepared-window pins, released when it settles.
     - **Shape.** The window is its pixel span plus a sorted list of unbuilt gaps inside it, kept in retained list
       scratch and empty for every ordinary list. Each built segment is placed at `offset_of(segment.first) - top`, as
       pins are. Keys, placement, the anchor derivation and the cold plan read the same segments. The scroll position

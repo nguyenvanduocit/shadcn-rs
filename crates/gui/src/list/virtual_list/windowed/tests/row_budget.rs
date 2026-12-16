@@ -254,14 +254,16 @@ impl Fixture {
         if last < n && tops[last] == end {
             last += 1;
         }
-        // Rule 2: every tall row the viewport shows, then the others (the
-        // edge row starting at the bottom edge shows nothing) from the top
-        // until V.
+        // D459: a row starting on the bottom edge shows nothing and spends
+        // no V; the planner's edge rows, `edge..last`, head the side below.
+        let edge = (first..last).find(|&i| tops[i] >= end).unwrap_or(last);
+        // Rule 2: every tall row the viewport shows, then the others from
+        // the top until V.
         let shows = |i: usize| tall(i) && tops[i] < end;
-        let talls = (first..last).filter(|&i| shows(i)).count();
+        let talls = (first..edge).filter(|&i| shows(i)).count();
         let mut spare = usize::try_from(budget).unwrap().saturating_sub(talls);
         let mut chosen = Vec::new();
-        for i in first..last {
+        for i in first..edge {
             if shows(i) {
                 chosen.push(i);
             } else if spare > 0 {
@@ -276,21 +278,22 @@ impl Fixture {
         let forced = stick_row.flatten();
         let built = self.built();
         let what = format!(
-            "{cause}: top {} px, scale {}, viewport rows {first}..{last}, built {:?}",
+            "{cause}: top {} px, scale {}, viewport rows {first}..{last} (edge {edge}), built {:?}",
             crate::convert::u64_to_f64(t) / 64.0,
             self.scale,
             ranges(&built)
         );
-        let in_view: Vec<usize> = built.iter().copied().filter(|&i| (first..last).contains(&i)).collect();
+        let in_view: Vec<usize> = built.iter().copied().filter(|&i| (first..edge).contains(&i)).collect();
         let mut want = chosen.clone();
-        if let Some(r) = forced.filter(|r| (first..last).contains(r)) {
+        if let Some(r) = forced.filter(|r| (first..edge).contains(r)) {
             want.push(r);
             want.sort_unstable();
             want.dedup();
         }
         assert_eq!(ranges(&in_view), ranges(&want), "visible rows, {what}");
         // Rule 3: each side the rows nearest the viewport, at most P_ROWS
-        // whether built before or not (D457 2), none at a margin of 0.
+        // whether built before or not (D457 2); none above at a margin of 0,
+        // and below exactly the edge rows (D459).
         let (margin_above, margin_below) = self.margins();
         let above: Vec<usize> = built
             .iter()
@@ -300,7 +303,7 @@ impl Fixture {
         let below: Vec<usize> = built
             .iter()
             .copied()
-            .filter(|&i| i >= last && Some(i) != forced)
+            .filter(|&i| i >= edge && Some(i) != forced)
             .collect();
         assert!(
             above.len() <= P_ROWS && below.len() <= P_ROWS,
@@ -311,16 +314,19 @@ impl Fixture {
             "rows above are the nearest, {what}"
         );
         assert!(
-            below.iter().copied().eq(last..last + below.len()),
+            below.iter().copied().eq(edge..edge + below.len()),
             "rows below are the nearest, {what}"
         );
         if margin_above == 0.0 {
             assert!(above.is_empty(), "no margin above builds nothing, {what}");
         }
         if margin_below == 0.0 {
-            assert!(below.is_empty(), "no margin below builds nothing, {what}");
+            assert!(
+                below.iter().copied().eq(edge..last.min(edge + P_ROWS)),
+                "no margin below builds the edge rows alone, {what}"
+            );
         } else {
-            let band = (last..n)
+            let band = (edge..n)
                 .take_while(|&i| tops[i] < end + units_of(margin_below / 2.0))
                 .count();
             assert!(below.len() >= band.min(P_ROWS), "the margin below is built, {what}");
@@ -865,6 +871,12 @@ fn d458_visible_walk_stays_in_budget() {
         );
         assert!(!bound.is_empty(), "the budget binds in the probe");
         assert!(runs_max <= 16_384, "D458: {runs_max} runs in one window computation");
+        // #1161: D458's limit counts ExtentTree entries, which a walk
+        // through the tree visits whatever WALK counts.
+        assert!(
+            entries_max <= 16_384,
+            "D458: {entries_max} tree entries in one window computation"
+        );
         if !cfg!(debug_assertions) && counted > 0 {
             assert!(
                 instr_max <= 1_000_000,
@@ -918,10 +930,11 @@ fn class64_broken_kept_rows_are_caught_by_the_generator() {
     });
 }
 
-/// D457 1: a list under V with zero-height rows at the viewport's bottom
-/// edge, then one zero row more, so V binds. The edge rows count as the
-/// planner counts them on both sides of the crossing: under, all are built
-/// (fast path); over, the same rows cut by V (slow path); cold equal.
+/// D459 (amends D457 1): zero-height rows and a 24 px row start on the
+/// viewport's bottom edge, then one zero row more, past the count V would
+/// allow. Rows on the edge show nothing and spend no V; they head the side
+/// below, so the 24 px row a 1 px scroll reveals is built on both sides of
+/// the crossing, at a margin of 0 as exactly those rows; cold equal.
 #[test]
 fn row_budget_crossing_with_a_zero_row_at_the_bottom_edge() {
     for prefetch in [Some(0.0), None] {
@@ -934,12 +947,22 @@ fn row_budget_crossing_with_a_zero_row_at_the_bottom_edge() {
         f.insert(1, 1, 0.0);
         f.check("over V");
         let over = f.built();
-        // V = 25: row 0 and the 24 zero rows; the 24 px row at the edge
-        // shows nothing and is left, in a gap of its height (the margin,
-        // where there is one, starts after it).
-        assert!(over.starts_with(&(0..25).collect::<Vec<_>>()), "{over:?}");
-        assert!(!over.contains(&25), "{over:?}");
+        // V = 25 is spent on row 0 alone; the 24 zero rows and the 24 px
+        // row 25 on the edge are the first rows of the side below.
+        assert!(over.starts_with(&(0..26).collect::<Vec<_>>()), "{over:?}");
+        if prefetch == Some(0.0) {
+            assert_eq!(over, (0..26).collect::<Vec<_>>(), "the edge rows alone below");
+        }
         f.insert(1, 1, 0.0);
         f.check("further over");
     }
+}
+
+/// D459: the edge row that spends V, as D457 1 had it, is caught.
+#[test]
+fn class64_broken_edge_row_spending_v_is_caught() {
+    caught(
+        Broken::EdgeSpendsV,
+        row_budget_crossing_with_a_zero_row_at_the_bottom_edge,
+    );
 }

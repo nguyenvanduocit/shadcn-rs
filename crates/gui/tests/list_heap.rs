@@ -233,11 +233,16 @@ struct Rounds {
 /// test-only leak `leaking`.
 fn judged(round: &[Step], one_height: bool, leaking: u8, builds: Builds) -> Rounds {
     let afresh = round.iter().any(|s| matches!(s, Step::JumpAfresh));
-    let (warm, all) = if afresh {
+    let rounds = if afresh {
         (AFRESH_WARM, AFRESH_ROUNDS)
     } else {
         (WARM, ROUNDS)
     };
+    judged_for(round, one_height, leaking, builds, rounds)
+}
+
+/// [`judged`] over `(warm, all)` rounds.
+fn judged_for(round: &[Step], one_height: bool, leaking: u8, builds: Builds, (warm, all): (usize, usize)) -> Rounds {
     let rounds = if heap_judged(builds) { all } else { 2 };
     let p = Page {
         state: ListState::new(36.0),
@@ -373,6 +378,36 @@ fn afresh() -> Vec<Step> {
 /// [`class13_the_heap_referee_catches_2_bits_a_new_row`]).
 fn class13_jumps_to_rows_never_visited_grow_the_heap_by_the_extent_tree_alone() {
     assert_flat("jumps afresh", &afresh(), true, true, Builds::Release);
+}
+
+/// The extent tree's cap (#1076, D450): rows of two heights never visited
+/// before, every round, 50 wheel steps of 100 px there and a jump back.
+/// The tree holds at most 8,192 runs and 512 KiB at every round, and with
+/// the tree no longer exempt, the live heap peaks no higher over rounds
+/// 384-512 than over rounds 256-384.
+fn class13_the_extent_tree_is_capped_on_rows_never_visited() {
+    let round: Vec<Step> = [Step::JumpAfresh].into_iter().chain([Step::Wheel(100.0); 50]).collect();
+    let r = judged_for(&round, false, NO_LEAK, Builds::Release, (256, 512));
+    if !heap_judged(Builds::Release) {
+        return;
+    }
+    let peak = |from: usize, to: usize| r.live.get(from..to).and_then(|v| v.iter().max().copied()).unwrap_or(0);
+    let (early, late) = (peak(256, 384), peak(384, 512));
+    let runs = r.runs.iter().max().copied().unwrap_or(0);
+    let tree = r.tree.iter().max().copied().unwrap_or(0);
+    eprintln!(
+        "LIST-HEAP capped: runs max {runs}, tree bytes max {tree}, live peak rounds 256-384 {early}, 384-512 {late}; \
+         runs at rounds 128/256/512 {:?}/{:?}/{:?}",
+        r.runs.get(127),
+        r.runs.get(255),
+        r.runs.last()
+    );
+    assert!(runs <= 8_192, "the tree held {runs} runs");
+    assert!(tree <= 512 * 1024, "the tree held {tree} bytes");
+    assert!(
+        late <= early,
+        "the live heap peaked at {late} over rounds 384-512, {early} over 256-384"
+    );
 }
 
 /// What the extent tree says it holds ([`ExtentTree::heap_bytes`]) is what
@@ -515,4 +550,5 @@ fn class13_list_heap() {
     class13_the_heap_referee_catches_32_bytes_a_row();
     class13_the_heap_referee_catches_2_bits_a_new_row();
     class13_seeded_list_rounds_hold_a_flat_heap();
+    class13_the_extent_tree_is_capped_on_rows_never_visited();
 }

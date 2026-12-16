@@ -23,6 +23,7 @@ use crate::window::Input;
 
 const MILLIONS: u64 = 10_000_000;
 
+mod extent_cap;
 mod list_outputs;
 mod row_budget;
 

@@ -33,6 +33,15 @@ pub fn pixels(units: u64) -> f64 {
     crate::convert::u64_to_f64(units) / f64::from(UNITS)
 }
 
+/// The row distance from `origin` to the nearest row of `rows` (D451 C3).
+fn distance(rows: &std::ops::Range<u64>, origin: u64) -> u64 {
+    if rows.end <= origin {
+        origin.saturating_add(1).saturating_sub(rows.end)
+    } else {
+        rows.start.saturating_sub(origin)
+    }
+}
+
 /// A run of rows of one height; an unmeasured run's `height` is 0 (they
 /// take the estimate, whatever it is when read).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -303,6 +312,112 @@ impl ExtentTree {
         })
     }
 
+    /// Forget measured heights, farthest from `origin` first, until at most
+    /// `keep` runs remain or none is left to forget (D450, D451 C3). Rows in
+    /// `protected` (sorted, disjoint, merged ranges) keep theirs. Each step
+    /// compares the outermost unprotected measured stretch at each end and
+    /// forgets the farther, ties to the lower index; a stretch's distance is
+    /// the row distance from `origin` to its nearest row. The rows forgotten
+    /// take the estimate. O(k log n) for `k` stretches forgotten. Whether
+    /// any was.
+    pub(super) fn evict(&mut self, keep: usize, origin: u64, protected: &[std::ops::Range<u64>]) -> bool {
+        let mut lo = 0_u64;
+        let mut hi = self.len();
+        let mut changed = false;
+        while self.runs() > keep && lo < hi {
+            let top = self.outer_top(&mut lo, hi, protected);
+            let bottom = self.outer_bottom(lo, &mut hi, protected);
+            let (pick, from_top) = match (top, bottom) {
+                (None, None) => break,
+                (Some(t), None) => (t, true),
+                (None, Some(b)) => (b, false),
+                (Some(t), Some(b)) => {
+                    if distance(&b, origin) > distance(&t, origin) {
+                        (b, false)
+                    } else {
+                        (t, true)
+                    }
+                }
+            };
+            if from_top {
+                lo = pick.end;
+            } else {
+                hi = pick.start;
+            }
+            self.forget(pick);
+            changed = true;
+        }
+        changed
+    }
+
+    /// The first measured stretch at or after `lo`, before `hi`, outside
+    /// `protected`; `lo` moves past what lies before it.
+    fn outer_top(&self, lo: &mut u64, hi: u64, protected: &[std::ops::Range<u64>]) -> Option<std::ops::Range<u64>> {
+        while *lo < hi {
+            let (_, before, run) = self.find(*lo)?;
+            let end = before.rows.saturating_add(run.rows).min(hi);
+            if !run.measured {
+                *lo = end;
+                continue;
+            }
+            let k = protected.partition_point(|p| p.end <= *lo);
+            match protected.get(k) {
+                Some(p) if p.start <= *lo => *lo = p.end,
+                Some(p) if p.start < end => return Some(*lo..p.start),
+                _ => return Some(*lo..end),
+            }
+        }
+        None
+    }
+
+    /// The last measured stretch before `hi`, at or after `lo`, outside
+    /// `protected`; `hi` moves before what lies after it.
+    fn outer_bottom(&self, lo: u64, hi: &mut u64, protected: &[std::ops::Range<u64>]) -> Option<std::ops::Range<u64>> {
+        while *hi > lo {
+            let (_, before, run) = self.find(hi.saturating_sub(1))?;
+            let start = before.rows.max(lo);
+            if !run.measured {
+                *hi = start;
+                continue;
+            }
+            let k = protected.partition_point(|p| p.start < *hi);
+            match k.checked_sub(1).and_then(|k| protected.get(k)) {
+                Some(p) if p.end >= *hi => *hi = p.start,
+                Some(p) if p.end > start => return Some(p.end..*hi),
+                _ => return Some(start..*hi),
+            }
+        }
+        None
+    }
+
+    /// Rows `range` unmeasured again.
+    fn forget(&mut self, range: std::ops::Range<u64>) {
+        let first = self.cut(range.start);
+        let last = self.cut(range.end);
+        self.runs.splice(
+            first,
+            last.saturating_sub(first),
+            [Run::unmeasured(range.end.saturating_sub(range.start))],
+        );
+        self.merge_around(first);
+    }
+
+    /// The measured rows, each as `(row, height)` (tests: a referee reads
+    /// what the list kept).
+    #[cfg(test)]
+    pub(crate) fn measured_rows(&self) -> Vec<(u64, u32)> {
+        let mut at = 0_u64;
+        let mut out = Vec::new();
+        for run in self.runs.iter() {
+            let end = at.saturating_add(run.rows);
+            if run.measured {
+                out.extend((at..end).map(|r| (r, run.height)));
+            }
+            at = end;
+        }
+        out
+    }
+
     /// Set `row`'s measured height; whether it changed.
     pub fn set(&mut self, row: u64, height: u32) -> bool {
         self.set_height(row, Some(height))
@@ -495,6 +610,50 @@ impl ExtentTree {
     }
 }
 
+/// D451 C5: the eviction a referee expects, worked out over a plain vector
+/// of heights (`None`: unmeasured), never through the tree.
+#[cfg(test)]
+#[expect(clippy::arithmetic_side_effects, reason = "test model over a vector")]
+pub(crate) mod model {
+    /// Runs as the tree holds them: maximal stretches of equal entries.
+    pub(crate) fn runs(h: &[Option<u32>]) -> usize {
+        h.iter().enumerate().filter(|&(i, v)| i == 0 || h[i - 1] != *v).count()
+    }
+
+    /// `h` after C3: while more than `keep` runs remain, the outermost
+    /// measured stretch outside `kept` at each end (a stretch: rows of one
+    /// height in a row), the farther from `origin` forgotten, ties to the
+    /// lower index.
+    pub(crate) fn evict(h: &mut [Option<u32>], keep: usize, origin: usize, kept: &dyn Fn(usize) -> bool) {
+        let open = |h: &[Option<u32>], i: usize| h[i].is_some() && !kept(i);
+        while runs(h) > keep {
+            let Some(a) = (0..h.len()).find(|&i| open(h, i)) else {
+                return;
+            };
+            let b = (0..h.len()).rev().find(|&i| open(h, i)).unwrap_or(a);
+            let mut top = a..a + 1;
+            while top.end < h.len() && open(h, top.end) && h[top.end] == h[a] {
+                top.end += 1;
+            }
+            let mut bottom = b..b + 1;
+            while bottom.start > 0 && open(h, bottom.start - 1) && h[bottom.start - 1] == h[b] {
+                bottom.start -= 1;
+            }
+            let far = |r: &std::ops::Range<usize>| {
+                if r.end <= origin {
+                    origin + 1 - r.end
+                } else {
+                    r.start.saturating_sub(origin)
+                }
+            };
+            let pick = if far(&bottom) > far(&top) { bottom } else { top };
+            for v in &mut h[pick] {
+                *v = None;
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 #[expect(
     clippy::arithmetic_side_effects,
@@ -646,6 +805,76 @@ mod tests {
                 agree(&t, &o, &mut r);
             }
         }
+    }
+
+    /// D451 C3: the tree forgets what the vector model forgets, protected
+    /// stretches, ties and runs split by a protected range included.
+    #[test]
+    fn eviction_forgets_what_the_vector_model_forgets() {
+        for seed in 0..400 {
+            let mut r = Rng(seed);
+            let n = 1 + r.below(120) as usize;
+            let mut h: Vec<Option<u32>> = (0..n)
+                .map(|_| (r.below(4) != 0).then(|| 64 * (1 + u32::try_from(r.below(3)).unwrap())))
+                .collect();
+            let mut t = ExtentTree::new(n as u64, 64);
+            for (i, v) in h.iter().enumerate() {
+                if let Some(v) = v {
+                    t.set(i as u64, *v);
+                }
+            }
+            let mut ranges: Vec<std::ops::Range<u64>> = (0..r.below(4))
+                .map(|_| {
+                    let a = r.below(n as u64);
+                    a..(a + 1 + r.below(12)).min(n as u64)
+                })
+                .collect();
+            ranges.sort_unstable_by_key(|p| p.start);
+            let mut merged: Vec<std::ops::Range<u64>> = Vec::new();
+            for p in ranges {
+                match merged.last_mut() {
+                    Some(last) if p.start <= last.end => last.end = last.end.max(p.end),
+                    _ => merged.push(p),
+                }
+            }
+            let origin = r.below(n as u64);
+            let keep = r.below(model::runs(&h) as u64 + 1) as usize;
+            let before = t.runs();
+            t.evict(keep, origin, &merged);
+            model::evict(&mut h, keep, origin as usize, &|i| {
+                merged.iter().any(|p| p.contains(&(i as u64)))
+            });
+            assert!(t.is_valid());
+            let got: Vec<Option<u32>> = (0..n as u64).map(|i| t.measured_height(i)).collect();
+            assert_eq!(
+                got, h,
+                "seed {seed}: keep {keep} of {before}, origin {origin}, kept {merged:?}"
+            );
+            assert_eq!(t.runs(), model::runs(&h), "seed {seed}");
+        }
+    }
+
+    /// D450: a batch costs O(k log n) for `k` stretches forgotten, not a
+    /// pass over the rows.
+    #[test]
+    fn an_eviction_batch_visits_log_entries_per_stretch() {
+        let mut t = ExtentTree::new(10_000_000, units(30.0));
+        for k in 0..20_000_u64 {
+            t.set(k * 400, units(20.0 + (k % 3) as f32));
+        }
+        let runs = t.runs();
+        let measured = t.measured_rows().len();
+        let before = crate::sum_tree::visits();
+        let window = 4_999_000..5_001_000;
+        t.evict(runs - 2_048, 5_000_000, std::slice::from_ref(&window));
+        let seen = crate::sum_tree::visits() - before;
+        let forgotten = measured - t.measured_rows().len();
+        assert!(t.runs() <= runs - 2_048);
+        // Ten O(log n) tree operations a stretch, at most 1,000 entries.
+        assert!(
+            seen <= forgotten as u64 * 1_000,
+            "{seen} entries looked at to forget {forgotten} stretches"
+        );
     }
 
     #[test]

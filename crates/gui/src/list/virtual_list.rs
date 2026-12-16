@@ -138,6 +138,105 @@ const LIST_BAND: i64 = 1 << 22;
 /// each side.
 const MARGIN_ROWS: u64 = 256;
 
+/// D450: the runs a list's heights hold at most, unless the rows it must
+/// keep hold more (D451, its bound is the larger of the two)...
+const MAX_RUNS: usize = 8_192;
+/// ...and the runs an eviction leaves, so one comes about once per 2,048
+/// runs measured anew, never in a steady frame.
+const KEEP_RUNS: usize = 6_144;
+
+/// The cap in force: D450's, or a test's smaller one (the cap-64 generator).
+fn run_cap() -> (usize, usize) {
+    #[cfg(test)]
+    if let Some(cap) = RUN_CAP.get() {
+        return cap;
+    }
+    (MAX_RUNS, KEEP_RUNS)
+}
+
+/// A test's model of the eviction, told what each measure write left.
+#[cfg(test)]
+pub(crate) type EvictHook = Rc<dyn Fn(EvictCheck)>;
+
+/// What a measure write left, for a test's model of the eviction (D451 C5):
+/// the state it read and the heights the list kept.
+#[cfg(test)]
+#[derive(Clone, Debug)]
+pub(crate) struct EvictCheck {
+    /// The anchor's row, or the target's while a request is pending.
+    pub(crate) origin: u64,
+    pub(crate) asked: bool,
+    /// The last permitted pass: no eviction may run.
+    pub(crate) last: bool,
+    pub(crate) measured: Vec<(u64, u32)>,
+    pub(crate) evicted: bool,
+}
+
+/// D450, D451: after a measure write, forget the heights farthest from the
+/// anchor (or the target of a pending request) once the tree holds more
+/// than its cap, down to [`KEEP_RUNS`]. Never the rows the plan builds
+/// (the window's span, gaps included, and its pins), the anchor or target
+/// row, or the `Stick::Row` row. `can`: this pass may lay out again (never
+/// the last permitted one, ADR-0054 D432); else it is due on the next that
+/// can. One compare when nothing is due. Whether it evicted.
+fn evict_heights(s: &mut State, measured: bool, can: bool) -> bool {
+    s.evict_due |= measured;
+    let (max, keep) = run_cap();
+    if !s.evict_due || s.extents.runs() <= max {
+        s.evict_due = false;
+        return false;
+    }
+    #[cfg(test)]
+    let can = can || broken(Broken::EvictLastPass);
+    if !can {
+        return false;
+    }
+    s.evict_due = false;
+    let w = s.window;
+    #[cfg(test)]
+    let first = if broken(Broken::EvictWindowRow) {
+        w.first.saturating_add(1)
+    } else {
+        w.first
+    };
+    #[cfg(not(test))]
+    let first = w.first;
+    #[cfg(test)]
+    let dropped = broken(Broken::EvictDropTarget) && s.position.request().is_some();
+    #[cfg(not(test))]
+    let dropped = false;
+    let origin = if dropped { w.first } else { s.position.anchor().row };
+    let mut protected: Vec<std::ops::Range<u64>> = Vec::with_capacity(s.built.pins.len().saturating_add(3));
+    protected.push(first..w.last);
+    protected.extend(s.built.pins.iter().map(|&(r, _)| r..r.saturating_add(1)));
+    if !dropped {
+        protected.push(origin..origin.saturating_add(1));
+    }
+    if let Stick::Row { row, .. } = s.stick {
+        protected.push(row..row.saturating_add(1));
+    }
+    protected.sort_unstable_by_key(|r| r.start);
+    let mut merged: Vec<std::ops::Range<u64>> = Vec::with_capacity(protected.len());
+    for r in protected {
+        match merged.last_mut() {
+            Some(last) if r.start <= last.end => last.end = last.end.max(r.end),
+            _ => merged.push(r),
+        }
+    }
+    let before = s.extents.clone();
+    if !s.extents.evict(keep, origin, &merged) {
+        return false;
+    }
+    record_height_structure(s, &before);
+    // A loan holds the heights forgotten: its commit is refused, as after
+    // any write it did not see, and its holder asks again (D451 C4).
+    if s.lent.is_some() {
+        s.lent = None;
+        s.since_lent.release();
+    }
+    true
+}
+
 /// The device scale the window is chosen at, as last laid out, and the
 /// debug fault's latch (D455 7, 9).
 #[derive(Clone, Copy)]
@@ -332,6 +431,12 @@ crate::engine::engine_local! {
     pub(crate) static WALK: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     [Shared("test instrumentation counts the viewport seeks a window choice makes (D457 NIT)")]
     pub(crate) static SEEKS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    [Shared("a test's smaller cap on the runs a list's heights hold (D451 C5, the cap-64 generator)")]
+    pub(crate) static RUN_CAP: std::cell::Cell<Option<(usize, usize)>> = const { std::cell::Cell::new(None) };
+    [Shared("a test's model of the eviction, told what each measure write left (D451 C5)")]
+    pub(crate) static EVICT_HOOK: std::cell::RefCell<Option<EvictHook>> = const { std::cell::RefCell::new(None) };
+    [Shared("a broken eviction's pass that skips its placement (Broken::EvictNoCompensation)")]
+    static UNPLACED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Broken window selections a referee must catch (LIST-WINDOW-ROWS r2).
@@ -352,6 +457,17 @@ pub(crate) enum Broken {
     /// Rows a side built before kept past [`MARGIN_ROWS`] (D457 2: history
     /// a cold plan does not have).
     KeptRows,
+    /// D451: the eviction forgets the window's first row.
+    EvictWindowRow,
+    /// D451: an eviction moves the pivot by what it forgot above it, as a
+    /// placement by absolute offset would, with no compensation.
+    EvictNoCompensation,
+    /// D451: a pending request's target is neither kept nor the origin.
+    EvictDropTarget,
+    /// D451: an eviction runs on the last permitted pass.
+    EvictLastPass,
+    /// D459: a row starting on the bottom edge spends V, as D457 1 had it.
+    EdgeSpendsV,
 }
 
 #[cfg(test)]
@@ -737,6 +853,10 @@ struct State {
     /// The scroll container's content box as last laid out: width, height.
     viewport: (f32, f32),
     row_budget: RowBudget,
+    /// A measure added heights past [`MAX_RUNS`] on a pass that could not
+    /// evict them (D451 C2, the last permitted one): the next pass that
+    /// can does, whether it measures anything or not.
+    evict_due: bool,
     /// Its top in window pixels (where a thumb drag is measured from).
     top: f32,
     scroll: ScrollHandle,
@@ -1025,6 +1145,7 @@ impl crate::engine::Parts for State {
             built,
             viewport,
             row_budget,
+            evict_due,
             top,
             scroll,
             prefetch,
@@ -1080,6 +1201,7 @@ impl crate::engine::Parts for State {
             windowed,
             viewport,
             row_budget,
+            evict_due,
             top,
             scroll,
             prefetch,
@@ -1142,6 +1264,7 @@ impl crate::engine::ForkClone for State {
             built,
             viewport,
             row_budget,
+            evict_due,
             top,
             scroll,
             prefetch,
@@ -1193,6 +1316,7 @@ impl crate::engine::ForkClone for State {
             built: Rc::clone(built),
             viewport: *viewport,
             row_budget: *row_budget,
+            evict_due: *evict_due,
             top: *top,
             scroll: *scroll,
             prefetch: *prefetch,
@@ -1938,12 +2062,14 @@ fn choose_at(s: &State, ext: &ExtentTree, anchor: Anchor, reach: f32, stick: Sti
 /// rows reaching into it from the top as the pixel planner reaches them,
 /// `first..last` (`last` past the row its bottom edge falls on, as the
 /// planner's span ends), the edge in units, and the visible budget V at the
-/// scale this placement reads (D455 7).
+/// scale this placement reads (D455 7). `edge..last` are the planner's edge
+/// rows, those starting on the bottom edge: they show nothing (D459).
 #[derive(Clone, Copy)]
 struct Visible {
     top: u64,
     end: u64,
     first: u64,
+    edge: u64,
     last: u64,
     budget: u64,
 }
@@ -1972,12 +2098,22 @@ impl Visible {
             len
         } else {
             ext.row_at(end).0.saturating_add(1).min(len)
+        }
+        .max(first);
+        // The first row reaching past the edge: one it falls inside shows,
+        // a row starting on it (zero-height ones included) does not.
+        let reaching = ext.first_reaching(end).clamp(first, last);
+        let edge = if reaching < last && ext.offset_of(reaching) < end {
+            reaching.saturating_add(1)
+        } else {
+            reaching
         };
         Self {
             top,
             end,
             first,
-            last: last.max(first),
+            edge,
+            last,
             budget: visible_row_budget(height, s.row_budget.scale),
         }
     }
@@ -1992,10 +2128,12 @@ impl Visible {
 /// built before plays no part (D457 2): an opening holds its rows through
 /// its prepared-window pins.
 ///
-/// One edge rule (D457 1): the viewport's rows are the planner's,
-/// `seen.first..seen.last`, zero-height rows at the bottom edge and the
-/// row starting there included; the fast path keeps them when they fit V,
-/// the slow path cuts the same rows by the budgets.
+/// One edge rule (D457 1, D459): the viewport's rows are the planner's,
+/// `seen.first..seen.last`. Those starting on the bottom edge (zero-height
+/// rows there and the row starting there) show nothing and spend no V:
+/// they head the side below, first of its [`MARGIN_ROWS`], and are all of
+/// it at a margin of 0. The fast path keeps the planner's span when that
+/// fits, the slow path cuts the same rows by the same budgets.
 ///
 /// Fast path: the planner's counts against the budgets, two compares a side
 /// and no seek; every ordinary list keeps the planner's span as it was.
@@ -2009,6 +2147,11 @@ fn select(
 ) -> Span {
     let len = ext.len();
     let (b, c) = (seen.first, seen.last);
+    // D459: the edge rows `e..c` spend no V and head the side below.
+    #[cfg(test)]
+    let e = if broken(Broken::EdgeSpendsV) { c } else { seen.edge };
+    #[cfg(not(test))]
+    let e = seen.edge;
     let cap = |(from, to): (u64, u64)| {
         #[cfg(test)]
         if broken(Broken::KeptRows) && s.window.first <= from && to <= s.window.last {
@@ -2022,11 +2165,14 @@ fn select(
         (on || n == 0) && n <= cap((from, to))
     };
     let built = |row: Option<u64>| row.is_none_or(|r| r >= len || (w.first..w.last).contains(&r));
+    // The side below: the edge rows, then the margin's (none at a margin
+    // of 0: the planner's span ends with the edge rows).
+    let below = w.last.saturating_sub(e) <= cap((e, w.last)) && (margins.1 || w.last == c);
     if w.first <= b
         && c <= w.last
-        && c.saturating_sub(b) <= seen.budget
+        && e.saturating_sub(b) <= seen.budget
         && side((w.first, b), margins.0)
-        && side((c, w.last), margins.1)
+        && below
         && built(forced[0])
         && built(forced[1])
     {
@@ -2047,8 +2193,7 @@ fn select(
     };
     let mut unbuilt = margins.0 && sub_pixel(ext, w.first.min(first), first, scale);
     add_segment(&mut segments, first..b);
-    let (c, left) = visible_rows(ext, seen, scale, &mut segments);
-    unbuilt |= left;
+    unbuilt |= visible_rows(ext, seen, e, scale, &mut segments);
     #[cfg(test)]
     if broken(Broken::ContiguousCut) || broken(Broken::FromAnchor) {
         segments.retain(|r| r.end <= b);
@@ -2060,13 +2205,9 @@ fn select(
         };
         add_segment(&mut segments, visible);
     }
-    let last = if margins.1 {
-        w.last.max(c).min(c.saturating_add(cap((c, w.last))))
-    } else {
-        c
-    };
-    unbuilt |= margins.1 && sub_pixel(ext, last, w.last.max(last), scale);
-    add_segment(&mut segments, c..last);
+    let last = if margins.1 { w.last.max(c) } else { c }.min(e.saturating_add(cap((e, w.last))));
+    unbuilt |= last < c || (margins.1 && sub_pixel(ext, last, w.last.max(last), scale));
+    add_segment(&mut segments, e..last);
     for row in forced.into_iter().flatten().filter(|&r| r < len) {
         segments.push(row..row.saturating_add(1));
     }
@@ -2170,19 +2311,24 @@ fn tall_units(scale: f32) -> u32 {
     h
 }
 
-/// D455 2: the viewport's rows `seen.first..seen.last` (the planner's, D457
-/// 1): every row at least one device pixel tall that starts above the
-/// bottom edge (these always fit V; the planner's edge row shows nothing
-/// and competes as a short row does), then the others in index order from
-/// the top until V is spent. Appends what it builds to `segments`; returns
-/// the end of the viewport's rows and whether a row was left unbuilt.
+/// D455 2: the viewport's rows that show, `seen.first..edge` (the planner's,
+/// D457 1, short of the rows starting on the bottom edge, D459): every row
+/// at least one device pixel tall (these always fit V), then the others in
+/// index order from the top until V is spent. Appends what it builds to
+/// `segments`; returns whether a row was left unbuilt.
 ///
 /// D458: the tall runs are found through the tree, which skips a subtree
 /// with no tall row, and the short rows between them are taken as ranges,
 /// so a choice costs O(k log n) for the k tall runs in view (k is at most
 /// the viewport's device pixels), not a pass over every short run.
-fn visible_rows(ext: &ExtentTree, seen: Visible, scale: f32, segments: &mut Vec<std::ops::Range<u64>>) -> (u64, bool) {
-    let (b, c) = (seen.first, seen.last);
+fn visible_rows(
+    ext: &ExtentTree,
+    seen: Visible,
+    edge: u64,
+    scale: f32,
+    segments: &mut Vec<std::ops::Range<u64>>,
+) -> bool {
+    let (b, c) = (seen.first, edge);
     // The rows each tall run shows: those starting above the edge.
     let mut talls: Vec<std::ops::Range<u64>> = Vec::new();
     let mut tall = 0_u64;
@@ -2218,7 +2364,7 @@ fn visible_rows(ext: &ExtentTree, seen: Visible, scale: f32, segments: &mut Vec<
             add_segment(segments, run);
         }
     }
-    (c, left)
+    left
 }
 
 /// The rows pinned outside window `w`, in data order, each once. Keep the
@@ -2482,6 +2628,7 @@ impl ListState {
                 #[cfg(debug_assertions)]
                 raised: false,
             },
+            evict_due: false,
             top: 0.0,
             scroll,
             prefetch: None,
@@ -3958,6 +4105,7 @@ impl ListState {
             // laid-out row contributes, including pins outside the window.
             #[cfg(feature = "testing")]
             let mut laid_out_rows = 0_u64;
+            let mut remeasured = false;
             for (j, child) in l.children.iter().enumerate() {
                 let item = row_of_child(w, &s.built, j);
                 let Some(row) = (if !s.windowed || item.map(|(_, key)| key) == child.key {
@@ -3974,7 +4122,28 @@ impl ListState {
                     laid_out_rows = laid_out_rows.saturating_add(1);
                 }
                 let height = units(child.bounds.height);
-                measure_row(s, row, height);
+                remeasured |= measure_row(s, row, height);
+            }
+            // D450, D451 C2: in the measure write, before this step chooses
+            // the next window and places it; the pivot keeps the rows built
+            // where they are, and a list without one is placed again
+            // (`Move::Rebase`) from the anchor, which is kept.
+            #[cfg(test)]
+            let pivot_before = coordinates.as_ref().map(|c| s.extents.offset_of(c.pivot.row));
+            let evicted = evict_heights(s, remeasured, publish);
+            #[cfg(not(test))]
+            let _ = evicted;
+            #[cfg(test)]
+            if !crate::engine::forking()
+                && let Some(hook) = EVICT_HOOK.with(|h| h.borrow().clone())
+            {
+                hook(EvictCheck {
+                    origin: s.position.anchor().row,
+                    asked: s.position.request().is_some(),
+                    last: !publish,
+                    measured: s.extents.measured_rows(),
+                    evicted,
+                });
             }
             // D455 9: once per list, only when the budget left a row below
             // one device pixel unbuilt, never in a check's fork.
@@ -3986,6 +4155,15 @@ impl ListState {
             #[cfg(feature = "testing")]
             crate::testing::note_resize_rows(laid_out_rows);
             s.coordinates = coordinates;
+            #[cfg(test)]
+            if evicted
+                && broken(Broken::EvictNoCompensation)
+                && let (Some(coords), Some(before)) = (&mut s.coordinates, pivot_before)
+            {
+                let moved = offset_delta(before, s.extents.offset_of(coords.pivot.row));
+                coords.pivot.y = coords.pivot.y.saturating_add(moved);
+                UNPLACED.set(true);
+            }
             if let Some(coords) = &s.coordinates {
                 s.window.top = coords.pivot.at(&s.extents, w.first);
             }
@@ -4096,6 +4274,10 @@ impl ListState {
         } else {
             (next.offset() - target).abs() <= PLACED
         };
+        // Broken::EvictNoCompensation: the rows the eviction moved are not
+        // placed again.
+        #[cfg(test)]
+        let placed = placed || UNPLACED.replace(false);
 
         let windowed = self.peek(|s| s.windowed) == Some(true);
         let rewindow = next.first != w.first || next.last != w.last || regapped;

@@ -175,8 +175,21 @@ impl<T: Item> Node<T> {
         let n = Arc::make_mut(node);
         match n {
             Self::Leaf { items, .. } => {
-                items.insert(i.min(items.len()), item);
-                let right = (items.len() > MAX).then(|| items.split_off(items.len().div_ceil(2)));
+                // A full leaf splits before it takes the item, so its
+                // allocation never doubles past `MAX` items to hold half of
+                // them (#1076: a list's heights within D450's bytes).
+                let i = i.min(items.len());
+                let right = if items.len() >= MAX {
+                    let mut right = items.split_off(items.len().div_ceil(2));
+                    match i.checked_sub(items.len()) {
+                        Some(j) if j > 0 => right.insert(j, item),
+                        _ => items.insert(i, item),
+                    }
+                    Some(right)
+                } else {
+                    items.insert(i, item);
+                    None
+                };
                 n.recount();
                 right.map(|r| Arc::new(Self::leaf(r)))
             }
