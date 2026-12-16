@@ -2226,6 +2226,10 @@ pub struct Style {
     pub direction: Option<Direction>,
     /// What it provides to the text and icons of its subtree.
     pub content: ContentStyle,
+    /// A table box: set only by `layout::table::table()` (D468 A4), read by
+    /// block layout, which then sizes it shrink-to-fit instead of
+    /// stretching it. No public setter.
+    pub(crate) table: bool,
 }
 
 impl Style {
@@ -2329,6 +2333,7 @@ impl Default for Style {
             selection_color: None,
             direction: None,
             content: ContentStyle::default(),
+            table: false,
         }
     }
 }
@@ -2399,6 +2404,12 @@ impl Style {
     /// reads it, in the node's inherited `direction`.
     #[must_use]
     pub fn box_style(&self, direction: Direction) -> crate::layout::BoxStyle {
+        self.layout_half(direction).settled()
+    }
+
+    /// [`Self::box_style`] before its lengths enter the layout domain and
+    /// its reads are noted.
+    pub(crate) fn layout_half(&self, direction: Direction) -> crate::layout::BoxStyle {
         let mut margin = self.margin;
         let (start, end) = match direction {
             Direction::Ltr => (&mut margin.left, &mut margin.right),
@@ -2414,6 +2425,7 @@ impl Style {
         let len = |l: Length| Len::from(l);
         crate::layout::BoxStyle {
             width_ignores_content: false,
+            table: self.table,
             direction: match direction {
                 Direction::Ltr => ts::Direction::Ltr,
                 Direction::Rtl => ts::Direction::Rtl,
@@ -2488,7 +2500,6 @@ impl Style {
                 height: false,
             },
         }
-        .settled()
     }
 
     pub(crate) fn used_border_widths(&self) -> Edges<f32> {

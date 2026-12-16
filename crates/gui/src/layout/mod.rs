@@ -28,6 +28,7 @@ mod frame;
 mod identity;
 pub mod lay;
 mod layers;
+pub mod table;
 mod patch;
 mod place;
 #[cfg(debug_assertions)]

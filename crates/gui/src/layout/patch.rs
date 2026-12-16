@@ -1244,7 +1244,8 @@ impl LayoutTree {
         b.width_ignores_content = common.width_ignores_content;
         b.border_style = crate::style::BorderStyle::Solid;
         if matches!(el, Element::Icon(_)) {
-            let size = Len::Px(text.icon_size);
+            // Written after `settled`, so admitted here (D462 (4)).
+            let size = Len::Px(crate::layout::engine::style_length(text.icon_size));
             if style.width == Length::Auto {
                 b.size.width = size;
             }

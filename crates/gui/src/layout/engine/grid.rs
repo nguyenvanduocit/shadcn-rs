@@ -1600,11 +1600,8 @@ fn place<S: NodeStyle, L: Measure>(
             bottom: y_margin.end,
         },
     };
-    if let Some(child) = view.node.children.get_mut(item.child)
-        && child.layout != layout
-    {
-        child.layout = layout;
-        child.moved = true;
+    if let Some(child) = view.node.children.get_mut(item.child) {
+        child.moved |= child.layout.set(&layout);
     }
     let origin = Point {
         x: location.x - c.border.left,
@@ -1650,17 +1647,20 @@ fn run<S: NodeStyle, L: Measure>(
     let row_sum: f32 = s.rows.iter().map(|t| t.base).sum();
     let given = inputs.known().or(c.preferred_size);
     let inset = c.content_box_inset;
+    // Its tracks' sum plus its insets: admitted before its items are
+    // placed in it (the fixed point, D462 (3)).
+    let sum = |x: f32| super::domain::admit(x, super::domain::Site::Sum);
     let border_box = Size {
-        width: given
+        width: sum(given
             .width
             .unwrap_or_else(|| column_sum + inset.horizontal_axis_sum())
             .maybe_clamp(c.min_size.width, c.max_size.width)
-            .max(c.padding_border_size.width),
-        height: given
+            .max(c.padding_border_size.width)),
+        height: sum(given
             .height
             .unwrap_or_else(|| row_sum + inset.vertical_axis_sum())
             .maybe_clamp(c.min_size.height, c.max_size.height)
-            .max(c.padding_border_size.height),
+            .max(c.padding_border_size.height)),
     };
     let dry = inputs.run_mode() == RunMode::ComputeSize;
     if dry && (!inputs.wants_baselines() || c.contain.suppresses_baseline()) {
@@ -1920,7 +1920,7 @@ pub(super) fn size_tracks(tree: &mut impl taffy::LayoutGridContainer, input: Lay
 fn row_repetitions<S: NodeStyle>(grid: &super::ratio::StyleView<S::Ref<'_>>, input: LayoutInput) -> usize {
     use taffy::{GenericGridTemplateComponent as Part, GenericRepetition, RepetitionCount, TrackSizingFunction};
     let recorder = std::cell::Cell::default();
-    let c = constants::<S>(grid, &super::In::new(input, &recorder));
+    let c = constants::<S>(grid, &super::In::projecting(input, &recorder));
     let bound = c.outer_node_size.height.or(c.max_size.height);
     let Some(height) = bound.or(c.min_size.height) else {
         return 1;

@@ -1,0 +1,25 @@
+# Chrome's boxes for auto_width.html, written by crates/shadcn/verdict/layout.mjs: border boxes
+# (x y width height, logical px) in document order, indented by depth; Chrome 145,
+# a 800x600 window at 1x, gui's Inter.
+div 0 0 500 120
+  div 0 0 500 48
+    table 0 0 91.46875 48
+      tbody 0 0 91.46875 48
+        tr 0 0 91.46875 24
+          td 0 0 44.09375 24
+            p 0 0 44.09375 24
+          td 44.09375 0 47.375 24
+            p 44.09375 0 47.375 24
+        tr 0 24 91.46875 24
+          td 0 24 44.09375 24
+            p 0 24 44.09375 24
+          td 44.09375 24 47.375 24
+            p 44.09375 24 47.375 24
+  div 0 48 200 72
+    table 0 48 200 72
+      tbody 0 48 200 72
+        tr 0 48 200 72
+          td 0 48 91.25 72
+            p 0 48 91.25 72
+          td 91.25 48 108.75 72
+            p 91.25 48 108.75 72

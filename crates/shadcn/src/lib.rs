@@ -687,7 +687,7 @@ pub mod switch;
 /// # use gui::prelude::*;
 /// # use shadcn::*;
 /// # let mut scene = gui::Scenario::measuring(|| {
-/// let view = table().child(table_body([table_row(&[gui::Track::Fr(1.0)], false).child(table_cell("Paid"))]));
+/// let view = table().child(table_body([table_row(false).child(table_cell("Paid"))]));
 /// # view
 /// # }, 480, 320, 1.0).expect("headless example");
 /// # scene.frame("example").expect("mount and draw");

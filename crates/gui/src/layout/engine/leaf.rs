@@ -69,7 +69,7 @@ pub fn compute(
 ) -> LayoutOutput {
     let mut content = Rect::ZERO;
     compute_recording(
-        super::In::new(inputs, &std::cell::Cell::default()),
+        super::In::new(super::domain::Asked::admit(inputs), &std::cell::Cell::default()),
         &super::ratio::StyleView::taffy(style),
         super::MeasureReads::ALL,
         calc,

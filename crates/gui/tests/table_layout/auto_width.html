@@ -1,0 +1,18 @@
+<!-- D468 A4: a table with an auto width under a block parent is shrink-to-fit, clamp(GRIDMIN, available, GRIDMAX) (CSS 2.2 §17.5.2), never stretched. The first fits at its max-content width inside 500px; the second is given 200px, less than its max-content and more than its min-content, and takes 200px with its text wrapped. -->
+<div style="width: 500px">
+  <div style="width: 500px">
+    <table style="border-spacing: 0">
+      <tbody style="vertical-align: top">
+        <tr><td><p>Name</p></td><td><p>Status</p></td></tr>
+        <tr><td><p>Ada</p></td><td><p>Active</p></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div style="width: 200px">
+    <table style="border-spacing: 0">
+      <tbody style="vertical-align: top">
+        <tr><td><p>A cell of several words</p></td><td><p>Another cell that wraps here</p></td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>

@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use gui::events::NamedKey;
 use gui::prelude::*;
-use gui::{Computed, Div, DragEvent, DragPhase, Icon, Signal, Track, div, icon, text, text_bound};
+use gui::{Computed, Div, DragEvent, DragPhase, Icon, Signal, div, icon, text, text_bound};
 use jiff::civil::Date;
 use shadcn::theme::{ColorRole, use_theme};
 use shadcn::{
@@ -13,15 +13,9 @@ use shadcn::{
 
 const ROW_HEIGHT: f32 = 52.0;
 const PREVIEW_LIMIT: usize = 3;
-const TRACKS: [Track; 7] = [
-    Track::Px(48.0),
-    Track::Fr(2.4),
-    Track::Fr(1.5),
-    Track::Fr(1.2),
-    Track::Fr(1.0),
-    Track::Px(68.0),
-    Track::Px(72.0),
-];
+/// The fixed columns (handle, effort, actions), as `width` on their heads;
+/// the table container sizes the rest by their cells (D352).
+const FIXED: [Option<f32>; 7] = [Some(48.0), None, None, None, None, Some(68.0), Some(72.0)];
 
 /// The three groups on the release board.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -287,15 +281,18 @@ impl Board {
         let theme = use_theme();
         let matches = Computed::new(move || self.matching());
         let lines = Computed::new(move || self.lines(matches.get()));
-        let header = table_header([table_row(&TRACKS, false)
-            .height(40.0)
-            .children(["", "Task", "Assignee", "Priority", "Due", "Effort", "Actions"].map(table_head))]);
+        let header = table_header([table_row(false).height(40.0).children(
+            ["", "Task", "Assignee", "Priority", "Due", "Effort", "Actions"]
+                .into_iter()
+                .zip(FIXED)
+                .map(|(label, width)| table_head(label).when_some(width, |h, w| h.width(w))),
+        )]);
         let body = table_body_each(
             move || lines.get(),
             |line| *line,
             move |row| {
                 let line = row.key();
-                let root = table_row(&TRACKS, move || {
+                let root = table_row(move || {
                     self.drag.get().and_then(|drag| drag.target) == Some(line)
                 })
                 .height(ROW_HEIGHT);
@@ -343,12 +340,15 @@ impl Board {
             )
             .child(self.filters())
             .child(
+                // A row group takes the table's width, so the minimum is
+                // the table's (its content box, 730, plus its border).
                 table()
                     .border(1.0)
                     .border_color(move || theme.color(ColorRole::Border))
                     .radius(10.0)
-                    .child(header.min_width(730.0))
-                    .child(body.min_width(730.0)),
+                    .min_width(732.0)
+                    .child(header)
+                    .child(body),
             )
             .child(text_bound(move || {
                 let today = self.today.get();

@@ -330,7 +330,7 @@ pub(super) fn column_wrap_width<S: NodeStyle, L: Measure>(view: &mut View<'_, S,
     );
     debug_assert!(constants.is_column && constants.is_wrap);
     let recorder = std::cell::Cell::default();
-    let inputs = super::In::new(input, &recorder);
+    let inputs = super::In::projecting(input, &recorder);
     let space = determine_available_space(input.known_dimensions, &inputs, &constants);
     let (mut items, mut lines, _) = form_lines(view, &mut constants, space, false);
     size_lines(view, &constants, input.known_dimensions, space, &mut items, &mut lines);
@@ -371,7 +371,10 @@ fn form_lines<S: NodeStyle, L: Measure>(
     });
 
     if let Some(inner_main_size) = constants.node_inner_size.main(dir) {
-        let outer_main_size = inner_main_size + main_sum(constants.content_box_inset, dir);
+        let outer_main_size = super::domain::admit(
+            inner_main_size + main_sum(constants.content_box_inset, dir),
+            super::domain::Site::Sum,
+        );
         constants.inner_container_size.set_main(dir, inner_main_size);
         constants.container_size.set_main(dir, outer_main_size);
     } else {
@@ -616,7 +619,10 @@ fn empty_container_layout(inputs: super::In<'_>, mut constants: Constants) -> La
     let run_mode = inputs.run_mode();
     let dir = constants.dir;
     if let Some(inner_main_size) = constants.node_inner_size.main(dir) {
-        let outer_main_size = inner_main_size + main_sum(constants.content_box_inset, dir);
+        let outer_main_size = super::domain::admit(
+            inner_main_size + main_sum(constants.content_box_inset, dir),
+            super::domain::Site::Sum,
+        );
         constants.inner_container_size.set_main(dir, inner_main_size);
         constants.container_size.set_main(dir, outer_main_size);
     } else {
@@ -650,9 +656,14 @@ fn empty_container_main_size(constants: &mut Constants) {
 /// The end of Taffy's `determine_container_main_size`.
 fn set_main_size(outer_main_size: f32, main_content_box_inset: f32, constants: &mut Constants) {
     let dir = constants.dir;
-    let outer_main_size = outer_main_size
-        .maybe_clamp(constants.min_size.main(dir), constants.max_size.main(dir))
-        .max(main_content_box_inset - point_main(constants.scrollbar_gutter, dir));
+    // The container's size is its lines' sum plus its insets: it
+    // saturates (ADR-0055 §7) before its items read it.
+    let outer_main_size = super::domain::admit(
+        outer_main_size
+            .maybe_clamp(constants.min_size.main(dir), constants.max_size.main(dir))
+            .max(main_content_box_inset - point_main(constants.scrollbar_gutter, dir)),
+        super::domain::Site::Sum,
+    );
     let inner_main_size = (outer_main_size - main_content_box_inset).max(0.0);
     constants.container_size.set_main(dir, outer_main_size);
     constants.inner_container_size.set_main(dir, inner_main_size);
@@ -1294,7 +1305,7 @@ pub(super) fn intrinsic<S: NodeStyle, L: Measure>(
         );
     }
     let recorder = std::cell::Cell::default();
-    let input = super::In::new(
+    let input = super::In::projecting(
         LayoutInput {
             available_space: Size::MAX_CONTENT,
             ..LayoutInput::HIDDEN
@@ -2315,11 +2326,14 @@ fn determine_container_cross_size(lines: &[FlexLine], node_size: Size<Option<f32
     let cross_scrollbar_gutter = point_cross(constants.scrollbar_gutter, dir);
     let min_cross_size = constants.min_size.cross(dir);
     let max_cross_size = constants.max_size.cross(dir);
-    let outer_container_size = node_size
-        .cross(dir)
-        .unwrap_or(total_line_cross_size + total_cross_axis_gap + padding_border_sum)
-        .maybe_clamp(min_cross_size, max_cross_size)
-        .max(padding_border_sum - cross_scrollbar_gutter);
+    let outer_container_size = super::domain::admit(
+        node_size
+            .cross(dir)
+            .unwrap_or(total_line_cross_size + total_cross_axis_gap + padding_border_sum)
+            .maybe_clamp(min_cross_size, max_cross_size)
+            .max(padding_border_sum - cross_scrollbar_gutter),
+        super::domain::Site::Sum,
+    );
     let inner_container_size = (outer_container_size - padding_border_sum).max(0.0);
 
     constants.container_size.set_cross(dir, outer_container_size);

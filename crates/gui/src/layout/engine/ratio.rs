@@ -34,13 +34,14 @@ pub struct Ratio(f32);
 
 impl Ratio {
     pub(crate) fn new(value: f32) -> Option<Self> {
-        (value.is_finite() && value > 0.).then_some(Self(value))
+        (value.is_finite() && value > 0.).then(|| Self(super::domain::style_ratio(value)))
     }
 
     /// Natural image dimensions use the same minimum as the image measure.
+    /// A ratio is in `[2^-25, 2^25]` (D462 (4)).
     #[must_use]
     pub fn natural(width: f32, height: f32) -> Self {
-        Self(width.max(1.) / height.max(1.))
+        Self(super::domain::style_ratio(width.max(1.) / height.max(1.)))
     }
 
     pub(crate) fn height(self, width: f32) -> f32 {
@@ -101,11 +102,14 @@ pub(super) fn test_style(mut style: taffy::Style<String>, r: f32) -> taffy::Styl
 
 /// Convert the opposite dimension to `axis` in the box named by
 /// box-sizing (Blink length_utils.cc:283-310).
+/// A ratio multiplies, so a length in the domain can leave it here: the
+/// result saturates, as Blink's `LayoutUnit` multiply does (ADR-0055 §7).
 pub(super) fn transfer(axis: AbsoluteAxis, size: f32, ratio: Ratio, adjustment: Size<f32>) -> f32 {
-    match axis {
+    let transferred = match axis {
         AbsoluteAxis::Horizontal => (size - adjustment.height).max(0.0) * ratio.0 + adjustment.width,
         AbsoluteAxis::Vertical => (size - adjustment.width).max(0.0) / ratio.0 + adjustment.height,
-    }
+    };
+    super::domain::admit(transferred, super::domain::Site::Ratio)
 }
 
 type Dimensions = Size<Option<f32>>;

@@ -1,0 +1,6 @@
+<!-- ADR-0055 §7 (IMA-EXTENT): absolute style lengths past 2^25 px. Blink clamps a length to LayoutUnit's range when it resolves it; gui saturates it once, when the style is built. -->
+<div style="width: 300px">
+  <div style="width: 1e30px; height: 10px"></div>
+  <div style="height: 10px; padding-left: 40000000px"></div>
+  <div style="height: 10px; margin-left: -50000000px"></div>
+</div>

@@ -37,6 +37,10 @@ pub mod cache;
 #[cfg(test)]
 mod cache_precision_tests;
 pub mod calc;
+mod domain;
+pub(crate) use domain::{EXTENT, lay_length, plain_percent, style_length, style_weight};
+#[cfg(any(test, feature = "testing"))]
+pub use domain::{Site as ExtentSite, set_unguarded_site};
 mod flex;
 mod flex_item;
 mod grid;
@@ -65,7 +69,7 @@ pub mod typed;
 #[cfg(any(test, feature = "testing"))]
 pub use cache::{
     Bound, Precision, ROOT_FINITE_CEILING, ROOT_WIDTHS, STRICT_MEASURES, set_boundary_size_only,
-    set_boundary_whole_answer, set_drop_margin_answers, set_precision,
+    set_boundary_whole_answer, set_drop_margin_answers, set_grid_unkeyed, set_precision,
 };
 #[cfg(any(test, feature = "testing"))]
 pub use cache::{Passes, TraceKey};
@@ -82,7 +86,9 @@ pub use ratio::{Ratio, StyleView};
 #[cfg(any(test, feature = "testing"))]
 pub use stack::set_memo_min;
 #[cfg(any(test, feature = "testing"))]
-pub use typed::{Align, Anchor, Child, Edge, Lay, LineKind, MAX_WEIGHT, Offset, Place, Slot, SlotMut, weight};
+pub use typed::{
+    Align, Anchor, Child, Edge, Fraction, Lay, LineKind, MAX_WEIGHT, Offset, Place, Px, Slot, SlotMut, weight,
+};
 pub use typed::{Item, Typed};
 #[cfg(any(test, feature = "testing"))]
 pub use typed::{check_passes, check_passes_split};
@@ -334,6 +340,9 @@ pub fn parallel<S: NodeStyle + Send, L: Measure>(
                         stats.add(run(job, cx));
                     }
                     stats.work = stats.work.saturating_add(cx.take_work());
+                    // A group stolen inside another on this thread takes
+                    // that one's count too; each is still summed once.
+                    stats.saturated = stats.saturated.saturating_add(u64::from(domain::take()));
                     row::release_scratch();
                     grid::release_scratch();
                     (stats, attr::take_foreign())
@@ -608,6 +617,9 @@ pub struct Stats {
     /// The asks no cache answered (an algorithm ran), by kind; the root's
     /// own run counts too, as a final placement.
     pub ran: Asks,
+    /// Lengths saturated to the layout domain, `±2^25 px` (ADR-0055 §7):
+    /// legal CSS can reach it, so it is counted, not a fault.
+    pub saturated: u64,
 }
 
 /// Private traversal state. Every worker carries the root's pass ID
@@ -718,6 +730,7 @@ impl Stats {
         self.jobs = self.jobs.saturating_add(o.jobs);
         self.work = self.work.saturating_add(o.work);
         self.bridged = self.bridged.saturating_add(o.bridged);
+        self.saturated = self.saturated.saturating_add(o.saturated);
     }
 }
 
@@ -852,6 +865,13 @@ pub struct Node<S: NodeStyle, L> {
     /// Actual child of a list column selected by its planned pivot key,
     /// and its content coordinate in extent units.
     pub(crate) list_origin: Option<(usize, i64)>,
+    /// The column grid its table wrote (a table's row group or row,
+    /// `typed::table`): part of this node's cache key, compared by value
+    /// (D468 A1), so writing another evicts nothing. A run reads it only
+    /// through `typed::table::grid_of`. Layout state, not style: a patch
+    /// keeps it, and a cold tree starts at `None` and has its table write it
+    /// before any group or row runs.
+    pub(crate) table: Option<std::sync::Arc<typed::Grid>>,
     /// Its slot in its parent, when the parent is typed: written by the
     /// parent's [`typed::Lay`] only. A change to it is a change of style.
     pub item: Item,
@@ -879,7 +899,10 @@ pub struct Node<S: NodeStyle, L> {
     cache: NodeCache,
     #[cfg(any(test, feature = "testing"))]
     trace: trace::Trace,
-    layout: Layout,
+    /// Its placement: written only through [`domain::Published::set`]
+    /// and [`domain::Published::set_overflow`], which admit it to the
+    /// layout domain (ADR-0055 §7, M3).
+    layout: domain::Published,
     #[cfg(any(test, feature = "testing"))]
     rounded: Layout,
     hoisted: Vec<NodeId>,
@@ -1205,6 +1228,7 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
             user: 0,
             typed: None,
             list_origin: None,
+            table: None,
             item: Item::default(),
             cells: Vec::new(),
             overflow_union: overflow::Union::default(),
@@ -1222,7 +1246,7 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
             cache: NodeCache::default(),
             #[cfg(any(test, feature = "testing"))]
             trace: trace::Trace::default(),
-            layout: Layout::with_order(0),
+            layout: domain::Published::default(),
             #[cfg(any(test, feature = "testing"))]
             rounded: Layout::with_order(0),
             hoisted: Vec::new(),
@@ -1344,7 +1368,16 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
         let ignore_mask = self.trace.variant == TraceVariant::IgnoreMask;
         #[cfg(not(any(test, feature = "testing")))]
         let ignore_mask = false;
-        let hit = self.cache.lookup(input, ignore_mask, wanted)?;
+        // Keys are admitted questions (M1). A raw question outside the
+        // domain is probed again admitted, on this cold path only, so a
+        // NaN or a split beyond E finds the answer it was given (#1147).
+        let hit = match self.cache.lookup(input, ignore_mask, wanted) {
+            Some(hit) => hit,
+            None if domain::question_inside(input) => return None,
+            None => self
+                .cache
+                .lookup(&domain::Asked::admit(*input).input(), ignore_mask, wanted)?,
+        };
         #[cfg(any(test, feature = "testing"))]
         {
             self.trace.served = Some(hit.source);
@@ -1392,8 +1425,7 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
         } else {
             out.scrollable_overflow_rect
         };
-        self.moved |= rect != self.layout.scrollable_overflow_rect;
-        self.layout.scrollable_overflow_rect = rect;
+        self.moved |= self.layout.set_overflow(rect);
     }
 
     /// Reversed axes of the retained overflow rect, in inline-start coordinates.
@@ -1775,6 +1807,8 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
         if std::mem::take(&mut self.in_pass) {
             self.unwind();
         }
+        // A pass that unwound left its count behind.
+        let _ = domain::take();
         // Nothing changed: nothing to ask.
         let clean = !(self.pending || self.verify || self.relayout || self.reposition);
         let same_space = self.root_space == Some(available);
@@ -1804,6 +1838,7 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
         // the final cache. Otherwise every viewport-owned slot is still placed.
         if same_space && self.initial_block.is_some() && self.cache.has_layout() {
             self.in_pass = false;
+            stats.counts.saturated = stats.counts.saturated.saturating_add(u64::from(domain::take()));
             return stats.counts;
         }
         let mut view = View {
@@ -1820,6 +1855,7 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
         view.oof_area = available.into_options();
         taffy::compute_root_layout(&mut view, NodeId::new(SELF), available);
         self.in_pass = false;
+        stats.counts.saturated = stats.counts.saturated.saturating_add(u64::from(domain::take()));
         stats.counts
     }
 
@@ -1908,7 +1944,7 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
 
 #[cfg(any(test, feature = "testing"))]
 fn round<S: NodeStyle, L: Measure>(node: &mut Node<S, L>, x: f32, y: f32) {
-    let u = node.layout;
+    let u = *node.layout;
     let mut l = u;
     let (cx, cy) = (x + u.location.x, y + u.location.y);
     l.location.x = cx.round() - x.round();
@@ -2173,10 +2209,10 @@ fn relayout<S: NodeStyle, L: Measure>(
 
         if overflow_self && !stale {
             stats.overflow_walk = stats.overflow_walk.saturating_add(1);
-            let rect = node.overflow_union.rect();
+            // The kept answer's overflow, patched: sealed as an answer is.
+            let rect = domain::seal_overflow(node.overflow_union.rect());
             node.cache.patch_overflow(rect);
-            node.moved |= rect != node.layout.scrollable_overflow_rect;
-            node.layout.scrollable_overflow_rect = rect;
+            node.moved |= node.layout.set_overflow(rect);
         }
     }
     // The root has no parent to protect by rechecking its old layout.
@@ -2433,8 +2469,12 @@ fn compute_against<S: NodeStyle, L: Measure>(
         oof_area: taffy::Size::NONE,
     };
     if input.run_mode == RunMode::PerformHiddenLayout {
+        // A hidden layout reads none of its question and keeps nothing:
+        // traced as admitted, the state it would be.
         #[cfg(any(test, feature = "testing"))]
-        let run = view.node.trace.start(input);
+        let asked = domain::Asked::admit(input).input();
+        #[cfg(any(test, feature = "testing"))]
+        let run = view.node.trace.start(asked);
         let out = taffy::compute_hidden_layout(&mut view, NodeId::new(SELF));
         #[cfg(any(test, feature = "testing"))]
         drop(run);
@@ -2442,7 +2482,7 @@ fn compute_against<S: NodeStyle, L: Measure>(
         view.node.trace.observe(
             &view.node.children,
             raw,
-            Request::new(input, wants_baselines),
+            Request::new(asked, wants_baselines),
             view.reads,
             true,
             &out,
@@ -2460,36 +2500,42 @@ fn compute_against<S: NodeStyle, L: Measure>(
         if input.run_mode == RunMode::PerformLayout {
             view.node.cache.unplace();
         }
-        let out = run(&mut view, input, block, previous);
+        let asked = domain::Asked::admit(input);
+        let out = run(&mut view, asked, block, previous).into_output();
         #[cfg(any(test, feature = "testing"))]
         view.node.trace.observe(
             &view.node.children,
             raw,
-            Request::new(input, wants_baselines),
+            Request::new(asked.input(), wants_baselines),
             view.reads,
             true,
             &out,
         );
         return out;
     }
-    #[cfg(any(test, feature = "testing"))]
-    let mut ran = false;
-    let out = taffy::compute_cached_layout(&mut view, NodeId::new(SELF), input, |view, _, input| {
-        #[cfg(any(test, feature = "testing"))]
-        {
-            ran = true;
+    // One miss path (ADR-0055 §7, M1): look up, admit (the lookup has
+    // already re-probed with the admitted question if the raw one lay
+    // outside the domain), run, store.
+    let (out, ran, projected) = match view.cache_get(NodeId::new(SELF), &input) {
+        Some(out) => (out, false, input),
+        None => {
+            let asked = domain::Asked::admit(input);
+            let sealed = run(&mut view, asked, block, previous);
+            view.store(NodeId::new(SELF), asked, &sealed);
+            (sealed.into_output(), true, asked.input())
         }
-        run(view, input, block, previous)
-    });
+    };
     #[cfg(any(test, feature = "testing"))]
     view.node.trace.observe(
         &view.node.children,
         raw,
-        Request::new(input, wants_baselines),
+        Request::new(projected, wants_baselines),
         view.reads,
         ran,
         &out,
     );
+    #[cfg(not(any(test, feature = "testing")))]
+    let _ = (ran, projected);
     out
 }
 
@@ -2511,7 +2557,7 @@ fn compute_missed<S: NodeStyle, L: Measure>(
         raw
     };
     stats.calls = stats.calls.saturating_add(1);
-    let input = node.asked(input);
+    let asked = domain::Asked::admit(node.asked(input));
     let mut view = View {
         node,
         cx,
@@ -2524,28 +2570,29 @@ fn compute_missed<S: NodeStyle, L: Measure>(
         oof_area: taffy::Size::NONE,
     };
     view.node.in_flow = false;
-    let output = run(&mut view, input, None, None);
+    let sealed = run(&mut view, asked, None, None);
     *selected = view.reads;
-    view.cache_store(NodeId::new(SELF), &input, output.clone());
+    view.store(NodeId::new(SELF), asked, &sealed);
     #[cfg(any(test, feature = "testing"))]
     view.node.trace.observe(
         &view.node.children,
         raw,
-        Request::new(input, wants_baselines),
+        Request::new(asked.input(), wants_baselines),
         view.reads,
         true,
-        &output,
+        sealed.output(),
     );
-    output
+    sealed.into_output()
 }
 
 /// Run `view`'s node's own algorithm for `input` (a cache miss).
 fn run<S: NodeStyle, L: Measure>(
     view: &mut View<'_, S, L>,
-    input: LayoutInput,
+    asked: domain::Asked,
     block: Option<&mut BlockContext<'_>>,
     previous: Option<&LayoutOutput>,
-) -> LayoutOutput {
+) -> domain::Sealed {
+    let input = asked.input();
     view.stats.misses = view.stats.misses.saturating_add(1);
     // The op (ADR-0051 §3.3): charged at the node's site, for its mark
     // this pass or the cause of the run that asked it.
@@ -2560,39 +2607,40 @@ fn run<S: NodeStyle, L: Measure>(
     // (a final layout) the size it was last placed at.
     op.resume_shape(view.node.shape_key);
     let moves = view.node.moves;
-    let output = run_own(view, input, block);
+    let sealed = run_own(view, asked, block);
     if op.active() {
         view.node.shape_key = op.shape_key();
     }
     let still = view.node.moves == moves || input.run_mode != RunMode::PerformLayout;
+    let output = sealed.output();
     op.unchanged(
         op.active()
             && still
             && previous.map_or_else(
-                || view.node.cache.same_output(&input, &output, view.wants_baselines),
+                || view.node.cache.same_output(&input, output, view.wants_baselines),
                 |old| {
                     if input.run_mode == RunMode::ComputeSize {
-                        cache::SizeAnswer::of(&output) == cache::SizeAnswer::of(old)
+                        cache::SizeAnswer::of(output) == cache::SizeAnswer::of(old)
                     } else {
-                        output == *old
+                        *output == *old
                     }
                 },
             ),
     );
-    output
+    sealed
 }
 
 /// [`run`]'s algorithm, its op opened.
 fn run_own<S: NodeStyle, L: Measure>(
     view: &mut View<'_, S, L>,
-    input: LayoutInput,
+    asked: domain::Asked,
     block: Option<&mut BlockContext<'_>>,
-) -> LayoutOutput {
+) -> domain::Sealed {
     #[cfg(any(test, feature = "testing"))]
-    let _owner = view.node.trace.start(input);
-    view.stats.ran.count(&input);
+    let _owner = view.node.trace.start(asked.input());
+    view.stats.ran.count(&asked.input());
     let recorded = std::cell::Cell::new(Reads::default());
-    let input = In::new(input, &recorded).with_baselines(view.wants_baselines);
+    let input = In::new(asked, &recorded).with_baselines(view.wants_baselines);
     #[cfg(any(test, feature = "testing"))]
     let input = input.variant(view.node.trace.variant);
     let placements = view.stats.placements;
@@ -2676,7 +2724,8 @@ fn run_own<S: NodeStyle, L: Measure>(
                         }
                         stats.measures = stats.measures.saturating_add(1);
                         let (known, available) = reads.filter(known, available);
-                        let m = leaf.measure(cx, known, available);
+                        // App code measured it: its numbers enter the domain here.
+                        let m = domain::measured(leaf.measure(cx, known, available));
                         if alone {
                             cache.keep_measured(width, exact, m);
                         }
@@ -2737,7 +2786,9 @@ fn run_own<S: NodeStyle, L: Measure>(
         // is no longer what the subtree shows.
         view.node.cache.unplace();
     }
-    output
+    // M2 (ADR-0055 §7): the answer is sealed once, where the run returns
+    // it, whichever algorithm made it; a hit returns what was stored.
+    domain::Sealed::seal(output)
 }
 
 /// One node and its children, as Taffy's algorithms see them.
@@ -2760,6 +2811,25 @@ struct View<'a, S: NodeStyle, L: Measure> {
 impl<S: NodeStyle, L: Measure> View<'_, S, L> {
     fn get(&self, id: NodeId) -> &Node<S, L> {
         self.node.resolve(id).unwrap_or(&*self.node)
+    }
+
+    /// A placement any algorithm made (block, flex, Taffy's grid and
+    /// out-of-flow layout): published through M3, which admits it.
+    fn write_layout(&mut self, id: NodeId, layout: &Layout) {
+        if let Some(dry) = self.grid_measure.as_mut() {
+            dry.placed(id, layout.size.height);
+            return;
+        }
+        let mut moved = false;
+        if let Some(n) = self.node.resolve_mut(u64::from(id))
+            && n.layout.set(layout)
+        {
+            n.moved = true;
+            moved = true;
+        }
+        if moved && u64::from(id) != SELF {
+            self.node.moves = self.node.moves.wrapping_add(1);
+        }
     }
 
     /// The id, in this view, of `inner` as child `child`'s view names it.
@@ -3195,21 +3265,7 @@ impl<S: NodeStyle, L: Measure> LayoutPartialTree for View<'_, S, L> {
     }
 
     fn set_unrounded_layout(&mut self, id: NodeId, layout: &Layout) {
-        if let Some(dry) = self.grid_measure.as_mut() {
-            dry.placed(id, layout.size.height);
-            return;
-        }
-        let mut moved = false;
-        if let Some(n) = self.node.resolve_mut(u64::from(id))
-            && n.layout != *layout
-        {
-            n.layout = *layout;
-            n.moved = true;
-            moved = true;
-        }
-        if moved && u64::from(id) != SELF {
-            self.node.moves = self.node.moves.wrapping_add(1);
-        }
+        self.write_layout(id, layout);
     }
 
     fn compute_child_layout(&mut self, id: NodeId, mut input: LayoutInput) -> LayoutOutput {
@@ -3302,15 +3358,34 @@ impl<S: NodeStyle, L: Measure> CacheTree for View<'_, S, L> {
         Some(hit.output)
     }
 
+    /// Taffy's form of [`View::store`]: the question admitted and the answer
+    /// sealed here (M1, M2).
     fn cache_store(&mut self, id: NodeId, input: &LayoutInput, output: LayoutOutput) {
+        self.store(id, domain::Asked::admit(*input), &domain::Sealed::seal(output));
+    }
+
+    fn cache_clear(&mut self, id: NodeId) {
         if let Some(n) = self.node.resolve_mut(u64::from(id)) {
+            n.cache.clear();
+        }
+    }
+}
+
+impl<S: NodeStyle, L: Measure> View<'_, S, L> {
+    /// Keep `sealed` as `id`'s answer to `asked`: the one way an answer
+    /// enters a cache (ADR-0055 §7: an admitted key, a sealed answer).
+    fn store(&mut self, id: NodeId, asked: domain::Asked, sealed: &domain::Sealed) {
+        if let Some(n) = self.node.resolve_mut(u64::from(id)) {
+            let input = asked.input();
             #[cfg(any(test, feature = "testing"))]
             if n.trace.variant == TraceVariant::Evict && input.run_mode == RunMode::ComputeSize {
                 n.cache.discard_probes();
             }
             #[cfg(any(test, feature = "testing"))]
-            let output = if input.run_mode == RunMode::ComputeSize {
-                let mut saved = output;
+            let corrupted;
+            #[cfg(any(test, feature = "testing"))]
+            let sealed = if input.run_mode == RunMode::ComputeSize {
+                let mut saved = sealed.output().clone();
                 match n.trace.variant {
                     TraceVariant::DropBaseline => saved.baselines = taffy::Baselines::NONE,
                     TraceVariant::CorruptThrough => {
@@ -3321,9 +3396,10 @@ impl<S: NodeStyle, L: Measure> CacheTree for View<'_, S, L> {
                     }
                     _ => {}
                 }
-                saved
+                corrupted = domain::Sealed::seal(saved);
+                &corrupted
             } else {
-                output
+                sealed
             };
             let in_flow = n.in_flow;
             #[cfg(any(test, feature = "testing"))]
@@ -3331,13 +3407,7 @@ impl<S: NodeStyle, L: Measure> CacheTree for View<'_, S, L> {
                 return;
             }
             n.cache
-                .store_for(input, &output, in_flow, self.reads, self.wants_baselines);
-        }
-    }
-
-    fn cache_clear(&mut self, id: NodeId) {
-        if let Some(n) = self.node.resolve_mut(u64::from(id)) {
-            n.cache.clear();
+                .store_for(&asked, sealed, in_flow, self.reads, self.wants_baselines);
         }
     }
 }

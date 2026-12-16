@@ -1,0 +1,6 @@
+# Chrome's boxes for extent_percent.html, written by crates/shadcn/verdict/layout.mjs: border boxes
+# (x y width height, logical px) in document order, indented by depth; Chrome 145,
+# a 800x600 window at 1x, gui's Inter.
+div 0 0 30000000 20
+  div 0 0 0 10
+  div 0 10 33554432 10

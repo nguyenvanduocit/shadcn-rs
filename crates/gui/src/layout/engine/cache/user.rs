@@ -197,9 +197,9 @@ mod tests {
                         height: 87.,
                     });
                     if warm {
-                        cache.store(&second, &out, false, Reads::ALL);
+                        cache.put(&second, &out, false, Reads::ALL);
                     }
-                    cache.store(&first, &out, false, Reads::ALL);
+                    cache.put(&first, &out, false, Reads::ALL);
                     if layout {
                         second.run_mode = RunMode::PerformLayout;
                     }
@@ -241,7 +241,7 @@ mod tests {
         let mut passes = Runs::default();
         let mut first = proposal(20., None);
         first.axis = RequestedAxis::Horizontal;
-        cache.store(
+        cache.put(
             &first,
             &LayoutOutput::from_outer_size(Size::ZERO),
             false,
@@ -311,10 +311,10 @@ mod tests {
             assert!(run.check(&mut cache, 1, &p, Size::ZERO).is_ok());
             if !placement {
                 for w in 0..256u16 {
-                    cache.store(&proposal(f32::from(w), None), &out, false, Reads::ALL);
+                    cache.put(&proposal(f32::from(w), None), &out, false, Reads::ALL);
                 }
             }
-            cache.store(&p, &out, false, Reads(Reads::LIMIT));
+            cache.put(&p, &out, false, Reads(Reads::LIMIT));
             run.answered(&mut cache, (!placement).then_some(256));
             let mut other = proposal(256., Some(100.));
             assert!(run.check(&mut cache, 1, &other, Size::ZERO).is_ok());
@@ -346,7 +346,7 @@ mod tests {
                 node.begin_pass(pass);
             }
             let output = LayoutOutput::from_outer_size(p.known_dimensions.unwrap_or(Size::ZERO));
-            node.store(&p, &output, false, Reads::ALL);
+            node.put(&p, &output, false, Reads::ALL);
             if RULE {
                 run.answered(node, Some(0));
             }

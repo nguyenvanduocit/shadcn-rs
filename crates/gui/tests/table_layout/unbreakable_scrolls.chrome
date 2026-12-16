@@ -1,0 +1,28 @@
+# Chrome's boxes for unbreakable_scrolls.html, written by crates/shadcn/verdict/layout.mjs: border boxes
+# (x y width height, logical px) in document order, indented by depth; Chrome 145,
+# a 800x600 window at 1x, gui's Inter.
+div 0 0 400 124 scroll 285 0
+  table 0 0 684.84375 124
+    thead 0 0 684.84375 36
+      tr 0 0 684.84375 36
+        td 0 0 492.84375 36
+          p 12 0 468.84375 24
+        td 492.84375 0 96 36
+          p 504.84375 0 72 24
+        td 588.84375 0 96 36
+          p 600.84375 0 72 24
+    tbody 0 36 684.84375 88
+      tr 0 36 684.84375 44
+        td 0 36 492.84375 44
+          p 12 46 468.84375 24
+        td 492.84375 36 96 44
+          p 504.84375 46 72 24
+        td 588.84375 36 96 44
+          p 600.84375 46 72 24
+      tr 0 80 684.84375 44
+        td 0 80 492.84375 44
+          p 12 90 468.84375 24
+        td 492.84375 80 96 44
+          p 504.84375 90 72 24
+        td 588.84375 80 96 44
+          p 600.84375 90 72 24

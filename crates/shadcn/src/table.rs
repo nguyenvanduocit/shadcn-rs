@@ -1,11 +1,16 @@
 //! Table (`ui/table`): rows of cells under a header, with a footer and a caption.
 //!
-//! `gui` has no table layout, where every row shares column widths found from
-//! all cells; each row is a grid on the columns the caller states, so `Fr` and
-//! `Px` tracks line up across rows and an `Auto` track does not. A table of
-//! many rows takes a [`Columns`](gui::list::Columns) model instead (an `Auto` column as wide as
-//! the widest cell seen, only growing) and a [`table_body_virtual`], which
-//! builds only the rows in view (ADR-0014): a million rows scroll as ten do.
+//! The table is gui's table container (D352, ADR-0027 "Table container"): it
+//! lays its rows out as an HTML `<table>` does (CSS Tables 3 auto layout), so
+//! every column is as wide as its widest cell needs and the header, body and
+//! footer share those columns (#290). A column never goes below the
+//! min-content width of its cells: a long word widens the table, and the
+//! table scrolls sideways, as `table-container`'s `overflow-x-auto` does.
+//!
+//! A table of many rows takes a [`Columns`](gui::list::Columns) model instead
+//! (an `Auto` column as wide as the widest cell seen, only growing) and a
+//! [`table_body_virtual`], which builds only the rows in view (ADR-0014): a
+//! million rows scroll as ten do. Its rows are [`table_row_on`] that model.
 //!
 //! A screen reader hears a table as `<table>` is heard: a table of row
 //! groups, rows, column headers and cells; a virtual body says how many
@@ -13,18 +18,40 @@
 
 use std::rc::Rc;
 
+use gui::layout::table::{table as table_container, table_row as row_box, table_rows};
 use gui::list::{Columns, ListRow, ListState, virtual_each};
 use gui::prelude::*;
-use gui::{Div, ElementKey, Track, div, text};
+use gui::{Div, ElementKey, div, text};
 
 use crate::design::Leading;
 use crate::theme::{ColorRole, use_theme};
 use gui::value::{IntoValue, Value};
 
-/// The table (`<table>` in its `overflow-auto` container): `w-full text-sm`,
-/// caption last as `caption-bottom` puts it.
+/// The table: `<table>` in its `overflow-x-auto` container, one box. `w-full
+/// text-sm`, caption last as `caption-bottom` puts it. Give it
+/// [`table_header`], [`table_body`] (or [`table_body_each`],
+/// [`table_body_virtual`]), [`table_footer`] and [`table_caption`].
 #[must_use]
 pub fn table() -> Div {
+    let d = crate::use_design();
+    let theme = use_theme();
+    table_container()
+        .named("table")
+        .role(gui::Role::Table)
+        .position(Position::Relative)
+        .width(pct(100.0))
+        .overflow_x(Overflow::Scroll)
+        .overflow_y(Overflow::Hidden)
+        .provide_content(theme.bind_text(move || d.text().body.leading(Leading::Step)))
+}
+
+/// The table of a virtual body ([`table_body_virtual`]): the same box as
+/// [`table`] but a column, so the body can grow into what the header leaves
+/// (`flex(Flex::grow(1.0))` on the table, `min_height(0.0)`), and laid on
+/// one [`Columns`] instead of the cells' widths: its rows, header and body,
+/// are [`table_row_on`] (D468 A5).
+#[must_use]
+pub fn table_virtual() -> Div {
     let d = crate::use_design();
     let theme = use_theme();
     div()
@@ -42,30 +69,28 @@ pub fn table() -> Div {
 /// `<thead>`: every row keeps its bottom border.
 #[must_use]
 pub fn table_header(rows: impl IntoIterator<Item = TableRow>) -> Div {
-    div()
+    table_rows()
         .named("table-header")
         .role(gui::Role::RowGroup)
-        .display(Display::Flex)
-        .flex_direction(FlexDirection::Column)
         .children(rows.into_iter().map(TableRow::mounted))
 }
 
 /// `<tbody>`: the last row has no border (`[&_tr:last-child]:border-0`).
 #[must_use]
 pub fn table_body(rows: impl IntoIterator<Item = TableRow>) -> Div {
-    div()
+    table_rows()
         .named("table-body")
         .role(gui::Role::RowGroup)
-        .display(Display::Flex)
-        .flex_direction(FlexDirection::Column)
         .children(without_last_border(rows).into_iter().map(TableRow::mounted))
 }
 
 /// `<tbody>` of `rows` rows, `row(i)` built only for those in view and the
 /// prefetch margin around them, each keyed `key(i)`: a scroll container of
-/// its own, so give it a height (or `flex_1` in a column). The last row has
-/// no border, as in [`table_body`]. Lay each row's cells on one
-/// [`Columns`] ([`table_row_on`]) so they line up.
+/// its own, so give it a height, or put it in a [`table_virtual`] and let it
+/// grow. The last row has no border, as in [`table_body`]. Lay each row's
+/// cells on one [`Columns`] ([`table_row_on`]) so they line up: only the
+/// rows in view exist, so no table can measure them all, and a column grows
+/// to the widest cell seen, never below it (#1174).
 #[must_use]
 pub fn table_body_virtual(
     state: &ListState,
@@ -88,7 +113,9 @@ pub fn table_body_virtual(
     .role(gui::Role::RowGroup)
 }
 
-/// `<tr>` of `cells` on the column model `columns`; `selected` is `data-state=selected`.
+/// `<tr>` of `cells` on the column model `columns`, for a virtual body
+/// ([`table_body_virtual`]) and its header; `selected` is
+/// `data-state=selected`.
 #[must_use]
 pub fn table_row_on<E: IntoElement, M>(
     columns: &Columns,
@@ -96,20 +123,20 @@ pub fn table_row_on<E: IntoElement, M>(
     cells: impl IntoIterator<Item = E>,
 ) -> TableRow {
     let columns = *columns;
-    table_row(&[], selected)
-        .grid_columns(move || columns.tracks())
-        .children(columns.cells(cells))
+    TableRow::on(
+        div().display(Display::Grid).grid_columns(move || columns.tracks()),
+        selected,
+    )
+    .children(columns.cells(cells))
 }
 
 /// `<tfoot>`: muted, bordered on top, its last row without a bottom border.
 #[must_use]
 pub fn table_footer(rows: impl IntoIterator<Item = TableRow>) -> Div {
     let t = use_theme();
-    div()
+    table_rows()
         .named("table-footer")
         .role(gui::Role::RowGroup)
-        .display(Display::Flex)
-        .flex_direction(FlexDirection::Column)
         .background(move || t.color(ColorRole::Muted).opacity(0.5))
         .border_top(1.0)
         .border_color(move || t.color(ColorRole::Border))
@@ -135,6 +162,25 @@ pub struct TableRow {
 }
 
 impl TableRow {
+    /// The row on `root` (a table row, or a grid on a column model).
+    fn on<M>(root: Div, selected: impl IntoValue<bool, M>) -> Self {
+        let selected = selected.into_value();
+        let root = root.named("table-row").role(gui::Role::Row);
+        let root = match selected.clone() {
+            Value::Fixed(active) => root.when(active, |d| d.aria_selected(true)),
+            Value::Bound(read) => root.aria_selected(move || read().then_some(true)),
+        };
+        let theme = use_theme();
+        Self {
+            root: root
+                .background(gui::Color::TRANSPARENT)
+                .transition(Properties::COLORS)
+                .border_bottom(1.0)
+                .border_color(move || theme.color(ColorRole::Border)),
+            selected,
+            key: None,
+        }
+    }
     /// Adds the supplied child at this position in the component.
     pub fn child(mut self, cell: impl IntoElement) -> Self {
         self.root = self.root.child(cell);
@@ -202,26 +248,10 @@ impl TableRow {
     }
 }
 
-/// A grid row with a live selection. Each cell shares the caller's column tracks.
-pub fn table_row<M>(columns: &[Track], selected: impl IntoValue<bool, M>) -> TableRow {
-    let selected = selected.into_value();
-    let root = div().named("table-row").role(gui::Role::Row);
-    let root = match selected.clone() {
-        Value::Fixed(active) => root.when(active, |d| d.aria_selected(true)),
-        Value::Bound(read) => root.aria_selected(move || read().then_some(true)),
-    };
-    let theme = use_theme();
-    TableRow {
-        root: root
-            .background(gui::Color::TRANSPARENT)
-            .transition(Properties::COLORS)
-            .display(Display::Grid)
-            .grid_columns(columns.to_vec())
-            .border_bottom(1.0)
-            .border_color(move || theme.color(ColorRole::Border)),
-        selected,
-        key: None,
-    }
+/// `<tr>` with a live selection (`data-state=selected`): its cells sit on
+/// the columns its table shares among all its rows.
+pub fn table_row<M>(selected: impl IntoValue<bool, M>) -> TableRow {
+    TableRow::on(row_box(), selected)
 }
 
 /// A changing group of rows retains its cells and interaction state by record key.
@@ -240,15 +270,14 @@ where
         key,
         move |row| build(row).mount(move || row.index().saturating_add(1) == records.with(Vec::len)),
     );
-    div()
+    table_rows()
         .named("table-body")
         .role(gui::Role::RowGroup)
-        .display(Display::Flex)
-        .flex_direction(FlexDirection::Column)
         .child(rows)
 }
 
-/// `<th>`: a column heading, left-aligned until a class says otherwise.
+/// `<th>`: a column heading, left-aligned until a class says otherwise:
+/// `h-10 px-2 align-middle font-medium whitespace-nowrap`.
 #[must_use]
 pub fn table_head(content: impl IntoElement) -> Div {
     let d = crate::use_design();
@@ -267,7 +296,8 @@ pub fn table_head(content: impl IntoElement) -> Div {
         .child(content)
 }
 
-/// `<td>`.
+/// `<td>`: `p-2 align-middle whitespace-nowrap`. As tall as its row, its
+/// content centred in it.
 #[must_use]
 pub fn table_cell(content: impl IntoElement) -> Div {
     let d = crate::use_design();
@@ -282,13 +312,13 @@ pub fn table_cell(content: impl IntoElement) -> Div {
         .child(content)
 }
 
-/// A row with one cell across every column, for a table with no rows.
+/// A row with one cell across every one of its table's `columns`, for a
+/// table with no rows (`colSpan={columns.length}`).
 #[must_use]
-pub fn table_empty(columns: &[Track], content: impl IntoElement) -> TableRow {
+pub fn table_empty(columns: u16, content: impl IntoElement) -> TableRow {
     let design = crate::use_design();
     let t = use_theme();
-    let span = u16::try_from(columns.len()).unwrap_or(u16::MAX);
-    table_row(columns, false).child(
+    table_row(false).child(
         table_cell(
             div()
                 .display(Display::Flex)
@@ -297,7 +327,7 @@ pub fn table_empty(columns: &[Track], content: impl IntoElement) -> TableRow {
                 .padding_y(40.0)
                 .child(content),
         )
-        .grid_column_span(span)
+        .grid_column_span(columns.max(1))
         .padding(16.0)
         .provide_content(t.bind_text(move || design.text().body.leading(Leading::Step)))
         .text_color(move || t.color(ColorRole::Foreground)),

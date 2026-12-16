@@ -47,8 +47,19 @@ pub struct In<'a> {
 }
 
 impl<'a> In<'a> {
+    /// A run's question: admitted to the layout domain (ADR-0055 §7, M1),
+    /// the only form a run reads.
     #[inline]
-    pub(super) fn new(raw: LayoutInput, reads: &'a Cell<Reads>) -> Self {
+    pub(super) fn new(asked: super::domain::Asked, reads: &'a Cell<Reads>) -> Self {
+        Self::projecting(asked.input(), reads)
+    }
+
+    /// A question read before it is admitted: while it is projected onto
+    /// what a node reads (`Node::asked`, `typed::limits`, the intrinsic
+    /// frame), or a probe a run makes of its own style. No run answers it;
+    /// what the run then reads is admitted ([`In::new`]).
+    #[inline]
+    pub(super) fn projecting(raw: LayoutInput, reads: &'a Cell<Reads>) -> Self {
         Self {
             raw,
             reads,

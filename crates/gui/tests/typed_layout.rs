@@ -42,8 +42,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use gui::layout::engine::typed::{Kind, Row};
 use gui::layout::engine::{
-    Align, Anchor, Change, Edge, Item, Lay, Measure, MeasureReads, Measured, Node, Offset, Place, Precision,
-    ROOT_FINITE_CEILING, Schedule, Slot, Typed, Worker, check_passes, check_passes_split, set_boundary_size_only,
+    Align, Anchor, Change, Edge, Item, Lay, Measure, MeasureReads, Measured, Node, NodeStyle, Offset, Place, Precision,
+    Px, ROOT_FINITE_CEILING, Schedule, Slot, Typed, Worker, check_passes, check_passes_split, set_boundary_size_only,
     set_boundary_whole_answer, set_drop_margin_answers, set_layout_baseline_probe, set_layout_ratio_probe,
     set_precision,
 };
@@ -91,6 +91,9 @@ enum Leaf {
     Line(f32),
     LimitWidth,
     Limit,
+    /// App code that answers this, whatever it is asked (the hostile
+    /// magnitudes of `depth::membrane`, ADR-0055 §7).
+    Answer(Measured),
 }
 
 /// [`Leaf::Tall`]'s size.
@@ -192,6 +195,7 @@ impl Measure for Leaf {
                 },
             }
             .into(),
+            Self::Answer(m) => *m,
             Self::Lined(last) => Measured {
                 size: Size {
                     width: 8.0,
@@ -385,7 +389,7 @@ fn one_axis_clip_in_a_cold_layout() {
         assert_eq!(tree.children[0].layout().scrollable_overflow_rect.bottom, 90.0);
         assert_eq!(tree.layout().scrollable_overflow_rect.bottom, bottom, "{clip:?}");
         let inner = &mut tree.children[0];
-        inner.children[0].item = Item::of(Slot::Fixed(120.0));
+        inner.children[0].item = Item::of(Slot::Fixed(Px::new(120.0)));
         let change = inner.children[0].settle(true, false, Change::None);
         let change = inner.settle(false, false, change);
         tree.settle(false, false, change);
@@ -1924,7 +1928,7 @@ fn a_changed_slot_lays_its_row_out_again() {
     });
     exact(&mut n, 100.0, 10.0);
     assert_close(&widths(&n), &[30.0, 70.0]);
-    n.children[0].item = Item::of(Slot::Fixed(50.0));
+    n.children[0].item = Item::of(Slot::Fixed(Px::new(50.0)));
     let reach = n.children[0].settle(true, false, Change::None);
     n.settle(false, false, reach);
     exact(&mut n, 100.0, 10.0);
@@ -2592,7 +2596,7 @@ fn slot(r: &mut Rng, stack: bool) -> Item {
             0 | 1 => Slot::Hug,
             2 | 3 => Slot::Fit(r.pick(&[0.0, 0.5, 1.0, 3.0, f32::INFINITY, f32::MAX, f32::NAN, -1.0, 1.0e9])),
             4..=6 => Slot::Fill(r.pick(&[0.5, 1.0, 2.0, 0.0, f32::INFINITY, f32::MAX, f32::NAN, -2.0])),
-            7 => Slot::Fixed(r.pick(&[0.0, 12.0, 40.0, 90.0])),
+            7 => Slot::Fixed(Px::new(r.pick(&[0.0, 12.0, 40.0, 90.0]))),
             8 if r.below(3) == 0 => {
                 let edge = |r: &mut Rng| {
                     let o = r.pick(&[Offset::ZERO, Offset::px(4.0), Offset::fraction(0.25)]);
@@ -3057,7 +3061,7 @@ fn model_inner<'a>(d: &'a Desc, w: Lim, h: Lim, place: Option<&mut Vec<Placed<'a
             .filter(|c| in_line(c) && c.item.slot != Slot::Spacer)
             .map(|c| {
                 let m = if let Slot::Fixed(px) = c.item.slot {
-                    Lim::Exact(clamp(px, &c.item))
+                    Lim::Exact(clamp(px.get(), &c.item))
                 } else {
                     Lim::Unb
                 };
@@ -3113,7 +3117,7 @@ fn model_inner<'a>(d: &'a Desc, w: Lim, h: Lim, place: Option<&mut Vec<Placed<'a
         }
         let bounded = c.item.min.is_some() || c.item.max.is_some() || (x && (c.minw.is_some() || c.maxw.is_some()));
         size[i] = match c.item.slot {
-            Slot::Fixed(px) => Some(fit(c, px)),
+            Slot::Fixed(px) => Some(fit(c, px.get())),
             Slot::Spacer => Some(0.0),
             Slot::Fill(_) if main.exact().is_some() => None,
             s => {
@@ -3381,8 +3385,8 @@ fn model_stack<'a>(d: &'a Desc, w: Lim, h: Lim, place: Option<&mut Vec<Placed<'a
 }
 
 fn clamp(v: f32, item: &Item) -> f32 {
-    let v = item.max.map_or(v, |m| v.min(m));
-    item.min.map_or(v, |m| v.max(m))
+    let v = item.max.map_or(v, |m| v.min(m.get()));
+    item.min.map_or(v, |m| v.max(m.get()))
 }
 
 /// The ADR's weight rule, kept here apart from the engine's: NaN and a
@@ -3986,7 +3990,7 @@ fn seeded_with(seed: u64, extended: bool) -> (Rng, Desc, Size<AvailableSpace>) {
             maxw: None,
             rtl: r.below(2) == 0,
             children: vec![label],
-            ..leaf(&mut r, Item::of(Slot::Fixed(100.)))
+            ..leaf(&mut r, Item::of(Slot::Fixed(Px::new(100.))))
         };
         let scroller = Desc {
             kind: Some(Kind::Row),
@@ -4819,7 +4823,7 @@ fn a_capped_fill_under_nested_columns_is_measured_twice() {
             })
             .reversed();
             inner.item = Item::of(Slot::Fill(2.0));
-            inner.item.max = Some(20.0);
+            inner.item.max = Some(Px::new(20.0));
             let _ = c.fill(2.0, inner).max(20.0);
         });
         outer.style.align_items = AlignItems::CENTER;
@@ -4965,8 +4969,8 @@ fn lay_builds_slots_with_their_parameters() {
         entries[0].0,
         Item {
             slot: Slot::Fit(2.0),
-            min: Some(3.0),
-            max: Some(9.0),
+            min: Some(Px::new(3.0)),
+            max: Some(Px::new(9.0)),
             align: Some(Align::Center)
         }
     );

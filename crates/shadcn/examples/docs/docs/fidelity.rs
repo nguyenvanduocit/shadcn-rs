@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use gui::prelude::*;
-use gui::{Div, Element, Icon, Track, div, icon, key_of, text};
+use gui::{Div, Element, Icon, div, icon, key_of, text};
 use shadcn::{
     BadgeVariant, ButtonSize, ButtonVariant, EmptyMediaVariant, badge, button, table, table_body, table_cell,
     table_head, table_header, table_row, theme,
@@ -233,7 +233,9 @@ pub fn parts(catalog: &Catalog, verdicts: &Verdicts, nav: &Nav, reload: impl Fn(
 /// One row per demo either run judged, under its component, A–Z.
 fn by_demo(catalog: &Catalog, verdicts: &Verdicts, nav: &Nav) -> Element {
     let t = theme();
-    let columns = [Track::Fr(1.0), Track::Fr(1.4), Track::Px(150.0), Track::Px(150.0)];
+    // The table container sizes the columns by content; the two grade
+    // columns are fixed (`width` on their cells).
+    const GRADE: f32 = 150.0;
     let mut rows = Vec::new();
     for route in catalog.order() {
         let Some(entry) = catalog.entry(route) else {
@@ -252,8 +254,8 @@ fn by_demo(catalog: &Catalog, verdicts: &Verdicts, nav: &Nav) -> Element {
         for (i, demo) in demos.iter().enumerate() {
             let (light, dark) = verdicts.of(entry.page.name, demo);
             let cell = |j: Option<&Judged>| match j {
-                Some(j) => table_cell(grade_badge(None, j).align_self(Align::Start)),
-                None => table_cell(text("–").text_color(t.muted_foreground)),
+                Some(j) => table_cell(grade_badge(None, j).align_self(Align::Start)).width(GRADE),
+                None => table_cell(text("–").text_color(t.muted_foreground)).width(GRADE),
             };
             let go = nav.clone();
             let component = (i == 0).then(|| {
@@ -264,7 +266,7 @@ fn by_demo(catalog: &Catalog, verdicts: &Verdicts, nav: &Nav) -> Element {
                     .with_interaction(|d, i| d.underline(move || i.hovered()))
             });
             rows.push(
-                table_row(&columns, false)
+                table_row(false)
                     .key(key_of(&format!("{}/{demo}", entry.page.name)))
                     .cursor(Cursor::Pointer)
                     .on_click(move |_| go.go(route))
@@ -280,11 +282,11 @@ fn by_demo(catalog: &Catalog, verdicts: &Verdicts, nav: &Nav) -> Element {
             );
         }
     }
-    let head = table_row(&columns, false)
+    let head = table_row(false)
         .child(table_head("Component"))
         .child(table_head("Demo"))
-        .child(table_head("Light"))
-        .child(table_head("Dark"));
+        .child(table_head("Light").width(GRADE))
+        .child(table_head("Dark").width(GRADE));
     div()
         .radius(10.0)
         .border(1.0)

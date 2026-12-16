@@ -1,16 +1,17 @@
-//! Table: shadcn's table parts in chatcn's surface, readable at any width. Wide tables scroll sideways, long ones
-//! scroll under a header that stays put, numeric columns align right, and Copy (Markdown, CSV or TSV) and Expand
-//! (the table in a dialog) sit over it.
+//! Table: shadcn's table parts in chatcn's surface, readable at any width. Columns are as wide as their cells need
+//! (auto table layout, D352): a wide table scrolls sideways, a long one scrolls under a header that stays at its
+//! top, numeric columns align right, and Copy (Markdown, CSV or TSV) and Expand (the table in a dialog) sit over it.
 //!
 //! Rows are keyed by index: a streamed row arriving mounts that row alone, and a cell still being written changes
-//! its own binding. The scroll body is a labelled region (the caption, else "Table").
+//! its own binding. The frame is a region labelled by the caption, else "Table" (chatcn's `section`); the table in
+//! it takes focus to scroll by keys.
 
 use std::rc::Rc;
 
 use gui::component::{dynamic_view, once, show};
 use gui::prelude::*;
 use gui::value::Value;
-use gui::{Callback, Div, Element, Icon, Role, Signal, Span, Track, div, icon, span, text_spans};
+use gui::{Callback, Div, Element, Icon, Role, Signal, Span, Sticky, div, icon, span, text_spans};
 use shadcn::{ButtonSize, ButtonVariant, MenuItem, button, table_body_each, table_cell, table_head, table_row};
 
 use crate::content::glyphs;
@@ -52,6 +53,16 @@ impl TableData {
             .get(row)
             .and_then(|r| r.get(column))
             .map_or("", String::as_str)
+    }
+
+    /// Whether `column` holds prose: a body cell longer than 24 characters once trimmed (chatcn's `min-w-48`
+    /// column).
+    #[must_use]
+    pub fn prose(&self, column: usize) -> bool {
+        self.rows
+            .iter()
+            .filter_map(|r| r.get(column))
+            .any(|c| c.trim().chars().nth(24).is_some())
     }
 
     /// Whether `column` holds numbers (every non-empty body cell starts with a digit, a sign or a currency mark).
@@ -307,7 +318,8 @@ fn actions(
         )
 }
 
-/// The bordered grid: the header row over a body that scrolls, both scrolling sideways together.
+/// The bordered table: chatcn's `section` (`overflow-auto`, at most `max_height` tall) and its `<table>` in one
+/// box, which scrolls on both axes under a header that stays at its top.
 fn grid(
     c: ChatcnHandle,
     data: gui::Computed<TableData>,
@@ -318,31 +330,26 @@ fn grid(
     let max_height = Rc::new(max_height);
     div()
         .named("table-frame")
+        .role(Role::ScrollView)
+        .aria_label(move || Some(label()))
         .border(1.0)
         .border_color(move || c.get().border)
         .radius(move || c.get().radius.lg)
         .background(move || c.get().card)
         .overflow(Overflow::Hidden)
-        .child(
-            div()
-                .named("table-scroll")
-                .role(Role::ScrollView)
-                .aria_label(move || Some(label()))
-                .focusable()
-                .overflow_x(Overflow::Scroll)
-                .overflow_y(Overflow::Hidden)
-                .mask(ScrollFade::new(Axis::Horizontal))
-                .child(dynamic_view(
-                    move || data.with(|d| d.headers.len()),
-                    move |columns| {
-                        let max_height = Rc::clone(&max_height);
-                        body(c, data, *columns, cell.clone(), move || max_height())
-                    },
-                )),
-        )
+        .child(dynamic_view(
+            move || data.with(|d| d.headers.len()),
+            move |columns| {
+                let max_height = Rc::clone(&max_height);
+                body(c, data, *columns, cell.clone(), move || max_height())
+            },
+        ))
 }
 
-/// The table proper, on `columns` equal tracks, at least 120 px each.
+/// The table proper (chatcn `registry/ui/table.tsx` v0.2.0): auto layout, so a column is as wide as its cells need
+/// and a long word (an inline-code identifier) widens its column and scrolls the table sideways instead of painting
+/// into the next column (#1174). `th`: `h-9 px-3 text-13 font-medium whitespace-nowrap`, sticky at the top. `td`:
+/// `px-3 py-2.5 align-top tabular-nums text-pretty min-w-24`, `min-w-48` in a prose column; numbers align right.
 fn body(
     c: ChatcnHandle,
     data: gui::Computed<TableData>,
@@ -350,13 +357,11 @@ fn body(
     cell: Option<CellRenderer>,
     max_height: impl Fn() -> f32 + 'static,
 ) -> Div {
-    let tracks = vec![Track::Fr(1.0); columns.max(1)];
-    let min = 120.0 * f32::from(u16::try_from(columns).unwrap_or(u16::MAX));
     let render: CellRenderer = cell.unwrap_or_else(|| Rc::new(|_, s: &str| vec![span(s.to_owned())]));
-    let head_tracks = tracks.clone();
     let numeric = move |i: usize| data.with(|d| d.numeric(i));
     let align = move |i: usize| if numeric(i) { TextAlign::Right } else { TextAlign::Left };
-    let header = table_row(&head_tracks, false)
+    let min_width = move |i: usize| if data.with(|d| d.prose(i)) { 192.0 } else { 96.0 };
+    let header = table_row(false)
         .named("table-header-row")
         .border_color(move || c.get().border)
         .children((0..columns).map(move |i| {
@@ -366,6 +371,7 @@ fn body(
             .text_size(13.0)
             .font_weight(500)
             .text_color(move || c.get().fg_muted)
+            .height(36.0)
             .padding_x(12.0)
             .text_align(move || align(i))
         }));
@@ -375,12 +381,15 @@ fn body(
         move |row| {
             let r = row.key();
             let render = Rc::clone(&render);
-            table_row(&tracks, false)
+            table_row(false)
                 .named("table-row")
                 .border_color(move || c.get().border)
                 .children((0..columns).map(move |i| {
                     let render = Rc::clone(&render);
                     table_cell(text_spans(move || data.with(|d| render(c, d.cell(r, i)))).text_align(move || align(i)))
+                        .justify_content(Justify::Start)
+                        .nowrap(false)
+                        .min_width(move || Length::Px(min_width(i)))
                         .padding_x(12.0)
                         .padding_y(10.0)
                         .text_size(14.0)
@@ -388,13 +397,18 @@ fn body(
                         .text_color(move || c.get().fg)
                 }))
         },
-    )
-    .max_height(move || Length::Px(max_height()))
-    .overflow_y(Overflow::Scroll);
+    );
     shadcn::table()
-        .overflow_x(Overflow::Visible)
-        .min_width(min)
-        .child(shadcn::table_header([header]).background(move || c.get().bg_subtle))
+        .named("table-scroll")
+        .focusable()
+        .overflow_y(Overflow::Scroll)
+        .max_height(move || Length::Px(max_height()))
+        .mask(ScrollFade::new(Axis::Horizontal))
+        .child(
+            shadcn::table_header([header])
+                .sticky(Sticky::top(0.0))
+                .background(move || c.get().bg_subtle),
+        )
         .child(rows)
 }
 

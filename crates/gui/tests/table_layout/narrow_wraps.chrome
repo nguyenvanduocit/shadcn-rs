@@ -1,0 +1,19 @@
+# Chrome's boxes for narrow_wraps.html, written by crates/shadcn/verdict/layout.mjs: border boxes
+# (x y width height, logical px) in document order, indented by depth; Chrome 145,
+# a 800x600 window at 1x, gui's Inter.
+table 0 0 300 96
+  tbody 0 0 300 96
+    tr 0 0 300 48
+      td 0 0 61.78125 48
+        p 0 0 61.78125 24
+      td 61.78125 0 141.984375 48
+        p 61.78125 0 141.984375 48
+      td 203.765625 0 96.234375 48
+        p 203.765625 0 96.234375 48
+    tr 0 48 300 48
+      td 0 48 61.78125 48
+        p 0 48 61.78125 48
+      td 61.78125 48 141.984375 48
+        p 61.78125 48 141.984375 24
+      td 203.765625 48 96.234375 48
+        p 203.765625 48 96.234375 24

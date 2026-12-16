@@ -12,11 +12,11 @@ use std::time::Duration;
 use gui::list::{Columns, ListState, Selection, View, Views, Width, virtual_each};
 use gui::prelude::*;
 use gui::testing::{RandomTree, Rng, Topology};
-use gui::{Bind, Computed, Div, Effect, Element, Signal, TextField, Track, batch, div, key_of, mailbox, text};
+use gui::{Bind, Computed, Div, Effect, Element, Signal, TextField, batch, div, key_of, mailbox, text};
 use shadcn::{
     BadgeVariant, ButtonSize, ButtonVariant, badge, button, checkbox, dialog, input, label, progress, switch, table,
-    table_body_virtual, table_cell, table_head, table_header, table_row, table_row_on, tabs, textarea, theme, toast,
-    toaster,
+    table_body_virtual, table_cell, table_head, table_header, table_row, table_row_on, table_virtual, tabs, textarea,
+    theme, toast, toaster,
 };
 
 use crate::Render;
@@ -744,7 +744,7 @@ fn big_table() -> Render {
                     ),
             )
             .child(
-                table()
+                table_virtual()
                     .flex(Flex::grow(1.0))
                     .min_height(0.0)
                     .child(table_header([head]))
@@ -840,15 +840,9 @@ fn data_table() -> Render {
             }
             visible
         });
-        let tracks = [
-            Track::Fr(0.4),
-            Track::Fr(1.0),
-            Track::Fr(2.4),
-            Track::Fr(1.0),
-            Track::Fr(1.0),
-        ];
+        // The table container sizes the columns by their cells (D352).
         let sort = sort_desc;
-        let head = table_row(&tracks, false)
+        let head = table_row(false)
             .child(table_head(Element::Empty))
             .child(table_head("ID"))
             .child(table_head("Email"))
@@ -867,7 +861,7 @@ fn data_table() -> Render {
                     .get(r.key())
                     .into_iter()
                     .flat_map(|record| record.2.iter().cloned());
-                table_row(&tracks, all)
+                table_row(all)
                     .child(table_cell(checkbox().checked(all).on_change(move |on| {
                         picked.update(|n| *n = if on { n.saturating_add(1) } else { n.saturating_sub(1) });
                     })))
@@ -1777,7 +1771,6 @@ fn overview(d: &Dashboard) -> Div {
 fn customers(d: &Dashboard) -> Div {
     let search = d.search;
     let (edit, editing, nf, ef) = (d.edit, d.editing, d.name, d.email);
-    let tracks = [Track::Fr(1.2), Track::Fr(2.0), Track::Fr(1.0), Track::Fr(0.8)];
     let rows = shadcn::table_body_each(
         move || {
             let needle = search.text().to_lowercase();
@@ -1793,7 +1786,7 @@ fn customers(d: &Dashboard) -> Div {
             let i = row.key();
             let (name, email, spent) = customer(i);
             let (n2, e2) = (name.clone(), email.clone());
-            table_row(&tracks, false)
+            table_row(false)
                 .key(key_of(&email))
                 .child(table_cell(name))
                 .child(table_cell(email))
@@ -1822,7 +1815,7 @@ fn customers(d: &Dashboard) -> Div {
         )
         .child(
             table()
-                .child(table_header([table_row(&tracks, false)
+                .child(table_header([table_row(false)
                     .child(table_head("Name"))
                     .child(table_head("Email"))
                     .child(table_head("Spent"))

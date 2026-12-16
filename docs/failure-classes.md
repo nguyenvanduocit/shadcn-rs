@@ -378,7 +378,30 @@ Each class names the question to ask and where it bit us.
     *IMA-EDGE r1. A wrapped row reused 20×80 at a limit of 80 instead of 10×80. A keyword
     item left its sibling at x = 16 instead of 68. See `typed_layout/forwarding.rs`.*
     *IMA-KEYS (#1126, D439). Seeds 3 and 1000000 split equal vertical answers at 66 and 6 px respectively.*
-63. *Reserved for IMA-EXTENT, "A length outside the layout domain" (D449).*
+63. **A length outside the layout domain.** Can a legal tree push a question, an answer, a placement, a
+    margin set or an overflow past ±2^25 px, or to infinity or NaN? Look for an operation that compounds
+    across nodes: a 1fr/2fr grid over a column-wrap chain triples per level and passes f32 max near 156 levels,
+    after which NaN free space turns every cache hit into a miss. Hold the domain at the three channels
+    between nodes, not at producers, which are an open set (ADR-0055 §7, D462): the question (`Asked`), the
+    answer (`Sealed`) and the placement (`Published`), each a newtype whose private constructor admits, so a
+    path that skips admission does not compile. Clamp entries off the layout path: style lengths, tracks,
+    weights and ratios when the style is built, `Lay`'s `Px` and `Fraction`, leaf measures. Keep the fixed
+    point: a container lays its children out in the size it answers, so its own size is admitted where it
+    comes from its content (`Sum`), a ratio or a percentage over 1. Admission is the same in every build (no
+    debug-only assertion). Test with hostile magnitudes (0 to `f32::MAX`, ±∞, NaN) in every input field at
+    depth 1–4 under every container kind and spliced into chains past the depth where f32 overflows, on four
+    schedules and in a cold rebuild, with a referee that walks every channel with its own literal E, a
+    fixed-point referee, and each piece made the identity turning one of them red. Compare with Chrome
+    controls past E; Blink saturates at `kMaxValueForCssLength`.
+    *IMA-EDGE (#1147). The ColumnWrap/FrGrid pair reached 9.6e31 px at 128 levels.*
+    *IMA-EXTENT r1. 25 R5 chains were missing producers: flex container sizes, typed outer and line sums, and
+    block container outer sums. On seed 261 the block size had to saturate before its children ran. A padding
+    of 6e25 or a margin of 300% escaped until style entry clamped it; then auto margins, `Edge::Span` and the
+    `Lay` inputs escaped in review, each a new producer (D462 moved the guarantee to the channels).*
+    *IMA-MEMBRANE. See `typed_layout/membrane.rs` (R-a `hostile_magnitudes_stay_in_the_extent`,
+    `hostile_values_spliced_into_the_depth_chains_stay_in_the_extent`, R-d
+    `a_container_lays_its_children_out_in_the_size_it_answers`, R-b `each_membrane_piece_is_needed`) and
+    `depth.rs` `lengths_stay_in_the_layout_extent`.*
 64. **A second bound that disagrees with the first's geometry.** A window is chosen in pixels, then cut
     again by a row count. Does the cut pick rows by index, from the anchor or from the edge, so that
     the rows it keeps are not the rows the pixels show? Then a tall row past a run of zero-height rows

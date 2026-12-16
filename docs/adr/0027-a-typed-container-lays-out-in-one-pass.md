@@ -897,6 +897,139 @@ The research note for this build is `docs/research-2026-11-29-l2.md`.
 - `overlay`'s anchor (`Edge` of `Start`, `End`, `Center` or `Span`, with offsets in px and fractions) has not
   yet been read against the 42 sites.
 
+### Table container (TABLE-LAYOUT, D352)
+
+Status: **accepted with amendments A1–A5** (architect, 2026-12-16, D468, within D352). Written in Phase A and not
+yet compiled. The algorithm, its tests and its Chrome fixtures exist. The hooks that wire it land in Phase B, after
+IMA-MEMBRANE merges. Where the text below and an amendment disagree, the amendment wins.
+
+**Amendments (D468).**
+- **A1. The grid is keyed, not evicted.** A table group's and a table row's answers depend on the column grid.
+  - The grid is therefore in their cache keys, by value, as a recorded read (ADR-0055 §3, class 62). This is
+    Blink's shape: section and row layout are keyed on the TableConstraintSpaceData in their constraint space
+    (`table_constraint_space_data.h:99`).
+  - `write_grid` stores the grid on the group and its rows and invalidates nothing. A table asked at two widths in
+    one pass gets hits for both, and no answer is evicted within a pass (ADR-0055 "No eviction within a pass").
+  - `table_rows()` gets its own kind: a column that keys on its grid. That lets a group that is not dirty (a header,
+    when a body cell changed) miss on the new grid rather than hit stale.
+  - `row_intrinsic` never reads a grid, because an `Intrinsic` question carries none: a row's intrinsic widths are
+    its cells alone.
+  - The broken arm of the generator's referee is a group or row that leaves the grid out of its key.
+- **A2. The grid crosses a node boundary.** Its offsets and widths are sums of cell answers. They are admitted by
+  `domain::admit` through a private constructor, as `Published` is (D462, class 63).
+- **A3. The bound, in ADR-0055 terms.**
+  - Per cell per pass: one `Intrinsic` (the min/max pair, through `IntrinsicCx`), one `Measure` per projected
+    question (its column width), and one `Layout`.
+  - Per group and per row: one `Layout`.
+  - "Two width measures" below means that one `Intrinsic` pair.
+- **A4. A table is never stretched.**
+  - With an auto width under a block parent, a table is shrink-to-fit: `clamp(GRIDMIN, available, GRIDMAX)`
+    (CSS 2.2 §17.5.2; Taffy `is_table()`, `style/mod.rs:224`).
+  - It fills only when its width says so (`width: 100%`, chatcn's and shadcn's `w-full`).
+  - Block's `is_table()` sees `Kind::Table` through a non-public flag that only `layout::table::table()` sets.
+  - Phase B adds an auto-width Chrome fixture to prove this.
+  - A parent takes the table's answered width, even past an `Exact` limit. `unbreakable_scrolls` proves that.
+- **A5. Callers.**
+  - The ~15 callers of the removed column-track API move in the same merge that removes it, so the tree always
+    compiles (no backward compatibility).
+  - `table_row_grid` (caller tracks) is removed. A virtual row lays out only on `list::Columns` (`table_row_on`),
+    whose `Px`, `Fr` and `Auto` cover every site. A raw-track row would reopen #1174.
+  - Verdict runs on the demos those callers touch.
+
+- **Research.** `docs/research-2026-12-16-table-layout.md`.
+- **Tests and fixtures.** `crates/gui/src/layout/engine/typed/table/columns/tests.rs`;
+  `crates/gui/tests/table_layout.rs` and `table_layout/`.
+
+**Why a container.**
+- shadcn and chatcn React render an HTML `<table>`, which uses auto layout. Each column is as wide as its widest
+  cell needs, shared by the header, body and footer. A column never goes below the min-content width of its
+  cells, so a long unbreakable cell widens the table and its scroll container scrolls.
+- Per-row grids cannot share contributions (#290), and their `Fr` tracks let a cell paint into the next column
+  (#1174). Subgrid was rejected in D352.
+
+**The kinds.**
+
+| Kind | Element | What it is |
+| --- | --- | --- |
+| `Kind::Table` | `gui::layout::table::table()` | Its children are row groups or rows. Measures every cell, shares its width out over the columns, writes the column grid on its rows, and stacks its groups at its width. |
+| (a typed column) | `table_rows()` | A row group: `<thead>`, `<tbody>` or `<tfoot>`. A real box (a footer's background and border). Its rows stack at the table's width. Its rows may come from `each`, `show` or `dynamic_view`. |
+| `Kind::TableRow` | `table_row()` | A real box (role, background, hover, hit). Its children are its cells. Each cell spans its columns' width, and every cell is the row's height. A cell's own alignment places its content. |
+
+- A cell is any element. `grid_column_span(n)` is its colspan.
+- Its `width` makes a fixed column: px, or a percent of the table.
+- Its `min_width` and `max_width` bound its column as they bound a `<td>`'s.
+
+**One pass.** The table, asked any question:
+
+1. Asks each visible cell of each row for its min-content width and its max-content width.
+   - This is one `Intrinsic` pair per cell (A3), asked through `IntrinsicCx` over the row's children and kept in
+     the cell's pair cache.
+2. Gathers the cells into column constraints (`typed/table/columns.rs`). The rules are Blink's, cited at each
+   function:
+   - cells of a column merged;
+   - colspans spread over their columns, shortest first, with at least one column of each span taking a share;
+   - a span past the grid clipped.
+3. Takes its width:
+   - its own or its parent's where fixed, shrink-to-fit otherwise;
+   - within its min and max;
+   - **never below GRIDMIN**, whatever it was given. A table is the one typed box that may be wider than an
+     `Exact` limit, as a CSS table is wider than its fixed width.
+4. Answers a width question at this point.
+5. Otherwise shares the assignable width (the width minus padding, border and the gaps between columns) by the
+   four-guess distribution, and writes each column's offset and width as a `Grid` on every row.
+6. Asks each group for its height at the table's inner width, then lays each group out at that size.
+   - A group asks its rows.
+   - A row asks each cell for its height at its columns' width, then lays each cell out at that width and the
+     row's height.
+
+**The bound.** Each cell is asked at most:
+- two width measures, by the table;
+- one height measure, by its row;
+- one layout.
+
+The width measures are kept in the cell's cache like any measure, so a second table question at another width
+reuses them. That is ADR-0027's bound: two kept measures at distinct limits, and one layout.
+
+**Incrementality.**
+- The grid is part of what a row's and a group's answers depend on. It is in their cache keys by value
+  (amendment A1), as Blink compares its TableConstraintSpaceData (`table_constraint_space_data.h:99`). Writing a
+  different grid evicts nothing.
+- Each row, and each group, is asked for its content, so none is a relayout boundary. A cell's change therefore
+  reaches the table.
+- The table measures again, and its cells' caches answer all but the changed one. Blink does the same with its
+  cached column constraints (`layout_table.cc:158-171`).
+- Steady frames do nothing.
+
+**Spacing.** The table's `gap` is the spacing between columns, and a group's `gap` the spacing between rows. Unlike
+CSS `border-spacing`, there is none at the table's edges: padding holds those.
+
+**Not in the first build.**
+
+| Feature | Reason |
+| --- | --- |
+| `rowspan` | No shadcn or chatcn site uses it. |
+| `table-layout: fixed` | No site. |
+| Collapsed borders | shadcn's row `border-b` is the row's own border. chatcn tables are `border-separate border-spacing-0`. |
+| Captions inside the container | `table_caption` stays a sibling under the table. |
+| Baseline alignment of cells | Cells align top, middle or bottom by their own alignment. |
+
+**Virtual tables** keep `list::Columns`, whose columns grow to the widest cell seen (D352's scale trade-off). Their
+rows lay out only on it (`table_row_on`, A5).
+
+**Referees.**
+- `crates/gui/tests/table_layout.rs` compares six fixtures box for box with Chrome.
+- A cove referee reads the boxes and each text's min-content width measured alone. It checks that no cell's text
+  exceeds its cell, that the columns align across sections, and that the container scrolls. chatcn's old per-row
+  `Fr(1)` grids must fail it.
+- Phase B extends the seeded layout generator with table edits judged against a cold rebuild. Its broken arm is a
+  group or row that leaves the grid out of its key (A1).
+
+**Revisit when.**
+- A virtual table must match content-sized columns exactly. That needs an off-thread contribution scan over the
+  data (D352).
+- A table of thousands of rows that is not virtual appears in field data. Its re-measure on a cell change is then
+  O(cells) cache hits, and caching the column constraints on the table (Blink's) would pay.
+
 ## Consequences
 
 - S8 ports each family's layout once, to typed containers, with its move to run-once components. A site that cannot

@@ -1,0 +1,6 @@
+<!-- ADR-0055 §7 (IMA-EXTENT): a block sized to its content, whose content plus padding passes 2^25 px. Blink saturates the sum; gui saturates the block's size before its children are laid out in it. -->
+<div style="display: flex; width: 100px; align-items: flex-start">
+  <div style="flex-shrink: 0; padding-left: 10000000px">
+    <div style="width: 30000000px; height: 10px"></div>
+  </div>
+</div>

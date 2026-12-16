@@ -16,28 +16,25 @@
 //! backdrop, and the r1 reviewer's `apart` and `mixed`.
 
 use gui::component::once;
-use gui::list::ListState;
+use gui::list::{Columns, ListState, Width};
 use gui::prelude::*;
-use gui::{Icon, ImageSource, Scenario, ScenarioError, TextField, Track, column, div, row, text};
+use gui::{Icon, ImageSource, Scenario, ScenarioError, TextField, column, div, row, text};
 use shadcn::dropdown_menu::{
     MenuItem, dropdown_menu, dropdown_menu_content, dropdown_menu_item, dropdown_menu_trigger,
 };
 use shadcn::{AlertVariant, BadgeVariant, ButtonSize, ButtonVariant, Orientation};
 use shadcn::{ChartCrosshair, ChartMark, ChartRow, ChartSeries, ChartXy, chart_xy};
-use shadcn::{avatar, button, input, label, table_body_virtual, table_cell, table_row};
+use shadcn::{avatar, button, input, label, table_body_virtual, table_cell, table_row_on};
 
 fn table() -> gui::Element {
     let list = ListState::new(32.0);
     let body = once::component(move || {
+        let columns = Columns::new([Width::Fr(1.0)]);
         table_body_virtual(
             &list,
             || 200,
             |i| i,
-            |row| {
-                table_row(&[Track::Fr(1.0)], false)
-                    .height(32.0)
-                    .child(table_cell(format!("Row {}", row.key())))
-            },
+            move |row| table_row_on(&columns, false, [table_cell(format!("Row {}", row.key()))]).height(32.0),
         )
     });
     div().width(480.0).height(400.0).child(body).into_element()

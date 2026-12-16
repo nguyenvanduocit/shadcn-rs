@@ -751,7 +751,10 @@ fn preliminary<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, inputs: supe
 
     // The container's height.
     if let Some(inner_main) = c.node_inner_size.height {
-        let outer_main = inner_main + c.content_box_inset.vertical_axis_sum();
+        let outer_main = super::domain::admit(
+            inner_main + c.content_box_inset.vertical_axis_sum(),
+            super::domain::Site::Sum,
+        );
         c.inner_container_size.height = inner_main;
         c.container_size.height = outer_main;
     } else {
@@ -762,9 +765,14 @@ fn preliminary<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, inputs: supe
             let total = flex.iter().map(|f| f.hypothetical_outer).sum::<f32>();
             total + sum_axis_gaps(c.gap.height, count) + inset
         });
-        let outer = outer
-            .maybe_clamp(c.min_size.height, c.max_size.height)
-            .max(inset - c.scrollbar_gutter.y);
+        // Its bases' sum plus its insets: admitted before its items read
+        // it (the fixed point, D462 (3)).
+        let outer = super::domain::admit(
+            outer
+                .maybe_clamp(c.min_size.height, c.max_size.height)
+                .max(inset - c.scrollbar_gutter.y),
+            super::domain::Site::Sum,
+        );
         let inner = (outer - inset).max(0.0);
         c.container_size.height = outer;
         c.inner_container_size.height = inner;
@@ -824,11 +832,14 @@ fn preliminary<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, inputs: supe
 
     // The container's width.
     let total_line_cross: f32 = [line_cross].iter().sum::<f32>();
-    let outer_cross = known_dimensions
-        .width
-        .unwrap_or(total_line_cross + sum_axis_gaps(c.gap.width, 1) + cross_pb)
-        .maybe_clamp(c.min_size.width, c.max_size.width)
-        .max(cross_pb - c.scrollbar_gutter.x);
+    let outer_cross = super::domain::admit(
+        known_dimensions
+            .width
+            .unwrap_or(total_line_cross + sum_axis_gaps(c.gap.width, 1) + cross_pb)
+            .maybe_clamp(c.min_size.width, c.max_size.width)
+            .max(cross_pb - c.scrollbar_gutter.x),
+        super::domain::Site::Sum,
+    );
     c.container_size.width = outer_cross;
     c.inner_container_size.width = (outer_cross - cross_pb).max(0.0);
     if run_mode == RunMode::ComputeSize {
@@ -955,11 +966,8 @@ fn preliminary<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, inputs: supe
             border: item.border,
             margin: item.margin,
         };
-        if let Some(child) = view.node.children.get_mut(i)
-            && child.layout != layout
-        {
-            child.layout = layout;
-            child.moved = true;
+        if let Some(child) = view.node.children.get_mut(i) {
+            child.moved |= child.layout.set(&layout);
         }
         if !oof.is_empty() {
             oof.translate(location);

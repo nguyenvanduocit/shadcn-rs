@@ -1,0 +1,20 @@
+# Chrome's boxes for min_width_cells.html, written by crates/shadcn/verdict/layout.mjs: border boxes
+# (x y width height, logical px) in document order, indented by depth; Chrome 145,
+# a 800x600 window at 1x, gui's Inter.
+table 0 0 800 68
+  thead 0 0 800 24
+    tr 0 0 800 24
+      td 0 0 122.359375 24
+        p 12 0 98.359375 24
+      td 122.359375 0 555.25 24
+        p 134.359375 0 531.25 24
+      td 677.609375 0 122.390625 24
+        p 689.609375 0 98.390625 24
+  tbody 0 24 800 44
+    tr 0 24 800 44
+      td 0 24 122.359375 44
+        p 12 34 98.359375 24
+      td 122.359375 24 555.25 44
+        p 134.359375 34 531.25 24
+      td 677.609375 24 122.390625 44
+        p 689.609375 34 98.390625 24

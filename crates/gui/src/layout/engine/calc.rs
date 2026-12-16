@@ -56,7 +56,8 @@ pub fn handle(index: usize) -> *const () {
     std::ptr::without_provenance(index.saturating_add(1).checked_shl(3).unwrap_or(8))
 }
 
-/// `handle`'s value against `basis`.
+/// `handle`'s value against `basis`, saturated (ADR-0055 §7): a fraction
+/// over 1 or an added length can leave the domain from a basis inside it.
 #[must_use]
 pub fn resolve(handle: *const (), basis: f32) -> f32 {
     let index = (handle.addr() >> 3).saturating_sub(1);
@@ -64,7 +65,7 @@ pub fn resolve(handle: *const (), basis: f32) -> f32 {
         .read()
         .ok()
         .and_then(|t| t.sums.get(index).copied())
-        .map_or(0.0, |s| s.fraction.mul_add(basis, s.px))
+        .map_or(0.0, |s| super::domain::admit(s.fraction.mul_add(basis, s.px), super::domain::Site::Percent))
 }
 
 #[cfg(test)]

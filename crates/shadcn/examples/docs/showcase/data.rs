@@ -5,12 +5,12 @@
 use std::rc::Rc;
 
 use gui::component::show;
-use gui::list::ListState;
+use gui::list::{Columns, ListState, Width};
 use gui::prelude::*;
-use gui::{Computed, Element, ElementKey, Signal, TextField, Track, div, text, text_bound};
+use gui::{Computed, Element, ElementKey, Signal, TextField, div, text, text_bound};
 use shadcn::{
-    BadgeVariant, ButtonSize, ButtonVariant, badge, button, dialog, input, table, table_cell, table_head, table_header,
-    table_row, theme,
+    BadgeVariant, ButtonSize, ButtonVariant, badge, button, dialog, input, table_cell, table_head, table_header,
+    table_row_on, table_virtual, theme,
 };
 
 use super::frame;
@@ -176,15 +176,16 @@ pub fn shown(all: &[Customer], query: &str, sort: Sort) -> Vec<u32> {
     picked.into_iter().map(|c| c.id).collect()
 }
 
-/// The columns: ID, Name, Email, Spent, Status.
-fn tracks() -> [Track; 5] {
-    [
-        Track::Px(72.0),
-        Track::Fr(1.0),
-        Track::Fr(2.0),
-        Track::Px(100.0),
-        Track::Px(88.0),
-    ]
+/// The columns: ID, Name, Email, Spent, Status. A virtual table lays its
+/// rows out on a column model (D468 A5).
+fn columns() -> Columns {
+    Columns::new([
+        Width::Px(72.0),
+        Width::Fr(1.0),
+        Width::Fr(2.0),
+        Width::Px(100.0),
+        Width::Px(88.0),
+    ])
 }
 
 pub fn body(rows: u32) -> Element {
@@ -204,8 +205,9 @@ pub fn body(rows: u32) -> Element {
     let picked = Signal::labeled("picked customer", None::<u32>);
     let open = Signal::labeled("customer dialog", false);
     let list = ListState::new(ROW_H);
+    let columns = columns();
 
-    let head = table_row(&tracks(), false).children(Column::ALL.map(|c| {
+    let head = table_row_on(&columns, false, Column::ALL.map(|c| {
         // The header says the sort (`aria-sort`); its button sorts by it.
         table_head(sort_button(c, sort, list)).aria_sort(move || {
             let s = sort.get();
@@ -231,7 +233,7 @@ pub fn body(rows: u32) -> Element {
                     .get(usize::try_from(id).unwrap_or(usize::MAX))
                     .cloned()
                     .unwrap_or_else(|| customer(id));
-                data_row(&c).on_click(move |_| {
+                data_row(&columns, &c).on_click(move |_| {
                     picked.set(Some(id));
                     open.set(true);
                 })
@@ -270,7 +272,7 @@ pub fn body(rows: u32) -> Element {
                 .child("No customers match.")
         },
     );
-    let grid = table()
+    let grid = table_virtual()
         .named("data-table")
         .flex(Flex::grow(1.0))
         .min_height(0.0)
@@ -343,14 +345,19 @@ fn sort_button(column: Column, sort: Signal<Sort>, list: ListState) -> impl Into
         }))
 }
 
-fn data_row(c: &Customer) -> shadcn::TableRow {
-    table_row(&tracks(), false)
-        .named("data-row")
-        .child(table_cell(text(format!("#{}", c.id))).font_family(FontFamily::GEIST_MONO))
-        .child(table_cell(text(c.name.clone())))
-        .child(table_cell(text(c.email.clone())))
-        .child(table_cell(text(money(c.spent))))
-        .child(table_cell(badge(c.status.variant()).child(c.status.label())))
+fn data_row(columns: &Columns, c: &Customer) -> shadcn::TableRow {
+    table_row_on(
+        columns,
+        false,
+        [
+            table_cell(text(format!("#{}", c.id))).font_family(FontFamily::GEIST_MONO),
+            table_cell(text(c.name.clone())),
+            table_cell(text(c.email.clone())),
+            table_cell(text(money(c.spent))),
+            table_cell(badge(c.status.variant()).child(c.status.label())),
+        ],
+    )
+    .named("data-row")
 }
 
 fn details(selected: Computed<Option<Customer>>) -> Element {

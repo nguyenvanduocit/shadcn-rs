@@ -1,7 +1,7 @@
 //! The Theming page: every token of a [`Palette`], light and dark, as a swatch.
 
 use gui::prelude::*;
-use gui::{Color, Div, Track, div, text};
+use gui::{Color, Div, div, text};
 use shadcn::theme::Palette;
 use shadcn::{Theme, table, table_body, table_head, table_header, table_row, theme};
 
@@ -169,13 +169,17 @@ pub fn parts(doc: &str) -> Vec<Part> {
             "The theme is installed with `install(theme, VEGA)`; writing its scheme (`use_theme().update(|t| t.scheme = \
              Scheme::Dark)`) re-renders every component that read it, which is what the sun and moon in the header do.",
         ));
-    let columns = [Track::Px(210.0), Track::Fr(1.0), Track::Fr(1.0)];
+    // The table container sizes the columns; the token column is fixed
+    // (`width` on its cells), the swatches share the rest.
     let rows = tokens(light).into_iter().zip(tokens(dark)).map(|((name, l), (_, d))| {
-        table_row(&columns, false)
-            .align_items(Align::Center)
+        table_row(false)
             .child(
                 div()
+                    .width(210.0)
                     .padding_x(8.0)
+                    .display(Display::Flex)
+                    .flex_direction(FlexDirection::Column)
+                    .justify_content(Justify::Center)
                     .child(inline(&format!("`{name}`")).text_size(14.0).line_height(20.0)),
             )
             .child(div().padding(4.0).child(swatch(light, l)))
@@ -194,8 +198,8 @@ pub fn parts(doc: &str) -> Vec<Part> {
                 .overflow(Overflow::Hidden)
                 .child(
                     table()
-                        .child(table_header([table_row(&columns, false)
-                            .child(table_head("Token"))
+                        .child(table_header([table_row(false)
+                            .child(table_head("Token").width(210.0))
                             .child(table_head("Light"))
                             .child(table_head("Dark"))]))
                         .child(table_body(rows)),

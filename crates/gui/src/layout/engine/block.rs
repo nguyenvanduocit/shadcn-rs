@@ -501,9 +501,14 @@ fn compute_inner<S: NodeStyle, L: Measure>(
         let available_width = available_width.maybe_sub(content_box_inset.horizontal_axis_sum());
         let intrinsic_width = determine_content_based_container_width(view, &items, available_width)
             + content_box_inset.horizontal_axis_sum();
-        intrinsic_width
-            .maybe_clamp(min_size.width, max_size.width)
-            .maybe_max(Some(padding_border_size.width))
+        // Its content plus its insets saturates (ADR-0055 §7) before its
+        // children are laid out in it, so they fit the width it answers.
+        super::domain::admit(
+            intrinsic_width
+                .maybe_clamp(min_size.width, max_size.width)
+                .maybe_max(Some(padding_border_size.width)),
+            super::domain::Site::Sum,
+        )
     });
 
     // (Asked what its content takes, it lays the content out even at a
@@ -572,10 +577,13 @@ fn compute_inner<S: NodeStyle, L: Measure>(
         intrinsic_outer_height = intrinsic_outer_height.max(block_ctx.floated_content_height_contribution());
     }
 
-    let container_outer_height = known_dimensions
-        .height
-        .unwrap_or(intrinsic_outer_height.maybe_clamp(min_size.height, max_size.height))
-        .maybe_max(Some(padding_border_size.height));
+    let container_outer_height = super::domain::admit(
+        known_dimensions
+            .height
+            .unwrap_or(intrinsic_outer_height.maybe_clamp(min_size.height, max_size.height))
+            .maybe_max(Some(padding_border_size.height)),
+        super::domain::Site::Sum,
+    );
     let final_outer_size = Size {
         width: container_outer_width,
         height: container_outer_height,

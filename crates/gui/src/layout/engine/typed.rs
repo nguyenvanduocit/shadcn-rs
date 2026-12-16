@@ -62,7 +62,27 @@ pub enum Kind {
     Column,
     /// Children over one another in one box.
     Stack,
+    /// A table (`layout::table::table()`, ADR-0027 "Table container"): its
+    /// row groups and rows on columns shared by every row ([`table`]).
+    Table,
+    /// A table's row group (`table_rows()`): laid out as a [`Kind::Column`],
+    /// and keyed on its table's grid (D468 A1).
+    TableRows,
+    /// A table's row (`table_row()`): its cells on its table's grid.
+    TableRow,
 }
+
+impl Kind {
+    /// Whether it lays its children out top to bottom as a column: a
+    /// column, or a table's row group, which is one.
+    #[must_use]
+    pub const fn is_column(self) -> bool {
+        matches!(self, Self::Column | Self::TableRows)
+    }
+}
+
+pub(super) mod table;
+pub(crate) use table::Grid;
 
 /// A typed container: its algorithm, and whether a row or column places its
 /// children from the other end (`row().reverse()`). Right to left comes from
@@ -103,6 +123,33 @@ impl Typed {
         }
     }
 
+    /// A table (`layout::table::table()`).
+    #[must_use]
+    pub const fn table() -> Self {
+        Self {
+            kind: Kind::Table,
+            reverse: false,
+        }
+    }
+
+    /// A table's row group (`layout::table::table_rows()`).
+    #[must_use]
+    pub const fn table_rows() -> Self {
+        Self {
+            kind: Kind::TableRows,
+            reverse: false,
+        }
+    }
+
+    /// A table's row (`layout::table::table_row()`).
+    #[must_use]
+    pub const fn table_row() -> Self {
+        Self {
+            kind: Kind::TableRow,
+            reverse: false,
+        }
+    }
+
     /// Children placed from the other end of the main axis.
     #[must_use]
     pub const fn reverse(self) -> Self {
@@ -125,34 +172,104 @@ pub enum Align {
     Stretch,
 }
 
+/// A typed slot's length in logical pixels, finite and within `±2^25`
+/// (ADR-0055 §7, D462 (4)): a larger one is `±2^25` and NaN is 0, admitted
+/// where it is made, so a typed container's arithmetic stays finite.
+#[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
+pub struct Px(f32);
+
+impl Px {
+    /// No length.
+    pub const ZERO: Self = Self(0.0);
+
+    /// `px`, admitted to the layout extent.
+    #[must_use]
+    #[inline]
+    pub fn new(px: f32) -> Self {
+        Self(super::domain::lay_length(px))
+    }
+
+    /// The length in logical pixels.
+    #[must_use]
+    #[inline]
+    pub const fn get(self) -> f32 {
+        self.0
+    }
+}
+
+impl From<f32> for Px {
+    fn from(px: f32) -> Self {
+        Self::new(px)
+    }
+}
+
+/// A fraction of an axis (0.3 is 30 %), finite and within `±2^25`, as
+/// [`Px`]: of a length in the extent it stays finite.
+#[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
+pub struct Fraction(f32);
+
+impl Fraction {
+    /// None of the axis.
+    pub const ZERO: Self = Self(0.0);
+
+    /// `fraction`, admitted.
+    #[must_use]
+    #[inline]
+    pub fn new(fraction: f32) -> Self {
+        Self(super::domain::lay_length(fraction))
+    }
+
+    /// The fraction.
+    #[must_use]
+    #[inline]
+    pub const fn get(self) -> f32 {
+        self.0
+    }
+}
+
+impl From<f32> for Fraction {
+    fn from(fraction: f32) -> Self {
+        Self::new(fraction)
+    }
+}
+
 /// An offset of an overlay from an edge: px, plus a fraction of the
 /// container's padding box on that axis (a slider thumb at 30 %).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Offset {
     /// Absolute part of the offset in logical pixels.
-    pub px: f32,
+    pub px: Px,
     /// Offset proportional to the containing axis length.
-    pub fraction: f32,
+    pub fraction: Fraction,
 }
 
 impl Offset {
     /// Offset with no absolute or proportional displacement.
-    pub const ZERO: Self = Self { px: 0.0, fraction: 0.0 };
+    pub const ZERO: Self = Self {
+        px: Px::ZERO,
+        fraction: Fraction::ZERO,
+    };
 
     /// Offset independent of the containing box size.
     #[must_use]
-    pub const fn px(px: f32) -> Self {
-        Self { px, fraction: 0.0 }
+    pub fn px(px: f32) -> Self {
+        Self {
+            px: Px::new(px),
+            fraction: Fraction::ZERO,
+        }
     }
 
     /// Offset proportional to the containing box size, with no absolute displacement.
     #[must_use]
-    pub const fn fraction(fraction: f32) -> Self {
-        Self { px: 0.0, fraction }
+    pub fn fraction(fraction: f32) -> Self {
+        Self {
+            px: Px::ZERO,
+            fraction: Fraction::new(fraction),
+        }
     }
 
     fn of(self, len: f32) -> f32 {
-        self.px + self.fraction * len
+        self.px.0 + self.fraction.0 * len
     }
 }
 
@@ -202,7 +319,7 @@ pub struct Place {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Slot {
     /// This size on the main axis, under every limit.
-    Fixed(f32),
+    Fixed(Px),
     /// Its content's size, never squeezed.
     Hug,
     /// Its content's size while the line has room; shrunk by weight × content
@@ -228,9 +345,9 @@ pub struct Item {
     /// How the parent allocates space for this child.
     pub slot: Slot,
     /// Bounds of the slot's main-axis size.
-    pub min: Option<f32>,
+    pub min: Option<Px>,
     /// Upper bound for the slot's main-axis size, when set.
-    pub max: Option<f32>,
+    pub max: Option<Px>,
     /// Its own cross alignment; else its container's `align-items`.
     pub align: Option<Align>,
 }
@@ -255,8 +372,8 @@ impl Item {
 
     /// `v` within this slot's [min, max] (the minimum wins, as in CSS).
     fn clamp(&self, v: f32) -> f32 {
-        let v = self.max.map_or(v, |m| v.min(m));
-        self.min.map_or(v, |m| v.max(m))
+        let v = self.max.map_or(v, |m| v.min(m.0));
+        self.min.map_or(v, |m| v.max(m.0))
     }
 
     fn weight(&self) -> f32 {
@@ -349,12 +466,12 @@ impl SlotMut<'_> {
 
     /// No smaller than `px` on the main axis.
     pub fn min(self, px: f32) -> Self {
-        self.set(|i| i.min = Some(px))
+        self.set(|i| i.min = Some(Px::new(px)))
     }
 
     /// No larger than `px` on the main axis.
     pub fn max(self, px: f32) -> Self {
-        self.set(|i| i.max = Some(px))
+        self.set(|i| i.max = Some(Px::new(px)))
     }
 
     /// Its own cross alignment.
@@ -423,7 +540,7 @@ impl<S: NodeStyle, L> Child<Node<S, L>> for Node<S, L> {
 impl<C: LineKind, T> Lay<C, T> {
     /// `px` on the main axis, under every limit.
     pub fn fixed(&mut self, px: f32, child: impl Child<T>) -> SlotMut<'_> {
-        self.push(Slot::Fixed(px), Some(child.into_child()))
+        self.push(Slot::Fixed(Px::new(px)), Some(child.into_child()))
     }
 
     /// Its content's size, never squeezed.
@@ -799,7 +916,7 @@ struct Limits {
 /// asks exactly them. Two inputs it resolves to one pair of limits are one
 /// question; it is idempotent, and `frame` of it is `frame` of `input`.
 pub(super) fn limits<T: CoreStyle>(style: &T, mut input: LayoutInput, calc: fn(*const (), f32) -> f32) -> LayoutInput {
-    let l = resolve(style, &super::In::new(input, &std::cell::Cell::default()), calc);
+    let l = resolve(style, &super::In::projecting(input, &std::cell::Cell::default()), calc);
     let (w_known, w_space) = match l.w {
         Limit::Exact(v) => (Some(v), AvailableSpace::Definite(v)),
         Limit::AtMost(v) => (None, AvailableSpace::Definite(v)),
@@ -919,11 +1036,21 @@ fn frame<T: CoreStyle + FlexboxContainerStyle>(
 
 /// The container's outer size on one axis: its limit where `Exact`, else
 /// its content and padding and border within its own min and max.
+/// The container's size: its content plus its insets, within its limits.
+/// The sum saturates (ADR-0055 §7), as a `LayoutUnit` add does.
 fn outer(limit: Limit, inner: f32, pb: f32, min: Option<f32>, max: Option<f32>) -> f32 {
     match limit {
         Limit::Exact(v) => v,
-        _ => (inner + pb).maybe_clamp(min, max).max(pb),
+        _ => super::domain::admit((inner + pb).maybe_clamp(min, max).max(pb), super::domain::Site::Sum),
     }
+}
+
+/// A sum over a line's children (sizes, margins and gaps), saturated.
+fn line_sum(x: bool, cells: &[Member], gaps: f32) -> f32 {
+    let sum = cells.iter().filter(|c| c.in_line()).fold(gaps, |s, c| {
+        s + if c.decided { c.main } else { 0.0 } + main_margin(x, c)
+    });
+    super::domain::admit(sum, super::domain::Site::Sum)
 }
 
 /// `(main, cross)` as `(width, height)`.
@@ -1050,18 +1177,25 @@ fn run<S: NodeStyle, L: Measure>(
         let style = view.node.style.view();
         frame(&style, &input, S::calc)
     };
+    let x = !typed.kind.is_column();
+    if q == Q::Layout {
+        view.node.scroll_reversed = (
+            typed.kind == Kind::Row && typed.reverse,
+            typed.kind.is_column() && typed.reverse,
+        );
+    }
+    // A table answers before the known-size shortcut below: it is never
+    // narrower than its columns' min-content, whatever it was given.
+    match typed.kind {
+        Kind::Table => return table::table(view, &f, q, cells),
+        Kind::TableRow => return table::row(view, &f, q, cells),
+        Kind::Row | Kind::Column | Kind::TableRows | Kind::Stack => {}
+    }
     if q == Q::Both
         && !input.wants_baselines()
         && let (Some(width), Some(height)) = (f.w.known(), f.h.known())
     {
         return LayoutOutput::from_outer_size(Size { width, height });
-    }
-    let x = typed.kind != Kind::Column;
-    if q == Q::Layout {
-        view.node.scroll_reversed = (
-            typed.kind == Kind::Row && typed.reverse,
-            typed.kind == Kind::Column && typed.reverse,
-        );
     }
     gather(&view.node.children, x, &f, cells);
     if let Some((pivot, y)) = view.node.list_origin
@@ -1079,7 +1213,10 @@ fn run<S: NodeStyle, L: Measure>(
     }
     let size = match typed.kind {
         Kind::Stack => stack(view, &f, q, cells),
-        Kind::Row | Kind::Column => line(view, x, typed.reverse, &f, q, cells),
+        // A table and its row returned above.
+        Kind::Row | Kind::Column | Kind::TableRows | Kind::Table | Kind::TableRow => {
+            line(view, x, typed.reverse, &f, q, cells)
+        }
     };
     if q == Q::Width {
         return LayoutOutput::from_outer_size(size);
@@ -1238,7 +1375,7 @@ pub(super) fn intrinsic<S: NodeStyle, L: Measure>(
     use super::intrinsic::Widths;
     let row = kind == Kind::Row;
     input.sizing_mode = SizingMode::ContentSize;
-    let mut f = frame(style, &super::In::new(input, &std::cell::Cell::default()), S::calc);
+    let mut f = frame(style, &super::In::projecting(input, &std::cell::Cell::default()), S::calc);
     f.h = input.known_dimensions.height.map_or(Limit::Unbounded, Limit::Exact);
     f.pb.height = 0.;
     gather(cx.children(), row, &f, cells);
@@ -1252,7 +1389,7 @@ pub(super) fn intrinsic<S: NodeStyle, L: Measure>(
         let margin = c.margin.left + c.margin.right;
         if row {
             let widths = match c.item.slot {
-                Slot::Fixed(px) => Widths::fixed(c.clamp_main(px)),
+                Slot::Fixed(px) => Widths::fixed(c.clamp_main(px.get())),
                 Slot::Spacer => Widths::default(),
                 slot => {
                     let max = c.clamp_main(cx.child(i, child_cross(true, c, f.h).0.known()).max);
@@ -1268,7 +1405,7 @@ pub(super) fn intrinsic<S: NodeStyle, L: Measure>(
             result.max += widths.max + margin;
         } else if !c.is_spacer() && c.item.slot != Slot::Matching {
             let height = match c.item.slot {
-                Slot::Fixed(px) if kind == Kind::Column => Some(c.clamp_main(px)),
+                Slot::Fixed(px) if kind.is_column() => Some(c.clamp_main(px.get())),
                 _ => None,
             };
             let widths = cx.child(i, height);
@@ -1296,12 +1433,6 @@ fn child_cross(x: bool, c: &Member, cross: Limit) -> (Limit, bool) {
         ),
         Limit::Unbounded | Limit::MinContent => (Limit::Unbounded, c.stretch),
     }
-}
-
-fn line_sum(x: bool, cells: &[Member], gaps: f32) -> f32 {
-    cells.iter().filter(|c| c.in_line()).fold(gaps, |s, c| {
-        s + if c.decided { c.main } else { 0.0 } + main_margin(x, c)
-    })
 }
 
 #[expect(
@@ -1345,7 +1476,7 @@ fn line<S: NodeStyle, L: Measure>(
             };
             let plan = |c: &Member| {
                 let m = match c.item.slot {
-                    Slot::Fixed(px) => Limit::Exact(c.clamp_main(px)),
+                    Slot::Fixed(px) => Limit::Exact(c.clamp_main(px.get())),
                     _ => Limit::Unbounded,
                 };
                 (!c.is_spacer()).then_some(((probe, m), Q::Width))
@@ -1397,7 +1528,7 @@ fn line<S: NodeStyle, L: Measure>(
                 continue;
             }
             let own = match c.item.slot {
-                Slot::Fixed(px) => c.clamp_main(px),
+                Slot::Fixed(px) => c.clamp_main(px.get()),
                 Slot::Spacer => 0.0,
                 Slot::Fit(_) | Slot::Fill(_) => c.floor,
                 _ => match plan(c) {
@@ -1413,7 +1544,7 @@ fn line<S: NodeStyle, L: Measure>(
                 height: 0.0,
             };
         }
-        main = Limit::Exact(sum);
+        main = Limit::Exact(super::domain::admit(sum, super::domain::Site::Sum));
     }
 
     // Each slot's main size, where its kind or its content decides it.
@@ -1455,7 +1586,7 @@ fn line<S: NodeStyle, L: Measure>(
         }
         match c.item.slot {
             Slot::Fixed(px) => {
-                c.main = c.clamp_main(px);
+                c.main = c.clamp_main(px.get());
                 c.decided = true;
             }
             Slot::Spacer => {
@@ -2034,12 +2165,7 @@ fn overlays<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, f: &Frame, size
 fn write_child_box<S: NodeStyle, L: Measure>(child: &mut Node<S, L>, layout: Layout) {
     // `order` describes the solver's sibling order. The frame publishes
     // that order through its links, independently of geometry writes.
-    let before = Layout {
-        order: layout.order,
-        ..child.layout
-    };
-    child.moved |= before != layout;
-    child.layout = layout;
+    child.moved |= child.layout.set_geometry(&layout);
 }
 
 /// Write each child's box, lay the hidden ones out as hidden, and return

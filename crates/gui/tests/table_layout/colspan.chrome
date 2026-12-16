@@ -1,0 +1,20 @@
+# Chrome's boxes for colspan.html, written by crates/shadcn/verdict/layout.mjs: border boxes
+# (x y width height, logical px) in document order, indented by depth; Chrome 145,
+# a 800x600 window at 1x, gui's Inter.
+table 0 0 240 96
+  tbody 0 0 240 96
+    tr 0 0 240 48
+      td 0 0 240 48
+        p 0 0 240 48
+    tr 0 48 240 24
+      td 0 48 33.140625 24
+        p 0 48 33.140625 24
+      td 33.140625 48 72.21875 24
+        p 33.140625 48 72.21875 24
+      td 105.359375 48 134.640625 24
+        p 105.359375 48 134.640625 24
+    tr 0 72 240 24
+      td 0 72 105.359375 24
+        p 0 72 105.359375 24
+      td 105.359375 72 134.640625 24
+        p 105.359375 72 134.640625 24

@@ -55,17 +55,33 @@ const TOLERANCE: f32 = 1.0 / 64.0 + 0.001;
 /// Boxes where gui differs from Chrome on purpose: the fixture, the boxes
 /// (indexes in document order, as a failure prints them), and why gui's
 /// are better. The rest of the fixture must match.
-const BETTER: &[(&str, &[usize], &str)] = &[(
-    "text_single_line",
-    &[8],
-    "gui's advances are the font's own (hmtx and HVAR at opsz 16, wght 400, read by skrifa): `i` is \
+const BETTER: &[(&str, &[usize], &str)] = &[
+    (
+        "text_single_line",
+        &[8],
+        "gui's advances are the font's own (hmtx and HVAR at opsz 16, wght 400, read by skrifa): `i` is \
      488/2048 em, so the ten `i`s before this box are 38.125 px; Chrome on macOS shapes with the \
      advances Skia reads through CoreText, 38.109 px for them, so this box starts 1/64 px and its \
      ten `W`s end 2/64 px from gui's (160.406 px wide, Chrome 160.375)",
-)];
+    ),
+    (
+        "extent_style",
+        &[1, 2, 3],
+        "gui has one bound for every layout length, 2^25 px (ADR-0055 §7), and a style length saturates \
+     to it when the style is built; Blink clamps a CSS length to kMaxValueForCssLength, 2^25 - 3 \
+     (33554428 as a float), and a LayoutUnit to 2^25 - 1/64, so its boxes stop 2 to 4 px short of \
+     gui's, 33 million px from any screen. One bound keeps every length's domain check a single \
+     compare",
+    ),
+];
 
 /// Fixtures gui lays out wrongly: the bug, until it is fixed.
-const KNOWN_BUGS: &[(&str, &str)] = &[];
+const KNOWN_BUGS: &[(&str, &str)] = &[(
+    "extent_fr_grid",
+    "issue 1163 (GRID-RATIO): Taffy's grid expands the 1fr and 2fr tracks into the saturated 2^25 px \
+     width, where Blink declines an expansion that would saturate (grid_track_sizing_algorithm.cc: \
+     1298-1307); gui can only saturate Taffy's numbers where they enter",
+)];
 
 // ── Reading a fixture ────────────────────────────────────────────────────────
 

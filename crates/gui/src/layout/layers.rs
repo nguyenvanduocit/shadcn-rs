@@ -325,6 +325,8 @@ impl LayoutTree {
                 let mut cut = |tree: &mut Self, node: &mut Node, height, owned| {
                     let mut style = s.clone();
                     if let Some(h) = height {
+                        // Written after `settled`, so admitted here (D462 (4)).
+                        let h = crate::layout::engine::style_length(h);
                         style.max_size.height = Len::Px(h);
                         if owned {
                             style.size.height = Len::Px(h);

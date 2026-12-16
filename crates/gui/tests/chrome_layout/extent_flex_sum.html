@@ -1,0 +1,6 @@
+<!-- ADR-0055 §7 (IMA-EXTENT): a flex row whose children's offsets sum past 2^25 px. Blink's LayoutUnit add saturates each offset; gui saturates the placement's location. -->
+<div style="display: flex; width: 100px">
+  <div style="width: 20000000px; height: 10px; flex-shrink: 0"></div>
+  <div style="width: 20000000px; height: 10px; flex-shrink: 0"></div>
+  <div style="width: 20000000px; height: 10px; flex-shrink: 0"></div>
+</div>

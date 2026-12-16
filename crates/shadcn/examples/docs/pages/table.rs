@@ -1,5 +1,5 @@
 use gui::prelude::*;
-use gui::{Div, Element, Icon, ScenarioError, SideAlign, Signal, TextField, Track, div, icon};
+use gui::{Div, Element, Icon, ScenarioError, SideAlign, Signal, TextField, div, icon};
 use shadcn::{
     ButtonSize, ButtonVariant, CheckedState, MenuItem, button, checkbox, dropdown_menu, dropdown_menu_checkbox_item,
     dropdown_menu_content, dropdown_menu_group, dropdown_menu_item, dropdown_menu_label, dropdown_menu_trigger, input,
@@ -136,7 +136,6 @@ fn data_table(dt: &DataTable) -> impl IntoElement {
 fn payments_view(dt: DataTable) -> Div {
     let t = shadcn::use_theme();
     let columns = move || Column::ALL.into_iter().filter(|&c| dt.visible(c)).collect::<Vec<_>>();
-    let tracks = move || vec![Track::Auto; columns().len()];
     let filtered = gui::Computed::new(move || dt.filtered());
     let page = gui::Computed::new(move || {
         filtered.with(|rows| {
@@ -276,14 +275,13 @@ fn payments_view(dt: DataTable) -> Div {
         },
         |id| *id,
         move |row| match row.key() {
-            None => table_row(&[], false).grid_columns(tracks).child(
+            None => table_row(false).child(
                 table_cell("No results.")
                     .grid_column_span(move || u16::try_from(columns().len()).unwrap_or(u16::MAX))
                     .height(96.0)
                     .text_align(TextAlign::Center),
             ),
-            Some(i) => table_row(&[], move || PAYMENTS.get(i).is_some_and(|p| dt.is_selected(p.0)))
-                .grid_columns(tracks)
+            Some(i) => table_row(move || PAYMENTS.get(i).is_some_and(|p| dt.is_selected(p.0)))
                 .child(gui::component::each(columns, |c| *c, move |c| cell(c.key(), i))),
         },
     );
@@ -327,8 +325,7 @@ fn payments_view(dt: DataTable) -> Div {
                 .border_color(move || t.color(shadcn::theme::ColorRole::Border))
                 .child(
                     table()
-                        .child(table_header([table_row(&[], false)
-                            .grid_columns(tracks)
+                        .child(table_header([table_row(false)
                             .child(gui::component::each(columns, |c| *c, move |c| head(c.key())))]))
                         .child(body),
                 ),
@@ -380,13 +377,11 @@ fn payments_view(dt: DataTable) -> Div {
 
 pub fn render() -> Render {
     let payments = DataTable::new();
-    // `TableHead class="w-[100px]"`; HTML's auto table layout shares the
-    // rest by each column's widest cell ("Pending", "Bank Transfer",
-    // "$2,500.00" plus padding), which gui's grid cannot measure.
-    let cols = [Track::Px(100.0), Track::Fr(70.0), Track::Fr(108.0), Track::Fr(86.0)];
+    // `TableHead class="w-[100px]"`; the table container shares the rest
+    // by each column's widest cell, as HTML's auto table layout does.
     let header = || {
-        table_header([table_row(&cols, false)
-            .child(table_head("Invoice"))
+        table_header([table_row(false)
+            .child(table_head("Invoice").width(100.0))
             .child(table_head("Status"))
             .child(table_head("Method"))
             .child(table_head("Amount").text_align(TextAlign::Right))])
@@ -395,20 +390,20 @@ pub fn render() -> Render {
         table()
             .child(header())
             .child(table_body(INVOICES.map(|(invoice, status, method, amount)| {
-                table_row(&cols, selected == Some(invoice))
+                table_row(selected == Some(invoice))
                     .child(table_cell(invoice).font_weight(500))
                     .child(table_cell(status))
                     .child(table_cell(method))
                     .child(table_cell(amount).text_align(TextAlign::Right))
             })))
-            .child(table_footer([table_row(&cols, false)
+            .child(table_footer([table_row(false)
                 .child(table_cell("Total").grid_column_span(3))
                 .child(table_cell("$2,500.00").text_align(TextAlign::Right))]))
             .child(table_caption("A list of your recent invoices."))
     };
     let empty = table()
         .child(header())
-        .child(table_body([table_empty(&cols, "No results.")]));
+        .child(table_body([table_empty(4, "No results.")]));
     page(
         "Table",
         gui::div()

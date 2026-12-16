@@ -35,12 +35,12 @@ use std::time::Duration;
 use gui::component::once;
 use gui::compositor::Dispatched;
 use gui::inspect::{HitWork, hit_work};
-use gui::list::ListState;
+use gui::list::{Columns, ListState, Width};
 use gui::motion::{Extent, Keyframe, Pose};
 use gui::prelude::*;
 use gui::style::FlexDirection;
-use gui::{Animation, Color, Easing, Scenario, ScenarioError, Signal, Track, div};
-use shadcn::{table_body_virtual, table_cell, table_row};
+use gui::{Animation, Color, Easing, Scenario, ScenarioError, Signal, div};
+use shadcn::{table_body_virtual, table_cell, table_row_on};
 
 /// One display refresh.
 const FRAME: Duration = Duration::from_nanos(16_666_667);
@@ -264,14 +264,18 @@ fn a_million_row_list_scrolled_by_the_compositor_and_the_ui() -> Result<(), Scen
     let mut s = Scenario::measuring(
         move || {
             once::component(move || {
+                let columns = Columns::new([Width::Fr(1.0)]);
                 table_body_virtual(
                     &list,
                     || ROWS,
                     |i| i,
-                    |row| {
-                        table_row(&[Track::Fr(1.0)], false)
-                            .height(32.0)
-                            .child(table_cell(format!("Row {}", row.key())).on_click(|_| {}))
+                    move |row| {
+                        table_row_on(
+                            &columns,
+                            false,
+                            [table_cell(format!("Row {}", row.key())).on_click(|_| {})],
+                        )
+                        .height(32.0)
                     },
                 )
                 .width(320.0)

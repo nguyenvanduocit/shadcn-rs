@@ -1,0 +1,19 @@
+# Chrome's boxes for fixed_and_percent.html, written by crates/shadcn/verdict/layout.mjs: border boxes
+# (x y width height, logical px) in document order, indented by depth; Chrome 145,
+# a 800x600 window at 1x, gui's Inter.
+table 0 0 600 48
+  tbody 0 0 600 48
+    tr 0 0 600 24
+      td 0 0 150 24
+        p 0 0 150 24
+      td 150 0 150 24
+        p 150 0 150 24
+      td 300 0 300 24
+        p 300 0 300 24
+    tr 0 24 600 24
+      td 0 24 150 24
+        p 0 24 150 24
+      td 150 24 150 24
+        p 150 24 150 24
+      td 300 24 300 24
+        p 300 24 300 24

@@ -3,7 +3,7 @@
 //! after ui.shadcn.com's docs.
 
 use gui::prelude::*;
-use gui::{Div, Element, Text, Track, div, span, text};
+use gui::{Div, Element, Text, div, span, text};
 use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use shadcn::{
     CodeBlockContentProps, CodeBlockProps, code_block, table, table_body, table_head, table_header, table_row,
@@ -261,9 +261,9 @@ pub fn markdown(md: &str) -> Vec<(Option<String>, Element)> {
         .collect()
 }
 
+/// A markdown table: its columns sized by their content, as `<table>`
+/// sizes them (the table container, D352).
 fn markdown_table(rows: Vec<Vec<Vec<Run>>>) -> Div {
-    let width = rows.first().map_or(1, Vec::len);
-    let tracks: Vec<Track> = (0..width).map(|_| Track::Fr(1.0)).collect();
     let mut rows = rows.into_iter();
     let head = rows.next().unwrap_or_default();
     div()
@@ -274,10 +274,10 @@ fn markdown_table(rows: Vec<Vec<Vec<Run>>>) -> Div {
         .child(
             table()
                 .child(table_header([
-                    table_row(&tracks, false).children(head.iter().map(|cell| table_head(runs_text(cell))))
+                    table_row(false).children(head.iter().map(|cell| table_head(runs_text(cell))))
                 ]))
                 .child(table_body(rows.map(|row| {
-                    table_row(&tracks, false).children(row.iter().map(|cell| {
+                    table_row(false).children(row.iter().map(|cell| {
                         div()
                             .padding(8.0)
                             .child(runs_text(cell).line_height(LineHeight::Relative(1.625)))

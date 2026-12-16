@@ -13,6 +13,7 @@ use taffy::{
     Rect, Size, TrackSizingFunction,
 };
 
+use super::engine;
 use super::engine::calc;
 use super::engine::{Job, Measure, Node, NodeStyle, PlanChunk, Stats, Token};
 use crate::style::{Length, Track};
@@ -75,6 +76,8 @@ impl From<Length> for Len {
             Length::Px(v) => Self::Px(v),
             Length::Fraction(f) => Self::Percent(f),
             Length::FitContent => Self::FitContent,
+            // Its value enters the layout domain when it is resolved
+            // (`calc::resolve`).
             Length::Calc { fraction, px } => Self::Calc(calc::intern(calc::CalcSum { fraction, px })),
         }
     }
@@ -99,6 +102,10 @@ gui_api! {
         pub display: ts::Display,
         /// Whether content contributes zero to intrinsic widths.
         pub(crate) width_ignores_content: bool,
+        /// A table box (`layout::table::table()` only, D468 A4): block
+        /// layout sizes it shrink-to-fit instead of stretching it
+        /// (`BlockItemStyle::is_table`).
+        pub(crate) table: bool,
         /// Inline reading direction inherited for layout.
         pub direction: ts::Direction,
         /// Whether the node participates in normal flow.
@@ -167,9 +174,21 @@ gui_api! {
 }
 
 impl BoxStyle {
-    /// Note what its values read: call after changing them.
+    /// Bring its lengths into the layout domain and note what its values
+    /// read: call after changing them. This is where a style's lengths
+    /// enter the tree, once per change and off the layout path
+    /// (ADR-0055 §7, D460 (1)): one check for the whole style, and the
+    /// repair on a cold path.
     #[must_use]
     pub fn settled(mut self) -> Self {
+        if !self.lengths_inside() {
+            self.bound_lengths();
+        }
+        self.noted()
+    }
+
+    /// Note what its values read, its lengths known to be in the domain.
+    fn noted(mut self) -> Self {
         let m = &self.margin;
         self.reads_parent = Size {
             width: self.size.width.relative()
@@ -186,12 +205,102 @@ impl BoxStyle {
         };
         self
     }
+
+    /// Whether every length is in the domain: an absolute length within
+    /// `±2^25 px`, a percentage of at most 100% (of a basis in the domain,
+    /// it stays in it).
+    #[inline(always)]
+    fn lengths_inside(&self) -> bool {
+        let (i, m, s, n, x) = (&self.inset, &self.margin, &self.size, &self.min_size, &self.max_size);
+        let (p, b, g) = (&self.padding, &self.border, &self.gap);
+        #[rustfmt::skip]
+        let lens = [
+            i.left, i.right, i.top, i.bottom, m.left, m.right, m.top, m.bottom,
+            s.width, s.height, n.width, n.height, x.width, x.height, self.flex_basis,
+        ];
+        let len = |l: &Len| match *l {
+            Len::Px(v) => v.abs() <= engine::EXTENT,
+            Len::Percent(f) => f.abs() <= 1.0,
+            _ => true,
+        };
+        #[rustfmt::skip]
+        let px = [p.left, p.right, p.top, p.bottom, b.left, b.right, b.top, b.bottom, g.width, g.height];
+        let weight = |w: f32| (0.0..=engine::EXTENT).contains(&w);
+        let track = |t: &crate::style::Track| match *t {
+            crate::style::Track::Px(v) => v.abs() <= engine::EXTENT,
+            crate::style::Track::Fr(f) => weight(f),
+            _ => true,
+        };
+        let tracks = [&self.grid_template_columns, &self.grid_template_rows, &self.grid_auto_rows];
+        lens.iter().all(len)
+            & px.iter().all(|v| v.abs() <= engine::EXTENT)
+            & weight(self.flex_grow)
+            & weight(self.flex_shrink)
+            & tracks.iter().all(|t| t.iter().all(track))
+    }
+
+    /// Each length brought into the domain: an absolute one saturates
+    /// (NaN is 0), and a percentage over 100% becomes a `calc()`, which
+    /// saturates against its basis when resolved.
+    #[cold]
+    #[inline(never)]
+    fn bound_lengths(&mut self) {
+        let len = |l: &mut Len| {
+            *l = match *l {
+                Len::Px(v) => Len::Px(engine::style_length(v)),
+                Len::Percent(f) if !engine::plain_percent(f) => Len::Calc(calc::intern(calc::CalcSum {
+                    fraction: engine::style_length(f),
+                    px: 0.0,
+                })),
+                other => other,
+            }
+        };
+        let px = |v: &mut f32| *v = engine::style_length(*v);
+        for r in [&mut self.inset, &mut self.margin] {
+            for l in [&mut r.left, &mut r.right, &mut r.top, &mut r.bottom] {
+                len(l);
+            }
+        }
+        for s in [&mut self.size, &mut self.min_size, &mut self.max_size] {
+            len(&mut s.width);
+            len(&mut s.height);
+        }
+        len(&mut self.flex_basis);
+        for r in [&mut self.padding, &mut self.border] {
+            for v in [&mut r.left, &mut r.right, &mut r.top, &mut r.bottom] {
+                px(v);
+            }
+        }
+        px(&mut self.gap.width);
+        px(&mut self.gap.height);
+        self.flex_grow = engine::style_weight(self.flex_grow);
+        self.flex_shrink = engine::style_weight(self.flex_shrink);
+        let tracks = [
+            &mut self.grid_template_columns,
+            &mut self.grid_template_rows,
+            &mut self.grid_auto_rows,
+        ];
+        for list in tracks {
+            for t in list.iter_mut() {
+                *t = match *t {
+                    crate::style::Track::Px(v) => crate::style::Track::Px(engine::style_length(v)),
+                    crate::style::Track::Fr(f) => crate::style::Track::Fr(engine::style_weight(f)),
+                    other => other,
+                };
+            }
+        }
+    }
 }
 
 impl Default for BoxStyle {
     /// CSS's initial values, as `crate::style::Style::default()` lays out.
+    /// They are constants inside the layout domain (asserted by
+    /// `the_default_style_is_inside_the_layout_domain`), so they skip the
+    /// check [`BoxStyle::settled`] makes of a style an app built.
     fn default() -> Self {
-        crate::style::Style::default().box_style(crate::style::Direction::Ltr)
+        crate::style::Style::default()
+            .layout_half(crate::style::Direction::Ltr)
+            .noted()
     }
 }
 
@@ -348,6 +457,10 @@ impl BlockContainerStyle for BoxStyle {
 }
 
 impl BlockItemStyle for BoxStyle {
+    #[inline]
+    fn is_table(&self) -> bool {
+        self.table
+    }
     #[inline]
     fn align_self(&self) -> Option<AlignSelf> {
         self.align_self
@@ -518,5 +631,133 @@ impl GridItemStyle for BoxStyle {
     #[inline]
     fn justify_self(&self) -> Option<AlignSelf> {
         self.justify_self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const E: f32 = 33_554_432.0;
+
+    #[test]
+    fn the_default_style_is_inside_the_layout_domain() {
+        let unchecked = BoxStyle::default();
+        assert!(unchecked.lengths_inside());
+        let checked = crate::style::Style::default().box_style(crate::style::Direction::Ltr);
+        assert_eq!(unchecked, checked);
+    }
+
+    /// ADR-0055 §7, D460 (1): a style's lengths enter the domain when it
+    /// is built. Absolute lengths saturate and NaN is 0; a percentage over
+    /// 100% becomes a `calc()` that saturates against its basis.
+    #[test]
+    fn style_lengths_enter_the_layout_domain_when_built() {
+        let mut s = BoxStyle::default();
+        s.size.width = Len::Px(1e30);
+        s.margin.left = Len::Px(f32::NEG_INFINITY);
+        s.min_size.height = Len::Px(f32::NAN);
+        s.padding.top = 6e25;
+        s.gap.width = f32::NAN;
+        s.max_size.width = Len::Percent(3.0);
+        s.inset.left = Len::Percent(-1.0);
+        let s = s.settled();
+        assert_eq!(s.size.width, Len::Px(E));
+        assert_eq!(s.margin.left, Len::Px(-E));
+        assert_eq!(s.min_size.height, Len::Px(0.0));
+        assert_eq!(s.padding.top, E);
+        assert_eq!(s.gap.width, 0.0);
+        assert_eq!(s.inset.left, Len::Percent(-1.0));
+        let Len::Calc(i) = s.max_size.width else {
+            panic!("a percentage over 100% is a calc: {:?}", s.max_size.width);
+        };
+        assert_eq!(calc::resolve(calc::handle(i), E), E);
+        assert_eq!(calc::resolve(calc::handle(i), 10.0), 30.0);
+        assert!(s.reads_parent.width);
+        assert!(s.lengths_inside());
+    }
+
+    struct Empty;
+
+    impl engine::Measure for Empty {
+        type Cx = ();
+        fn measure(&self, (): &mut (), _: Size<Option<f32>>, _: Size<taffy::AvailableSpace>) -> engine::Measured {
+            engine::Measured::size(Size::ZERO)
+        }
+    }
+
+    /// The fields of every box a layout published that leave the extent,
+    /// read by the test's own literal E.
+    fn escaped(n: &Node<BoxStyle, Empty>) -> usize {
+        let l = n.layout();
+        let r = |r: Rect<f32>| [r.left, r.right, r.top, r.bottom];
+        let mut all = vec![l.location.x, l.location.y, l.size.width, l.size.height];
+        for rect in [l.scrollable_overflow_rect, l.border, l.padding, l.margin] {
+            all.extend(r(rect));
+        }
+        // A NaN is outside too: only a finite magnitude up to E is inside.
+        let here = all
+            .iter()
+            .filter(|x| x.abs().partial_cmp(&E).is_none_or(|o| o.is_gt()))
+            .count();
+        n.children.iter().map(escaped).fold(here, usize::saturating_add)
+    }
+
+    /// A 2^25 px wide column holding a child with 6e25 px padding and one
+    /// with a 300% margin, laid out, with every box's fields walked.
+    fn lay_out_wide_styles() -> usize {
+        let mut child = BoxStyle::default();
+        child.padding.left = 6e25;
+        let mut wide = BoxStyle::default();
+        wide.margin.right = Len::Percent(3.0);
+        let mut root = BoxStyle {
+            display: ts::Display::Flex,
+            flex_direction: FlexDirection::Column,
+            ..BoxStyle::default()
+        };
+        root.size.width = Len::Px(E);
+        let mut tree = Node::new(root.settled(), None);
+        tree.children = vec![Node::new(child.settled(), None), Node::new(wide.settled(), None)];
+        let space = Size {
+            width: taffy::AvailableSpace::MaxContent,
+            height: taffy::AvailableSpace::MaxContent,
+        };
+        tree.compute_root(space, &mut (), engine::Schedule::default());
+        escaped(&tree)
+    }
+
+    /// D462: a published box is held in the extent by its channel, so it
+    /// stays there with the style entry and the wide percentage skipped
+    /// (the entry keeps a run's arithmetic finite; R-b in
+    /// `typed_layout/membrane.rs` shows it is needed).
+    #[test]
+    fn published_boxes_stay_in_the_extent_with_the_entry_skipped() {
+        use engine::{ExtentSite, set_unguarded_site};
+        assert_eq!(lay_out_wide_styles(), 0);
+        for site in [ExtentSite::Style, ExtentSite::Percent] {
+            let old = set_unguarded_site(Some(site));
+            let escaped = lay_out_wide_styles();
+            set_unguarded_site(old);
+            assert_eq!(escaped, 0, "{site:?} skipped");
+        }
+    }
+
+    /// D462 (4): grid tracks, weights and ratios enter bounded.
+    #[test]
+    fn tracks_weights_and_ratios_enter_bounded() {
+        use crate::style::Track;
+        let mut s = BoxStyle::default();
+        s.grid_template_columns = [Track::Px(1e30), Track::Fr(f32::INFINITY), Track::Auto].into_iter().collect();
+        s.grid_auto_rows = [Track::Fr(-2.0), Track::Px(f32::NAN)].into_iter().collect();
+        s.flex_grow = f32::NAN;
+        s.flex_shrink = 6e25;
+        let s = s.settled();
+        assert_eq!(&s.grid_template_columns[..], &[Track::Px(E), Track::Fr(E), Track::Auto]);
+        assert_eq!(&s.grid_auto_rows[..], &[Track::Fr(0.0), Track::Px(0.0)]);
+        assert_eq!((s.flex_grow, s.flex_shrink), (0.0, E));
+        assert!(s.lengths_inside());
+        let wide = engine::Ratio::new(1e30).map(|r| r.height(1.0));
+        assert_eq!(wide, Some(1.0 / E));
+        assert_eq!(engine::Ratio::natural(f32::INFINITY, 1.0).height(E), 1.0);
     }
 }

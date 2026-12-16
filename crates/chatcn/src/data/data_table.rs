@@ -10,10 +10,15 @@ use gui::component::{each, once, show};
 use gui::list::ListState;
 use gui::prelude::*;
 use gui::value::{IntoValue, Value};
-use gui::{Bind, Computed, DragPhase, Element, Key, NamedKey, Role, Signal, Track, div, text_bound};
+use gui::{Bind, Computed, DragPhase, Element, Key, NamedKey, Role, Signal, div, text_bound};
 
 use super::{DataValueFormat, format_amount, group_number, short_date};
 use crate::{Json, theme::use_chatcn};
+
+/// Width of the selection column, in pixels.
+const SELECT: f32 = 40.0;
+/// Width of the row-number column, in pixels.
+const NUMBER: f32 = 54.0;
 
 /// Display and comparison rules for a column.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -541,16 +546,11 @@ impl IntoElement for DataTable {
             let selectable = move || props.with(|p| p.selectable);
             let numbered = move || props.with(|p| p.row_number_offset.is_some());
             let columns = Computed::new(move || props.with(|p| p.columns.clone()));
-            let grid = move || -> Vec<Track> {
-                let widths = widths.get().unwrap_or_default();
-                columns.with(|columns| {
-                    selectable()
-                        .then_some(Track::Px(40.0))
-                        .into_iter()
-                        .chain(numbered().then_some(Track::Px(54.0)))
-                        .chain(columns.iter().map(|col| Track::Px(col.effective_width(&widths))))
-                        .collect()
-                })
+            // Every head and cell of a column sets that column's live width,
+            // so a resize or a toggled column moves the header and each
+            // windowed row together (a virtual body has no shared grid).
+            let width = move |column: gui::component::Row<DataTableColumn, String>| {
+                move || px(column.with_item(|c| c.effective_width(&widths.get().unwrap_or_default())))
             };
             let snapshot = Computed::new(move || props.with(|p| p.rows.clone()));
             let rows = Computed::new(move || {
@@ -605,6 +605,7 @@ impl IntoElement for DataTable {
                                 list.scroll_to_row(0);
                             }),
                     )
+                    .width(width(column))
                     .position(Position::Relative)
                     .child(show(
                         move || column.item().resizable,
@@ -671,10 +672,10 @@ impl IntoElement for DataTable {
                             })
                             .tabular_nums(true)
                             .overflow(Overflow::Hidden)
+                            .width(width(column))
                         },
                     );
-                    shadcn::table_row(&[], checked)
-                        .grid_columns(grid)
+                    shadcn::table_row(checked)
                         .height(height)
                         .child(show(selectable, move || {
                             let shift = Signal::new(false);
@@ -724,6 +725,7 @@ impl IntoElement for DataTable {
                                         selected.set(snapshot);
                                     }),
                             )
+                            .width(SELECT)
                         }))
                         .child(show(numbered, move || {
                             shadcn::table_cell(text_bound(move || {
@@ -735,6 +737,7 @@ impl IntoElement for DataTable {
                             }))
                             .role(Role::RowHeader)
                             .tabular_nums(true)
+                            .width(NUMBER)
                         }))
                         .child(cells)
                 },
@@ -779,15 +782,14 @@ impl IntoElement for DataTable {
                     },
                 ))
                 .child(
-                    shadcn::table()
+                    shadcn::table_virtual()
                         .aria_row_count(move || {
                             props
                                 .with(|p| p.total_rows.unwrap_or_default())
                                 .max(count())
                                 .saturating_add(1)
                         })
-                        .child(shadcn::table_header([shadcn::table_row(&[], false)
-                            .grid_columns(grid)
+                        .child(shadcn::table_header([shadcn::table_row(false)
                             .child(show(selectable, move || {
                                 shadcn::table_head(
                                     shadcn::checkbox()
@@ -813,8 +815,9 @@ impl IntoElement for DataTable {
                                             }));
                                         }),
                                 )
+                                .width(SELECT)
                             }))
-                            .child(show(numbered, || shadcn::table_head(gui::text("#"))))
+                            .child(show(numbered, || shadcn::table_head(gui::text("#")).width(NUMBER)))
                             .child(headers)]))
                         .child(body),
                 )

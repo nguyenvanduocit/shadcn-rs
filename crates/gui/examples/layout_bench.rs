@@ -544,6 +544,11 @@ fn measure(rows: usize, schedules: [(&str, Schedule); 2]) -> i32 {
             );
             code = 1;
         }
+        // The table lies inside the layout domain (D448 (2)).
+        if s.saturated != 0 {
+            eprintln!("{name}: {} lengths saturated to ±2^25 px (D448)", s.saturated);
+            code = 1;
+        }
         if first.is_some_and(|m| m != s.misses) {
             eprintln!(
                 "{name}: {} misses, other than the sequential pass's {first:?} (ADR-0039)",

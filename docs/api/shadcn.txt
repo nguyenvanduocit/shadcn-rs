@@ -12110,23 +12110,25 @@ pub fn shadcn::table::table_body_each<T, K>(impl core::ops::function::Fn() -> al
 pub fn shadcn::table::table_body_virtual(&gui::list::virtual_list::ListState, impl core::ops::function::Fn() -> u64 + 'static, impl core::ops::function::Fn(u64) -> gui::element::ElementKey + 'static, impl core::ops::function::Fn(gui::list::virtual_list::windowed::ListRow) -> shadcn::TableRow + 'static) -> gui::element::Div
 pub fn shadcn::table::table_caption<M>(impl gui::value::IntoValue<alloc::string::String, M>) -> impl gui::element::IntoElement
 pub fn shadcn::table::table_cell(impl gui::element::IntoElement) -> gui::element::Div
-pub fn shadcn::table::table_empty(&[gui::style::Track], impl gui::element::IntoElement) -> shadcn::TableRow
+pub fn shadcn::table::table_empty(u16, impl gui::element::IntoElement) -> shadcn::TableRow
 pub fn shadcn::table::table_footer(impl core::iter::traits::collect::IntoIterator<Item = shadcn::TableRow>) -> gui::element::Div
 pub fn shadcn::table::table_head(impl gui::element::IntoElement) -> gui::element::Div
 pub fn shadcn::table::table_header(impl core::iter::traits::collect::IntoIterator<Item = shadcn::TableRow>) -> gui::element::Div
-pub fn shadcn::table::table_row<M>(&[gui::style::Track], impl gui::value::IntoValue<bool, M>) -> shadcn::TableRow
+pub fn shadcn::table::table_row<M>(impl gui::value::IntoValue<bool, M>) -> shadcn::TableRow
 pub fn shadcn::table::table_row_on<E: gui::element::IntoElement, M>(&gui::list::columns::Columns, impl gui::value::IntoValue<bool, M>, impl core::iter::traits::collect::IntoIterator<Item = E>) -> shadcn::TableRow
+pub fn shadcn::table::table_virtual() -> gui::element::Div
 pub fn shadcn::table_body(impl core::iter::traits::collect::IntoIterator<Item = shadcn::TableRow>) -> gui::element::Div
 pub fn shadcn::table_body_each<T, K>(impl core::ops::function::Fn() -> alloc::vec::Vec<T> + 'static, impl core::ops::function::Fn(&T) -> K + 'static, impl core::ops::function::Fn(gui::component::control::Row<T, K>) -> shadcn::TableRow + 'static) -> gui::element::Div where T: core::cmp::Eq + core::clone::Clone + 'static, K: core::cmp::Eq + core::clone::Clone + core::hash::Hash + core::fmt::Debug + 'static
 pub fn shadcn::table_body_virtual(&gui::list::virtual_list::ListState, impl core::ops::function::Fn() -> u64 + 'static, impl core::ops::function::Fn(u64) -> gui::element::ElementKey + 'static, impl core::ops::function::Fn(gui::list::virtual_list::windowed::ListRow) -> shadcn::TableRow + 'static) -> gui::element::Div
 pub fn shadcn::table_caption<M>(impl gui::value::IntoValue<alloc::string::String, M>) -> impl gui::element::IntoElement
 pub fn shadcn::table_cell(impl gui::element::IntoElement) -> gui::element::Div
-pub fn shadcn::table_empty(&[gui::style::Track], impl gui::element::IntoElement) -> shadcn::TableRow
+pub fn shadcn::table_empty(u16, impl gui::element::IntoElement) -> shadcn::TableRow
 pub fn shadcn::table_footer(impl core::iter::traits::collect::IntoIterator<Item = shadcn::TableRow>) -> gui::element::Div
 pub fn shadcn::table_head(impl gui::element::IntoElement) -> gui::element::Div
 pub fn shadcn::table_header(impl core::iter::traits::collect::IntoIterator<Item = shadcn::TableRow>) -> gui::element::Div
-pub fn shadcn::table_row<M>(&[gui::style::Track], impl gui::value::IntoValue<bool, M>) -> shadcn::TableRow
+pub fn shadcn::table_row<M>(impl gui::value::IntoValue<bool, M>) -> shadcn::TableRow
 pub fn shadcn::table_row_on<E: gui::element::IntoElement, M>(&gui::list::columns::Columns, impl gui::value::IntoValue<bool, M>, impl core::iter::traits::collect::IntoIterator<Item = E>) -> shadcn::TableRow
+pub fn shadcn::table_virtual() -> gui::element::Div
 pub fn shadcn::tabs::tabs<T: core::clone::Clone + core::cmp::Eq + core::hash::Hash + 'static>(impl core::convert::Into<gui::component::Bind<T>>, impl for<'s> core::ops::function::Fn(shadcn::TabsCx<'s, T>) -> alloc::vec::Vec<shadcn::TabsPart<'s>> + 'static) -> shadcn::TabsRoot<T>
 pub fn shadcn::tabs<T: core::clone::Clone + core::cmp::Eq + core::hash::Hash + 'static>(impl core::convert::Into<gui::component::Bind<T>>, impl for<'s> core::ops::function::Fn(shadcn::TabsCx<'s, T>) -> alloc::vec::Vec<shadcn::TabsPart<'s>> + 'static) -> shadcn::TabsRoot<T>
 pub fn shadcn::tags_input(shadcn::TagsInputInput) -> shadcn::TagsInputRoot

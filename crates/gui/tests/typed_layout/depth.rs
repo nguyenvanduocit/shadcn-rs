@@ -1,6 +1,9 @@
 //! D449 pins the domain in which D446 compares work along a repeated chain.
 use super::*;
 
+#[path = "membrane.rs"]
+mod membrane;
+
 const PERIOD: usize = 16;
 const BLOCKS: usize = 8; // D446 buffers the first two blocks and the last.
 const DEPTH: usize = PERIOD * BLOCKS;
@@ -373,6 +376,11 @@ fn judge(name: &str, block: &[Layer; PERIOD]) -> Vec<String> {
             tree.compute_root(Size { width, ..ima_space() }, &mut Count::default(), schedule);
             let mut seen = Lengths::default();
             seen.tree(&tree);
+            // ADR-0055 §7 holds on every chain, in the domain or not.
+            assert!(
+                seen.bounded(),
+                "outside the extent {name} {width:?} {schedule:?} {seen:?}"
+            );
             assert_eq!(
                 !seen.valid(),
                 outside,
@@ -571,7 +579,7 @@ fn fr_wrap_css_under_seed_zero() {
                 kind: Kind::Row,
                 reverse: false,
             });
-            row.children[0].item.min = Some(30.);
+            row.children[0].item.min = Some(gui::layout::engine::Px::new(30.));
         }
         grid.recount();
         grid.compute_root(ima_space(), &mut Count::default(), schedule);
@@ -737,7 +745,18 @@ const EXTENT: f32 = 33_554_432.;
 #[derive(Default, Debug)]
 struct Lengths {
     nonfinite: usize,
+    /// At least E in magnitude: the D449 growth domain is strict.
     outside: usize,
+    /// More than E in magnitude: the ADR-0055 §7 extent is closed.
+    beyond: usize,
+    /// Raw proposals not finite or at least E: a parent's proposal as
+    /// sent, before the child admits it (D462 `Asked`). They classify a
+    /// chain's domain (D449) and are not a channel the extent bounds.
+    raw: usize,
+    /// Raw proposals not finite. A tree built through the style entry
+    /// never makes one: its runs read admitted questions and entry-clamped
+    /// styles, so their arithmetic stays finite (D462 (4)).
+    raw_nonfinite: usize,
     largest: f32,
 }
 
@@ -747,6 +766,7 @@ impl Lengths {
             self.nonfinite += 1;
         } else {
             self.outside += usize::from(x.abs() >= EXTENT);
+            self.beyond += usize::from(x.abs() > EXTENT);
             self.largest = self.largest.max(x.abs());
         }
     }
@@ -759,6 +779,14 @@ impl Lengths {
         for limit in [EXTENT, -EXTENT] {
             self.outside += usize::from(set.collapse_with_margin(limit) == set);
         }
+        for limit in [EXTENT.next_up(), -EXTENT.next_up()] {
+            self.beyond += usize::from(set.collapse_with_margin(limit) == set);
+        }
+    }
+
+    /// ADR-0055 §7: finite and within [-E, E].
+    fn bounded(&self) -> bool {
+        self.nonfinite == 0 && self.beyond == 0
     }
 
     fn rect(&mut self, r: Rect<f32>) {
@@ -780,9 +808,15 @@ impl Lengths {
         }
     }
 
-    fn node(&mut self, n: &N) {
+    fn node<S: NodeStyle>(&mut self, n: &Node<S, Leaf>) {
         for q in n.questions() {
-            self.question(q.raw);
+            // The proposal as sent and as projected, before the child
+            // admits it (the trace's `raw` and `projected`).
+            let mut raw = Lengths::default();
+            raw.question(q.raw);
+            raw.question(q.projected);
+            self.raw += raw.nonfinite + raw.outside;
+            self.raw_nonfinite += raw.nonfinite;
             if let Some(p) = q.caller {
                 self.question(p);
             }
@@ -799,7 +833,6 @@ impl Lengths {
                 self.length(pair[0]);
                 self.length(pair[1]);
             }
-            self.question(q.projected);
             self.question(q.source);
             for x in q
                 .answer
@@ -839,15 +872,17 @@ impl Lengths {
         }
     }
 
-    fn tree(&mut self, n: &N) {
+    fn tree<S: NodeStyle>(&mut self, n: &Node<S, Leaf>) {
         self.node(n);
         for c in &n.children {
             self.tree(c);
         }
     }
 
+    /// The D449 growth domain: every length, raw proposals included,
+    /// finite and below E.
     fn valid(&self) -> bool {
-        self.nonfinite == 0 && self.outside == 0
+        self.nonfinite == 0 && self.outside == 0 && self.raw == 0
     }
 }
 
@@ -867,6 +902,358 @@ fn domain_boundary_is_strict_even_for_cancelling_margins() {
         let mut seen = Lengths::default();
         seen.margins(taffy::CollapsibleMarginSet::from_margin(x).collapse_with_margin(-x));
         assert_eq!(seen.valid(), valid, "cancelling {x} and {}", -x);
+    }
+}
+
+#[test]
+fn extent_boundary_is_closed_even_for_cancelling_margins() {
+    for (x, bounded) in [
+        (EXTENT, true),
+        (EXTENT.next_up(), false),
+        (f32::INFINITY, false),
+        (f32::NAN, false),
+    ] {
+        for value in [x, -x] {
+            let mut seen = Lengths::default();
+            seen.length(value);
+            assert_eq!(seen.bounded(), bounded, "{value}");
+        }
+        let mut seen = Lengths::default();
+        seen.margins(taffy::CollapsibleMarginSet::from_margin(x).collapse_with_margin(-x));
+        assert_eq!(seen.bounded(), bounded, "cancelling {x} and {}", -x);
+    }
+}
+
+/// The chains of #1145 and #1147 at ten repetitions, past the depth at
+/// which f32 overflows on master (about 156 levels).
+fn extent_cases() -> [(&'static str, [Layer; PERIOD]); 6] {
+    let (wrap, fr) = (Level::Css(Css::ColumnWrap), Level::Css(Css::FrGrid));
+    [
+        ("Css(ColumnWrap)/Css(FrGrid)", pair(wrap, fr)),
+        ("Css(FrGrid)/Css(ColumnWrap)", pair(fr, wrap)),
+        ("seed 8", seed_pattern(8)),
+        ("seed 1000045", seed_pattern(1_000_045)),
+        // A typed row's line sum, and a block's size before its children
+        // run (the R3 split of r1), each past E without its own guard.
+        ("seed 167", seed_pattern(167)),
+        ("seed 261", seed_pattern(261)),
+    ]
+}
+
+const EXTENT_REPEATS: usize = 10;
+
+/// ADR-0055 §7 (D447 contract, D449): every question, answer, pair,
+/// margin set, overflow and placed box is finite and within ±2^25 px, on
+/// every schedule and in an uncached sequential rebuild, which must place
+/// the same bits. The referee owns its literal E.
+#[test]
+fn lengths_stay_in_the_layout_extent() {
+    let mut failed = Vec::new();
+    for (name, block) in extent_cases() {
+        let layers: Vec<Layer> = block.iter().copied().cycle().take(PERIOD * EXTENT_REPEATS).collect();
+        let desc = prefix(&layers);
+        for width in PINNED {
+            let cold = cold_boxes(&desc, width);
+            for schedule in FOUR {
+                let mut tree = build(&desc);
+                tree.recount();
+                tree.trace_questions();
+                tree.compute_root(Size { width, ..ima_space() }, &mut Count::default(), schedule);
+                let mut seen = Lengths::default();
+                seen.tree(&tree);
+                let mut boxes = Vec::new();
+                placement_bits(std::slice::from_ref(&tree), &mut boxes);
+                if !seen.bounded() {
+                    failed.push(format!("{name} {width:?} {schedule:?} {seen:?}"));
+                } else if boxes != cold {
+                    failed.push(format!("{name} {width:?} {schedule:?} differs from cold"));
+                }
+            }
+        }
+    }
+    assert!(failed.is_empty(), "lengths outside the extent\n{}", failed.join("\n"));
+}
+
+/// Whether the release referee finds a length outside the extent on the
+/// extent cases, sequentially (a broken variant is set per thread).
+fn extent_cases_escape() -> Vec<&'static str> {
+    let mut escaped = Vec::new();
+    for (name, block) in extent_cases() {
+        let layers: Vec<Layer> = block.iter().copied().cycle().take(PERIOD * EXTENT_REPEATS).collect();
+        let desc = prefix(&layers);
+        for width in PINNED {
+            let mut tree = build(&desc);
+            tree.recount();
+            tree.trace_questions();
+            tree.compute_root(
+                Size { width, ..ima_space() },
+                &mut Count::default(),
+                Schedule::default(),
+            );
+            let mut seen = Lengths::default();
+            seen.tree(&tree);
+            if !seen.bounded() && !escaped.contains(&name) {
+                escaped.push(name);
+            }
+        }
+    }
+    escaped
+}
+
+/// Whether the release referee finds a length outside the extent in `tree`
+/// laid out at `width`, sequentially.
+fn escapes(mut tree: N, width: AvailableSpace) -> bool {
+    tree.recount();
+    tree.trace_questions();
+    tree.compute_root(
+        Size { width, ..ima_space() },
+        &mut Count::default(),
+        Schedule::default(),
+    );
+    let mut seen = Lengths::default();
+    seen.tree(&tree);
+    !seen.bounded()
+}
+
+/// A baseline-aligned row holding a leaf whose measure answers a NaN line.
+fn nan_line() -> N {
+    let row = Style {
+        display: Display::Flex,
+        align_items: taffy::AlignItems::BASELINE,
+        ..Style::default()
+    };
+    let mut tree = N::new(row, None);
+    tree.children = vec![N::new(Style::default(), Some(Leaf::Line(f32::NAN)))];
+    tree
+}
+
+/// A block holding an item 100 px tall at a ratio of 1e30, so the width
+/// its parent transfers to it is 1e32 px.
+fn thin_ratio() -> N {
+    let column = Style {
+        display: Display::Block,
+        ..Style::default()
+    };
+    let thin = Style {
+        display: Display::Flex,
+        size: Size {
+            width: Dimension::auto(),
+            height: Dimension::length(100.0),
+        },
+        aspect_ratio: Some(1e30),
+        ..Style::default()
+    };
+    let mut tree = N::new(column, None);
+    tree.children = vec![N::new(thin, None)];
+    tree
+}
+
+/// A leaf answering a NaN line and an item at a ratio of 1e30 stay in the
+/// extent; [`membrane::each_membrane_piece_is_needed`] makes each piece the
+/// identity on them.
+#[test]
+fn a_nan_line_and_a_thin_ratio_stay_in_the_extent() {
+    for width in PINNED {
+        assert!(!escapes(nan_line(), width), "{width:?} NaN line escapes");
+        assert!(!escapes(thin_ratio(), width), "{width:?} thin ratio escapes");
+    }
+}
+
+/// The largest magnitude a node was asked, answered and placed at; a
+/// non-finite value counts as infinite.
+fn magnitudes(n: &N) -> [f32; 8] {
+    let big = |x: f32| if x.is_finite() { x.abs() } else { f32::INFINITY };
+    let ask = |p: taffy::LayoutInput| {
+        let mut m = 0f32;
+        for size in [p.known_dimensions, p.parent_size] {
+            for x in [size.width, size.height].into_iter().flatten() {
+                m = m.max(big(x));
+            }
+        }
+        for space in [p.available_space.width, p.available_space.height] {
+            if let AvailableSpace::Definite(x) = space {
+                m = m.max(big(x));
+            }
+        }
+        m
+    };
+    // Raw question, caller/projected/source, answer size, answer lines,
+    // pair, margin sets, overflow, placed box.
+    let mut out = [0f32; 8];
+    for q in n.questions() {
+        out[0] = out[0].max(ask(q.raw));
+        for p in q.caller.into_iter().chain([q.projected, q.source]) {
+            out[1] = out[1].max(ask(p));
+        }
+        for x in q.answer.size {
+            out[2] = out[2].max(big(f32::from_bits(x)));
+        }
+        for x in q.answer.baselines.into_iter().flatten() {
+            out[3] = out[3].max(big(f32::from_bits(x)));
+        }
+        for x in q.pair.into_iter().flatten() {
+            out[4] = out[4].max(big(x));
+        }
+        for set in q.answer.margins {
+            out[5] = out[5].max(big(set.resolve()));
+        }
+        for x in [q.overflow.left, q.overflow.right, q.overflow.top, q.overflow.bottom] {
+            out[6] = out[6].max(big(x));
+        }
+    }
+    let l = n.layout();
+    for x in [l.location.x, l.location.y, l.size.width, l.size.height] {
+        out[7] = out[7].max(big(x));
+    }
+    for r in [l.margin, l.padding, l.border, l.scrollable_overflow_rect] {
+        for x in [r.left, r.right, r.top, r.bottom] {
+            out[7] = out[7].max(big(x));
+        }
+    }
+    out
+}
+
+/// Diagnostic for IMA-EXTENT: per chain level, the largest question,
+/// answer and box, and the largest of its children's. Run with
+/// IMA_EXTENT_REPORT=1 and --nocapture.
+#[test]
+fn extent_producers_report() {
+    let Ok(scope) = std::env::var("IMA_EXTENT_REPORT") else {
+        return;
+    };
+    // `all`: every R5 chain at depth 128 and three widths, printing only
+    // those that leave the extent; otherwise the extent cases.
+    let all = scope == "all";
+    let mut cases: Vec<(String, [Layer; PERIOD])> =
+        extent_cases().into_iter().map(|(n, b)| (n.to_owned(), b)).collect();
+    if all {
+        cases = LEVELS
+            .into_iter()
+            .flat_map(|a| LEVELS.map(|b| (format!("{a:?}/{b:?}"), pair(a, b))))
+            .chain(generator_seeds(300).map(|s| (format!("seed {s}"), seed_pattern(s))))
+            .collect();
+    }
+    if let Ok(only) = std::env::var("IMA_EXTENT_ONLY") {
+        cases.retain(|(name, _)| *name == only);
+    }
+    let repeats = if all { BLOCKS } else { EXTENT_REPEATS };
+    for (name, block) in cases {
+        let layers: Vec<Layer> = block.iter().copied().cycle().take(PERIOD * repeats).collect();
+        let desc = prefix(&layers);
+        for width in if all { &WIDTHS[..] } else { &PINNED[..] } {
+            let width = *width;
+            let mut tree = build(&desc);
+            tree.recount();
+            tree.trace_questions();
+            tree.compute_root(Size { width, ..ima_space() }, &mut Count::default(), SEQUENTIAL);
+            let mut seen = Lengths::default();
+            seen.tree(&tree);
+            if all && seen.bounded() {
+                continue;
+            }
+            // IMA_EXTENT_DETAIL=<chain>:<level>: every question there that
+            // carries a length beyond the extent, field by field.
+            if let Ok(detail) = std::env::var("IMA_EXTENT_DETAIL")
+                && let Some((chain, level)) = detail.rsplit_once(':')
+                && chain == name
+                && let Ok(level) = level.parse::<usize>()
+            {
+                let mut node = &tree;
+                for _ in 0..level {
+                    node = &node.children[0];
+                }
+                let far = |p: &taffy::LayoutInput| {
+                    let mut l = Lengths::default();
+                    l.question(*p);
+                    l.beyond > 0
+                };
+                for q in node.questions() {
+                    let fields = [
+                        ("raw", far(&q.raw)),
+                        ("caller", q.caller.as_ref().is_some_and(far)),
+                        ("projected", far(&q.projected)),
+                        ("source", far(&q.source)),
+                    ];
+                    if fields.iter().any(|f| f.1) {
+                        println!(
+                            "extent detail\t{name}\t{width:?}\t{level}\t{:?}\t{fields:?}\n raw {:?}\n caller {:?}\n projected {:?}\n source {:?}",
+                            q.kind(),
+                            q.raw,
+                            q.caller,
+                            q.projected,
+                            q.source
+                        );
+                    }
+                }
+            }
+            let mut node = &tree;
+            let mut rows = Vec::new();
+            for (level, layer) in layers.iter().enumerate() {
+                let own = magnitudes(node);
+                let kids = node
+                    .children
+                    .iter()
+                    .map(magnitudes)
+                    .fold([0f32; 8], |a, b| std::array::from_fn(|i| a[i].max(b[i])));
+                rows.push(format!("{level}\t{:?}\t{own:?}\t{kids:?}", layer.level));
+                node = &node.children[0];
+            }
+            println!("extent chain\t{name}\t{width:?}");
+            for r in &rows {
+                println!("{r}");
+            }
+        }
+    }
+}
+
+/// Diagnostic: IMA_EXTENT_COLD=<seed> compares the root's live layout
+/// answer and boxes with an independent cold answer, at MaxContent.
+#[test]
+fn extent_cold_report() {
+    let Some(seed) = std::env::var("IMA_EXTENT_COLD")
+        .ok()
+        .and_then(|s| s.parse::<u64>().ok())
+    else {
+        return;
+    };
+    let layers: [Layer; DEPTH] = std::array::from_fn(|i| seed_pattern(seed)[i % PERIOD]);
+    let desc = prefix(&layers);
+    let mut tree = build(&desc);
+    tree.recount();
+    tree.trace_questions();
+    tree.compute_root(
+        Size {
+            width: PINNED[0],
+            ..ima_space()
+        },
+        &mut Count::default(),
+        SEQUENTIAL,
+    );
+    println!("extent cold layers {:?}", &layers[..4]);
+    let mut reference = build(&desc);
+    reference.replay_chain();
+    for q in tree.questions() {
+        let cold = ima_answer_on(&mut reference, q.raw, q.wants_baselines);
+        let at = q.boxes.iter().zip(&cold.boxes).position(|(a, b)| a != b);
+        println!(
+            "extent cold\t{:?}\tlive {:?}\tcold {:?} {:?}\tfirst box bit {at:?} of {} / {}",
+            q.kind(),
+            q.answer.size.map(f32::from_bits),
+            cold.output.size,
+            cold.output.baselines,
+            q.boxes.len(),
+            cold.boxes.len()
+        );
+        if let Some(i) = at {
+            let lo = i.saturating_sub(i % 25);
+            let f = |b: &[u32]| {
+                b[lo..(lo + 25).min(b.len())]
+                    .iter()
+                    .map(|&x| f32::from_bits(x))
+                    .collect::<Vec<_>>()
+            };
+            println!("  live {:?}\n  cold {:?}", f(&q.boxes), f(&cold.boxes));
+        }
     }
 }
 

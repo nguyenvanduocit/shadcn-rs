@@ -6,11 +6,16 @@ use gui::component::{each, once, show};
 use gui::list::ListState;
 use gui::prelude::*;
 use gui::value::IntoValue;
-use gui::{Bind, Callback, Computed, Element, Key, Model, NamedKey, Role, Signal, Track, div, text, text_bound};
+use gui::{Bind, Callback, Computed, Element, Key, Model, NamedKey, Role, Signal, div, text, text_bound};
 use shadcn::{ButtonSize, ButtonVariant, button};
 
 use super::{DataTableColumn, DataTableRow};
 use crate::{Json, hooks::use_copy, theme::use_chatcn};
+
+/// Width of the row-index column, in pixels. Every head and cell sets its
+/// column's width, so the header and each windowed row line up without a
+/// shared grid.
+const INDEX: f32 = 44.0;
 
 /// Generation rules for an AI column.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -439,13 +444,6 @@ impl IntoElement for AiSpreadsheet {
             let copy = use_copy();
             let c = use_chatcn();
             let retry_row = self.retry_row.clone();
-            let tracks = move || -> Vec<Track> {
-                columns.with(|cols| {
-                    std::iter::once(Track::Px(44.0))
-                        .chain(cols.iter().map(|c| Track::Px(f32::from(c.column.width))))
-                        .collect()
-                })
-            };
             let choose = move |row: Option<usize>, column: &str| {
                 let id = row.and_then(|row| rows.with_untracked(|rows| rows.get(row).map(|r| r.id)));
                 index_hint.set(row);
@@ -595,6 +593,7 @@ impl IntoElement for AiSpreadsheet {
                             )),
                     )
                     .named("ai-spreadsheet-header")
+                    .width(move || px(col.with_item(|c| f32::from(c.column.width))))
                     .node_ref(move || {
                         active
                             .get()
@@ -623,14 +622,14 @@ impl IntoElement for AiSpreadsheet {
                     })
                 },
                 move |row| {
-                    shadcn::table_row(&[], false)
-                        .grid_columns(tracks)
+                    shadcn::table_row(false)
                         .height(32.0)
                         .child(
                             shadcn::table_cell(text_bound(move || row.index().saturating_add(1).to_string()))
                                 .role(Role::RowHeader)
                                 .text_color(move || c.get().fg_muted)
-                                .tabular_nums(true),
+                                .tabular_nums(true)
+                                .width(INDEX),
                         )
                         .child(each(
                             move || columns.get(),
@@ -675,6 +674,7 @@ impl IntoElement for AiSpreadsheet {
                                         )),
                                 )
                                 .named("ai-spreadsheet-cell")
+                                .width(move || px(col.with_item(|c| f32::from(c.column.width))))
                                 .role(Role::Cell)
                                 .node_ref(move || selected().then_some(active_node))
                                 .overflow(Overflow::Hidden)
@@ -715,15 +715,14 @@ impl IntoElement for AiSpreadsheet {
                         .child(text_bound(move || format!("{} rows", count())).text_color(move || c.get().fg_muted)),
                 )
                 .child(
-                    shadcn::table()
+                    shadcn::table_virtual()
                         .role(Role::Grid)
                         .track_focus(grid_focus)
                         .active_descendant(move || active.get().flatten().map(|_| active_node))
                         .aria_label("AI spreadsheet")
                         .aria_row_count(move || count().saturating_add(1))
-                        .child(shadcn::table_header([shadcn::table_row(&[], false)
-                            .grid_columns(tracks)
-                            .child(shadcn::table_head(text("#")))
+                        .child(shadcn::table_header([shadcn::table_row(false)
+                            .child(shadcn::table_head(text("#")).width(INDEX))
                             .child(headers)]))
                         .child(body),
                 )

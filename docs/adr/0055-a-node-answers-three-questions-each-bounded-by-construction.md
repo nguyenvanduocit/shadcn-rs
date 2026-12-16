@@ -228,24 +228,122 @@ questions and caller location. Report once until value, slots or children change
 The child stamp resets lazily with the pass. A run starts without scanning children.
 Public dispatch and fault publication belong to ADR-0052 P0/P2 (#1138).
 
-### 7. The numeric domain of a length (D447 contract, D449)
+### 7. The numeric domain of a length (D447 contract, D449 R5 by domain, D462 membrane)
 
 **Contract (D447, kept).** A layout length is finite and lies in `[−E, E]`, where `E = 2^25 px` (33,554,432).
 That is Blink's `LayoutUnit` maximum as f32, the same extent as WebKit and Ladybird, and the size D358 names.
-NaN is outside the domain, and a user layout that returns it gets §6's fault answer.
+NaN is outside the domain. At every channel it becomes 0, and a user layout that returns it also gets §6's fault,
+which names the node.
 
-**Implementation (D449; supersedes D447's boundary clamp).** IMA-EXTENT delivers the contract by a producer
-audit. Overflow is handled at the operation that produces it, as Blink does:
-- it declines a saturated fr expansion (`grid_track_sizing_algorithm.cc:1298-1307`);
-- it zeroes a saturated grid area (`grid_item.cc:495-497`).
+**Implementation: a membrane at the node boundary (D462; supersedes D460's producer coverage and D449's producer
+rule; keeps D449's R5 by domain).** The contract holds at the channels, not at producers. A value moves between
+nodes only through three channels: the question (parent to child), the answer (child to parent) and the published
+placement. A producer is any expression whose result reaches a channel, and that set is open. It grew with every
+round of IMA-EXTENT: 25 chains, then auto margins, `inner − margins`, `line_cross + margins` and `Edge::Span`, then
+the `Lay` inputs. The channels form a closed set. Growth that compounds with depth must cross the question (down) or
+the answer (up) at every level. Inside one run the operands are admitted channel values, entry-clamped styles and
+entry-clamped scalars, so a run cannot reach ∞ or NaN (headroom: about 2^107 against f32 max 2^128, Servo `Au`'s
+idea, `geom.rs:836-840`). Flutter puts its boundary at the same place, the single `layout()` entry and exit
+(`object.dart:2817-2830`, `box.dart:2593`), but asserts only in debug. We saturate in every build. Research:
+[layout-extent-root](../research-2026-12-13-layout-extent-root.md).
 
-A Chrome control pins each site. A clamp on every crossing was measured and rejected (#1148). It cost ×1.030
-against D448's ×1.003. It also created new values: E/3^k ladders, such as 568.24725 next to a 560 px track.
-Whether some crossings still need ±E once a range invariant is shown is IMA-EXTENT's design question. Arithmetic
-inside a run stays f32, in Taffy's order. Failure class 63.
+- **One function.** `domain::admit(x)` leaves x unchanged when |x| ≤ E. Otherwise ±∞ and |x| > E go to ±E, and
+  NaN goes to 0, as Blink's `saturated_cast` does.
+  - Each saturation is counted on the cold path (`Stats::saturated`).
+  - It behaves the same in every build. There are no debug-only crossing assertions, so ordinary CSS cannot panic
+    a debug build.
+  - A struct is judged by one integer-max reduction and is repaired field by field on a `#[cold]` path.
+- **Three newtypes with private constructors** (`engine/domain.rs`). A path that skips admission does not compile.
+  - **`Asked`: a question, admitted where it becomes state.**
+    - It is admitted after projection (`intrinsic::resolve`, `Node::asked`), which puts the node's style-derived
+      own size into the question.
+    - `In::new` takes it (the only way a run reads its question), and so does `NodeCache::store_for` (the only way
+      a key is stored).
+    - A lookup that misses re-probes with the admitted question, and only when the raw one is out of domain (the
+      cold path). This keeps a NaN or a split beyond E from missing every time (#1147).
+    - A hit creates no state. It returns a sealed answer, and a raw field it matched without reading cannot change
+      that answer.
+    - Every miss runs one sequence: lookup, admit, re-probe, run, store. That covers `compute_missed`,
+      `compute_against` (which stops using `taffy::compute_cached_layout`), the floats path and `leaf_width`.
+    - The intrinsic pair admits in `BoxWidths::resolve`.
+  - **`Sealed`: an answer, sealed where a run returns it.**
+    - It covers size, baselines, overflow, the margin sets and the out-of-flow area, for every arm.
+    - It is applied once at the end of `run_own`, at `leaf_width`'s store, and at the intrinsic pair's outer sum.
+    - `NodeCache::store_for` takes `Sealed`.
+  - **`Published`: a placement, admitted where it is written.**
+    - `Node.layout` is `Published`, and its only writers are `set` and `set_overflow`.
+    - Every length of a changed placement is admitted. The check is fused with the comparison that sets `moved`.
+    - The writers of block, flex, typed, row, stack, own grid, inline and Taffy's `set_unrounded_layout` all go
+      through it.
+- **The fixed point (seed 261; each algorithm owns it).** A container lays its children out in the size it will
+  answer. Otherwise a re-layout at its answer does not reproduce its subtree, which breaks R3. The own-size sources
+  are a closed list from CSS Sizing 3:
+  - (a) a definite size from the parent, admitted by `Asked`;
+  - (b) the specified style, clamped at entry, where a percentage over 1 is a saturating calc;
+  - (c) a ratio transfer;
+  - (d) the content: the `Sum` sites of block, flex and typed. Row, stack, own grid and inline get theirs;
+  - (e) min and max, bounded by (b).
+
+  If the fixed-point referee finds an escape, the remedy is one re-layout at the sealed size, never another list.
+- **Entry clamps (off the layout path).**
+  - `BoxStyle::settled` clamps every absolute length, including grid `Track::Px` in `grid_template_*` and
+    `grid_auto_rows`. Writes after `settled()` go through the same clamp.
+  - Scalars are bounded: percent |p| ≤ 2^25, aspect ratio within [2^-25, 2^25], flex grow and shrink and fr within
+    [0, 2^25].
+  - `Lay` inputs:
+    - `Slot::Fixed`, `Item::min`, `Item::max` and `Offset::px` take a bounded `Px`;
+    - `Offset::fraction` takes a bounded `Fraction`;
+    - both are clamped at construction.
+  - Leaf measures enter through `domain::measured`.
+  - An app's own `NodeStyle` and raw `taffy::Style` are outside the entry guarantee and still bounded at the
+    channels.
+- **Removed.**
+  - The producer guards: `Site::{Placement, Size, ForeignQuestion, ForeignPlacement, GridAnswer}` and their
+    functions.
+  - The per-arm run-exit rule (the `sized` flag).
+  - The debug crossing assertions.
+
+  `Site::Percent` and `Site::Ratio` remain, as fixed-point sources.
+- **Referee.**
+  - **(R-a) Hostile magnitudes.** Every numeric input field is drawn from {0, −0, 1e-45, 1, E−1, E, E+1, 2E, 3E,
+    1e30, f32 max, ±∞, NaN}, in both signs.
+    - The fields are `BoxStyle`, the grid templates, `Slot`, `Item`, `Offset`, `Edge`, `Measured` and the
+      user-layout answer.
+    - Margins are also drawn negative, auto and as percentages.
+    - The values sit at depth 1–4 under every container kind, and are spliced into the depth chains.
+    - In release and in debug, every question, answer and published field is finite and within the referee's own
+      literal `E`.
+    - The debug output equals the release output bitwise. Cold equals live, the schedule changes nothing, and each
+      node is laid out once.
+  - **(R-b) Sufficiency.** A build in which only the membrane, the fixed-point sources and the entries are active
+    passes R-a. Each of those, made the identity, turns R-a or R-d red.
+  - **(R-c) Coverage.** The generator destructures each input type exhaustively, so a new field fails to compile
+    until it is drawn.
+  - **(R-d) Fixed point.** A cold layout of each node's subtree at known = its published size reproduces its
+    children's placements bitwise.
+- **Budget.** performance-dx-lead owns it (D461 is under review for this mechanism). The r1 per-field rates give
+  ×1.0055 to ×1.010 over the guards-off tree as an upper bound.
+
+**Where saturation changes the answer, Blink is followed.** Blink declines a saturated fr expansion
+(`grid_track_sizing_algorithm.cc:1298-1307`), and Taffy expands into it. That is a Chrome control and a known bug
+(#1163, GRID-RATIO). This is a matter of meaning, separate from the domain.
+
+**Rejected.**
+- **D447's clamp on every field of every crossing** (#1148, ×1.030). Its E/3^k ladder also appears under producer
+  guards (#1149), and D449's pinned R5 handles it.
+- **Per-producer guards (D449, D460).** They cannot be listed completely, and debug and release diverge at every
+  missed site.
+- **A saturating length type in every operation (WebKit, Blink, Ladybird).** It breaks the `f32::INFINITY` sentinels
+  inside runs, it costs far more, and float mixing still escapes it (`LayoutUnit.h:294-302`, `PixelUnits.h:317-323`).
+
+Arithmetic inside a run stays f32, in Taffy's order, so the membrane is the identity in the domain and the Taffy
+fixtures stay bit-identical. Failure class 63.
 
 **Chrome beyond E.** Chrome controls attribute every differing box. A box whose path never reached `E` is a
-correctness bug, and it is filed with its golden. Seed 1000045's four boxes belong to IMA-EXTENT.
+correctness bug, and it is filed with its golden. Seed 1000045's boxes were traced (#1149). Its max-content sum
+saturates at `E`, as in Blink. The boxes differ where a 1fr/2fr grid, asked a fit-content width, expands to its
+item's max-content contribution (Taffy `track_sizing.rs:339-349`). Blink lays the grid out at a definite
+fit-content width (`grid_layout_algorithm.cc:332-345, 367`). That is filed as #1164 on GRID-RATIO.
 
 **R5 by domain (D449, amends §5).**
 - The four mutations on the stationary chains must fail.
@@ -324,5 +422,10 @@ Order: **L2F-FIX → IMA-TRACE → L2F-BASELINE → IMA-INTRINSIC → IMA-KEYS �
      design of research §15.5 (b) is the first candidate;
    - a pinned chain changes domain class;
    - IMA-COVER cannot place a kind pair in any in-domain chain;
-   - IMA-EXTENT's producer audit cannot meet D448;
+   - (D462) R-b's membrane-only build finds an out-of-domain crossing: a fourth channel exists, and it gets a
+     newtype, never a producer guard;
+   - (D462) R-d finds a fixed-point escape: move to the single re-layout at the sealed size;
+   - (D462) a NaN or ∞ appears inside a run under entry-bounded scalars: find the division and decide whether it is
+     a spec case or a missing entry bound;
+   - (D462) the membrane's measured cost exceeds performance-dx-lead's ruling;
    - Chrome sub-pixel identity becomes a requirement. That reopens Blink's `LayoutUnit` as the internal domain.

@@ -74,9 +74,12 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, input
             let boxes: Vec<InlineBox> = laid.iter().map(|l| l.boxed).collect();
             stats.measures = stats.measures.saturating_add(1);
             let (known, available) = leaf.reads().filter(known, available);
-            leaf.measure_inline(&mut **cx, known, available, &boxes)
+            super::domain::measured(leaf.measure_inline(&mut **cx, known, available, &boxes))
         },
     );
+    // Its text's measure plus its insets: admitted before its atomic
+    // boxes are placed in it (the fixed point, D462 (3)).
+    out.size = out.size.map(|x| super::domain::admit(x, super::domain::Site::Sum));
     if input.run_mode() != RunMode::PerformLayout {
         return out;
     }
@@ -195,10 +198,7 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, input
 
 /// Set `c`'s layout, marking it moved when it changed.
 fn set_layout<S: NodeStyle, L: Measure>(c: &mut Node<S, L>, layout: Layout) {
-    if c.layout != layout {
-        c.layout = layout;
-        c.moved = true;
-    }
+    c.moved |= c.layout.set(&layout);
 }
 
 /// Set whether `c` is hidden by its paragraph's clamp or cut, marking it

@@ -848,9 +848,14 @@ fn container_main_size<S: NodeStyle, L: Measure>(
             }
         },
     };
-    let outer = outer
-        .maybe_clamp(c.min_size.width, c.max_size.width)
-        .max(inset - c.scrollbar_gutter.x);
+    // Its items' sum plus its insets: admitted before its items read it
+    // (the fixed point, D462 (3)).
+    let outer = super::domain::admit(
+        outer
+            .maybe_clamp(c.min_size.width, c.max_size.width)
+            .max(inset - c.scrollbar_gutter.x),
+        super::domain::Site::Sum,
+    );
     let inner = f32::max(outer - inset, 0.0);
     c.container_size.width = outer;
     c.inner_container_size.width = inner;
@@ -1110,7 +1115,10 @@ fn preliminary<S: NodeStyle, L: Measure>(
 
     // 9.3. Main size determination.
     if let Some(inner_main) = c.node_inner_size.width {
-        let outer_main = inner_main + c.content_box_inset.horizontal_axis_sum();
+        let outer_main = super::domain::admit(
+            inner_main + c.content_box_inset.horizontal_axis_sum(),
+            super::domain::Site::Sum,
+        );
         c.inner_container_size.width = inner_main;
         c.container_size.width = outer_main;
     } else {
@@ -1231,11 +1239,14 @@ fn preliminary<S: NodeStyle, L: Measure>(
         }
     }
     let total_line_cross: f32 = [line_cross].iter().sum::<f32>();
-    let outer_cross = known_dimensions
-        .height
-        .unwrap_or(total_line_cross + sum_axis_gaps(c.gap.height, 1) + cross_inset)
-        .maybe_clamp(c.min_size.height, c.max_size.height)
-        .max(cross_inset - c.scrollbar_gutter.y);
+    let outer_cross = super::domain::admit(
+        known_dimensions
+            .height
+            .unwrap_or(total_line_cross + sum_axis_gaps(c.gap.height, 1) + cross_inset)
+            .maybe_clamp(c.min_size.height, c.max_size.height)
+            .max(cross_inset - c.scrollbar_gutter.y),
+        super::domain::Site::Sum,
+    );
     c.container_size.height = outer_cross;
     c.inner_container_size.height = f32::max(outer_cross - cross_inset, 0.0);
     if run_mode == RunMode::ComputeSize && !inputs.wants_baselines() {
@@ -1341,11 +1352,8 @@ fn preliminary<S: NodeStyle, L: Measure>(
             border: item.border,
             margin: item.margin,
         };
-        if let Some(child) = view.node.children.get_mut(item.child)
-            && child.layout != layout
-        {
-            child.layout = layout;
-            child.moved = true;
+        if let Some(child) = view.node.children.get_mut(item.child) {
+            child.moved |= child.layout.set(&layout);
         }
         item.oof_candidates = out.oof_candidates.take();
         if !item.oof_candidates.is_empty() {
@@ -1434,11 +1442,8 @@ fn preliminary<S: NodeStyle, L: Measure>(
             continue;
         }
         let layout = Layout::with_order(u32::try_from(order).unwrap_or(u32::MAX));
-        if let Some(child) = view.node.children.get_mut(order)
-            && child.layout != layout
-        {
-            child.layout = layout;
-            child.moved = true;
+        if let Some(child) = view.node.children.get_mut(order) {
+            child.moved |= child.layout.set(&layout);
         }
         view.child_output(
             id(order),

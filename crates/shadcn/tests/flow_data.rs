@@ -3,10 +3,10 @@
 use std::cell::Cell;
 
 use gui::component::once;
-use gui::list::ListState;
+use gui::list::{Columns, ListState, Width};
 use gui::prelude::*;
-use gui::{Scenario, Signal, Track, div};
-use shadcn::{dialog, table_body_virtual, table_cell, table_row, tabs};
+use gui::{Scenario, Signal, div};
+use shadcn::{dialog, table_body_virtual, table_cell, table_row, table_row_on, tabs};
 
 #[test]
 fn clearing_selection_restores_the_native_table_row_semantics() -> Result<(), gui::ScenarioError> {
@@ -15,7 +15,7 @@ fn clearing_selection_restores_the_native_table_row_semantics() -> Result<(), gu
         move || {
             once::component(move || {
                 shadcn::table().child(shadcn::table_body([
-                    table_row(&[Track::Fr(1.0)], selected).child(table_cell("Invoice"))
+                    table_row(selected).child(table_cell("Invoice"))
                 ]))
             })
             .into_element()
@@ -98,6 +98,8 @@ fn a_windowed_table_sorts_filters_and_opens_the_selected_record() -> Result<(), 
         move || {
             once::component(move || {
                 let count = move || if even.get() { ROWS / 2 } else { ROWS };
+                // A virtual row lays out only on a column model (D468 A5).
+                let columns = Columns::new([Width::Fr(1.0)]);
                 let body = table_body_virtual(
                     &list,
                     count,
@@ -109,13 +111,12 @@ fn a_windowed_table_sorts_filters_and_opens_the_selected_record() -> Result<(), 
                     move |item| {
                         TABLE_ROW_VIEWS.with(|n| n.set(n.get().saturating_add(1)));
                         let key = item.key();
-                        table_row(&[Track::Fr(1.0)], false)
+                        table_row_on(&columns, false, [table_cell(format!("Record {key}")).padding(0.0)])
                             .height(24.0)
                             .on_click(move |_| {
                                 selected.set(Some(key));
                                 open.set(true);
                             })
-                            .child(table_cell(format!("Record {key}")).padding(0.0))
                     },
                 );
                 div().child(body.width(320.0).height(240.0)).child(
@@ -339,7 +340,7 @@ fn a_static_row_keeps_its_identity_and_repaints_when_the_scheme_changes() -> Res
                     |id| *id,
                     |row| {
                         let id = row.key();
-                        table_row(&[Track::Fr(1.0)], id == 1)
+                        table_row(id == 1)
                             .named(if id == 1 { "first-record" } else { "second-record" })
                             .child(table_cell(id.to_string()))
                     },
@@ -451,7 +452,7 @@ fn style_defaults_row_background_returns_to_the_caller_after_selection_and_hover
         let mut scene = Scenario::measuring(
             move || {
                 shadcn::table()
-                    .child(shadcn::table_body([table_row(&[Track::Fr(1.0)], selected)
+                    .child(shadcn::table_body([table_row(selected)
                         .background(gui::Color::WHITE)
                         .when(live_background, |row| row.background(color))
                         .transition(gui::Properties::NONE)
@@ -576,7 +577,7 @@ fn style_defaults_table_only_removes_the_last_bottom_border() -> Result<(), gui:
         move || {
             once::component(move || {
                 let row = |name| {
-                    table_row(&[Track::Fr(1.0)], false)
+                    table_row(false)
                         .named(name)
                         .border_left(3.0)
                         .border_bottom(4.0)

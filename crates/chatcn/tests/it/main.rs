@@ -9,6 +9,7 @@
 //! category, which run on parallel threads.
 
 mod support;
+mod table_layout;
 
 mod agents;
 mod app_builder;

@@ -16,6 +16,9 @@ publish = false
 [workspace.lints.rust]
 unsafe_code = "forbid"
 unused_must_use = "deny"
+# D463's measurement arm: `RUSTFLAGS=--cfg gui_admit_identity` makes the layout domain's admission the identity
+# (crates/gui/src/layout/engine/domain.rs). Declared here because gui inherits this table.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(gui_admit_identity)'] }
 
 [workspace.lints.clippy]
 unwrap_used = "deny"

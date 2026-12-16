@@ -77,6 +77,14 @@ impl Widths {
         Self { min: width, max: width }
     }
 
+    /// The pair as an answer leaves the node (ADR-0055 §7, M2): both
+    /// widths admitted, one branch for the two.
+    #[inline(always)]
+    fn sealed(self) -> Self {
+        let [min, max] = super::domain::seal_pair([self.min, self.max]);
+        Self { min, max }
+    }
+
     pub(super) fn select(self, space: AvailableSpace) -> f32 {
         match space {
             AvailableSpace::MinContent => self.min,
@@ -101,6 +109,32 @@ pub(super) struct IntrinsicCx<'a, S: NodeStyle, L: Measure> {
     stats: &'a mut RunStats,
     schedule: Schedule,
     block: Option<f32>,
+}
+
+impl<'a, S: NodeStyle, L: Measure> IntrinsicCx<'a, S, L> {
+    /// The intrinsic questions a table asks of one row's cells
+    /// (`typed::table`): `children` are the row's, asked with no block size,
+    /// so each pair is kept in the cell's own cache as any container's is.
+    pub(super) fn over(
+        children: &'a mut [Node<S, L>],
+        worker: &'a mut L::Cx,
+        stats: &'a mut RunStats,
+        schedule: Schedule,
+    ) -> Self {
+        Self {
+            children,
+            worker,
+            stats,
+            schedule,
+            block: None,
+        }
+    }
+
+    /// Its children and the run's worker, counters and schedule, for a
+    /// table, whose cells are its children's children.
+    pub(super) fn parts(&mut self) -> (&mut [Node<S, L>], &mut L::Cx, &mut RunStats, Schedule) {
+        (&mut *self.children, &mut *self.worker, &mut *self.stats, self.schedule)
+    }
 }
 
 impl<S: NodeStyle, L: Measure> IntrinsicCx<'_, S, L> {
@@ -350,10 +384,13 @@ fn leaf_width<S: NodeStyle, L: Measure>(
             return hit.output.size.width;
         }
         ran = true;
+        // One miss path (ADR-0055 §7): the lookup re-probed admitted; the
+        // run reads the admitted question and its answer is kept sealed.
+        let asked = super::domain::Asked::admit(p);
         let mut overflow = taffy::Rect::ZERO;
         let recorder = std::cell::Cell::default();
         let out = super::leaf::compute_recording(
-            super::In::new(p, &recorder),
+            super::In::new(asked, &recorder),
             &node.style.view(),
             node.leaf
                 .as_ref()
@@ -367,21 +404,22 @@ fn leaf_width<S: NodeStyle, L: Measure>(
                     || super::Measured::size(Size::ZERO),
                     |l| {
                         let (known, space) = l.reads().filter(known, space);
-                        l.measure(cx, known, space)
+                        super::domain::measured(l.measure(cx, known, space))
                     },
                 )
             },
         );
+        let sealed = super::domain::Sealed::seal(out);
         *selected = recorder.get();
         #[cfg(any(test, feature = "testing"))]
         {
             node.trace.previous_run = *selected;
             if node.trace.variant == super::TraceVariant::Uncached {
-                return out.size.width;
+                return sealed.output().size.width;
             }
         }
-        node.cache.store(&p, &out, false, *selected);
-        out.size.width
+        node.cache.store(&asked, &sealed, false, *selected);
+        sealed.output().size.width
     };
     let b = second.map_or(0., &mut answer);
     let a = answer(input);
@@ -393,7 +431,7 @@ fn leaf_width<S: NodeStyle, L: Measure>(
     node.trace.observe(
         &node.children,
         input,
-        super::Request::new(input, false),
+        super::Request::new(super::domain::Asked::admit(input).input(), false),
         *selected,
         ran,
         &Widths::fixed(a).output(input),
@@ -462,7 +500,10 @@ struct BoxWidths {
 }
 
 impl BoxWidths {
+    /// The pair's frame, from its question admitted (ADR-0055 §7, M1):
+    /// every pair query and pair key reads it.
     fn resolve<S: NodeStyle, L: Measure>(node: &Node<S, L>, input: LayoutInput) -> Self {
+        let input = super::domain::Asked::admit(input).input();
         let style = node.style.view();
         let parent = input.parent_size;
         let padding = style.padding().resolve_or_zero(parent.width, S::calc);
@@ -533,6 +574,8 @@ impl BoxWidths {
         }
     }
 
+    /// Content plus insets, within the limits (sealed where [`query`]
+    /// returns it).
     fn outer(&self, widths: Widths) -> Widths {
         if let Some(t) = &self.transfer {
             return Widths::fixed(t.settle(widths.min + self.inset));
@@ -613,7 +656,8 @@ fn query<S: NodeStyle, L: Measure>(
             node.cache.intrinsic.keep(key, pair, stats.pass);
         }
         frame.outer(pair)
-    };
+    }
+    .sealed();
     #[cfg(any(test, feature = "testing"))]
     if bypass && let Some(replay) = &mut node.trace.replay {
         replay.widths.push((input, widths));
@@ -673,6 +717,7 @@ fn content<S: NodeStyle, L: Measure>(
         let (_, min) = leaf.reads().filter(known, min);
         let (known, max) = leaf.reads().filter(known, max);
         let ([a, b], passes) = leaf.measure_pair(cx.worker, known, max, min);
+        let (a, b) = (super::domain::measured(a), super::domain::measured(b));
         cx.stats.measures = cx.stats.measures.saturating_add(passes);
         if leaf.reads().width_alone {
             node.cache.keep_measured(max.width, false, a);
@@ -684,7 +729,13 @@ fn content<S: NodeStyle, L: Measure>(
         };
     }
     if let Some(t) = node.typed {
-        return typed::intrinsic(&mut cx, t.kind, &style, proposal(None, block), &mut node.cells);
+        return match t.kind {
+            typed::Kind::Table => typed::table::intrinsic(&mut cx, &style),
+            typed::Kind::TableRow => typed::table::row_intrinsic(&mut cx),
+            typed::Kind::Row | typed::Kind::Column | typed::Kind::TableRows | typed::Kind::Stack => {
+                typed::intrinsic(&mut cx, t.kind, &style, proposal(None, block), &mut node.cells)
+            }
+        };
     }
     if let Some(leaf) = &node.leaf {
         return inline_widths(&mut cx, leaf);
@@ -779,7 +830,9 @@ fn inline_widths<S: NodeStyle, L: Measure>(cx: &mut IntrinsicCx<'_, S, L>, leaf:
                 height: cx.block.map_or(AvailableSpace::MaxContent, AvailableSpace::Definite),
             },
         );
-        leaf.measure_inline(cx.worker, known, space, objects).size.width
+        super::domain::measured(leaf.measure_inline(cx.worker, known, space, objects))
+            .size
+            .width
     };
     let min = measure(AvailableSpace::MinContent, &boxes);
     for (b, width) in boxes.iter_mut().zip(maxima) {

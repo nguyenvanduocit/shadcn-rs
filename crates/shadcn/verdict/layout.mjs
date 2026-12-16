@@ -29,7 +29,12 @@ import { promisify } from "node:util"
 
 const here = dirname(fileURLToPath(import.meta.url))
 const gui = join(here, "../../gui")
-const fixtures = join(gui, "tests/chrome_layout")
+// `--dir <name>`: the fixtures of `crates/gui/tests/<name>` (default
+// `chrome_layout`; `table_layout` holds the table container's, TABLE-LAYOUT).
+const dirAt = process.argv.indexOf("--dir")
+const dirName = dirAt >= 0 ? process.argv[dirAt + 1] : "chrome_layout"
+if (!/^[a-z0-9_]+$/.test(dirName ?? "")) throw new Error(`--dir takes a directory name under crates/gui/tests`)
+const fixtures = join(gui, "tests", dirName)
 const font = readFileSync(join(gui, "assets/Inter.ttf"))
 
 // The window gui lays a fixture out in (`chrome_layout.rs` uses the same).
@@ -37,7 +42,9 @@ const WIDTH = 800
 const HEIGHT = 600
 
 const stdout = process.argv.includes("--stdout")
-const requested = process.argv.slice(2).filter(arg => arg !== "--stdout")
+const requested = process.argv
+  .slice(2)
+  .filter((arg, i, all) => arg !== "--stdout" && arg !== "--dir" && all[i - 1] !== "--dir")
 const names = requested.length
   ? requested
   : readdirSync(fixtures).filter(f => f.endsWith(".html")).map(f => f.replace(/\.html$/, "")).sort()

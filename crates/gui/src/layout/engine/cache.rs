@@ -94,6 +94,9 @@ pub(super) struct Identity {
     tags: u16,
     reads: Reads,
     wants_baselines: bool,
+    /// The id of the table grid the node held (D468 A1), 0 for none: what
+    /// a table's group or row read besides its question. Never masked.
+    grid: u32,
 }
 
 impl Identity {
@@ -144,7 +147,15 @@ impl Identity {
             tags,
             reads,
             wants_baselines: p.axis == RequestedAxis::Both,
+            grid: 0,
         }
+    }
+
+    /// Keyed on the grid whose id is `grid` (D468 A1).
+    #[inline]
+    fn gridded(mut self, grid: u32) -> Self {
+        self.grid = if grid_unkeyed() { 0 } else { grid };
+        self
     }
 
     // D445. This mode bit fits beside the read mask in Identity's padding.
@@ -407,6 +418,32 @@ pub(super) fn boundary_whole_answer() -> bool {
 
 #[cfg(any(test, feature = "testing"))]
 crate::engine::engine_local! {
+    [Fresh] static GRID_UNKEYED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Leave a table group's and row's column grid out of its cache key, on
+/// this thread (a deliberately broken variant of D468 A1, for the table
+/// referees that must catch it: a group or row hits an answer made on
+/// another grid); the setting it had.
+#[cfg(any(test, feature = "testing"))]
+pub fn set_grid_unkeyed(on: bool) -> bool {
+    GRID_UNKEYED.replace(on)
+}
+
+#[inline]
+fn grid_unkeyed() -> bool {
+    #[cfg(any(test, feature = "testing"))]
+    return GRID_UNKEYED.try_initialized(std::cell::Cell::get).unwrap_or(false);
+    #[cfg(not(any(test, feature = "testing")))]
+    false
+}
+
+/// Grids a node keeps ids for (D468 A1): a table asked at a few widths in
+/// one pass writes a few grids; an older one's answers miss for good.
+const GRIDS: usize = 4;
+
+#[cfg(any(test, feature = "testing"))]
+crate::engine::engine_local! {
     [Fresh] static DROP_MARGINS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
@@ -444,6 +481,14 @@ pub struct NodeCache {
     // D443. The first projected question of the current user run.
     asked_in: u32,
     first: u8,
+    /// The id of the table grid the node holds now (D468 A1; 0 for none),
+    /// in every key this cache makes and compares ([`NodeCache::id`]).
+    grid: u32,
+    /// The grids it has ids for, by value, the newest last, at most
+    /// [`GRIDS`]; and the last id given. Ids are never reused, so an
+    /// answer keyed on a grid dropped from here misses for good.
+    grids: Vec<(u32, std::sync::Arc<super::typed::Grid>)>,
+    last_grid: u32,
     /// An answer since the last clear is not here (replaced, or never
     /// kept): the entries no longer list everything the parent was told.
     lost: bool,
@@ -1147,7 +1192,7 @@ impl NodeCache {
     /// A fixed both-axis probe can share a relayout boundary only if
     /// every such answer is covered by the one placement it will recheck.
     pub(super) fn covered_by(&self, input: &LayoutInput) -> bool {
-        let key = Identity::new(input, Reads::ALL);
+        let key = self.id(input, Reads::ALL);
         !self.lost && self.intrinsic.is_empty() && self.sizes.iter().all(|(k, _)| k.matches(key))
     }
 
@@ -1235,6 +1280,38 @@ impl NodeCache {
     }
 
     /// Discard saved layouts and measurements and advance the cache generation.
+    /// A key for `input` under the grid the node holds now (D468 A1).
+    #[inline]
+    fn id(&self, input: &LayoutInput, reads: Reads) -> Identity {
+        Identity::new(input, reads).gridded(self.grid)
+    }
+
+    /// The node now holds `grid` (its table's, D468 A1; `None` outside a
+    /// table): every key made from here on carries its id. An equal grid,
+    /// by value, has the id it had, so its answers hit again; a new one
+    /// gets a new id. Nothing is evicted.
+    pub(super) fn set_grid(&mut self, grid: Option<&std::sync::Arc<super::typed::Grid>>) {
+        let Some(grid) = grid else {
+            self.grid = 0;
+            return;
+        };
+        if let Some(&(id, _)) = self
+            .grids
+            .iter()
+            .find(|(_, held)| std::sync::Arc::ptr_eq(held, grid) || **held == **grid)
+        {
+            self.grid = id;
+            return;
+        }
+        // 0 is no grid; a wrap after 2^32 grids on one node would reuse.
+        self.last_grid = self.last_grid.wrapping_add(1).max(1);
+        if self.grids.len() >= GRIDS {
+            self.grids.remove(0);
+        }
+        self.grids.push((self.last_grid, std::sync::Arc::clone(grid)));
+        self.grid = self.last_grid;
+    }
+
     pub fn clear(&mut self) {
         self.intrinsic.clear();
         if self.sizes.len() > MEASURE_SLOTS {
@@ -1315,13 +1392,13 @@ impl NodeCache {
     /// only. It cannot satisfy a subsequent layout request.
     pub(super) fn unverified(&mut self, answer: Answer) {
         if self.layout.is_none() && answer.input.run_mode == RunMode::PerformLayout {
-            self.layout = Some((Identity::new(&answer.input, Reads::ALL), answer));
+            self.layout = Some((self.id(&answer.input, Reads::ALL), answer));
         }
     }
 
     /// Retired placements are available only for attributing a change.
     pub(super) fn final_answer(&self, input: &LayoutInput) -> Option<&LayoutOutput> {
-        let want = Identity::new(input, Reads::ALL);
+        let want = self.id(input, Reads::ALL);
         self.layout
             .as_ref()
             .filter(|(k, a)| k.matches(want) && (!boundary_whole_answer() || a.input == *input))
@@ -1332,7 +1409,7 @@ impl NodeCache {
         match input.run_mode {
             RunMode::PerformLayout => self.layout.as_ref().is_some_and(|(_, a)| a.output == *output),
             RunMode::ComputeSize => {
-                let key = Identity::new(input, Reads::ALL).demand(wanted);
+                let key = self.id(input, Reads::ALL).demand(wanted);
                 self.sizes
                     .iter()
                     .chain(&self.previous_sizes)
@@ -1351,7 +1428,7 @@ impl NodeCache {
 
     /// Whether the question already has an answer, without marking it used.
     pub(super) fn has(&self, input: &LayoutInput) -> bool {
-        let key = Identity::new(input, Reads::ALL).demand(input.run_mode == RunMode::PerformLayout);
+        let key = self.id(input, Reads::ALL).demand(input.run_mode == RunMode::PerformLayout);
         match input.run_mode {
             RunMode::PerformLayout => self.placed && self.placement(key).is_some(),
             RunMode::ComputeSize => self.placement(key).is_some() || self.sizes.iter().any(|(k, _)| k.matches(key)),
@@ -1367,7 +1444,7 @@ impl NodeCache {
         if !self.layout_valid && (input.run_mode != RunMode::ComputeSize || self.sizes.is_empty()) {
             return None;
         }
-        let want = Identity::new(input, Reads::ALL).demand(wanted);
+        let want = self.id(input, Reads::ALL).demand(wanted);
         if input.run_mode == RunMode::PerformHiddenLayout {
             return None;
         }
@@ -1413,25 +1490,40 @@ impl NodeCache {
     }
 
     /// Keep one answer for this projection across mode switches.
-    pub(super) fn store(&mut self, input: &LayoutInput, output: &LayoutOutput, in_flow: bool, reads: Reads) {
-        self.store_for(input, output, in_flow, reads, input.axis == RequestedAxis::Both);
+    pub(super) fn store(&mut self, input: &super::domain::Asked, output: &super::domain::Sealed, in_flow: bool, reads: Reads) {
+        self.store_for(input, output, in_flow, reads, input.input().axis == RequestedAxis::Both);
     }
 
+    /// [`NodeCache::store`] for a unit test: `input` admitted and `output`
+    /// sealed here.
+    #[cfg(test)]
+    pub(super) fn put(&mut self, input: &LayoutInput, output: &LayoutOutput, in_flow: bool, reads: Reads) {
+        let (input, output) = (
+            super::domain::Asked::admit(*input),
+            super::domain::Sealed::seal(output.clone()),
+        );
+        self.store(&input, &output, in_flow, reads);
+    }
+
+    /// The one way an answer is kept: under an admitted question, sealed
+    /// (ADR-0055 §7, M1 and M2).
     pub(super) fn store_for(
         &mut self,
-        input: &LayoutInput,
-        output: &LayoutOutput,
+        input: &super::domain::Asked,
+        output: &super::domain::Sealed,
         in_flow: bool,
         reads: Reads,
         wanted: bool,
     ) {
+        let input = &input.input();
+        let output = output.output();
         #[cfg(any(test, feature = "testing"))]
         let reads = match PRECISION.get() {
             Precision::Broken => Reads(reads.0 & !(Reads::LIMIT | Reads::HEIGHT)),
             Precision::Off => Reads::ALL,
             Precision::On => reads,
         };
-        let key = Identity::new(input, reads).demand(wanted);
+        let key = self.id(input, reads).demand(wanted);
         match input.run_mode {
             RunMode::PerformLayout => {
                 if self.layout_valid && self.layout.as_ref().is_some_and(|(k, _)| !k.matches(key)) {
@@ -1625,7 +1717,7 @@ mod tests {
         let base = measure(80., None);
         for bits in 0..=Reads::ALL.0 {
             let recorder = std::cell::Cell::default();
-            let input = super::super::In::new(base, &recorder);
+            let input = super::super::In::new(super::super::domain::Asked::admit(base), &recorder);
             for (bit, read, _) in fields {
                 if bits & bit != 0 {
                     read(input);
@@ -1633,9 +1725,9 @@ mod tests {
             }
             assert_eq!(recorder.get(), Reads(bits));
             let mut cache = NodeCache::default();
-            cache.store(&base, &out(12.), false, recorder.get());
+            cache.put(&base, &out(12.), false, recorder.get());
             // A second run of this node may consume a different subset.
-            cache.store(&measure(90., None), &out(16.), false, Reads(bits ^ Reads::ALL.0));
+            cache.put(&measure(90., None), &out(16.), false, Reads(bits ^ Reads::ALL.0));
             for (bit, _, change) in fields {
                 let mut next = base;
                 change(&mut next);
@@ -1655,10 +1747,10 @@ mod tests {
         let p = measure(80.0, None);
         let mut other = p;
         other.available_space.height = AvailableSpace::Definite(20.0);
-        cache.store(&p, &out(8.), false, NONE);
+        cache.put(&p, &out(8.), false, NONE);
         assert!(cache.get(&other).is_none());
         cache.clear();
-        cache.store(&p, &out(8.), false, Reads(NONE.0 & !Reads::LIMIT));
+        cache.put(&p, &out(8.), false, Reads(NONE.0 & !Reads::LIMIT));
         assert!(cache.get(&other).is_some());
     }
 
@@ -1669,7 +1761,7 @@ mod tests {
         let mut output = out(20.0);
         output.baselines.first = Some(5.0);
         output.baselines.last = Some(15.0);
-        cache.store(&input, &output, true, BOTH);
+        cache.put(&input, &output, true, BOTH);
         input.run_mode = RunMode::ComputeSize;
         assert_eq!(cache.get(&input).map(|h| h.output.baselines), Some(output.baselines));
         input.parent_size.height = Some(30.0);
@@ -1679,7 +1771,7 @@ mod tests {
     #[test]
     fn a_node_that_reads_no_percentage_keeps_its_layout_when_its_parent_grows() {
         let mut c = NodeCache::default();
-        c.store(&perform(100.0, 20.0, (100.0, 5000.0)), &out(1.0), false, NONE);
+        c.put(&perform(100.0, 20.0, (100.0, 5000.0)), &out(1.0), false, NONE);
         assert!(c.get(&perform(100.0, 20.0, (100.0, 5020.0))).is_some());
 
         assert!(c.get(&perform(101.0, 20.0, (100.0, 5000.0))).is_none());
@@ -1691,7 +1783,7 @@ mod tests {
     fn keys_duplicate_insert_faults() {
         let mut c = NodeCache::default();
         for _ in 0..2 {
-            c.store(&measure(66., None), &out(1.), false, NONE);
+            c.put(&measure(66., None), &out(1.), false, NONE);
         }
     }
 
@@ -1705,7 +1797,7 @@ mod tests {
             let start = f32::from(resize) * 20.;
             for offset in 0..20_u16 {
                 let w = start + f32::from(offset);
-                c.store(&measure(w, None), &out(w), false, NONE);
+                c.put(&measure(w, None), &out(w), false, NONE);
             }
             c.begin_pass(pass);
             for offset in 0..20_u16 {
@@ -1720,7 +1812,7 @@ mod tests {
     fn more_probes_than_slots_keep_the_ones_used_since() {
         let mut c = NodeCache::default();
         for i in 0..MEASURE_SLOTS {
-            c.store(
+            c.put(
                 &measure(f32::from(u16::try_from(i).unwrap()), None),
                 &out(1.0),
                 false,
@@ -1728,8 +1820,8 @@ mod tests {
             );
         }
         assert!(c.get(&measure(3.0, None)).is_some());
-        c.store(&measure(100.0, None), &out(2.0), false, NONE);
-        c.store(&measure(101.0, None), &out(2.0), false, NONE);
+        c.put(&measure(100.0, None), &out(2.0), false, NONE);
+        c.put(&measure(101.0, None), &out(2.0), false, NONE);
         assert!(c.get(&measure(100.0, None)).is_some());
         assert_eq!(c.sizes.len(), MEASURE_SLOTS + 2);
         c.begin_pass(1);
@@ -1741,7 +1833,7 @@ mod tests {
     fn baseline_verification_defers_historical_widths_to_the_parent() {
         let mut c = NodeCache::default();
         for width in [374.0, 274.0] {
-            c.store(&measure(width, None), &out(width), false, NONE);
+            c.put(&measure(width, None), &out(width), false, NONE);
         }
         assert!(c.take_check().is_none());
         assert!(c.is_empty());
@@ -1750,15 +1842,15 @@ mod tests {
     #[test]
     fn the_answers_are_checked_only_while_all_are_kept() {
         let mut c = NodeCache::default();
-        c.store(&measure(1.0, None), &out(1.0), false, NONE);
-        c.store(&perform(1.0, 1.0, (1.0, 1.0)), &out(1.0), false, NONE);
+        c.put(&measure(1.0, None), &out(1.0), false, NONE);
+        c.put(&perform(1.0, 1.0, (1.0, 1.0)), &out(1.0), false, NONE);
         assert_eq!(c.take_check().map(|a| a.len()), Some(2));
         assert!(c.is_empty());
-        c.store(&perform(1.0, 1.0, (1.0, 1.0)), &out(1.0), false, NONE);
-        c.store(&perform(2.0, 1.0, (1.0, 1.0)), &out(1.0), false, NONE);
+        c.put(&perform(1.0, 1.0, (1.0, 1.0)), &out(1.0), false, NONE);
+        c.put(&perform(2.0, 1.0, (1.0, 1.0)), &out(1.0), false, NONE);
         assert!(c.take_check().is_none(), "the first final layout was replaced");
         for i in 0..=MEASURE_SLOTS {
-            c.store(
+            c.put(
                 &measure(f32::from(u16::try_from(i).unwrap()), None),
                 &out(1.0),
                 false,
@@ -1783,7 +1875,7 @@ mod tests {
             ..measure(100.0, None)
         };
         let mut c = NodeCache::default();
-        c.store(&probe(AvailableSpace::MinContent), &out(1.0), false, free);
+        c.put(&probe(AvailableSpace::MinContent), &out(1.0), false, free);
         assert!(c.get(&probe(AvailableSpace::MaxContent)).is_some());
         assert!(c.get(&probe(AvailableSpace::Definite(24.0))).is_some());
 
@@ -1813,7 +1905,7 @@ mod tests {
             ..measure(0.0, None)
         };
         let mut c = NodeCache::default();
-        c.store(&width(None, AvailableSpace::MaxContent), &out(1.0), false, free);
+        c.put(&width(None, AvailableSpace::MaxContent), &out(1.0), false, free);
         assert!(c.get(&width(Some(20.0), AvailableSpace::Definite(20.0))).is_some());
 
         let height = LayoutInput {
@@ -1827,7 +1919,7 @@ mod tests {
     fn an_unplaced_final_layout_answers_no_final_layout_but_is_still_checked() {
         let mut c = NodeCache::default();
         let input = perform(100.0, 20.0, (100.0, 20.0));
-        c.store(&input, &out(1.0), false, NONE);
+        c.put(&input, &out(1.0), false, NONE);
         let serial = c.serial();
         assert!(c.get(&input).is_some());
         c.unplace();
@@ -1835,7 +1927,7 @@ mod tests {
         assert!(c.get(&input).is_none());
         assert!(!c.has(&input) && !c.has_layout());
         assert_eq!(c.take_check().map(|a| a.len()), Some(1));
-        c.store(&input, &out(1.0), false, NONE);
+        c.put(&input, &out(1.0), false, NONE);
         assert!(c.get(&input).is_some(), "laid out again, it is placed");
     }
 
@@ -1856,7 +1948,7 @@ mod tests {
             ..measure(0.0, parent)
         };
         let mut c = NodeCache::default();
-        c.store(&measure(1.5, None), &out(1.0), false, NONE);
+        c.put(&measure(1.5, None), &out(1.0), false, NONE);
         assert!(c.get(&measure(1.5, None)).is_some());
         assert!(c.get(&available(AvailableSpace::Definite(-1.0), None)).is_none());
         // And every kind against every other, at the bits that once met.
@@ -1883,13 +1975,13 @@ mod tests {
     #[test]
     fn another_mode_misses_and_keeps_previous_probes() {
         let mut c = NodeCache::default();
-        c.store(&measure(1.0, None), &out(1.0), false, NONE);
+        c.put(&measure(1.0, None), &out(1.0), false, NONE);
         let other = LayoutInput {
             sizing_mode: SizingMode::ContentSize,
             ..measure(1.0, None)
         };
         assert!(c.get(&other).is_none());
-        c.store(&other, &out(2.0), false, NONE);
+        c.put(&other, &out(2.0), false, NONE);
         assert!(c.get(&measure(1.0, None)).is_some());
         assert!(c.get(&other).is_some());
     }
@@ -1915,10 +2007,55 @@ mod tests {
         assert_eq!(moved(&before, &out(11.0)), Moved::Answer);
         let mut c = NodeCache::default();
         let asked = perform(10.0, 10.0, (100.0, 100.0));
-        c.store(&asked, &before, false, NONE);
+        c.put(&asked, &before, false, NONE);
         c.clear();
         assert_eq!(c.final_answer(&asked), Some(&before));
         assert_eq!(c.final_answer(&perform(10.0, 10.0, (500.0, 100.0))), Some(&before));
         assert_eq!(c.final_answer(&perform(10.0, 12.0, (100.0, 100.0))), None);
+    }
+
+    /// A two-column grid 100 wide: `(offset, width)` of each column.
+    fn grid(columns: [(f32, f32); 2]) -> std::sync::Arc<super::super::typed::Grid> {
+        std::sync::Arc::new(super::super::typed::Grid::admitted(columns.to_vec()))
+    }
+
+    const A: [(f32, f32); 2] = [(0.0, 40.0), (40.0, 60.0)];
+    const B: [(f32, f32); 2] = [(0.0, 70.0), (70.0, 30.0)];
+
+    /// D468 A1: a table row's answers are keyed on its grid by value. A
+    /// table asked at two widths in one pass writes two grids, and the row
+    /// keeps an answer under each: going back to the first hits it, and
+    /// nothing is evicted. An equal grid in another `Arc` has the same id.
+    #[test]
+    fn a_row_keeps_an_answer_per_grid() {
+        let mut c = NodeCache::default();
+        let (a, b) = (grid(A), grid(B));
+        let asked = measure(100.0, Some(100.0));
+        c.set_grid(Some(&a));
+        c.put(&asked, &out(10.0), false, NONE);
+        c.set_grid(Some(&b));
+        assert!(c.get(&asked).is_none(), "an answer on grid a hit on grid b");
+        c.put(&asked, &out(20.0), false, NONE);
+        c.set_grid(Some(&grid(A)));
+        assert_eq!(c.get(&asked).map(|h| h.output.size.height), Some(10.0));
+        c.set_grid(Some(&b));
+        assert_eq!(c.get(&asked).map(|h| h.output.size.height), Some(20.0));
+        c.set_grid(None);
+        assert!(c.get(&asked).is_none(), "a row out of its table hit a grid's answer");
+    }
+
+    /// The broken variant the table referees must catch: with the grid out
+    /// of the key, the row hits the answer made on the other grid.
+    #[test]
+    fn unkeyed_grid_hits_the_other_grids_answer() {
+        let old = set_grid_unkeyed(true);
+        let mut c = NodeCache::default();
+        let asked = measure(100.0, Some(100.0));
+        c.set_grid(Some(&grid(A)));
+        c.put(&asked, &out(10.0), false, NONE);
+        c.set_grid(Some(&grid(B)));
+        let hit = c.get(&asked).map(|h| h.output.size.height);
+        set_grid_unkeyed(old);
+        assert_eq!(hit, Some(10.0));
     }
 }

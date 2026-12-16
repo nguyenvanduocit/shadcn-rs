@@ -81,11 +81,10 @@ fn table_cells_empty_state_and_caption_follow_the_size_step() -> Result<(), Scen
     design.set(shadcn::VEGA);
     let mut scene = Scenario::measuring(
         || {
-            let columns = [gui::Track::Fr(1.0)];
             table()
                 .child(table_body([
-                    table_row(&columns, false).child(table_cell(gui::text("Invoice").named("invoice"))),
-                    table_empty(&columns, gui::text("No results").named("no-results")),
+                    table_row(false).child(table_cell(gui::text("Invoice").named("invoice"))),
+                    table_empty(1, gui::text("No results").named("no-results")),
                 ]))
                 .child(table_caption("Recent invoices"))
                 .into_element()

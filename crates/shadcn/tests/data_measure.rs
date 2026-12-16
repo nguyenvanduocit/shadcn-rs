@@ -4,10 +4,10 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gui::component::once;
-use gui::list::ListState;
+use gui::list::{Columns, ListState, Width};
 use gui::prelude::*;
-use gui::{Scenario, Signal, Track};
-use shadcn::{AccordionOptions, SectionItem, accordion, input, table_body_virtual, table_cell, table_row};
+use gui::{Scenario, Signal};
+use shadcn::{AccordionOptions, SectionItem, accordion, input, table_body_virtual, table_cell, table_row_on};
 
 #[expect(clippy::print_stdout, reason = "score.py reads deterministic interaction counts")]
 fn measure(
@@ -43,6 +43,7 @@ fn table_interactions() -> Result<(), gui::ScenarioError> {
         move || {
             let keys = Rc::clone(&counted);
             once::component(move || {
+                let columns = Columns::new([Width::Fr(1.0)]);
                 table_body_virtual(
                     &list,
                     || ROWS,
@@ -56,9 +57,7 @@ fn table_interactions() -> Result<(), gui::ScenarioError> {
                         } else {
                             table_cell(format!("Row {}", row.key()))
                         };
-                        table_row(&[Track::Fr(1.0)], false)
-                            .height(32.0)
-                            .child(cell.padding(0.0))
+                        table_row_on(&columns, false, [cell.padding(0.0)]).height(32.0)
                     },
                 )
                 .width(320.0)

@@ -14642,6 +14642,9 @@ pub fn gui::layout::lay::stack(impl core::ops::function::FnOnce(&mut gui::layout
 pub fn gui::layout::layout(&gui::element::Element, f32, f32, &gui::layout::UiState, &mut gui::motion::Motion, &mut gui::text::TextSystem) -> gui::layout::Frame
 pub fn gui::layout::row(impl core::ops::function::FnOnce(&mut gui::layout::lay::Lay<gui::layout::engine::typed::Row>)) -> gui::element::Div
 pub fn gui::layout::stack(impl core::ops::function::FnOnce(&mut gui::layout::lay::Lay<gui::layout::engine::typed::Stack>)) -> gui::element::Div
+pub fn gui::layout::table::table() -> gui::element::Div
+pub fn gui::layout::table::table_row() -> gui::element::Div
+pub fn gui::layout::table::table_rows() -> gui::element::Div
 pub fn gui::layout::text_width(&gui::style::ResolvedText, &gui::geometry::Bounds) -> core::option::Option<f32>
 pub fn gui::list::Edge::assert_fields_are_eq(&self)
 pub fn gui::list::Edge::assert_fields_are_eq(&self)
@@ -18948,6 +18951,7 @@ pub gui::inspect::LayoutStats::misses: u64
 pub gui::inspect::LayoutStats::overflow_walk: u64
 pub gui::inspect::LayoutStats::placements: u64
 pub gui::inspect::LayoutStats::ran: gui::layout::Asks
+pub gui::inspect::LayoutStats::saturated: u64
 pub gui::inspect::LayoutStats::scanned: u64
 pub gui::inspect::LayoutStats::work: u64
 pub gui::inspect::NodeChange::change: gui::inspect::Change
@@ -19083,6 +19087,7 @@ pub gui::layout::Stats::misses: u64
 pub gui::layout::Stats::overflow_walk: u64
 pub gui::layout::Stats::placements: u64
 pub gui::layout::Stats::ran: gui::layout::Asks
+pub gui::layout::Stats::saturated: u64
 pub gui::layout::Stats::scanned: u64
 pub gui::layout::Stats::work: u64
 pub gui::layout::UiState::active: gui::hash::Set<gui::geometry::NodeId>
@@ -19132,6 +19137,7 @@ pub gui::layout::engine::Stats::misses: u64
 pub gui::layout::engine::Stats::overflow_walk: u64
 pub gui::layout::engine::Stats::placements: u64
 pub gui::layout::engine::Stats::ran: gui::layout::Asks
+pub gui::layout::engine::Stats::saturated: u64
 pub gui::layout::engine::Stats::scanned: u64
 pub gui::layout::engine::Stats::work: u64
 pub gui::layout::engine::typed::Align::Center

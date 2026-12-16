@@ -358,6 +358,95 @@ Progress (updated as tasks land):
   - r3 (the last round) carries D457, D458 and the seek NIT.
   - IMA-EXTENT is paused for it. Its red extent test fails in 32/32 combinations on master. FrGrid at an unknown
     width runs on Taffy's grid, so it can only be guarded at the entry point.
+- **LIST-WINDOW-ROWS merged as 330c6d30 (#1154).** r3 passed with both reviewers.
+  - Window computation in the D458 probe: 1 run walked (was 46,081) and 84k instructions (was 12.2M).
+  - Seeks on an ordinary list: 18 → 0.
+  - Issues #1159 and #1160 predate this task. The NITs #1161 and #1162 go to LIST-EXTENT-CAP, which is reopened;
+    the architect rules on #1162.
+  - IMA-EXTENT resumes as the only writer, with 25 R5 chains still failing.
+- **IMA-EXTENT r1** closed all 25 chains, but the cost came to ×1.0143 against D448's ×1.003, so it stopped and
+  asked for a ruling.
+  - **D460 (architect):** clamp once where a value enters, saturate in release only where an operation can push it
+    past E, and guard only the location of a placement. The rest becomes debug assertions. Peers do the same:
+    WebKit and Ladybird saturate in `LayoutUnit`, and Servo clamps in `Au`.
+  - **D461 (performance-dx-lead, supersedes D448(1)):** ×1.006 against guards off, and a ceiling of ×1.011 against
+    pre-IMA-KEYS.
+- **LIST-EXTENT-CAP** started, then paused before writing anything (it had only read the brief and planned).
+  IMA-EXTENT holds the writer slot until it goes to review. D459 (architect) settles #1162: an edge row never
+  spends V.
+- **IMA-EXTENT r1** is done and in review with two Claude reviewers, the second filling the Codex slot under D456.
+  - Cost: ×0.9975 against the same tree with guards off, and ×1.0018 against pre-IMA-KEYS. Counts are exact.
+  - #1149 is resolved. New issues: #1163 (Chrome fr grid), #1164 (Taffy fr expansion, GRID-RATIO), #1165
+    (PROTO-CORE) and #1166 (flex_rows release overflow).
+  - LIST-EXTENT-CAP resumes as the only writer.
+- **IMA-EXTENT r1 review: both reviewers FAIL, in class 63 again.**
+  - Claude: child questions are `inner − margins`, and with negative margins they reach 1.8e38, ∞ and NaN in
+    release. Own-grid `Track::Px` lengths skip the entry clamp.
+  - Codex slot: auto margins, `line_cross`, the overlay span and typed `Lay` lengths are not guarded either.
+  - In every case debug panics while release publishes the value.
+  - This is a loop (process-loop-breaking §1): each round lists producers and review finds more, D447 → D449 →
+    D460 rewrote the rule within one day, and the generator agreed with the bug.
+  - The fix rounds are stopped. A fresh architect is researching a design that closes the class
+    (`docs/research-2026-12-13-layout-extent-root.md`): a membrane at the node boundaries, a saturating type, or a
+    hybrid, with WebKit, Ladybird, Servo, Taffy, Yoga and Flutter as peers.
+  - Result:
+    - **D462** (architect, supersedes D460) puts the bound on the channels: one `admit` on each of the three,
+      enforced by the newtypes `Asked`, `Sealed` and `Published`. The producer guards and the debug-only crossing
+      checks are deleted. The referee feeds hostile magnitudes to every field, with exhaustive destructuring, and
+      checks that debug and release agree bit for bit. ADR-0055 §7 is rewritten.
+    - **D463** (performance-dx-lead, supersedes D461) sets the budget at ×1.008 (target ×1.006) and a ceiling of
+      ×1.013 against pre-IMA-KEYS. It is measured on the dist profile with 7 runs per arm.
+  - IMA-EXTENT is parked, and the new task **IMA-MEMBRANE** takes over its claims and #1147. Its handoff is
+    `docs/m10/ima-membrane-handoff.md`. A fresh engineer starts once LIST-EXTENT-CAP goes to review.
+  - The loop is recorded in the table in `docs/process-loop-breaking.md` §3.
+- **LIST-EXTENT-CAP r1** (cap, #1161, #1162/D459).
+  - Tree 324,912 B (was 1.45 MB); peak heap 11.75 MB in both halves; 0 REGRESS.
+  - Both reviewers gave a provisional PASS. `/Volumes/Build` hung (an `ls` of agents/ blocks), so their repros did
+    not run.
+  - Claude's PLAUSIBLE finding: the D451 C4 checks for follow-end, a loan across an eviction and a pin step are
+    missing.
+  - New PERF-DX issues: a reorder or lend commit bypasses the cap (class 9), and leaf capacity can exceed MAX.
+  - #1168 is rehomed to IMA-MEMBRANE.
+- **IMA-MEMBRANE r1** (fresh Claude engineer `b4724c0f`).
+  - All code is written: `admit`, Asked/Sealed/Published, entry clamps, Lay `Px`/`Fraction`, fixed-point sites,
+    the R-a to R-d referees, the 10 review escapes, and the `cfg(gui_admit_identity)` arm.
+  - Nothing is compiled yet, because of the volume hang.
+- **2026-12-16: cove request, window drag areas.**
+  - Filed as task WINDOW-DRAG (engine lane, cap 3) with an architectural issue.
+  - An architect is researching the API and the mac mechanism (GPUI, Zed, winit, Chromium app-region) and records a
+    Dnnn plus `docs/research-2026-12-16-window-drag.md`.
+  - origin/master has diverged from local master: 14 commits from the user's other sessions (TitleBar::Unified,
+    WindowHooks, toaster_at, chatcn features, 8f6ad4f7..bc24568a) against 57 local commits that were never pushed.
+    - Overlapping files: gui `app.rs`, `focus.rs`, `gpu/mod.rs`, `window.rs`, and `decisions.tsv`.
+    - origin's D338 (chatcn features) collides with local D338 (relax). It needs a renumber to the next free Dnnn.
+  - Task ORIGIN-SYNC merges origin into local first, with no rebase and no force push, so WINDOW-DRAG builds on
+    TitleBar::Unified. Then master is pushed and cove gets the hash.
+  - Everything is blocked on the `/Volumes/Build` hang, which has lasted since 2026-12-13; now even its root
+    hangs.
+- **ORIGIN-SYNC: merged as 9f120585** (parents 6df075fa, bc24568a). Decision rows D459-D465 went in first as
+  6df075fa. Origin's D338 is renumbered D466 in decisions.tsv and in chatcn's `Cargo.toml` and `lib.rs`. Local is
+  59 commits ahead of origin and 0 behind, so the push will be a fast-forward. The push waits only on
+  `SHADCN_RS_AGENT=ORIGIN-SYNC tools/check.sh`, after the drive is replugged.
+- **ORIGIN-SYNC pushed** per D467 (the owner waived the check for one push): origin/master went bc24568a →
+  9f120585 as a fast-forward, and local and origin are now 0/0. `tools/check.sh` on this merge is still owed once
+  the drive is back; ORIGIN-SYNC stays active until it passes.
+- **TABLE-LAYOUT started** (owner 2026-12-16, "let fix the TABLE-LAYOUT"). It covers #290 and the cove report of
+  chatcn markdown table overflow, under D352: one CSS Tables 3 auto-layout container.
+  - Fresh Claude engineer `e9c5d4e0`.
+  - Phase A now: research, the ADR-0027 section, the algorithm in new files, red tests, and the shadcn/chatcn
+    rewrites. It stays out of files that IMA-MEMBRANE has edited.
+  - Phase B (wiring the hooks into the engine, `style.rs`, the gates) comes after IMA-MEMBRANE merges.
+- **D469–D471** (owner, 2026-12-16): ship without the build gate while the volume is hung.
+  - ae3c0df8 is the #1175 chatcn fix. It passed cove's `cargo check` on 4 features. Cove pins it.
+  - 93b83476 is LIST-EXTENT-CAP.
+  - Both are committed but not pushed yet. They push after cove's app check passes.
+  - IMA-MEMBRANE and TABLE-LAYOUT go in as one commit once Phase B is written, with no compile.
+  - D470: no side line on bc24568a. Cove ports its `on_layout` calls instead.
+  - `tools/check.sh` runs on all of these once the drive is back.
+- **Resume after the replug:**
+  - Send "continue" to `b4724c0f`.
+  - The LIST-EXTENT-CAP reviewers (`a8994df0004c58346`, `a7d045ac71976c0bd`) rebuild and run their repros, then
+    the round decision is made.
 - Order now: HANDLE-WORKLIST → IMA-INTRINSIC → IMA-KEYS → IMA-GATES → GRID-RATIO →
   L2F-ITEMS-*.
 - Build volume cleanup: removed the build dirs of 14 done tasks (28 -> 79 GiB free).

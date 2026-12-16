@@ -1,0 +1,5 @@
+<!-- ADR-0055 §7 (IMA-EXTENT): a percentage over 100% of a basis near 2^25 px. Blink's LayoutUnit multiply saturates; gui resolves it as a calc() that saturates. -->
+<div style="width: 30000000px">
+  <div style="height: 10px; margin-right: 300%"></div>
+  <div style="height: 10px; width: 250%"></div>
+</div>

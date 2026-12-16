@@ -1,0 +1,4 @@
+<!-- ADR-0055 §7 (IMA-EXTENT): an aspect ratio that transfers a definite height to a width past 2^25 px. Blink saturates the transfer; gui saturates at the multiply. -->
+<div style="width: 300px">
+  <div style="height: 100px; aspect-ratio: 1000000"></div>
+</div>
