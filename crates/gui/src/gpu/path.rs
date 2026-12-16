@@ -572,18 +572,19 @@ impl Paths {
         self.cache.len()
     }
 
-    /// The curves of `path` on the GPU, uploaded the first time.
-    fn curve_set(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, path: &Path, stroke: bool) -> u64 {
+    /// The curves of `path` on the GPU, uploaded the first time; `None`
+    /// when they pass the device's binding limit.
+    fn curve_set(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, path: &Path, stroke: bool) -> Option<u64> {
         let key = path.key() ^ u64::from(stroke).wrapping_mul(0x9e37_79b9_7f4a_7c15);
         let frame = self.frame;
         if let Some(set) = self.sets.get_mut(&(key, stroke)) {
             set.used = frame;
-            return key;
+            return Some(key);
         }
         let recs = records(path, stroke);
         let range = self
             .curves
-            .alloc(device, queue, u32::try_from(recs.len()).unwrap_or(u32::MAX).max(1));
+            .alloc(device, queue, u32::try_from(recs.len()).unwrap_or(u32::MAX).max(1))?;
         let mut words: Vec<u32> = Vec::with_capacity(recs.len().saturating_mul(CURVE));
         for (r, info) in &recs {
             for p in r.points {
@@ -610,7 +611,7 @@ impl Paths {
                 used: frame,
             },
         );
-        key
+        Some(key)
     }
 
     fn slot(&mut self) -> u32 {
@@ -728,7 +729,7 @@ impl Paths {
                 ];
                 TileRect::covering(r).unwrap_or(want)
             };
-            let curves = self.curve_set(device, queue, path, stroke.is_some());
+            let curves = self.curve_set(device, queue, path, stroke.is_some())?;
             self.bin(
                 device,
                 queue,
@@ -810,9 +811,22 @@ impl Paths {
         let entries = entry_bound(total_lines, total_length);
         // A job kept with ranges large enough is binned again in place.
         let old = self.cache.remove(&key);
+        // Jobs this frame has not drawn give their ranges back before an
+        // arena grows: a camera that moves every frame makes a new job per
+        // path per frame, and keeping the old ones for `KEEP` frames would
+        // grow the arenas past what the device can bind.
+        let short = |arena: &Arena, old: Option<Range>, n: u32| old.is_none_or(|r| r.len < n) && !arena.fits(n);
+        if short(&self.lines, old.as_ref().map(|j| j.lines), total_lines)
+            || short(&self.tiles, old.as_ref().map(|j| j.tiles), tiles)
+            || short(&self.instances, old.as_ref().map(|j| j.instances), tiles)
+            || short(&self.entries, old.as_ref().map(|j| j.entries), entries)
+        {
+            let frame = self.frame;
+            self.forget(|j| j.used < frame);
+        }
         let slot = old.as_ref().map_or_else(|| self.slot(), |j| j.slot);
         let keep = |arena: &mut Arena, old: Option<Range>, n: u32| match old {
-            Some(r) if r.len >= n => r,
+            Some(r) if r.len >= n => Some(r),
             Some(r) => {
                 arena.release(r);
                 arena.alloc(device, queue, n)
@@ -823,6 +837,23 @@ impl Paths {
         let tiles_r = keep(&mut self.tiles, old.as_ref().map(|j| j.tiles), tiles);
         let inst_r = keep(&mut self.instances, old.as_ref().map(|j| j.instances), tiles);
         let entries_r = keep(&mut self.entries, old.as_ref().map(|j| j.entries), entries);
+        let (Some(lines_r), Some(tiles_r), Some(inst_r), Some(entries_r)) = (lines_r, tiles_r, inst_r, entries_r) else {
+            // Past the device's binding limit even with the arenas emptied of
+            // jobs not drawn this frame: the path is not drawn, the ranges
+            // and the slot are given back.
+            for (arena, r) in [
+                (&mut self.lines, lines_r),
+                (&mut self.tiles, tiles_r),
+                (&mut self.instances, inst_r),
+                (&mut self.entries, entries_r),
+            ] {
+                if let Some(r) = r {
+                    arena.release(r);
+                }
+            }
+            self.free_slot(slot);
+            return;
+        };
         let flags = if stroke.is_some() { F_STROKE } else { 0 }
             | if key.fill_rule == FillRule::EvenOdd {
                 F_EVEN_ODD
@@ -1098,33 +1129,43 @@ impl Paths {
         });
     }
 
+    /// Drop the jobs `gone` picks: their ranges and slots are given back.
+    fn forget(&mut self, gone: impl Fn(&Job) -> bool) {
+        let mut dropped = std::mem::take(&mut self.gone);
+        self.cache.retain(|_, j| {
+            if gone(j) {
+                dropped.push((j.slot, j.lines, j.tiles, j.instances, j.entries));
+                false
+            } else {
+                true
+            }
+        });
+        for (slot, lines, tiles, instances, entries) in dropped.drain(..) {
+            self.lines.release(lines);
+            self.tiles.release(tiles);
+            self.instances.release(instances);
+            self.entries.release(entries);
+            self.free_slot(slot);
+        }
+        self.gone = dropped;
+    }
+
+    /// Give `slot` back, its draw record cleared.
+    fn free_slot(&mut self, slot: u32) {
+        self.free_slots.push(slot);
+        if let Some(w) = words_at::<DRAW>(&mut self.draw_words, slot) {
+            w.fill(0);
+            self.draws_dirty.push(slot);
+        }
+    }
+
     /// The frame is drawn: forget jobs and curves the last [`KEEP`] frames
     /// did not use. A frame draws only the chunks in its damage, so a path
     /// that did not change is kept binned while it may be drawn again.
     pub(crate) fn end_frame(&mut self) {
         let frame = self.frame;
         let stale = |used: u64| frame.saturating_sub(used) >= KEEP;
-        let mut gone = std::mem::take(&mut self.gone);
-        self.cache.retain(|_, j| {
-            if j.once || stale(j.used) {
-                gone.push((j.slot, j.lines, j.tiles, j.instances, j.entries));
-                false
-            } else {
-                true
-            }
-        });
-        for (slot, lines, tiles, instances, entries) in gone.drain(..) {
-            self.lines.release(lines);
-            self.tiles.release(tiles);
-            self.instances.release(instances);
-            self.entries.release(entries);
-            self.free_slots.push(slot);
-            if let Some(w) = words_at::<DRAW>(&mut self.draw_words, slot) {
-                w.fill(0);
-                self.draws_dirty.push(slot);
-            }
-        }
-        self.gone = gone;
+        self.forget(|j| j.once || stale(j.used));
         let mut freed = std::mem::take(&mut self.freed);
         self.sets.retain(|_, s| {
             if stale(s.used) {

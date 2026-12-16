@@ -758,6 +758,35 @@ fn a_whole_pixel_pan_reuses_the_tiles() {
     assert_eq!(gpu.paths.binned, binned + 1, "a fraction of a pixel bins anew");
 }
 
+/// A path binned anew every frame (its fraction of a pixel moves, as under a
+/// zoom or a smooth pan) holds no more arena than a few frames' jobs: the jobs
+/// not drawn this frame give their ranges back before an arena grows, so the
+/// arenas never grow toward the device's binding limit (OhMyBot's map, whose
+/// route overlay crashed the render thread with a 2 GiB entries buffer).
+#[test]
+fn a_path_binned_anew_every_frame_keeps_the_arenas_bounded() {
+    let mut gpu = gpu();
+    let mut b = Path::builder().move_to(2.0, 2.0);
+    for i in 0..400_u16 {
+        let x = 2.0 + f32::from(i % 40) * 2.0;
+        let y = 2.0 + f32::from(i / 40) * 8.0 + if i % 2 == 0 { 0.0 } else { 6.0 };
+        b = b.line_to(x, y);
+    }
+    let path = b.build();
+    let style = PathStyle::stroke(Gradient::Solid(Color::WHITE), Stroke::new(1.5));
+    shot_of(&mut gpu, &path, &style, (0.0, 0.0));
+    gpu.end_frame();
+    let one = gpu.paths.entries.bytes().max(gpu.paths.lines.bytes());
+    let binned = gpu.paths.binned;
+    for i in 1..=120_u16 {
+        shot_of(&mut gpu, &path, &style, (f32::from(i) * 0.003, 0.5));
+        gpu.end_frame();
+    }
+    assert_eq!(gpu.paths.binned, binned + 120, "each frame binned anew");
+    let held = gpu.paths.entries.bytes().max(gpu.paths.lines.bytes());
+    assert!(held <= one * 4, "{held} bytes held after 120 frames, {one} after one");
+}
+
 fn busy_scene(size: u32) -> Scene {
     let mut scene = Scene::new((size, size), 1.0, Some(Color::WHITE));
     scene.push(vec![Item::RoundedRect {

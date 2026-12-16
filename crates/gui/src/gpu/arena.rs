@@ -22,12 +22,16 @@ pub(crate) struct Arena {
     /// Free ranges, sorted by start, never touching.
     free: Vec<Range>,
     pub(crate) generation: u64,
+    /// The most elements the device lets one storage binding of this
+    /// arena hold: it never grows past it.
+    limit: u32,
 }
 
 impl Arena {
     pub(crate) fn new(device: &wgpu::Device, label: &'static str, unit: u64, capacity: u32) -> Self {
         let usage = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC;
-        let capacity = capacity.max(1);
+        let limit = limit(device, unit);
+        let capacity = capacity.clamp(1, limit);
         Self {
             label,
             usage,
@@ -39,7 +43,14 @@ impl Arena {
                 len: capacity,
             }],
             generation: 0,
+            limit,
         }
+    }
+
+    /// Whether `len` elements fit without growing.
+    pub(crate) fn fits(&self, len: u32) -> bool {
+        let len = len.max(1);
+        self.free.iter().any(|r| r.len >= len)
     }
 
     /// Bytes the buffer holds.
@@ -47,14 +58,22 @@ impl Arena {
         self.unit.saturating_mul(u64::from(self.capacity))
     }
 
-    /// `len` elements, the buffer grown when it has no room.
-    pub(crate) fn alloc(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, len: u32) -> Range {
+    /// `len` elements, the buffer grown when it has no room; `None` when
+    /// growing far enough would pass the device's binding limit.
+    pub(crate) fn alloc(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, len: u32) -> Option<Range> {
         let len = len.max(1);
         if let Some(r) = self.take(len) {
-            return r;
+            return Some(r);
         }
         let need = self.capacity.saturating_add(len);
-        let capacity = need.max(self.capacity.saturating_mul(2)).next_power_of_two();
+        if need > self.limit {
+            return None;
+        }
+        let capacity = need
+            .max(self.capacity.saturating_mul(2))
+            .checked_next_power_of_two()
+            .unwrap_or(u32::MAX)
+            .min(self.limit);
         let bigger = buffer(device, self.label, self.usage, self.unit, capacity);
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("gui arena growth"),
@@ -68,7 +87,7 @@ impl Arena {
         self.buffer = bigger;
         self.capacity = capacity;
         self.generation = self.generation.saturating_add(1);
-        self.take(len).unwrap_or(Range { start: 0, len })
+        self.take(len)
     }
 
     fn take(&mut self, len: u32) -> Option<Range> {
@@ -106,8 +125,16 @@ impl Arena {
             let mut copy = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("gui arena compaction"),
             });
-            for range in survivors {
-                let dest = packed.alloc(device, queue, range.len);
+            let survivors: Vec<&mut Range> = survivors.collect();
+            // Every range placed first: none is rewritten unless all fit.
+            let mut dests = Vec::with_capacity(survivors.len());
+            for range in &survivors {
+                let Some(dest) = packed.alloc(device, queue, range.len) else {
+                    return;
+                };
+                dests.push(dest);
+            }
+            for (range, dest) in survivors.into_iter().zip(dests) {
                 copy.copy_buffer_to_buffer(
                     &self.buffer,
                     self.offset(range.start),
@@ -160,6 +187,13 @@ impl Arena {
     pub(crate) fn size(&self, r: Range) -> u64 {
         self.unit.saturating_mul(u64::from(r.len))
     }
+}
+
+/// Elements of `unit` bytes one storage binding may hold on `device`.
+fn limit(device: &wgpu::Device, unit: u64) -> u32 {
+    let limits = device.limits();
+    let bytes = limits.max_storage_buffer_binding_size.min(limits.max_buffer_size);
+    u32::try_from(bytes.checked_div(unit).unwrap_or(bytes)).unwrap_or(u32::MAX)
 }
 
 fn buffer(device: &wgpu::Device, label: &str, usage: wgpu::BufferUsages, unit: u64, capacity: u32) -> wgpu::Buffer {
@@ -248,14 +282,27 @@ mod tests {
     #[test]
     fn freed_ranges_merge_and_are_reused() {
         let Some((device, queue, mut a)) = arena() else { return };
-        let x = a.alloc(&device, &queue, 3);
-        let y = a.alloc(&device, &queue, 3);
+        let x = a.alloc(&device, &queue, 3).expect("room");
+        let y = a.alloc(&device, &queue, 3).expect("room");
         a.release(x);
         a.release(y);
-        let z = a.alloc(&device, &queue, 8);
+        let z = a.alloc(&device, &queue, 8).expect("room");
         assert_eq!((z.start, a.generation), (0, 0), "the whole buffer, unmoved");
         let w = a.alloc(&device, &queue, 4);
         assert_eq!(a.generation, 1, "grown");
-        assert!(w.start >= 8);
+        assert!(w.is_some_and(|w| w.start >= 8));
+    }
+
+    /// An arena never grows past the device's binding limit: the alloc that
+    /// would is refused and the buffer stays as it was.
+    #[test]
+    fn growth_stops_at_the_binding_limit() {
+        let Some((device, queue, mut a)) = arena() else { return };
+        a.limit = 16;
+        assert!(a.alloc(&device, &queue, 8).is_some());
+        assert!(a.alloc(&device, &queue, 8).is_some(), "grown to the limit");
+        assert_eq!(a.bytes(), 16 * 4);
+        assert!(a.alloc(&device, &queue, 1).is_none(), "past the limit");
+        assert_eq!((a.bytes(), a.generation), (16 * 4, 1), "unchanged by the refusal");
     }
 }

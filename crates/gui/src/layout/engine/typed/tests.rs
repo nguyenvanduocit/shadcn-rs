@@ -315,7 +315,10 @@ fn asked_is_idempotent_and_frame_reads_it_as_it_reads_the_input() {
             "seed {seed}: not idempotent"
         );
         let style = node.style.view();
-        let frame_for = |input| frame(&style, &super::super::In::new(input, &std::cell::Cell::default()), calc);
+        let frame_for = |input| {
+            let asked = super::super::domain::Asked::admit(input);
+            frame(&style, &super::super::In::new(asked, &std::cell::Cell::default()), calc)
+        };
         let (a, b) = (frame_for(given), frame_for(asked));
         assert_eq!(
             format!("{a:?}"),

@@ -1288,8 +1288,8 @@ impl AlignedOpening {
                 use crate::layout::engine::{Anchor, Edge, Offset};
 
                 let offset = Offset {
-                    fraction: overlays.inset_fraction,
-                    px: overlays.inset_px,
+                    fraction: crate::layout::engine::Fraction::new(overlays.inset_fraction),
+                    px: crate::layout::engine::Px::new(overlays.inset_px),
                 };
                 crate::column(|lay| {
                     lay.fit(1.0, list);

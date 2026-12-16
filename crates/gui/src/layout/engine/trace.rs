@@ -588,6 +588,6 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
         if input.run_mode == taffy::RunMode::PerformHiddenLayout {
             return taffy::compute_hidden_layout(&mut view, taffy::NodeId::new(super::SELF));
         }
-        super::run_own(&mut view, input, None)
+        super::run_own(&mut view, super::domain::Asked::admit(input), None).into_output()
     }
 }

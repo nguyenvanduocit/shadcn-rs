@@ -95,14 +95,15 @@ impl Slugs {
             *due = (*due).max(expires);
             return *blob;
         }
-        let blob = curves().and_then(|c| encode(&c)).map(|(texels, extents)| {
+        let blob = curves().and_then(|c| encode(&c)).and_then(|(texels, extents)| {
+            // Past the device's binding limit the glyph is not drawn.
             let range = self
                 .blobs
-                .alloc(device, queue, u32::try_from(texels.len()).unwrap_or(u32::MAX));
+                .alloc(device, queue, u32::try_from(texels.len()).unwrap_or(u32::MAX))?;
             let bytes: Vec<u8> = texels.iter().flatten().flat_map(|v| v.to_ne_bytes()).collect();
             queue.write_buffer(&self.blobs.buffer, self.blobs.offset(range.start), &bytes);
             self.encoded = self.encoded.saturating_add(1);
-            Blob { range, extents }
+            Some(Blob { range, extents })
         });
         self.cache.insert(key, (blob, expires));
         self.next = Some(self.next.map_or(expires, |due| due.min(expires)));
