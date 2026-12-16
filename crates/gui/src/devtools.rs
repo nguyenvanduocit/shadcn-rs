@@ -2705,6 +2705,65 @@ fn connect(socket: &Path) -> std::io::Result<std::net::TcpStream> {
     Ok(stream)
 }
 
+/// The app's own way into its window's devtools, with no socket: the same
+/// commands a client sends ([`request`]), run on the UI thread between
+/// frames. Made by the app and handed to the window with
+/// [`crate::app::RunOptions::devtools`]; the window connects it as it starts.
+/// Cloned handles reach the same window.
+#[derive(Clone, Default)]
+pub struct Local {
+    to_ui: std::sync::Arc<std::sync::Mutex<Option<crate::mailbox::Sender<Request>>>>,
+}
+
+impl Local {
+    /// A handle no window answers yet.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Runs each of `lines` on the window, in order; the receiver yields one
+    /// answer per line, as a socket client gets it. Before the window starts
+    /// (or after it closes) each answer is an error. Read the receiver off
+    /// the UI thread: the answers come between its frames.
+    pub fn run(&self, lines: Vec<String>) -> std::sync::mpsc::Receiver<String> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let to_ui = self
+            .to_ui
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        for line in lines {
+            let sent = to_ui
+                .as_ref()
+                .is_some_and(|ui| ui.send(Request::new(line.clone(), tx.clone())).is_ok());
+            if !sent {
+                // The receiver is the caller's: it may have dropped it.
+                drop(tx.send(format!("error: no window answers `{line}`")));
+            }
+        }
+        rx
+    }
+
+    /// The window's request mailbox, made in its turn.
+    pub(crate) fn connect(&self, to_ui: crate::mailbox::Sender<Request>) {
+        *self.to_ui.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(to_ui);
+    }
+}
+
+impl std::fmt::Debug for Local {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Local")
+    }
+}
+
+/// Two handles are equal when they reach the same window.
+impl PartialEq for Local {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.to_ui, &other.to_ui)
+    }
+}
+
 /// One line from a client, and where its answer goes.
 pub(crate) struct Request {
     pub(crate) line: String,

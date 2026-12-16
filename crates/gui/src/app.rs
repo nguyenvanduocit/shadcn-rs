@@ -2318,9 +2318,20 @@ pub struct RunOptions {
     /// opaque background; white when unset. A transparent colour leaves those
     /// pixels transparent, for an offscreen app shown in a layered window.
     pub background: Option<Color>,
+    /// The app's own handle on this window's devtools
+    /// ([`crate::devtools::Local`]), connected as the window starts; the
+    /// socket ([`DebugTools::attach`]) is not needed for it.
+    pub devtools: Option<crate::devtools::Local>,
 }
 
 impl RunOptions {
+    /// Set [`devtools`](Self::devtools).
+    #[must_use]
+    pub fn devtools(mut self, local: crate::devtools::Local) -> Self {
+        self.devtools = Some(local);
+        self
+    }
+
     gui_api!(
         /// Set [`on_input`](Self::on_input).
         on_input: Option<crate::observe::InputObserver> => [],
@@ -2907,7 +2918,15 @@ where
     };
     // The devtools' mailbox is the window's, made in its turn: it ends as
     // the window closes.
-    let attached = attaching.then(|| pipeline.turn(|_| attach()).flatten()).flatten();
+    let mut attached = attaching.then(|| pipeline.turn(|_| attach()).flatten()).flatten();
+    if let Some(local) = &options.devtools {
+        let inbox = std::rc::Rc::clone(&attached.get_or_insert_with(Attached::default).inbox);
+        let to_ui = pipeline
+            .turn(|_| crate::mailbox::mailbox(move |req: crate::devtools::Request| inbox.borrow_mut().push_back(req)));
+        if let Some(to_ui) = to_ui {
+            local.connect(to_ui);
+        }
+    }
     if debug.overlay {
         pipeline.toggle_overlay();
     }
