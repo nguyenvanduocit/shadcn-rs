@@ -2722,25 +2722,22 @@ impl Local {
         Self::default()
     }
 
-    /// Runs each of `lines` on the window, in order; the receiver yields one
-    /// answer per line, as a socket client gets it. Before the window starts
-    /// (or after it closes) each answer is an error. Read the receiver off
-    /// the UI thread: the answers come between its frames.
-    pub fn run(&self, lines: Vec<String>) -> std::sync::mpsc::Receiver<String> {
+    /// Runs `line` on the window; the receiver yields its answer, as a socket client gets it. Before the window
+    /// starts (or after it closes) the answer is an error. Read the receiver off the UI thread: the answer comes
+    /// between its frames. Lines asked one after another run in that order, but each answers when it is done (a
+    /// `screenshot` waits for a frame), so each has its own receiver.
+    pub fn ask(&self, line: impl Into<String>) -> std::sync::mpsc::Receiver<String> {
+        let line = line.into();
         let (tx, rx) = std::sync::mpsc::channel();
         let to_ui = self
             .to_ui
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
-        for line in lines {
-            let sent = to_ui
-                .as_ref()
-                .is_some_and(|ui| ui.send(Request::new(line.clone(), tx.clone())).is_ok());
-            if !sent {
-                // The receiver is the caller's: it may have dropped it.
-                drop(tx.send(format!("error: no window answers `{line}`")));
-            }
+        let sent = to_ui.is_some_and(|ui| ui.send(Request::new(line.clone(), tx.clone())).is_ok());
+        if !sent {
+            // The receiver is the caller's: it may have dropped it.
+            drop(tx.send(format!("error: no window answers `{line}`")));
         }
         rx
     }
