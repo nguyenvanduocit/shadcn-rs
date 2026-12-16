@@ -16,15 +16,28 @@ pub struct SignalRef {
     pub id: u64,
     /// Caller-supplied name, when the signal was created with a label.
     pub label: Option<&'static str>,
+    /// Where the signal was made ([`Signal::created_at`]): what names an
+    /// unlabeled one.
+    pub created_at: Option<&'static std::panic::Location<'static>>,
 }
 
 crate::engine::parts_whole!(SignalRef);
 
 impl fmt::Display for SignalRef {
+    /// A labeled signal by its label; else by its id and where it was made,
+    /// `signal#658@app.rs:194` (the path after its last `src/`).
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.label {
-            Some(label) => write!(f, "{label}"),
-            None => write!(f, "signal#{}", self.id),
+        match (self.label, self.created_at) {
+            (Some(label), _) => write!(f, "{label}"),
+            (None, Some(at)) => {
+                let file = at.file();
+                let short = file
+                    .rsplit_once("src/")
+                    .or_else(|| file.rsplit_once("src\\"))
+                    .map_or(file, |(_, rest)| rest);
+                write!(f, "signal#{}@{short}:{}", self.id, at.line())
+            }
+            (None, None) => write!(f, "signal#{}", self.id),
         }
     }
 }

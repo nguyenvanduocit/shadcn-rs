@@ -48,8 +48,10 @@ pub const LOG_FRAMES: usize = 120;
 /// The commands, as `help` prints them.
 pub const HELP: &str = "\
 Selectors (SEL): @PATH (a node's path, e.g. @0/2/k7), #NAME or #NAME:N (the Nth node
-  named NAME, from 1), X,Y (the node under a point), or TEXT (a node showing exactly
-  TEXT, else the first whose text, value, placeholder or label contains it, any case).
+  named NAME, from 1), X,Y (the node under a point), or TEXT: a node whose text, value,
+  placeholder or label is TEXT exactly, then is TEXT in another case (in each, one that
+  takes a click first), then a link span, then the one control or node containing it, any
+  case (several containing it is an error that lists them).
   Quote text with spaces: click \"Save changes\".
 
 Inspect
@@ -297,6 +299,9 @@ pub(crate) trait Target {
     /// The last commit made: a frame presented with a later one shows
     /// what input sent since did.
     fn committed(&self) -> u64;
+    /// Whether motion plays: the UI's (a frame asked for the next) or the
+    /// compositor's on the frame on screen.
+    fn moving(&self) -> bool;
     fn send(&mut self, input: Input) -> Outcome;
     fn footprint(&self) -> Footprint;
     /// What each part of the pipeline holds (the memory report by owner).
@@ -350,6 +355,10 @@ impl Target for Showing<'_> {
         self.pipeline.committed()
     }
 
+    fn moving(&self) -> bool {
+        self.pipeline.animating() || !self.shown.moved.is_empty()
+    }
+
     fn send(&mut self, input: Input) -> Outcome {
         // Made now by the agent's step, on the UI thread: what the
         // compositor scrolled reaches it with the next input or frame the
@@ -398,6 +407,10 @@ pub(crate) enum Done {
     /// the frame that shows it there is presented. Input lands by the
     /// frame on screen, the devtools' as the platform's.
     Again(String),
+    /// The screen does not show its node where it is laid out yet (a
+    /// commit not presented, motion under way): run it again once a later
+    /// frame is presented, within [`AGAIN_WAIT`] however many it takes.
+    Wait(String),
 }
 
 /// How many times a command may scroll its node toward view before it
@@ -458,7 +471,7 @@ fn execute_one(target: &mut dyn Target, log: &FrameLog, words: &[String]) -> Res
         ($sel:expr) => {
             match point_of(&*target, $sel)? {
                 Aim::At(x, y, about) => (x, y, about),
-                Aim::Wait(why) => return Ok(Done::Again(why)),
+                Aim::Wait(why) => return Ok(Done::Wait(why)),
             }
         };
     }
@@ -842,47 +855,107 @@ fn pick(frame: &Frame, sel: &str) -> Result<Pick, String> {
     pick_text(frame, sel)
 }
 
-/// The nodes showing `sel` exactly, in paint order, then those containing it
-/// (any case): what a text selector may mean.
-fn text_matches(frame: &Frame, sel: &str) -> Vec<usize> {
-    let shown = |i: &usize| frame.node(*i).is_some_and(|n| !n.look.invisible);
+/// The shown nodes whose words ([`texts`]) are `sel` exactly, are `sel`
+/// in another case, and contain it in any case: each tier in paint order.
+fn text_tiers(frame: &Frame, sel: &str) -> [Vec<usize>; 3] {
     let lower = sel.to_lowercase();
-    let exact = frame
-        .entries()
-        .map(|(i, _)| i)
-        .filter(shown)
-        .filter(|&i| texts(frame, i).contains(&sel));
-    let within = frame
-        .entries()
-        .map(|(i, _)| i)
-        .filter(shown)
-        .filter(|&i| !texts(frame, i).contains(&sel))
-        .filter(|&i| texts(frame, i).iter().any(|t| t.to_lowercase().contains(&lower)));
-    exact.chain(within).collect()
+    let mut tiers: [Vec<usize>; 3] = Default::default();
+    for (i, n) in frame.entries() {
+        if n.look.invisible {
+            continue;
+        }
+        let words = texts(frame, i);
+        let tier = if words.contains(&sel) {
+            0
+        } else if words.iter().any(|t| t.to_lowercase() == lower) {
+            1
+        } else if words.iter().any(|t| t.to_lowercase().contains(&lower)) {
+            2
+        } else {
+            continue;
+        };
+        if let Some(t) = tiers.get_mut(tier) {
+            t.push(i);
+        }
+    }
+    tiers
 }
 
-/// A text selector: a node showing it exactly, a link span, then a node containing it.
+/// The nodes showing `sel` exactly, in paint order, then in another case,
+/// then those containing it (any case): what a text selector may mean.
+fn text_matches(frame: &Frame, sel: &str) -> Vec<usize> {
+    text_tiers(frame, sel).concat()
+}
+
+/// The node that takes a click for node `i`: it, or the nearest node it
+/// sits in that has a click handler and is not disabled.
+fn clicked_for(frame: &Frame, i: usize) -> Option<usize> {
+    frame.ancestors(i).find(|&a| {
+        frame
+            .behaviour(a)
+            .is_some_and(|b| b.handlers.click.is_some() && !b.disabled)
+    })
+}
+
+/// A text selector (ADR-0010): a node showing it exactly, then one showing
+/// it in another case, then a link span, then a node containing it. In each
+/// tier one that takes a click (itself or a node it sits in) goes first, so
+/// "Back" means the button, not a message that says it. A text only
+/// contained in several things that are not one control is ambiguous: the
+/// error lists them, to be named by exact text, `#NAME` or `@PATH`.
 fn pick_text(frame: &Frame, sel: &str) -> Result<Pick, String> {
-    let shown = |i: &usize| frame.node(*i).is_some_and(|n| !n.look.invisible);
-    if let Some(i) = frame
-        .entries()
-        .map(|(i, _)| i)
-        .filter(shown)
-        .find(|&i| texts(frame, i).contains(&sel))
-    {
-        return Ok(Pick::Node(i));
+    let [exact, cased, within] = text_tiers(frame, sel);
+    for tier in [&exact, &cased] {
+        if let Some(&i) = tier
+            .iter()
+            .find(|&&i| clicked_for(frame, i).is_some())
+            .or_else(|| tier.first())
+        {
+            return Ok(Pick::Node(i));
+        }
     }
     if let Some(b) = frame.span_bounds(sel) {
         return Ok(Pick::Point(b.x + b.width / 2.0, b.y + b.height / 2.0));
     }
-    let lower = sel.to_lowercase();
-    frame
-        .entries()
-        .map(|(i, _)| i)
-        .filter(shown)
-        .find(|&i| texts(frame, i).iter().any(|t| t.to_lowercase().contains(&lower)))
-        .map(Pick::Node)
-        .ok_or_else(|| format!("nothing on screen shows {sel:?} (try `find`, or `tree`)"))
+    // One candidate per control: a button's text and its label are one.
+    let mut controls: Vec<(usize, usize)> = Vec::new();
+    let mut others = Vec::new();
+    for &i in &within {
+        match clicked_for(frame, i) {
+            Some(c) if controls.iter().all(|&(_, seen)| seen != c) => controls.push((i, c)),
+            Some(_) => {}
+            None => others.push(i),
+        }
+    }
+    let candidates: Vec<usize> = if controls.is_empty() {
+        others
+    } else {
+        controls.into_iter().map(|(i, _)| i).collect()
+    };
+    match candidates.as_slice() {
+        [] => Err(format!("nothing on screen shows {sel:?} (try `find`, or `tree`)")),
+        [i] => Ok(Pick::Node(*i)),
+        many => {
+            const LISTED: usize = 8;
+            let mut listed: Vec<String> = many
+                .iter()
+                .take(LISTED)
+                .map(|&i| format!("  {}", label(frame, i)))
+                .collect();
+            if many.len() > LISTED {
+                listed.push(format!(
+                    "  … {} more (`find {sel}` lists them)",
+                    many.len().saturating_sub(LISTED)
+                ));
+            }
+            Err(format!(
+                "{sel:?} is not the exact text of anything on screen, and {} nodes contain it; name one by its exact \
+                 text, #NAME or @PATH:\n{}",
+                many.len(),
+                listed.join("\n")
+            ))
+        }
+    }
 }
 
 /// The node a selector names (a point names the node under it).
@@ -992,16 +1065,29 @@ fn point_of(target: &dyn Target, sel: &str) -> Result<Aim, String> {
         Pick::Point(x, y) => (x, y, None),
         Pick::Node(i) => {
             let n = frame.node(i).ok_or("the node is gone")?;
-            // The part of the box its clip shows: a node scrolled out of view
-            // cannot be pointed at.
-            let b = frame.window_rect(i, n.bounds(SIGHT));
+            // The part of the box its clip shows, where the screen shows
+            // them (a node the compositor moves is aimed at mid-move, as a
+            // person aims at it): a node scrolled out of view cannot be
+            // pointed at.
+            let b = shown_rect(frame, seen, i, n.bounds(SIGHT));
             let (mut x0, mut y0, mut x1, mut y1) = (b.x, b.y, b.right(), b.bottom());
-            if let Some(c) = frame.window_clip(n) {
+            let clippers = std::iter::successors(n.clipper, |&c| frame.node(c)?.clipper);
+            for c in clippers {
+                let Some(owner) = frame.node(c) else { continue };
+                let c = shown_rect(frame, seen, c, crate::clip::clip_box(owner));
                 (x0, y0, x1, y1) = (x0.max(c.x), y0.max(c.y), x1.min(c.right()), y1.min(c.bottom()));
             }
             let v = frame.viewport(SIGHT);
             (x0, y0, x1, y1) = (x0.max(v.x), y0.max(v.y), x1.min(v.right()), y1.min(v.bottom()));
             if x1 <= x0 || y1 <= y0 {
+                // Motion may be bringing it in (a sheet sliding on screen),
+                // or the screen does not show the last commit yet.
+                if settling(target) {
+                    return Ok(Aim::Wait(format!(
+                        "{} is out of view while the screen settles\n",
+                        label(frame, i)
+                    )));
+                }
                 return Err(format!(
                     "{} is out of view (scroll it in with `wheel DY SEL`, or use `activate`)",
                     label(frame, i)
@@ -1049,13 +1135,46 @@ fn point_of(target: &dyn Target, sel: &str) -> Result<Aim, String> {
     // is no failure: the command runs again once a later frame is
     // presented ([`Done::Again`]), and only a frame that shows the node
     // where it is laid out and still puts something else there fails it.
+    // Motion under way shows it elsewhere for now: once it settles, the
+    // screen shows it where it is laid out.
     match takes_for.filter(|&a| moved_since(frame, seen, a)) {
         Some(i) => Ok(Aim::Wait(format!(
             "{} is laid out where the frame on screen does not show it yet: waited for the next\n",
             label(frame, i)
         ))),
+        None if settling(target) => Ok(Aim::Wait(format!("{why}, while the screen settles\n"))),
         None => Err(why),
     }
+}
+
+/// Whether what the screen shows may still change by itself: motion plays,
+/// or the last commit is not presented yet.
+fn settling(target: &dyn Target) -> bool {
+    target.moving() || target.presented().is_some_and(|p| p.commit < target.committed())
+}
+
+/// `rect`, of node `i`, in the window where `seen`, the frame on screen,
+/// shows it: laid out, moved by the compositor's motion of the node and of
+/// each node it sits in ([`Presented::moved`]).
+fn shown_rect(
+    frame: &Frame,
+    seen: Option<&Presented>,
+    i: usize,
+    rect: crate::geometry::Bounds,
+) -> crate::geometry::Bounds {
+    let laid = frame.window_rect(i, rect);
+    let Some(seen) = seen.filter(|p| !p.moved.is_empty()) else {
+        return laid;
+    };
+    let (dx, dy) = frame
+        .ancestors(i)
+        .filter_map(|a| frame.node(a))
+        .filter_map(|n| {
+            let key = crate::compositor::NodeKey::of(n.id);
+            seen.moved.iter().find(|(k, _)| *k == key).map(|(_, d)| *d)
+        })
+        .fold((0.0, 0.0), |(x, y), (dx, dy)| (x + dx, y + dy));
+    laid.translated(dx, dy)
 }
 
 /// Where a command that names a node puts the pointer.
@@ -1105,11 +1224,8 @@ fn sample(frame: &Frame, seen: Option<&Presented>, sel: &str) -> String {
         return "gone".to_owned();
     };
     let b = frame.window_rect(i, n.bounds(SIGHT));
-    let key = crate::compositor::NodeKey::of(n.id);
-    let (dx, dy) = seen
-        .and_then(|p| p.moved.iter().find(|(k, _)| *k == key).map(|(_, d)| *d))
-        .unwrap_or((0.0, 0.0));
-    let mut out = format!("box {b}  shown {:.1},{:.1}", b.x + dx, b.y + dy);
+    let shown = shown_rect(frame, seen, i, n.bounds(SIGHT));
+    let mut out = format!("box {b}  shown {:.1},{:.1}", shown.x, shown.y);
     let l = &n.look;
     if l.opacity < 1.0 {
         out.push_str(&format!("  opacity {:.3}", l.opacity));
@@ -2166,6 +2282,9 @@ impl Session {
                     scrolled.push_str(&what);
                     self.draw()?;
                 }
+                Done::Wait(_) => {
+                    self.draw()?;
+                }
                 done => return Ok((scrolled, done)),
             }
         }
@@ -2177,7 +2296,7 @@ impl Session {
         let words = split(line)?;
         let (scrolled, done) = self.presented_then(&words)?;
         match done {
-            Done::Again(_) => Err(format!("{scrolled}the node does not stay in view")),
+            Done::Again(_) | Done::Wait(_) => Err(format!("{scrolled}the node does not stay in view")),
             Done::Text(t) => Ok(t),
             Done::Acted(what) => Ok(format!("{scrolled}{what}\n{}", self.draw()?)),
             Done::Frame => self.draw().map(|r| r.to_string()),
@@ -2202,10 +2321,7 @@ impl Session {
     fn record(&mut self, sel: String, frames: usize) -> Result<String, String> {
         let (tx, rx) = std::sync::mpsc::channel();
         let mut rec = Recording {
-            req: Request {
-                line: String::new(),
-                answer: tx,
-            },
+            req: Request::new(String::new(), tx),
             sel,
             left: frames,
             lines: String::new(),
@@ -2593,6 +2709,50 @@ fn connect(socket: &Path) -> std::io::Result<std::net::TcpStream> {
 pub(crate) struct Request {
     pub(crate) line: String,
     pub(crate) answer: std::sync::mpsc::Sender<String>,
+    /// Whether the UI thread took it, and whether its client was told it
+    /// failed: a request given up on is never run.
+    ticket: Ticket,
+}
+
+impl Request {
+    pub(crate) fn new(line: String, answer: std::sync::mpsc::Sender<String>) -> Self {
+        Self {
+            line,
+            answer,
+            ticket: Ticket::default(),
+        }
+    }
+}
+
+/// Who settled a request first: the UI thread taking it to run, or its
+/// client's wait running out ([`serve`]). Shared by the two threads, so a
+/// request whose client was told it did not run never runs later (a
+/// window that draws no frame, or a UI thread busy past [`ANSWER_WITHIN`]).
+#[derive(Clone, Default)]
+struct Ticket(std::sync::Arc<std::sync::atomic::AtomicU8>);
+
+impl Ticket {
+    /// The UI thread took the request.
+    const TAKEN: u8 = 1;
+    /// Its client stopped waiting and was answered.
+    const GIVEN_UP: u8 = 2;
+
+    /// The UI thread takes the request to run it (or run it again):
+    /// whether it may, its client still waiting.
+    fn take(&self) -> bool {
+        self.0.fetch_or(Self::TAKEN, std::sync::atomic::Ordering::AcqRel) & Self::GIVEN_UP == 0
+    }
+
+    /// The client stops waiting: whether the UI thread had taken the
+    /// request (it ran, or runs), else it never will.
+    fn give_up(&self) -> bool {
+        self.0.fetch_or(Self::GIVEN_UP, std::sync::atomic::Ordering::AcqRel) & Self::TAKEN != 0
+    }
+
+    /// Whether its client was answered already.
+    fn given_up(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::Acquire) & Self::GIVEN_UP != 0
+    }
 }
 
 /// Listen on `path` for clients; each line they send reaches the UI thread
@@ -2609,8 +2769,17 @@ pub(crate) fn listen(path: &Path, to_ui: crate::mailbox::Sender<Request>) -> std
         .name("gui-devtools".to_owned())
         .spawn(move || {
             for stream in listener.incoming().filter_map(Result::ok) {
-                let Ok(reader) = stream.try_clone() else { continue };
-                serve(std::io::BufReader::new(reader), stream, &to_ui);
+                let to_ui = to_ui.clone();
+                // Each client on its own thread: a `record` from one waits
+                // for frames while a `click` from another makes them.
+                let spawned = std::thread::Builder::new()
+                    .name("gui-devtools-client".to_owned())
+                    .spawn(move || {
+                        let Ok(reader) = stream.try_clone() else { return };
+                        serve(std::io::BufReader::new(reader), stream, &to_ui);
+                    });
+                // No thread to serve it: the client is closed unanswered.
+                drop(spawned);
             }
         })?;
     Ok(())
@@ -2631,20 +2800,27 @@ pub(crate) fn listen(path: &Path, to_ui: crate::mailbox::Sender<Request>) -> std
         .name("gui-devtools".to_owned())
         .spawn(move || {
             for stream in listener.incoming().filter_map(Result::ok) {
-                // A client that never sends its token holds no one up for long.
-                if stream.set_read_timeout(Some(ANSWER_WITHIN)).is_err() {
-                    continue;
-                }
-                let Ok(reader) = stream.try_clone() else { continue };
-                let mut reader = std::io::BufReader::new(reader);
-                let mut first = String::new();
-                if reader.read_line(&mut first).is_err() || !same(first.trim().as_bytes(), token.as_bytes()) {
-                    continue;
-                }
-                if stream.set_read_timeout(None).is_err() {
-                    continue;
-                }
-                serve(reader, stream, &to_ui);
+                let (to_ui, token) = (to_ui.clone(), token.clone());
+                // Each client on its own thread (as on Unix): one that never
+                // sends its token holds up only its own, for a while.
+                let spawned = std::thread::Builder::new()
+                    .name("gui-devtools-client".to_owned())
+                    .spawn(move || {
+                        if stream.set_read_timeout(Some(ANSWER_WITHIN)).is_err() {
+                            return;
+                        }
+                        let Ok(reader) = stream.try_clone() else { return };
+                        let mut reader = std::io::BufReader::new(reader);
+                        let mut first = String::new();
+                        if reader.read_line(&mut first).is_err() || !same(first.trim().as_bytes(), token.as_bytes()) {
+                            return;
+                        }
+                        if stream.set_read_timeout(None).is_err() {
+                            return;
+                        }
+                        serve(reader, stream, &to_ui);
+                    });
+                drop(spawned);
             }
         })?;
     Ok(())
@@ -2685,22 +2861,37 @@ fn serve(reader: impl std::io::BufRead, mut writer: impl std::io::Write, to_ui: 
             continue;
         }
         let (tx, rx) = std::sync::mpsc::channel();
-        let answer = if to_ui
-            .send(Request {
-                line: line.clone(),
-                answer: tx,
-            })
-            .is_ok()
-        {
-            rx.recv_timeout(ANSWER_WITHIN).unwrap_or_else(|_| {
-                "error: the window did not answer (hidden or minimised windows draw no frames)".to_owned()
-            })
+        let req = Request::new(line.clone(), tx);
+        let ticket = req.ticket.clone();
+        let answer = if to_ui.send(req).is_ok() {
+            rx.recv_timeout(ANSWER_WITHIN)
+                .unwrap_or_else(|_| given_up(&ticket, &rx))
         } else {
             "error: the app is gone".to_owned()
         };
         if writeln!(writer, "> {line}\n{answer}\n").is_err() {
             break;
         }
+    }
+}
+
+/// The answer to a request whose client waited [`ANSWER_WITHIN`] for it:
+/// what the UI thread answered meanwhile, else whether it ran. One it had
+/// not taken never runs ([`Ticket`]).
+fn given_up(ticket: &Ticket, rx: &std::sync::mpsc::Receiver<String>) -> String {
+    let taken = ticket.give_up();
+    // Answered as the wait ran out.
+    if let Ok(answer) = rx.try_recv() {
+        return answer;
+    }
+    let within = ANSWER_WITHIN.as_secs();
+    if taken {
+        format!(
+            "error: taken and run (an act it made is done), but no frame came within {within} s to report on (a \
+             hidden or minimised window draws no frames; selectors meanwhile read the last frame drawn)"
+        )
+    } else {
+        format!("error: not run: the window did not take it within {within} s (it is busy or stopped); it never will")
     }
 }
 
@@ -2735,14 +2926,19 @@ pub(crate) const RECORD_POLL: Duration = Duration::from_millis(2);
 /// those it has: a second under what its client waits.
 const RECORD_WAIT: Duration = Duration::from_secs(9);
 
-/// A command that scrolled its node into view, waiting for a frame that
-/// shows it there to be presented.
+/// A command that scrolled its node into view, or whose node the screen
+/// does not show where it is laid out yet, waiting for a frame that shows
+/// it there to be presented.
 struct Rerun {
     req: Request,
     /// What it scrolled so far.
     scrolled: String,
-    /// The commit it saw: a frame presented with a later one shows it.
-    after: u64,
+    /// What it waits for: a frame presented with a later commit than this
+    /// one, which shows what it scrolled, or ([`Done::Wait`]) any frame
+    /// presented after this one.
+    after: Until,
+    /// Why it waits, when the screen does not show its node there yet.
+    waited: String,
     /// How many times it scrolled.
     tries: usize,
     /// When it began to wait, on the UI clock: past [`AGAIN_WAIT`] it is
@@ -2750,6 +2946,24 @@ struct Rerun {
     since: Duration,
     /// The timer that answers it then ([`Attached::deadline`]).
     wake: Option<crate::clock::TimerId>,
+}
+
+/// What a [`Rerun`] waits to see presented.
+#[derive(Clone, Copy)]
+enum Until {
+    /// A frame of a later commit than this one.
+    Commit(u64),
+    /// A later frame than this one.
+    Frame(u64),
+}
+
+impl Until {
+    fn reached(self, seen: Option<&Presented>) -> bool {
+        match self {
+            Self::Commit(c) => seen.is_some_and(|p| p.commit > c),
+            Self::Frame(f) => seen.is_some_and(|p| p.frame > f),
+        }
+    }
 }
 
 /// How long a command waits for the frame that shows its node in view.
@@ -2760,17 +2974,17 @@ impl Attached {
     /// presented shows in view; whether a frame is due for one.
     pub(crate) fn run(&mut self, target: &mut dyn Target) -> bool {
         let now = crate::clock::current_time();
-        let shown = target.presented().map_or(0, |p| p.commit);
         let (ready, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut *self.again.borrow_mut())
             .into_iter()
-            .partition(|r| shown > r.after);
+            .partition(|r| r.after.reached(target.presented()));
         self.again.borrow_mut().extend(waiting);
         // A frame is due until the one each waits for is presented.
         let mut due = !self.again.borrow().is_empty();
         let arrived = std::iter::from_fn(|| self.inbox.borrow_mut().pop_front()).map(|req| Rerun {
             req,
             scrolled: String::new(),
-            after: 0,
+            after: Until::Commit(0),
+            waited: String::new(),
             tries: 0,
             since: now,
             wake: None,
@@ -2788,6 +3002,10 @@ impl Attached {
             if let Some(w) = wake {
                 crate::clock::cancel(w);
             }
+            // Its client was told it did not run: it never does.
+            if !req.ticket.take() {
+                continue;
+            }
             let done = split(&req.line).and_then(|w| execute(target, &self.log, &w));
             match done {
                 Ok(Done::Again(what)) if tries < AGAIN => {
@@ -2796,8 +3014,29 @@ impl Attached {
                     self.again.borrow_mut().push(Rerun {
                         req,
                         scrolled: format!("{scrolled}{what}"),
-                        after: target.committed(),
+                        after: Until::Commit(target.committed()),
+                        waited: String::new(),
                         tries: tries.saturating_add(1),
+                        since,
+                        wake,
+                    });
+                }
+                Ok(Done::Wait(why)) if now.saturating_sub(since) >= AGAIN_WAIT => drop(req.answer.send(format!(
+                    "error: {scrolled}{}: still after {} s",
+                    why.trim_end_matches('\n'),
+                    AGAIN_WAIT.as_secs()
+                ))),
+                // Not counted as a scroll is: bounded by its deadline.
+                Ok(Done::Wait(why)) => {
+                    due = true;
+                    let wake = Some(self.deadline(since));
+                    let seen = target.presented().map_or(0, |p| p.frame);
+                    self.again.borrow_mut().push(Rerun {
+                        req,
+                        scrolled,
+                        after: Until::Frame(seen),
+                        waited: why,
+                        tries,
                         since,
                         wake,
                     });
@@ -2886,11 +3125,21 @@ impl Attached {
                 if now.saturating_sub(r.since) < AGAIN_WAIT {
                     return true;
                 }
-                drop(r.req.answer.send(format!(
-                    "error: {}no frame showing it was presented within {} s (the window is hidden or stopped)",
-                    r.scrolled,
-                    AGAIN_WAIT.as_secs()
-                )));
+                let answer = if r.waited.is_empty() {
+                    format!(
+                        "error: {}no frame showing it was presented within {} s (the window is hidden or stopped)",
+                        r.scrolled,
+                        AGAIN_WAIT.as_secs()
+                    )
+                } else {
+                    format!(
+                        "error: {}{}: still after {} s (or the window is hidden or stopped)",
+                        r.scrolled,
+                        r.waited.trim_end_matches('\n'),
+                        AGAIN_WAIT.as_secs()
+                    )
+                };
+                drop(r.req.answer.send(answer));
                 false
             });
         })
@@ -2905,6 +3154,11 @@ impl Attached {
     ) {
         self.log.push(report.clone());
         for (req, what, shot) in self.waiting.drain(..) {
+            // Its client was answered already: no screenshot is written
+            // for it now.
+            if req.ticket.given_up() {
+                continue;
+            }
             let mut answer = String::new();
             if !what.is_empty() {
                 answer.push_str(&format!("{what}\n"));
@@ -3252,10 +3506,10 @@ frame 2 at Ts took Tms (build Tms layout Tms paint Tms, most in layout): click (
         let shown = s.scenario().shown();
         let mut attached = Attached::default();
         let (tx, rx) = std::sync::mpsc::channel();
-        attached.inbox.borrow_mut().push_back(Request {
-            line: "click #one".to_owned(),
-            answer: tx,
-        });
+        attached
+            .inbox
+            .borrow_mut()
+            .push_back(Request::new("click #one".to_owned(), tx));
         attached.run(&mut Showing::new(s.scenario().pipeline_mut(), &shown));
         assert_eq!(attached.again.borrow().len(), 1, "it waits for a frame of the swap");
         assert!(rx.try_recv().is_err(), "not answered yet");
@@ -3336,10 +3590,10 @@ frame 2 at Ts took Tms (build Tms layout Tms paint Tms, most in layout): click (
         let (mut s, hits) = long_list();
         let mut attached = Attached::default();
         let (tx, rx) = std::sync::mpsc::channel();
-        attached.inbox.borrow_mut().push_back(Request {
-            line: "click \"#40\"".to_owned(),
-            answer: tx,
-        });
+        attached
+            .inbox
+            .borrow_mut()
+            .push_back(Request::new("click \"#40\"".to_owned(), tx));
         // The frame on screen stays the one before the scroll.
         let shown = s.scenario().shown();
         let t0 = crate::clock::current_time();
@@ -3504,10 +3758,7 @@ frame 2 at Ts took Tms (build Tms layout Tms paint Tms, most in layout): click (
             let (mut s, _) = long_list();
             let mut attached = Attached::default();
             let (tx, rx) = std::sync::mpsc::channel();
-            attached.inbox.borrow_mut().push_back(Request {
-                line: line.to_owned(),
-                answer: tx,
-            });
+            attached.inbox.borrow_mut().push_back(Request::new(line.to_owned(), tx));
             let shown = s.scenario().shown();
             attached.run(&mut Showing::new(s.scenario().pipeline_mut(), &shown));
             assert_eq!(attached.again.borrow().len(), 1, "{line} waits for its frame");
@@ -3523,10 +3774,10 @@ frame 2 at Ts took Tms (build Tms layout Tms paint Tms, most in layout): click (
         let (mut s, hits) = long_list();
         let mut attached = Attached::default();
         let (tx, rx) = std::sync::mpsc::channel();
-        attached.inbox.borrow_mut().push_back(Request {
-            line: "click \"#40\"".to_owned(),
-            answer: tx,
-        });
+        attached
+            .inbox
+            .borrow_mut()
+            .push_back(Request::new("click \"#40\"".to_owned(), tx));
         let shown = s.scenario().shown();
         let t0 = crate::clock::current_time();
         attached.run(&mut Showing::new(s.scenario().pipeline_mut(), &shown));

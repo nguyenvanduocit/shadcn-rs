@@ -699,6 +699,11 @@ impl Pipeline {
         self.commits
     }
 
+    /// Whether the last frame asked for another: motion plays.
+    pub(crate) fn animating(&self) -> bool {
+        self.animating
+    }
+
     /// The input state between frames, for tests to look into.
     #[cfg(test)]
     pub(crate) fn input_state(&self) -> &InputState {
@@ -2872,9 +2877,7 @@ where
     C: FnOnce() -> Element + Clone + 'static,
 {
     let debug = options.debug;
-    let attached = (debug.attach || std::env::var_os("GUI_DEVTOOLS").is_some())
-        .then(attach)
-        .flatten();
+    let attaching = debug.attach || std::env::var_os("GUI_DEVTOOLS").is_some();
     // The window's own decorations, around the app when it draws them.
     let chrome = reactive::Signal::new(Chrome::default());
     let actions = Actions::default();
@@ -2893,11 +2896,14 @@ where
         let at = Instant::now();
         let _turn = clock::Turn::at(at);
         crate::field::turn(at);
-        Pipeline::made(debug.log || attached.is_some(), |t| {
+        Pipeline::made(debug.log || attaching, |t| {
             crate::environment::put_reduced_motion(t, reduced);
             decoration::decorate(chrome, decorations, setup())
         })
     };
+    // The devtools' mailbox is the window's, made in its turn: it ends as
+    // the window closes.
+    let attached = attaching.then(|| pipeline.turn(|_| attach()).flatten()).flatten();
     if debug.overlay {
         pipeline.toggle_overlay();
     }

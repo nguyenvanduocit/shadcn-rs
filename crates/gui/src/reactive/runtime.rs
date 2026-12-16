@@ -2249,6 +2249,7 @@ impl Runtime {
         SignalRef {
             id: self.id_of(i).map_or(u64::MAX, NodeId::as_u64),
             label: self.slot(i).and_then(|n| n.label),
+            created_at: self.slot(i).map(|n| n.created_at),
         }
     }
 

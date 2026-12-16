@@ -1192,10 +1192,15 @@ mod tests {
     #[test]
     fn trace_labels_are_formatted_only_when_displayed() {
         let calls = std::cell::Cell::new(0);
-        let signal = crate::reactive::SignalRef { id: 23, label: None };
+        let signal = crate::reactive::SignalRef {
+            id: 23,
+            label: None,
+            created_at: None,
+        };
         let named = crate::reactive::SignalRef {
             id: 7,
             label: Some("toast"),
+            created_at: None,
         };
         let calls = &calls;
         let items = [named, signal].map(|item| {
