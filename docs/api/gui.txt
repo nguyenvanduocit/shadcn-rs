@@ -12484,6 +12484,7 @@ pub fn gui::element::Node<K>::width<M>(self, impl gui::value::IntoValue<gui::sty
 pub fn gui::element::Node<K>::width<M>(self, impl gui::value::IntoValue<gui::style::Length, M>) -> Self
 pub fn gui::element::Node<K>::width<M>(self, impl gui::value::IntoValue<gui::style::Length, M>) -> Self
 pub fn gui::element::Node<K>::width<M>(self, impl gui::value::IntoValue<gui::style::Length, M>) -> Self
+pub fn gui::element::Node<K>::window_drag<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
 pub fn gui::element::Node<K>::with_interaction(self, impl core::ops::function::FnOnce(Self, gui::interact::Interaction) -> Self) -> Self
 pub fn gui::element::Node<alloc::vec::Vec<gui::element::Element>>::child(self, impl gui::element::IntoElement) -> Self
 pub fn gui::element::Node<alloc::vec::Vec<gui::element::Element>>::children<E: gui::element::IntoElement>(self, impl core::iter::traits::collect::IntoIterator<Item = E>) -> Self

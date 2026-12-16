@@ -50,7 +50,8 @@ testing = ["objc2-app-kit/NSGraphicsContext", "objc2-core-graphics/CGEvent", "ob
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 block2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSAppleEventManager", "NSArray", "NSData", "NSDate", "NSDictionary", "NSEnumerator", "NSGeometry", "NSNotification", "NSNull", "NSObject", "NSOperation", "NSProcessInfo", "NSString", "NSValue"] }
+# NSUserDefaults: the title-bar double-click setting (`AppleActionOnDoubleClick`, WINDOW-DRAG).
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSAppleEventManager", "NSArray", "NSData", "NSDate", "NSDictionary", "NSEnumerator", "NSGeometry", "NSNotification", "NSNull", "NSObject", "NSOperation", "NSProcessInfo", "NSString", "NSUserDefaults", "NSValue"] }
 # NSEvent: a local monitor takes each scroll event to the app's window
 # whole, its phases and time (the toolkit's wheel events carry them; winit
 # 0.30 folds them into one); NSWindow and NSView, the window it goes to and

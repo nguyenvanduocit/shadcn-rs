@@ -987,6 +987,7 @@ const SETTERS: &[&str] = &[
     "aria_auto_complete",
     "aria_hidden",
     "pass_through_all",
+    "window_drag",
     "inert",
     "dormant",
     "dormant_when",
@@ -1034,6 +1035,7 @@ fn every_attribute_setter_takes_a_closure() {
         .aria_auto_complete(|| AutoComplete::List)
         .aria_hidden(|| true)
         .pass_through_all(|| true)
+        .window_drag(|| true)
         .inert(|| true)
         .dormant(|| true)
         .dormant_when(|| false)

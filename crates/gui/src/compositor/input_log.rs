@@ -80,7 +80,9 @@
 //!   whole before the input after).
 //! - What the platform told of its window is a line of its own, in order
 //!   with the events: `resize <w> <h> <scale>`, `focus`, `visible`,
-//!   `hidden`, `chrome <flags> "<title>"`, `access on|off`, `quit`. A replay of a log
+//!   `hidden`, `chrome <flags> "<title>"`, `access on|off`, `quit`, and
+//!   `window-drag <clicks>` (a press at the pointer moved the window, or
+//!   was a title-bar double click: the UI got nothing). A replay of a log
 //!   that has them follows them in sequence (`super::replay`).
 //!
 //! A window's log is written where each input is taken: by the render
@@ -218,6 +220,16 @@ pub enum Told {
     },
     /// The window closes.
     Quit,
+    /// A primary press at the pointer landed on a part of the frame shown
+    /// that moves the window ([`crate::compositor::window_part_at`]): the
+    /// platform handed it to the window server (`clicks` 1) or ran the
+    /// title-bar double-click action (`clicks` 2), and the UI never saw it
+    /// (WINDOW-DRAG, D464). Logged as the platform's decision, so a replay
+    /// sends the UI nothing for it and never judges it again.
+    WindowDrag {
+        /// The press's click count: 1, or 2 for a double click.
+        clicks: u8,
+    },
 }
 
 /// A wheel's delta as winit gives it, positive moving the content down and
@@ -894,6 +906,7 @@ fn told_text(t: &Told) -> String {
             text: Some(text),
         } => format!("paste {len} {}", quote(text)),
         Told::Quit => "quit".to_owned(),
+        Told::WindowDrag { clicks } => format!("window-drag {clicks}"),
     }
 }
 
@@ -973,6 +986,9 @@ fn parse_told(w: &[&str]) -> Result<Option<Told>, String> {
             })
         }
         ["quit"] => Told::Quit,
+        ["window-drag", clicks] => Told::WindowDrag {
+            clicks: clicks.parse().map_err(|_| format!("not a click count: {clicks}"))?,
+        },
         _ => return Ok(None),
     }))
 }
@@ -2511,6 +2527,23 @@ mod tests {
             Ok(mut back) if back.events.len() == 1 => back.events.remove(0).event,
             other => panic!("{text} read back as {other:?}"),
         }
+    }
+
+    /// Class 37 (WINDOW-DRAG): the platform's decision is logged and read
+    /// back as it was, both counts, so a replay re-judges nothing; a bad
+    /// count is refused with its line, never read as another event.
+    #[test]
+    fn a_window_drag_round_trips_with_its_click_count() {
+        for clicks in [1, 2] {
+            let told = Event::Told(Told::WindowDrag { clicks });
+            assert_eq!(round_trip(told.clone()), told);
+        }
+        assert_eq!(
+            parse_told(&["window-drag", "2"]),
+            Ok(Some(Told::WindowDrag { clicks: 2 }))
+        );
+        assert!(parse_told(&["window-drag", "x"]).is_err());
+        assert_eq!(parse_told(&["window-drag"]), Ok(None), "a short line is no told event");
     }
 
     #[test]

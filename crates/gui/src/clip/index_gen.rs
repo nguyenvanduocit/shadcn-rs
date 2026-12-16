@@ -289,6 +289,7 @@ fn case(rng: &mut Rng, base: &Presented) -> Presented {
             cursor: None,
             drawing: false,
             below_modal: false,
+            window: crate::compositor::WindowPart::App,
         });
     }
     p.hits = hits.into();
@@ -965,6 +966,7 @@ fn fresh_box(rng: &mut Rng, target: crate::compositor::HitTarget, transform: u32
         cursor: None,
         drawing: false,
         below_modal: false,
+        window: crate::compositor::WindowPart::App,
     }
 }
 

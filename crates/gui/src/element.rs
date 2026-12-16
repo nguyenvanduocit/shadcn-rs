@@ -357,6 +357,8 @@ pub(crate) struct Attrs {
     dormant_when: bool,
     /// Clicks pass through it and its subtree ([`Div::pass_through_all`]).
     pub(crate) pass_through_all: bool,
+    /// A press on it moves the window ([`Div::window_drag`]).
+    pub(crate) window_drag: bool,
     /// Tab visits its children last first ([`Div::tab_children_reversed`]).
     pub(crate) tab_reversed: bool,
     /// [`Div::aria_pos_in_set`]'s position and size as each was given:
@@ -2702,6 +2704,38 @@ impl<K> Node<K> {
     #[must_use]
     pub fn pass_through_all<M>(self, on: impl crate::value::IntoValue<bool, M>) -> Self {
         self.attr("pass_through_all", on, |a, v| a.pass_through_all = v)
+    }
+
+    /// While `on`, a primary press on this node moves the window, as a
+    /// press on a title bar does (WINDOW-DRAG, D464, D465): the window
+    /// server follows the pointer, and the press never reaches the app.
+    ///
+    /// The nearest node up the tree that is marked or that handles
+    /// presses decides: a marked node inside a clickable card moves the
+    /// window, and a button inside a marked row is pressed. A node handles
+    /// presses when it has a click, press, release, drag, secondary-click,
+    /// long-press or touch handler, takes focus, is a text field, holds a
+    /// link, or is a scroll container its user scrolls; a disabled button
+    /// keeps its handlers and still does, so enabling it never changes
+    /// what moves the window (a disabled node with focus alone does not
+    /// take focus, and so does not count). Hover, pointer-move and wheel
+    /// handlers do not. A layer
+    /// (a popover, a menu) never inherits the mark from the node it is
+    /// anchored in. Nothing moves the window while a modal layer is open
+    /// above the node, while a layer that a press outside dismisses is
+    /// open (the press closes it), or in full screen.
+    ///
+    /// The same on every title bar ([`crate::window::TitleBar`]): under
+    /// `Native` it marks content the window can be moved by. Under
+    /// `Transparent` and `Unified` on macOS, only marked nodes move the
+    /// window: the rest of the bar takes the app's presses, and an app
+    /// that marks nothing cannot be moved with the mouse (the Window
+    /// menu's Move & Resize and the keyboard still work). A double click
+    /// on a marked node does what the system's title-bar setting says
+    /// (zoom, minimize or nothing).
+    #[must_use]
+    pub fn window_drag<M>(self, on: impl crate::value::IntoValue<bool, M>) -> Self {
+        self.attr("window_drag", on, |a, v| a.window_drag = v)
     }
 
     /// `f` as a handler of this node: run inside the component instance

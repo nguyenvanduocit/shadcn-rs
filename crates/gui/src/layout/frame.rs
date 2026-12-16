@@ -1001,6 +1001,10 @@ pub struct Behaviour {
     /// activation, read as disabled; its own handlers do not run.
     pub(crate) disabled: bool,
     pub(crate) pass_through: bool,
+    /// Its own mark ([`crate::Div::window_drag`]), not inherited: paint
+    /// resolves what a press on it does to the window
+    /// ([`crate::compositor::Hit::window`]).
+    pub(crate) window_drag: bool,
     pub(crate) cursor: Option<Cursor>,
     pub(crate) field: Option<TextField>,
     /// The spans of a paragraph that act on the pointer (links).
@@ -1770,6 +1774,19 @@ impl Frame {
             let i = self.at_address(slot)?;
             let layer = crate::layer::shown_policy(self, i)?;
             layer.is_modal().then_some((i, self.layer_number(self.node(i)?)))
+        })
+    }
+
+    /// Whether a layer shown in this frame is dismissed by a press outside
+    /// it ([`crate::DismissPolicy::pointer_outside`]): then no press moves
+    /// the window (WINDOW-DRAG, D464), as the first press outside is that
+    /// layer's to close. A branch layer counts as its policy says. O(the
+    /// frame's layer policies).
+    pub(crate) fn dismissable_open(&self) -> bool {
+        self.layer_policies.iter().any(|&slot| {
+            self.at_address(slot)
+                .and_then(|i| crate::layer::shown_policy(self, i))
+                .is_some_and(|layer| layer.policy().pointer_outside)
         })
     }
 

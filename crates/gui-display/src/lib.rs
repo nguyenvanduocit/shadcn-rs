@@ -49,6 +49,37 @@ pub use macos::{
 };
 #[cfg(target_os = "macos")]
 pub use macos::{ResizeLayers, host_ticks, host_timebase, transaction, unified_title_bar, window_buttons};
+#[cfg(target_os = "macos")]
+pub use macos::{DragCounts, WindowDrag, drag_counts, drag_window, own_title_bar_drags, title_bar_double_click};
+#[cfg(all(target_os = "macos", feature = "testing"))]
+pub use macos::may_post_hid_events;
+
+/// What a double click on a window's title bar does, by the user's
+/// setting (macOS's `AppleActionOnDoubleClick`, System Settings, Desktop &
+/// Dock, "Double-click a window's title bar to").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DoubleClickAction {
+    /// Zoom the window (`Maximize`, `Fill`, or no setting: the default).
+    Zoom,
+    /// Minimize it to the Dock.
+    Minimize,
+    /// Nothing (`None`).
+    Nothing,
+}
+
+/// The action of a title-bar double click for the setting's value
+/// `setting` (none when it is not set), as AppKit's own title bar reads
+/// it and mygo and Zed do: `Minimize` minimizes, `None` does nothing, and
+/// anything else (`Maximize`, `Fill`, unknown, unset) zooms. `Fill`'s
+/// tiling margins (Zed's private `_zoomFill:`) are not kept: it zooms.
+#[must_use]
+pub fn double_click_action(setting: Option<&str>) -> DoubleClickAction {
+    match setting {
+        Some("Minimize") => DoubleClickAction::Minimize,
+        Some("None") => DoubleClickAction::Nothing,
+        _ => DoubleClickAction::Zoom,
+    }
+}
 #[cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))]
 pub use x11::pin_window;
 
@@ -794,6 +825,17 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
 
     use super::*;
+
+    /// WINDOW-DRAG §6.3: the title-bar double-click action is a pure
+    /// function of the setting's string, as AppKit, mygo and Zed read it.
+    #[test]
+    fn window_drag_double_click_follows_the_title_bar_setting() {
+        assert_eq!(double_click_action(Some("Minimize")), DoubleClickAction::Minimize);
+        assert_eq!(double_click_action(Some("None")), DoubleClickAction::Nothing);
+        for zooms in [Some("Maximize"), Some("Fill"), Some(""), Some("minimize"), None] {
+            assert_eq!(double_click_action(zooms), DoubleClickAction::Zoom, "{zooms:?}");
+        }
+    }
 
     fn scripted() -> (Displays, Script, Arc<AtomicUsize>) {
         let woken = Arc::new(AtomicUsize::new(0));

@@ -19,9 +19,10 @@ const SITES: [(&str, &str, usize, usize); 9] = [
     ("edid.rs", include_str!("../src/edid.rs"), 0, 0),
     ("scroll.rs", include_str!("../src/scroll.rs"), 0, 0),
     // Sites 1–9 and 12–19, the ColorSync declaration, the Mach clock declaration (20), the two application
-    // activity notification names (22, 23) and the reopen handler's registration (25). Site 24, the reopen handler's
-    // class, is objc2's `define_class!` syntax, which the lint does not see.
-    ("macos.rs", include_str!("../src/macos.rs"), 20, 2),
+    // activity notification names (22, 23), the reopen handler's registration (25) and the title-bar strip's
+    // `mouseDownCanMoveWindow` added to winit's view class (26). Site 24, the reopen handler's class, is objc2's
+    // `define_class!` syntax, which the lint does not see.
+    ("macos.rs", include_str!("../src/macos.rs"), 21, 2),
     // Xlib's XCB connection, and adopting it (ADR-0029's table, 10 and 11).
     ("x11.rs", include_str!("../src/x11.rs"), 2, 0),
 ];
@@ -269,6 +270,26 @@ const MACOS_CALLS: &[(&str, (u32, u32))] = &[
         "mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure",
         (10, 0),
     ),
+    // Window drag (WINDOW-DRAG, D465): the press that started it, the drag
+    // and the double click on the title bar (NSApplication, NSEvent,
+    // NSWindow, NSUserDefaults).
+    ("currentEvent", (10, 0)),
+    ("clickCount", (10, 0)),
+    ("isMovable", (10, 6)),
+    ("styleMask", (10, 0)),
+    ("performWindowDragWithEvent", (10, 11)),
+    ("isVisible", (10, 0)),
+    ("standardUserDefaults", (10, 0)),
+    ("stringForKey", (10, 0)),
+    ("performMiniaturize", (10, 0)),
+    ("performZoom", (10, 0)),
+    // Rung 1: the app owns its title-bar strip (objc runtime, NSWindow, NSView).
+    ("class_addMethod", (10, 5)),
+    ("titlebarAppearsTransparent", (10, 10)),
+    ("isOpaque", (10, 0)),
+    // The live check reads what the strip answers and whether it may post HID events.
+    ("mouseDownCanMoveWindow", (10, 0)),
+    ("CGPreflightPostEventAccess", (10, 15)),
 ];
 
 /// What `macos.rs` must not call at all, and why.

@@ -210,8 +210,8 @@ ticks.latest(); ticks.wait(after, timeout); ticks.run(wanted); ticks.generation(
   (`a_link_whose_callback_could_not_be_set_is_released`, through a fault hook on the setter).
 - The link's output time becomes an `Instant` by reading both clocks at once (they are one clock in two units).
 
-**macOS has twenty unsafe blocks and two extern declarations in `src/macos.rs`.**
-The blocks are sites 1–9, 12–19, 22, 23 and 25. The declarations cover ColorSync and the Mach clock (site 20).
+**macOS has twenty-one unsafe blocks and two extern declarations in `src/macos.rs`.**
+The blocks are sites 1–9, 12–19, 22, 23, 25 and 26. The declarations cover ColorSync and the Mach clock (site 20).
 Site 24 is objc2's `define_class!` and `extern_methods!`, whose `unsafe(...)` attributes the `unsafe_code` lint does
 not see, so `tests/sites.rs` does not count it; it is listed below to be reviewed as the others are.
 
@@ -227,6 +227,22 @@ registers a handler object with `NSAppleEventManager` for `kCoreEventClass`/`kAE
 installed once per process, after AppKit installed its own at launch, and never removed (the manager keeps no
 reference; a `thread_local` of the main thread keeps it). The live check sends the reopen event to its own process
 and checks the handler ran, and posts the two activity notifications and checks they were told.
+
+**The title-bar strip the app owns (site 26, WINDOW-DRAG, D464, D465, 2026-12-16).** With
+`TitleBar::Transparent` or `Unified` the content view covers the title bar, and AppKit moves the window on a
+press in that strip by itself (its region drag) wherever the view answers YES to `mouseDownCanMoveWindow`, before
+the toolkit sees the press. winit 0.30's `WinitView` does not override the method, and NSView's answer is YES for
+a view that is not opaque: a press on a button in the strip would move the window. The toolkit decides instead:
+only a node marked `window_drag` moves the window, through `gui_display::drag_window`
+(`performWindowDragWithEvent:` on AppKit's current event, matched to the judged press, mismatches counted).
+`gui_display::own_title_bar_drags` adds `mouseDownCanMoveWindow` to winit's `WinitView` class once per process
+(`class_addMethod`, which adds nothing to a class that already defines the method; winit 0.30.13 does not). The
+method answers NO when the view's window has `titlebarAppearsTransparent` and
+`NSWindowStyleMask::FullSizeContentView`, the styles `TitleBar::Transparent` and `Unified` set, and NSView's own
+answer (`!isOpaque`) otherwise, so a window with the native title bar keeps AppKit's behaviour. This is rung 1 of
+the research note's ladder (`docs/research-2026-12-16-window-drag.md` §5); rungs 2 and 3 are built only if the
+D290 live check or probe 1 shows the strip still moves the window. A winit upgrade that adds the method to its view
+makes the add fail; `own_title_bar_drags` then returns false and the platform says so at startup.
 
 **The scroll tap (sites 13 to 15, wave C (a) round 6).** winit 0.30 folds a macOS scroll event's two phases
 (`phase`, `momentumPhase`) into one `TouchPhase` and drops its timestamp, and hands on nothing that identifies
@@ -269,6 +285,7 @@ running app, as the live check does not create a window.
 | 23 | `resigned_active` | read AppKit's extern static `NSApplicationDidResignActiveNotification` | as site 1 |
 | 24 | `reopen_handler` | `define_class!` of an `NSObject` subclass with one method, `handleReopen:withReplyEvent:`, and `+new` | no ivars, no `Drop`; the method has an Apple Event handler's signature, two objects in, nothing out; its body catches unwinds |
 | 25 | `install_reopen` | `setEventHandler:andSelector:forEventClass:andEventID:` by `msg_send!` (objc2-foundation binds it only with `objc2-core-services`) | the selector is the handler's method; the codes are `UInt32`; the handler lives for the process |
+| 26 | `add_method` | `class_addMethod` of `mouseDownCanMoveWindow` on winit's `WinitView` class | the class is a registered one `objc_getClass` returned, which the runtime may change under its lock; the implementation is an `extern "C-unwind"` function of the receiver and selector returning `BOOL`, the signature the static type string states for the architecture (`B@:` on Apple silicon, `c@:` on Intel); it catches every unwind and only reads the view and its window on the main thread, where AppKit asks |
 | – | declaration | `unsafe extern "C"` for the one ColorSync function no binding crate in the tree has | its C signature from `ColorSyncDevice.h` |
 
 Everything else goes through objc2's generated bindings, which check each message's signature.

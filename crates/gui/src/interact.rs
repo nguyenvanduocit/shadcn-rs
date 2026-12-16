@@ -327,6 +327,34 @@ fn disabled(frame: &Frame, i: usize) -> bool {
     frame.behaviour(i).is_none_or(|b| b.disabled)
 }
 
+/// Whether a primary press on the node `b` describes is the app's to
+/// handle, the one predicate the window-drag rule reads (WINDOW-DRAG,
+/// D464: the nearest node up its chain that handles presses or is marked
+/// [`crate::Div::window_drag`] decides): a click, press, release, drag,
+/// secondary-click, long-press or touch handler, a focus a press hands on
+/// or takes, a label's control, a text field (a read-only, selectable one
+/// too), a link span (its whole box), or a scroll container its user
+/// scrolls (`user_scroll`: the axes its node lets the user scroll, which
+/// a touch drags). Disabled counts: enabling a button never changes what
+/// moves the window under it. Hover, pointer-move, wheel and key handlers
+/// do not count: a press over them does nothing of theirs.
+pub(crate) fn handles_presses(b: &Behaviour, user_scroll: bool) -> bool {
+    let h = &b.handlers;
+    h.click.is_some()
+        || h.mouse_down.is_some()
+        || h.release.is_some()
+        || h.drag.is_some()
+        || h.secondary_click.is_some()
+        || h.long_press.is_some()
+        || h.touch.is_some()
+        || h.press_focuses.is_some()
+        || h.label_for.is_some()
+        || b.focus.is_some()
+        || b.field.is_some()
+        || !b.spans.is_empty()
+        || user_scroll
+}
+
 /// Content that can own a pointer or keyboard interaction inside another control.
 fn interactive(b: &Behaviour) -> bool {
     use accesskit::Role;

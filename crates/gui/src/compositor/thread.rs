@@ -3571,6 +3571,7 @@ mod tests {
             cursor: None,
             drawing: false,
             below_modal: false,
+            window: crate::compositor::WindowPart::App,
         }]);
         let mut c = Commit::default();
         c.between(&scene, &hit);

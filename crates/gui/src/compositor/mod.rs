@@ -221,6 +221,59 @@ gui_api! {
         /// It is below the top modal layer: a gesture latched to it before
         /// that layer opened is routed afresh (the UI's rule).
         pub below_modal: bool,
+        /// What a primary press on it does to the window
+        /// ([`crate::Div::window_drag`]): resolved at paint, parent first,
+        /// as [`Self::cursor`] is. The node's own when it handles presses
+        /// (`App`, [`crate::interact::handles_presses`]) or is marked
+        /// (`Drag`), else its parent's; a layer's root has none above it
+        /// (`App`). Read by the platform at the press, in the frame the
+        /// press is stamped with ([`window_part_at`]).
+        pub window: WindowPart,
+    }
+}
+
+/// What a primary press does to the window, by the part of the window it
+/// lands on (WINDOW-DRAG, D464): an enum so a drawn caption's parts (a
+/// Windows `HTMAXBUTTON`, `HTCLOSE`) can join without another mechanism.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum WindowPart {
+    /// The app's: the press goes to the UI.
+    #[default]
+    App,
+    /// It moves the window: the platform hands it to the window server
+    /// and the UI never sees it.
+    Drag,
+}
+
+/// What a primary press at `at` (logical window pixels) does to the
+/// window, in `shown`, the frame the press is stamped with: the one hit
+/// rule ([`crate::clip::HitView`], the topmost box that takes the pointer,
+/// as [`under`] and the UI's routing read it) and that box's
+/// [`Hit::window`]. `Drag` only when all hold:
+///
+/// - a frame was presented and is still kept (`BeforeFirst` and `Gone`
+///   give `App`: no frame, no judgement);
+/// - a box takes the pointer at `at` and it is marked to drag (a miss, the
+///   modal barrier and every box below a modal layer give `App`);
+/// - the frame shows no layer that a press outside dismisses
+///   ([`Presented::dismiss_open`]: the press is that layer's to close);
+/// - the window is not in full screen (`fullscreen`).
+///
+/// A pure read of a frame the producer finished: it builds nothing (the
+/// hit index came with the table), runs no user code and cannot panic
+/// (failure classes 1 and 26; ADR-0015's one reader of what was shown).
+#[must_use]
+pub fn window_part_at(shown: &Shown, at: (f32, f32), fullscreen: bool) -> WindowPart {
+    let Shown::Frame(frame) = shown else {
+        return WindowPart::App;
+    };
+    if fullscreen || frame.dismiss_open {
+        return WindowPart::App;
+    }
+    let view = crate::clip::HitView::of(frame, None);
+    match view.hit(at, |_| true) {
+        Some(h) if !h.below_modal => h.window,
+        _ => WindowPart::App,
     }
 }
 
@@ -468,6 +521,10 @@ pub struct Compositing {
     /// target up in it, never walks a table for one.
     pub(crate) index: Arc<TableIndex>,
     pub(crate) sticky: Arc<sticky::Table>,
+    /// The frame shows a layer that a press outside it dismisses
+    /// ([`crate::layout::Frame::dismissable_open`]): no press moves the
+    /// window, as the press is that layer's to close ([`window_part_at`]).
+    pub(crate) dismiss_open: bool,
 }
 
 impl Default for Compositing {
@@ -483,6 +540,7 @@ impl Default for Compositing {
             texts: Arc::from(Vec::new()),
             index: Arc::default(),
             sticky: Arc::default(),
+            dismiss_open: false,
         }
     }
 }
@@ -1105,6 +1163,9 @@ gui_api! {
         /// The text its boxes showed ([`Compositing::texts`]), shared as its
         /// hit table is.
         pub texts: ShownTexts,
+        /// It showed a layer that a press outside dismisses
+        /// ([`Compositing::dismiss_open`]): no press in it moves the window.
+        pub(crate) dismiss_open: bool,
         /// Property trees sampled for this presentation.
         pub properties: crate::scene::Properties,
         /// Compositor identity and first frame of this unchanged run of property trees.
@@ -1193,6 +1254,7 @@ impl Presented {
         self.scrollers = Arc::clone(&scene.compositing.scrollers);
         self.scroll.index = Some(Arc::clone(&scene.compositing.index));
         self.texts = Arc::clone(&scene.compositing.texts);
+        self.dismiss_open = scene.compositing.dismiss_open;
         self.drawings = Arc::clone(&scene.compositing.drawings);
         self.scale = scene.scale;
         self.viewport = scene.logical_size();
@@ -1247,6 +1309,7 @@ impl Presented {
                 cursor: None,
                 drawing: false,
                 below_modal: false,
+                window: WindowPart::App,
             })
             .into_iter()
             .collect();

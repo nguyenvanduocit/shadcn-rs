@@ -17,6 +17,10 @@ testing = ["gui-display/testing"]
 name = "live_resize_check"
 required-features = ["testing"]
 
+[[example]]
+name = "live_window_drag"
+required-features = ["testing"]
+
 [dependencies]
 # The per-thread slots engine state is stored in (crate::engine).
 gui-tls = { path = "../gui-tls" }

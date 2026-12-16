@@ -2860,6 +2860,7 @@ mod tests {
             cursor: None,
             drawing: false,
             below_modal: false,
+            window: crate::compositor::WindowPart::App,
         };
         let hits = [hit(0.0), hit(f32::NAN)];
         let index = super::HitIndex::build(&hits);
@@ -2917,6 +2918,7 @@ mod tests {
             cursor: None,
             drawing: false,
             below_modal: false,
+            window: crate::compositor::WindowPart::App,
         };
         let walks = std::cell::Cell::new(0);
         let view = super::HitView {
@@ -3014,6 +3016,7 @@ mod tests {
             cursor: None,
             drawing: false,
             below_modal: false,
+            window: crate::compositor::WindowPart::App,
         };
         let view = super::HitView {
             hits: std::slice::from_ref(&hit),

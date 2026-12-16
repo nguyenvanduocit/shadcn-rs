@@ -3710,7 +3710,9 @@ impl Scenario {
                 }
             }
             Told::Lost => self.pipeline.recommit(),
-            Told::Focused | Told::Quit | Told::Paste { .. } => {}
+            // A press the platform gave the window server: the UI got
+            // nothing then, and a replay sends it nothing now.
+            Told::Focused | Told::Quit | Told::Paste { .. } | Told::WindowDrag { .. } => {}
         }
         Ok(())
     }

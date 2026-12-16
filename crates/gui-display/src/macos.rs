@@ -48,12 +48,13 @@ use std::time::{Duration, Instant};
 
 use block2::RcBlock;
 use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
+use objc2::runtime::{AnyObject, MethodImplementation as _, NSObjectProtocol, ProtocolObject};
 use objc2::{MainThreadMarker, available};
 use objc2_app_kit::{
     NSApplication, NSApplicationDidBecomeActiveNotification, NSApplicationDidChangeScreenParametersNotification,
     NSApplicationDidResignActiveNotification, NSEvent, NSEventMask, NSEventModifierFlags, NSEventPhase, NSEventType,
-    NSScreen, NSScreenColorSpaceDidChangeNotification, NSToolbar, NSWindow, NSWindowButton, NSWindowToolbarStyle,
+    NSScreen, NSScreenColorSpaceDidChangeNotification, NSToolbar, NSWindow, NSWindowButton, NSWindowStyleMask,
+    NSWindowToolbarStyle,
 };
 use objc2_core_foundation::{CFRetained, CFUUID};
 use objc2_core_graphics::{CGDirectDisplayID, CGDisplayCopyDisplayMode, CGDisplayMode};
@@ -63,7 +64,7 @@ use objc2_core_video::{
 };
 use objc2_foundation::{
     NSArray, NSDictionary, NSNotification, NSNotificationCenter, NSNotificationName, NSNull, NSNumber, NSProcessInfo,
-    ns_string,
+    NSUserDefaults, ns_string,
 };
 use objc2_quartz_core::{CAAction, CALayer, CALayerContentsGravity, CAMetalLayer, CATransaction};
 
@@ -237,8 +238,9 @@ fn observe(
     name: &NSNotificationName,
     block: &block2::DynBlock<dyn Fn(NonNull<NSNotification>)>,
 ) -> Retained<ProtocolObject<dyn NSObjectProtocol>> {
-    // SAFETY: the block is `Send + Sync` in all it captures (an
-    // `Arc<AtomicBool>` and an `Arc<dyn Fn() + Send + Sync>`), so it may run
+    // SAFETY: the block is `Send + Sync` in all it captures (every caller's
+    // captures are atomics, numbers and `Arc`s of `Send + Sync` values:
+    // an `Arc<dyn Fn() + Send + Sync>`, a frame's `Mutex`), so it may run
     // on whatever thread posts; no object is filtered on and no queue
     // given, so neither has a type or a threading rule to keep. The centre
     // copies the block and keeps it until the observer is removed.
@@ -1133,12 +1135,77 @@ fn open_drag_window(id: u64, finished: std::sync::Arc<std::sync::atomic::AtomicB
             *recorded = Some(std::sync::Arc::clone(&frame));
         }
     });
+    let strip_owned = window.contentView().is_some_and(|view| !view.mouseDownCanMoveWindow());
     Some(ResizeWindow {
-        frame,
         finished,
         app: Retained::as_ptr(&app).expose_provenance(),
         number: window.windowNumber(),
+        moves: watch_moves(id, std::sync::Arc::clone(&frame)),
+        frame,
+        movable: window.isMovable(),
+        strip_owned,
     })
+}
+
+/// What the window-move notifications of the check's window said.
+#[cfg(feature = "testing")]
+#[derive(Default)]
+struct Moves {
+    /// `NSWindowWillMoveNotification`s: AppKit started moving a window.
+    will: AtomicU64,
+    /// `NSWindowDidMoveNotification`s: a window's origin changed.
+    did: AtomicU64,
+}
+
+#[cfg(feature = "testing")]
+thread_local! {
+    /// The move observers of the check's window, kept for the life of the
+    /// process (a check opens one window and exits with it).
+    static MOVE_OBSERVERS: RefCell<Vec<Retained<ProtocolObject<dyn NSObjectProtocol>>>> =
+        const { RefCell::new(Vec::new()) };
+}
+
+/// Count window moves, and write the frame of window `id` into `frame`
+/// after each move and resize ([`ResizeWindow::frame`] stays current). On
+/// the main thread (where AppKit posts the notifications). A notification
+/// of any window counts: the check opens one.
+#[cfg(feature = "testing")]
+fn watch_moves(id: u64, frame: std::sync::Arc<Mutex<[f64; 4]>>) -> std::sync::Arc<Moves> {
+    let moves = std::sync::Arc::new(Moves::default());
+    let centre = NSNotificationCenter::defaultCenter();
+    let follow = move || {
+        if let Some(now) = drag_frame(id) {
+            *frame.lock().unwrap_or_else(PoisonError::into_inner) = now;
+        }
+    };
+    // The constants' values are their names, so no extern static is read.
+    let will = std::sync::Arc::clone(&moves);
+    let on_will = RcBlock::new(move |_: NonNull<NSNotification>| {
+        will.will.fetch_add(1, Ordering::Relaxed);
+    });
+    let did = std::sync::Arc::clone(&moves);
+    let after_move = follow.clone();
+    let on_did = RcBlock::new(move |_: NonNull<NSNotification>| {
+        did.did.fetch_add(1, Ordering::Relaxed);
+        after_move();
+    });
+    let on_resize = RcBlock::new(move |_: NonNull<NSNotification>| follow());
+    let observers = [
+        observe(&centre, ns_string!("NSWindowWillMoveNotification"), &on_will),
+        observe(&centre, ns_string!("NSWindowDidMoveNotification"), &on_did),
+        observe(&centre, ns_string!("NSWindowDidResizeNotification"), &on_resize),
+    ];
+    MOVE_OBSERVERS.with(|kept| kept.borrow_mut().extend(observers));
+    moves
+}
+
+/// Whether this process may post events at the HID tap
+/// ([`ResizeWindow::hid`]): it holds the Accessibility (or Input
+/// Monitoring) grant. Asks nothing of the user.
+#[cfg(feature = "testing")]
+#[must_use]
+pub fn may_post_hid_events() -> bool {
+    objc2_core_graphics::CGPreflightPostEventAccess()
 }
 
 /// Native event target for the resize check's sole window.
@@ -1148,6 +1215,9 @@ pub struct ResizeWindow {
     finished: std::sync::Arc<std::sync::atomic::AtomicBool>,
     app: usize,
     number: isize,
+    moves: std::sync::Arc<Moves>,
+    movable: bool,
+    strip_owned: bool,
 }
 
 /// A left mouse event in a native resize gesture.
@@ -1160,6 +1230,8 @@ pub enum ResizePointer {
     Drag,
     /// Release the left button.
     Up,
+    /// Move with no button held.
+    Move,
 }
 
 #[cfg(feature = "testing")]
@@ -1175,9 +1247,37 @@ impl ResizeWindow {
         *self.frame.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// How many times AppKit began moving the window
+    /// (`NSWindowWillMoveNotification`) and how many times its origin
+    /// changed (`NSWindowDidMoveNotification`).
+    #[must_use]
+    pub fn moves(&self) -> (u64, u64) {
+        (self.moves.will.load(Ordering::Relaxed), self.moves.did.load(Ordering::Relaxed))
+    }
+
+    /// Whether the window was movable (`isMovable`) when the check opened.
+    #[must_use]
+    pub fn movable(&self) -> bool {
+        self.movable
+    }
+
+    /// Whether the app owned its title-bar strip when the check opened:
+    /// its content view answered NO to `mouseDownCanMoveWindow` (rung 1,
+    /// [`own_title_bar_drags`]).
+    #[must_use]
+    pub fn strip_owned(&self) -> bool {
+        self.strip_owned
+    }
+
     /// Convert a CG mouse event to the named window's coordinates and post
     /// it to AppKit's queue without moving the system cursor.
     pub fn post(&self, phase: ResizePointer, x: f64, y: f64) -> bool {
+        self.click(phase, x, y, 1)
+    }
+
+    /// [`Self::post`] with the event's click count (2 for the second press
+    /// of a double click), as AppKit would count it.
+    pub fn click(&self, phase: ResizePointer, x: f64, y: f64, clicks: isize) -> bool {
         use objc2_core_foundation::CGPoint;
         use objc2_core_graphics::{CGEvent, CGEventType, CGMouseButton};
         use objc2_foundation::NSPoint;
@@ -1186,6 +1286,7 @@ impl ResizeWindow {
             ResizePointer::Down => (CGEventType::LeftMouseDown, NSEventType::LeftMouseDown, 1.0),
             ResizePointer::Drag => (CGEventType::LeftMouseDragged, NSEventType::LeftMouseDragged, 1.0),
             ResizePointer::Up => (CGEventType::LeftMouseUp, NSEventType::LeftMouseUp, 0.0),
+            ResizePointer::Move => (CGEventType::MouseMoved, NSEventType::MouseMoved, 0.0),
         };
         let Some(event) = CGEvent::new_mouse_event(None, cg_kind, CGPoint::new(x, y), CGMouseButton::Left) else {
             return false;
@@ -1195,9 +1296,32 @@ impl ResizeWindow {
         let local = NSPoint::new(point.x - left, top + height - point.y);
         let Some(event) = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
             app_kind, local, NSEventModifierFlags::empty(), NSProcessInfo::processInfo().systemUptime(),
-            self.number, None, 0, 1, pressure,
+            self.number, None, 0, clicks, pressure,
         ) else { return false };
         post_app_event(self.app, &event);
+        true
+    }
+
+    /// Post a left mouse event at `(x, y)` (Quartz desktop points) at the
+    /// HID tap: the window server takes it as the real pointer's (it moves
+    /// the cursor, and a window drag follows it), which needs the process
+    /// trusted to post events ([`may_post_hid_events`]). `clicks` is its
+    /// click state. Whether it was posted.
+    pub fn hid(&self, phase: ResizePointer, x: f64, y: f64, clicks: i64) -> bool {
+        use objc2_core_foundation::CGPoint;
+        use objc2_core_graphics::{CGEvent, CGEventField, CGEventTapLocation, CGEventType, CGMouseButton};
+
+        let kind = match phase {
+            ResizePointer::Down => CGEventType::LeftMouseDown,
+            ResizePointer::Drag => CGEventType::LeftMouseDragged,
+            ResizePointer::Up => CGEventType::LeftMouseUp,
+            ResizePointer::Move => CGEventType::MouseMoved,
+        };
+        let Some(event) = CGEvent::new_mouse_event(None, kind, CGPoint::new(x, y), CGMouseButton::Left) else {
+            return false;
+        };
+        CGEvent::set_integer_value_field(Some(&event), CGEventField::MouseEventClickState, clicks);
+        CGEvent::post(CGEventTapLocation::HIDEventTap, Some(&event));
         true
     }
 
@@ -1396,6 +1520,212 @@ pub fn window_buttons(window: u64) -> Option<[u32; 4]> {
         pixels(zoom.origin.x + zoom.size.width - close.origin.x),
         pixels(close.size.height),
     ])
+}
+
+/// What [`drag_window`] did with the press AppKit is dispatching
+/// (WINDOW-DRAG, D464, D465).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowDrag {
+    /// The window server moves the window with the press
+    /// (`performWindowDragWithEvent:`); the release may never come back.
+    Moving,
+    /// The press is the second of a double click: nothing moved, and the
+    /// caller runs [`title_bar_double_click`] on a later turn of the loop.
+    DoubleClick,
+    /// AppKit's current event is not this press (not a left mouse down,
+    /// another window, another place): nothing done, counted
+    /// ([`DragCounts::mismatches`]); the press goes to the app.
+    NotThisPress,
+    /// Off the main thread, no window has the address, the window cannot
+    /// move (`isMovable` off) or is in full screen: nothing done.
+    Refused,
+}
+
+/// What window drags did in this process ([`drag_counts`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DragCounts {
+    /// Presses handed to the window server.
+    pub moved: u64,
+    /// Double clicks told back to the caller.
+    pub double_clicks: u64,
+    /// Presses whose current event was another ([`WindowDrag::NotThisPress`]).
+    /// D465: the live check asserts none; one seen is the trigger for
+    /// keeping the press event from a monitor (mygo's retention).
+    pub mismatches: u64,
+}
+
+static DRAGS_MOVED: AtomicU64 = AtomicU64::new(0);
+static DRAGS_DOUBLE: AtomicU64 = AtomicU64::new(0);
+static DRAGS_MISMATCHED: AtomicU64 = AtomicU64::new(0);
+
+/// What window drags did in this process so far.
+#[must_use]
+pub fn drag_counts() -> DragCounts {
+    DragCounts {
+        moved: DRAGS_MOVED.load(Ordering::Relaxed),
+        double_clicks: DRAGS_DOUBLE.load(Ordering::Relaxed),
+        mismatches: DRAGS_MISMATCHED.load(Ordering::Relaxed),
+    }
+}
+
+/// Move the window whose address winit's `WindowId` is (`window`) with
+/// the press AppKit is dispatching now, at `point` (logical points from
+/// the content view's top-left corner, as winit's view reports it), as a
+/// press on a title bar does: `performWindowDragWithEvent:` with
+/// `NSApp.currentEvent`, the one event the window server can follow.
+///
+/// Called inside winit's own `mouseDown:` dispatch, where `currentEvent`
+/// is that press for all of `sendEvent:`. That holds only while winit
+/// hands the press on synchronously (it queues one that comes while its
+/// handler runs), so the event is checked first: a left mouse down, to
+/// this window, at this point (within a point). A mismatch does nothing
+/// and is counted: degraded, never a drag with another event. A second
+/// click is not moved; it is told back ([`WindowDrag::DoubleClick`]) for
+/// the caller to act on a later turn, never inside this dispatch.
+pub fn drag_window(window: u64, point: (f64, f64)) -> WindowDrag {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return WindowDrag::Refused;
+    };
+    let Some(ns_window) = window_named(window, mtm).and_then(|w| w.load()) else {
+        return WindowDrag::Refused;
+    };
+    if !ns_window.isMovable() || ns_window.styleMask().contains(NSWindowStyleMask::FullScreen) {
+        return WindowDrag::Refused;
+    }
+    let current = NSApplication::sharedApplication(mtm).currentEvent();
+    let Some(event) = current.filter(|e| {
+        let (at, _) = point_of(e, mtm);
+        is_the_press(e.r#type() == NSEventType::LeftMouseDown, window_of(e, mtm), window, at, point)
+    }) else {
+        DRAGS_MISMATCHED.fetch_add(1, Ordering::Relaxed);
+        return WindowDrag::NotThisPress;
+    };
+    if event.clickCount() == 2 {
+        DRAGS_DOUBLE.fetch_add(1, Ordering::Relaxed);
+        return WindowDrag::DoubleClick;
+    }
+    DRAGS_MOVED.fetch_add(1, Ordering::Relaxed);
+    ns_window.performWindowDragWithEvent(&event);
+    WindowDrag::Moving
+}
+
+/// Whether AppKit's current event is the press the toolkit is handling:
+/// a left mouse down (`left_down`), to `window` (the event's own window
+/// is `to`), at `at` in its content view within a point of `point`.
+fn is_the_press(left_down: bool, to: Option<u64>, window: u64, at: (f64, f64), point: (f64, f64)) -> bool {
+    left_down && to == Some(window) && (at.0 - point.0).abs() <= 1.0 && (at.1 - point.1).abs() <= 1.0
+}
+
+/// Do what a double click on the title bar of the window whose address
+/// winit's `WindowId` is (`window`) does, per the user's setting
+/// (`AppleActionOnDoubleClick`, read now, as mygo and Zed read it):
+/// `performMiniaturize:`, `performZoom:` or nothing
+/// ([`crate::double_click_action`]). The `perform` variants act as the
+/// buttons would (the menu validates them; they beep when unavailable).
+/// Nothing happens off the main thread, when the window is gone, or while
+/// it is hidden (it closed or hid since the press).
+pub fn title_bar_double_click(window: u64) {
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    let Some(window) = window_named(window, mtm).and_then(|w| w.load()) else {
+        return;
+    };
+    if !window.isVisible() {
+        return;
+    }
+    let setting = NSUserDefaults::standardUserDefaults()
+        .stringForKey(ns_string!("AppleActionOnDoubleClick"))
+        .map(|s| s.to_string());
+    match crate::double_click_action(setting.as_deref()) {
+        crate::DoubleClickAction::Minimize => window.performMiniaturize(None),
+        crate::DoubleClickAction::Zoom => window.performZoom(None),
+        crate::DoubleClickAction::Nothing => {}
+    }
+}
+
+/// Make AppKit leave the title-bar strip of a window with a transparent
+/// title bar over a full-size content view to the app (D465 rung 1, as
+/// mygo's surface view does, `references/mygo/internal/darwin/surface.go:1308`):
+/// winit's view answers `mouseDownCanMoveWindow` NO in such a window, so a
+/// press in the strip is the view's, and only what the app marks moves the
+/// window ([`drag_window`]). In any other window the view answers what
+/// NSView does (YES unless opaque). `isMovable` stays on, so the Window
+/// menu's tiling and Move & Resize stay enabled.
+///
+/// Added once per process to winit's view class (`WinitView`, winit 0.30),
+/// which does not implement the method. Whether it is in place: false off
+/// the main thread, when the class is not there (another winit), or when
+/// the class has a method of that name of its own.
+pub fn own_title_bar_drags() -> bool {
+    static OWNED: OnceLock<bool> = OnceLock::new();
+    if MainThreadMarker::new().is_none() {
+        return false;
+    }
+    *OWNED.get_or_init(|| {
+        let Some(class) = objc2::runtime::AnyClass::get(c"WinitView") else {
+            return false;
+        };
+        // A pointer to the one function, at a lifetime the runtime's
+        // `MethodImplementation` names (lifetimes are erased in the call).
+        let method: extern "C-unwind" fn(&'static AnyObject, objc2::runtime::Sel) -> objc2::runtime::Bool =
+            strip_can_move_window;
+        add_method(class, objc2::sel!(mouseDownCanMoveWindow), method.__imp(), BOOL_GETTER)
+    })
+}
+
+/// The type encoding of a method of no arguments returning `BOOL` (`-
+/// (BOOL)mouseDownCanMoveWindow`): `BOOL` is C `bool` on Apple silicon and
+/// `signed char` on Intel.
+#[cfg(target_arch = "aarch64")]
+const BOOL_GETTER: &std::ffi::CStr = c"B@:";
+#[cfg(not(target_arch = "aarch64"))]
+const BOOL_GETTER: &std::ffi::CStr = c"c@:";
+
+/// Add method `sel` with implementation `imp` of type `types` to `class`:
+/// whether it was added (the runtime refuses a class that has one of its
+/// own already).
+#[expect(
+    unsafe_code,
+    reason = "adds mouseDownCanMoveWindow to winit's view class (ADR-0029, site 26)"
+)]
+fn add_method(
+    class: &objc2::runtime::AnyClass,
+    sel: objc2::runtime::Sel,
+    imp: objc2::runtime::Imp,
+    types: &'static std::ffi::CStr,
+) -> bool {
+    let class = std::ptr::from_ref(class).cast_mut();
+    // SAFETY: `class` is a registered class the runtime handed out
+    // (`objc_getClass`), which `class_addMethod` may change (it takes the
+    // runtime's lock; the method caches are flushed). `imp` is
+    // `strip_can_move_window`, an `extern "C-unwind"` function taking the
+    // receiver and the selector and returning `Bool`, the signature
+    // `types` states for the architecture (`BOOL_GETTER`), a static
+    // string the runtime may keep. The function catches every unwind.
+    unsafe { objc2::ffi::class_addMethod(class, sel, imp, types.as_ptr()) }.as_bool()
+}
+
+/// winit's view's `mouseDownCanMoveWindow` ([`own_title_bar_drags`]),
+/// called by AppKit on the main thread. A panic is caught (it must not
+/// unwind into AppKit) and answers NO.
+extern "C-unwind" fn strip_can_move_window(view: &AnyObject, _: objc2::runtime::Sel) -> objc2::runtime::Bool {
+    let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let Some(view) = view.downcast_ref::<objc2_app_kit::NSView>() else {
+            return false;
+        };
+        let owned = view.window().is_some_and(|w| {
+            w.titlebarAppearsTransparent() && w.styleMask().contains(NSWindowStyleMask::FullSizeContentView)
+        });
+        can_move_window(owned, view.isOpaque())
+    }))
+    .unwrap_or(false);
+    objc2::runtime::Bool::new(answer)
+}
+
+/// The answer of winit's view to `mouseDownCanMoveWindow`: NO where the
+/// app owns the title-bar strip (`app_owns_strip`), else NSView's own
+/// (YES unless the view is opaque).
+fn can_move_window(app_owns_strip: bool, opaque: bool) -> bool {
+    !app_owns_strip && !opaque
 }
 
 /// The window an event goes to, by the key winit's `WindowId` has on
@@ -1881,5 +2211,41 @@ mod tests {
         assert!(!take(false, || Some(1), || Some(1), || begin, &on_one));
         assert!(!take(true, || None, || Some(1), || begin, &on_one));
         assert_eq!(one.borrow().len(), 1, "nothing else read");
+    }
+
+    /// Class 2 (WINDOW-DRAG): the window moves only on the press the
+    /// toolkit judged. AppKit's current event is that press when it is a
+    /// left down to the same window within a point of it; a queued later
+    /// event, another window's or a far one is not, and counts a mismatch.
+    #[test]
+    fn a_drag_starts_only_on_the_press_it_was_judged_for() {
+        let p = (40.0, 12.0);
+        assert!(is_the_press(true, Some(7), 7, p, p), "the press itself");
+        assert!(is_the_press(true, Some(7), 7, (40.9, 11.1), p), "within a point (rounding)");
+        assert!(!is_the_press(false, Some(7), 7, p, p), "a drag or an up is not a press");
+        assert!(!is_the_press(true, Some(8), 7, p, p), "another window's press");
+        assert!(!is_the_press(true, None, 7, p, p), "a press to no window");
+        assert!(!is_the_press(true, Some(7), 7, (42.0, 12.0), p), "a later press elsewhere");
+        assert!(!is_the_press(true, Some(7), 7, (40.0, 13.5), p), "a later press elsewhere");
+    }
+
+    /// Rung 1 (D465): a strip the app owns never moves the window on its
+    /// own (AppKit's region drag); any other view answers as NSView does,
+    /// YES unless opaque.
+    #[test]
+    fn the_strip_moves_the_window_only_where_the_app_does_not_own_it() {
+        assert!(!can_move_window(true, false), "owned strip: the app decides");
+        assert!(!can_move_window(true, true));
+        assert!(can_move_window(false, false), "NSView's own answer for a clear view");
+        assert!(!can_move_window(false, true), "NSView's own answer for an opaque view");
+    }
+
+    /// Off the main thread nothing is done or installed.
+    #[test]
+    fn a_drag_off_the_main_thread_is_refused() {
+        let off = std::thread::spawn(|| (drag_window(1, (0.0, 0.0)), own_title_bar_drags()))
+            .join()
+            .ok();
+        assert!(matches!(off, Some((WindowDrag::Refused, false))));
     }
 }

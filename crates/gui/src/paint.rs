@@ -28,6 +28,7 @@ use crate::color::Color;
 use crate::compositor::Commit;
 use crate::compositor::{
     Compositing, Hit, HitTarget, MovingNode, NodeKey, RecipientGeometry, ScrollNode, ShownText, ThumbNode,
+    WindowPart,
 };
 use crate::effects;
 use crate::figure::{Path, PathBuilder, PathStyle, Stroke, fitted_dash};
@@ -172,6 +173,10 @@ pub struct Painter {
     /// ([`crate::compositor::Hit::cursor`]): its own, or its nearest
     /// ancestor's with one.
     cursor_of: Vec<Option<crate::style::Cursor>>,
+    /// Per frame node, what a press on it does to the window as the last
+    /// tables had it ([`crate::compositor::Hit::window`]): its own, or
+    /// its parent's, resolved as `cursor_of` is.
+    window_of: Vec<WindowPart>,
     /// Per frame node, the text its box shows input
     /// ([`crate::compositor::ShownText`]), and the last tables' while new
     /// ones are made: one kept while it shows the same.
@@ -270,6 +275,9 @@ struct TablesWork {
     moving_of: Vec<Option<u32>>,
     /// The modal floor the tables were walked at.
     floor: usize,
+    /// The frame they were walked in showed a layer that a press outside
+    /// dismisses ([`Compositing::dismiss_open`]).
+    dismiss_open: bool,
     /// The moving nodes whose two resting grids differ, by frame node, in
     /// frame order (so a search finds one), with their place in `moving`.
     grids: Vec<(usize, (usize, GridChange))>,
@@ -288,6 +296,7 @@ struct Entry {
     /// (the floor layer's root).
     barrier: bool,
     cursor: Option<crate::style::Cursor>,
+    window: WindowPart,
     instance: Option<crate::reactive::OwnerId>,
     routes_wheel: bool,
     /// The scroll container it is in, itself when it is one.
@@ -2206,6 +2215,9 @@ impl Painter {
                 _ => return Err(Whole),
             }
         }
+        // A layer's dismiss policy changed in place: what every press does
+        // to the window changes with it (`Compositing::dismiss_open`).
+        compositing |= frame.dismissable_open() != self.tables_work.dismiss_open;
         Ok(compositing)
     }
 
@@ -2217,6 +2229,7 @@ impl Painter {
             || takes.then(|| hit_box(node)) != self.hit_rect.get(i).copied().flatten()
             || !takes && self.recipient_changed(frame, i, node)
             || self.cursor_at(frame, i, node) != self.cursor_of.get(i).copied().flatten()
+            || self.window_at(frame, i, node) != self.window_of.get(i).copied().unwrap_or_default()
     }
 
     // The rewrite already compares placed transform IDs, and text_changed
@@ -2238,6 +2251,29 @@ impl Painter {
             .behaviour(i)
             .and_then(|b| b.cursor)
             .or_else(|| node.parent.and_then(|q| self.cursor_of.get(q).copied().flatten()))
+    }
+
+    /// What a press on node `i` does to the window (WINDOW-DRAG, D464):
+    /// `App` when it handles presses ([`crate::interact::handles_presses`],
+    /// a disabled one too), `Drag` when it is marked
+    /// ([`crate::Div::window_drag`]), else its parent's as the last tables
+    /// had it. A layer's root has no parent in the frame, so a layer never
+    /// inherits the mark of the node it is anchored in. A node whose own
+    /// answer changed is visited, so every node under it is resolved
+    /// afresh, as [`Self::cursor_at`].
+    fn window_at(&self, frame: &Frame, i: usize, node: &FrameNode) -> WindowPart {
+        let scrolls = node.scroll(SIGHT).is_some_and(|s| {
+            let (x, y) = s.user_scroll();
+            x || y
+        });
+        match frame.behaviour(i) {
+            Some(b) if crate::interact::handles_presses(b, scrolls) => WindowPart::App,
+            Some(b) if b.window_drag => WindowPart::Drag,
+            _ => node
+                .parent
+                .and_then(|q| self.window_of.get(q).copied())
+                .unwrap_or_default(),
+        }
     }
 
     /// Whether the text node `i`'s box shows input changed
@@ -2339,12 +2375,18 @@ impl Painter {
         if regions != self.modal_regions.len() || floor != work.floor {
             return false;
         }
+        // A layer a press outside dismisses that opened or closed, or whose
+        // policy changed, changes what every press does to the window.
+        if frame.dismissable_open() != work.dismiss_open {
+            return false;
+        }
         for &i in visited {
             let Some(node) = frame.node(i) else { return false };
             let own = work.scroller_of.get(i).copied().flatten();
             let was = self.shown_text.get(i).cloned().flatten();
             let entry = self.entry(frame, i, node, scale, floor, work, &c.scrollers, own, was);
             let inherits_alike = self.cursor_of.get(i) == Some(&entry.cursor)
+                && self.window_of.get(i) == Some(&entry.window)
                 && work.instance_of.get(i) == Some(&entry.instance)
                 && work.wheel_below.get(i) == Some(&entry.routes_wheel)
                 && work.scroller_of.get(i) == Some(&entry.within);
@@ -2552,6 +2594,7 @@ impl Painter {
             hit_of,
             moving_of,
             floor: _,
+            dismiss_open: _,
             grids,
             ends_near,
             drawings,
@@ -2579,6 +2622,7 @@ impl Painter {
         self.scroll_instances.clear();
         self.hit_rect.clear();
         self.cursor_of.clear();
+        self.window_of.clear();
         std::mem::swap(&mut self.shown_text, &mut self.shown_text_was);
         self.shown_text.clear();
         self.texts.clear();
@@ -2596,6 +2640,7 @@ impl Painter {
         // and may come back smaller than the nodes).
         let n = frame.capacity_used();
         self.cursor_of.resize(n, None);
+        self.window_of.resize(n, WindowPart::App);
         self.hit_rect.resize(n, None);
         self.shown_text.resize(n, None);
         instance_of.resize(n, None);
@@ -2604,6 +2649,7 @@ impl Painter {
         hit_of.resize(n, None);
         moving_of.resize(n, None);
         work.floor = floor;
+        work.dismiss_open = frame.dismissable_open();
         TableRecording { work, was, floor }
     }
 
@@ -2633,6 +2679,7 @@ impl Painter {
         let below_modal = node_layer < floor;
         // Its parent's is resolved already (parents come first).
         let cursor = self.cursor_at(frame, i, node);
+        let window = self.window_at(frame, i, node);
         let p = self.placed.get(i).copied().unwrap_or_default();
         let around = node.parent.and_then(|q| work.scroller_of.get(q).copied().flatten());
         let handles = frame.behaviour(i).is_some_and(|b| b.handlers.wheel.is_some());
@@ -2716,6 +2763,7 @@ impl Painter {
                 cursor,
                 drawing: matches!(node.content, Content::Drawn(_)),
                 below_modal,
+                window,
             }
         });
         let recipient = receives.then(|| RecipientGeometry {
@@ -2743,6 +2791,7 @@ impl Painter {
         Entry {
             barrier: node.parent.is_none() && node_layer == floor && floor > 0,
             cursor,
+            window,
             instance,
             routes_wheel,
             within,
@@ -2804,10 +2853,16 @@ impl Painter {
                 cursor: None,
                 drawing: false,
                 below_modal: false,
+                // The barrier is the modal layer's: a press on it is the
+                // app's (the layer's, which may dismiss it).
+                window: WindowPart::App,
             });
         }
         if let Some(at) = self.cursor_of.get_mut(i) {
             *at = entry.cursor;
+        }
+        if let Some(at) = self.window_of.get_mut(i) {
+            *at = entry.window;
         }
         if let Some(at) = instance_of.get_mut(i) {
             *at = entry.instance;
@@ -3025,6 +3080,7 @@ impl Painter {
         self.keep_recipients();
         let c = &mut self.compositing;
         let work = &mut self.tables_work;
+        c.dismiss_open = work.dismiss_open;
         let (scrollers, hits) = (&work.scrollers, &work.hits);
         let mut reindex = false;
         if *c.scrollers != **scrollers {
@@ -4808,6 +4864,12 @@ fn tables_differ(frame: &Frame, a: &Scene, b: &Scene) -> Option<String> {
     if ca.hits.len() != cb.hits.len() {
         return Some(format!("{} hits against {}", ca.hits.len(), cb.hits.len()));
     }
+    if ca.dismiss_open != cb.dismiss_open {
+        return Some(format!(
+            "a layer a press outside dismisses: shown {} against {}",
+            ca.dismiss_open, cb.dismiss_open
+        ));
+    }
     // A node's slot is its own frame's address: a cold frame numbers its
     // slots its own way. Its key and its owner name it in both.
     let named = |t: &HitTarget| (t.key, t.owner);
@@ -4818,6 +4880,7 @@ fn tables_differ(frame: &Frame, a: &Scene, b: &Scene) -> Option<String> {
             && x.slop == y.slop
             && x.wheel == y.wheel
             && x.cursor == y.cursor
+            && x.window == y.window
             && x.drawing == y.drawing
             && x.below_modal == y.below_modal
             && scroller_key(ca, x.scroller) == scroller_key(cb, y.scroller)
@@ -5775,7 +5838,7 @@ mod tests {
         assert!(!scene.compositing.scrollers.is_empty(), "a scroll container");
         assert!(!scene.compositing.texts.is_empty(), "a field's text");
         type Break = (&'static str, fn(&mut Compositing));
-        let broken: [Break; 10] = [
+        let broken: [Break; 12] = [
             // Review r1 P1: a plain container's extents are the frame's.
             ("a plain scroller's end", |c| {
                 if let Some(sc) = Arc::make_mut(&mut c.scrollers).first_mut() {
@@ -5807,6 +5870,19 @@ mod tests {
                 if let Some(h) = Arc::make_mut(&mut c.hits).last_mut() {
                     h.wheel = !h.wheel;
                 }
+            }),
+            // WINDOW-DRAG: a stale window part, and a stale light-dismiss
+            // flag, are each caught by the cold referee (class 11).
+            ("a hit's window part", |c| {
+                if let Some(h) = Arc::make_mut(&mut c.hits).last_mut() {
+                    h.window = match h.window {
+                        WindowPart::App => WindowPart::Drag,
+                        WindowPart::Drag => WindowPart::App,
+                    };
+                }
+            }),
+            ("the light-dismiss flag", |c| {
+                c.dismiss_open = !c.dismiss_open;
             }),
             ("a scroller's offset", |c| {
                 if let Some(sc) = Arc::make_mut(&mut c.scrollers).first_mut() {

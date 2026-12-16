@@ -1178,12 +1178,13 @@ impl LayoutTree {
                 .resolve(fixed, bound, same, held)
         };
         let attrs = ex.attr_binding.as_deref().map_or(fixed, AttrBinding::attrs);
-        let (own_disabled, own_inert, own_dormant, own_passes, tab_reversed) = (
+        let (own_disabled, own_inert, own_dormant, own_passes, tab_reversed, window_drag) = (
             attrs.disabled,
             attrs.inert,
             attrs.dormant(),
             attrs.pass_through_all,
             attrs.tab_reversed,
+            attrs.window_drag,
         );
         let disabled = inherit.disabled || own_disabled;
         if disabled != was_disabled {
@@ -1773,6 +1774,7 @@ impl LayoutTree {
             || ex.behaviour.keyboard_scope != keyboard_scope
             || ex.behaviour.disabled != disabled
             || ex.behaviour.pass_through != pass_through
+            || ex.behaviour.window_drag != window_drag
         {
             ex.behaviour = Rc::new(Behaviour {
                 handlers: crate::element::Handlers {
@@ -1783,6 +1785,7 @@ impl LayoutTree {
                 keyboard_scope: keyboard_scope.clone(),
                 disabled,
                 pass_through,
+                window_drag,
                 cursor: style.cursor,
                 field,
                 spans,

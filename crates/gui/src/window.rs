@@ -394,6 +394,11 @@ pub(crate) enum UserEvent {
     /// The user asked the running app to reopen, a click on its Dock icon
     /// ([`gui_display::on_reopen`]): a hidden window shows again.
     Reopen,
+    /// A double click on a part of the window marked to move it: the
+    /// title-bar action runs now, a turn of the loop after the press
+    /// (`gui_display::title_bar_double_click`).
+    #[cfg(target_os = "macos")]
+    TitleBarDoubleClick,
 }
 
 impl From<accesskit_winit::Event> for UserEvent {
@@ -652,6 +657,15 @@ impl HeldMoves {
         let at = self.resampler.flush()?;
         Some((at, self.shown?))
     }
+}
+
+/// Whether `event` is a press of the primary button, the one press that
+/// may move the window ([`Platform::drags_window`]).
+fn starts_primary_press(event: &input_log::Event) -> bool {
+    matches!(
+        event,
+        input_log::Event::Primary(true) | input_log::Event::ButtonDown(crate::layer::PointerButton::Primary)
+    )
 }
 
 /// Note where `input` puts the pointer on the timeline, as the platform
@@ -1152,7 +1166,9 @@ fn run_turns(
                         handler.renderer_lost();
                         wants = true;
                     }
-                    Said::Settings(_) | Said::Paste { .. } => {}
+                    // The press moved the window: the UI holds no press
+                    // state for it (class 37), so nothing is done.
+                    Said::Settings(_) | Said::Paste { .. } | Said::WindowDrag { .. } => {}
                     Said::Quit => return turn,
                 }
             }
@@ -1849,14 +1865,23 @@ pub enum TitleBar {
     /// On macOS the app fills the whole window and the title bar draws
     /// nothing over it but the close, minimize and zoom buttons at the top
     /// left; the title is hidden. The bar is 28 points tall, the buttons
-    /// centred in it: the app keeps their corner clear. A click on the bar
-    /// reaches the app, and a drag of it still moves the window. Elsewhere it
-    /// is [`TitleBar::Native`].
+    /// centred in it: the app keeps their corner clear. The app owns the
+    /// bar's presses: only nodes marked [`crate::Div::window_drag`] move the
+    /// window, and a double click on one follows the system's title-bar
+    /// setting (zoom, minimize or nothing); every other press in the bar
+    /// reaches the app, so a pane header there takes its own clicks and
+    /// drags. An app that marks nothing cannot be moved with the mouse (the
+    /// Window menu's Move & Resize and the keyboard still move it). The
+    /// close, minimize and zoom buttons stay AppKit's. Elsewhere it is
+    /// [`TitleBar::Native`], and `window_drag` marks content the window can
+    /// be moved by.
     Transparent,
     /// [`TitleBar::Transparent`] with the bar as tall as a window toolbar's
     /// in macOS's unified style (52 points), the buttons centred in it and
     /// further from the corner, as an app with a toolbar has them: room for
-    /// the app's own header beside them. Elsewhere it is
+    /// the app's own header beside them. Presses in the bar are the app's,
+    /// as under [`TitleBar::Transparent`]: only nodes marked
+    /// [`crate::Div::window_drag`] move the window. Elsewhere it is
     /// [`TitleBar::Native`].
     Unified,
 }
@@ -1919,6 +1944,11 @@ struct Platform {
     /// ([`Platform::take_scrolls`]): each is taken in before the next
     /// event winit hands on, so input keeps the order the OS sent it in.
     tapped: Rc<RefCell<VecDeque<gui_display::Scroll>>>,
+    /// Presses that moved the window, read as a title bar's are for a
+    /// double click (where the platform gives no click count: macOS gives
+    /// one, `gui_display::drag_window`).
+    #[cfg(not(target_os = "macos"))]
+    title_clicks: decoration::Caption,
 }
 
 /// Open a window titled `title` and run the handler `start` makes, on the
@@ -2021,6 +2051,8 @@ pub(crate) fn run_field_until_closed_with(
         displays: None,
         told: Told::default(),
         tapped: Rc::default(),
+        #[cfg(not(target_os = "macos"))]
+        title_clicks: decoration::Caption::default(),
     };
     event_loop.set_control_flow(ControlFlow::Wait);
     // The platform thread stamps input and feeds the render thread
@@ -2404,11 +2436,28 @@ impl Platform {
     /// stamped `at` (when the OS says it happened where it says so, else
     /// when it came) and with the frame on screen then, which it is routed
     /// in; with `event` itself while an input log is recorded there.
+    ///
+    /// A primary press is judged first, in that same frame
+    /// ([`Self::drags_window`]): one that lands on a part marked to move
+    /// the window goes to the window server and never to the UI. The
+    /// judgement and the routing read one stamp, so they cannot disagree
+    /// (failure classes 26 and 39).
     fn forward(&mut self, event: input_log::Event, at: Instant) {
+        let shown = self
+            .state
+            .as_ref()
+            .map(|s| s.threads.presented.seen_at(clock::nanos(at)));
+        if let Some(seen) = shown
+            && starts_primary_press(&event)
+            && self.drags_window(seen, at)
+        {
+            return;
+        }
         let logged = self.recording.then(|| event.clone());
         let routed = self.router.route(event);
-        let Some(s) = &self.state else { return };
-        let shown = s.threads.presented.seen_at(clock::nanos(at));
+        let (Some(s), Some(shown)) = (&self.state, shown) else {
+            return;
+        };
         match routed {
             Routed::Ui(input) => {
                 track_pointer(&s.threads.presented, &input);
@@ -2431,6 +2480,78 @@ impl Platform {
                 logged,
             ),
             Routed::Told(told) => s.threads.told(told, at, shown, logged.is_some()),
+        }
+    }
+
+    /// Whether the primary press at the pointer, stamped `seen` (the frame
+    /// on screen as it came, the one it would be routed in), moves the
+    /// window (WINDOW-DRAG, D464, D465): the part of that frame under it
+    /// says so ([`crate::compositor::window_part_at`], one indexed hit, no
+    /// UI round trip), and the platform took it ([`Self::move_window`]).
+    /// Then it is logged as the platform's decision, in order with the
+    /// input around it, and the UI is sent nothing for it: it holds no
+    /// press, so a release the OS drag swallows leaves nothing latched
+    /// (class 37). A press the platform could not take goes to the UI.
+    fn drags_window(&mut self, seen: Seen, at: Instant) -> bool {
+        let point = self.router.cursor();
+        let Some(s) = &self.state else { return false };
+        let shown = s.threads.presented.resolve(seen);
+        let fullscreen = s.window.fullscreen().is_some();
+        if crate::compositor::window_part_at(&shown, point, fullscreen) != crate::compositor::WindowPart::Drag {
+            return false;
+        }
+        let Some(clicks) = self.move_window(at, point) else {
+            return false;
+        };
+        if let Some(s) = &self.state {
+            s.threads.told(Said::WindowDrag { clicks }, at, seen, self.recording);
+        }
+        true
+    }
+
+    /// Hand the press AppKit is dispatching now to the window server, or
+    /// run the title-bar double click on the next turn of the loop, never
+    /// inside this dispatch (class 2: zoom and minimize post window events).
+    /// The click count, or `None` when AppKit's current event is not this
+    /// press (counted, `gui_display::drag_counts`) or the
+    /// window cannot move: the press then goes to the UI.
+    #[cfg(target_os = "macos")]
+    fn move_window(&mut self, _at: Instant, point: (f32, f32)) -> Option<u8> {
+        let s = self.state.as_ref()?;
+        let window = u64::from(s.window.id());
+        match gui_display::drag_window(window, (f64::from(point.0), f64::from(point.1))) {
+            gui_display::WindowDrag::Moving => Some(1),
+            gui_display::WindowDrag::DoubleClick => {
+                self.proxy.send_event(UserEvent::TitleBarDoubleClick).ok();
+                Some(2)
+            }
+            gui_display::WindowDrag::NotThisPress | gui_display::WindowDrag::Refused => None,
+        }
+    }
+
+    /// Elsewhere: winit's drag, called in the press's own dispatch (a
+    /// Wayland move needs the press's serial; Windows posts the caption
+    /// press), or, for the second press of a double click
+    /// ([`decoration::Caption`]'s GTK rule), maximize or restore on the
+    /// next turn. Verified on macOS only (D302).
+    #[cfg(not(target_os = "macos"))]
+    fn move_window(&mut self, at: Instant, point: (f32, f32)) -> Option<u8> {
+        self.state.as_ref()?;
+        if self.title_clicks.press(at, point.0, point.1) == Some(WindowAction::ToggleMaximize) {
+            self.proxy
+                .send_event(UserEvent::Ui(ToPlatform::Window(WindowAction::ToggleMaximize)))
+                .ok();
+            return Some(2);
+        }
+        // Not a held press of the bar's: the window server has the pointer.
+        self.title_clicks.released();
+        let s = self.state.as_ref()?;
+        match s.window.drag_window() {
+            Ok(()) => Some(1),
+            Err(e) => {
+                eprintln!("window drag: {e}");
+                None
+            }
         }
     }
 
@@ -2725,6 +2846,13 @@ impl ApplicationHandler<UserEvent> for Platform {
         #[cfg(target_os = "macos")]
         if self.hooks.title_bar == TitleBar::Unified {
             gui_display::unified_title_bar(u64::from(window.id()));
+        }
+        // The app owns its title bar's presses: AppKit no longer drags the
+        // window from the strip over the content view, only the nodes
+        // marked `window_drag` move it (D465 rung 1, `mouseDownCanMoveWindow`).
+        #[cfg(target_os = "macos")]
+        if self.hooks.title_bar != TitleBar::Native && !gui_display::own_title_bar_drags() {
+            eprintln!("gui: AppKit's own title-bar drag could not be turned off; the strip still moves the window");
         }
         // winit has the compositor's first configure by now, so whether it
         // took the decorations is known before the first frame: if not, the
@@ -3047,6 +3175,14 @@ impl ApplicationHandler<UserEvent> for Platform {
                 self.follow_chrome();
             }
             UserEvent::Reopen => self.show(true),
+            // The window may have closed or hidden since the press (class
+            // 3): the action then finds no shown window and does nothing.
+            #[cfg(target_os = "macos")]
+            UserEvent::TitleBarDoubleClick => {
+                if let Some(s) = &self.state {
+                    gui_display::title_bar_double_click(u64::from(s.window.id()));
+                }
+            }
             #[cfg(any(target_os = "macos", windows))]
             UserEvent::PresentLateResize => {
                 if let Some(s) = &mut self.state
