@@ -63,8 +63,8 @@ use objc2_core_video::{
     CVTimeStampFlags,
 };
 use objc2_foundation::{
-    NSArray, NSDictionary, NSNotification, NSNotificationCenter, NSNotificationName, NSNull, NSNumber, NSProcessInfo,
-    NSUserDefaults, ns_string,
+    NSArray, NSDictionary, NSNotification, NSNotificationCenter, NSNotificationName, NSNull, NSNumber, NSOperationQueue,
+    NSProcessInfo, NSUserDefaults, ns_string,
 };
 use objc2_quartz_core::{CAAction, CALayer, CALayerContentsGravity, CAMetalLayer, CATransaction};
 
@@ -1662,22 +1662,41 @@ fn is_the_press(left_down: bool, to: Option<u64>, window: u64, at: (f64, f64), p
 /// buttons would (the menu validates them; they beep when unavailable).
 /// Nothing happens off the main thread, when the window is gone, or while
 /// it is hidden (it closed or hid since the press).
+///
+/// The action runs from the main queue, after the caller returns: AppKit
+/// plays the zoom's animation inside `performZoom:`, and winit queues every
+/// resize step that arrives while its event handler runs. Called from that
+/// handler, the window would grow on screen with the app's last frame and get
+/// all its sizes at once when the animation is over.
 pub fn title_bar_double_click(window: u64) {
     let Some(mtm) = MainThreadMarker::new() else { return };
-    let Some(window) = window_named(window, mtm).and_then(|w| w.load()) else {
-        return;
-    };
-    if !window.isVisible() {
-        return;
-    }
-    let setting = NSUserDefaults::standardUserDefaults()
-        .stringForKey(ns_string!("AppleActionOnDoubleClick"))
-        .map(|s| s.to_string());
-    match crate::double_click_action(setting.as_deref()) {
-        crate::DoubleClickAction::Minimize => window.performMiniaturize(None),
-        crate::DoubleClickAction::Zoom => window.performZoom(None),
-        crate::DoubleClickAction::Nothing => {}
-    }
+    let Some(window) = window_named(window, mtm) else { return };
+    let act = RcBlock::new(move || {
+        let Some(window) = window.load() else { return };
+        if !window.isVisible() {
+            return;
+        }
+        let setting = NSUserDefaults::standardUserDefaults()
+            .stringForKey(ns_string!("AppleActionOnDoubleClick"))
+            .map(|s| s.to_string());
+        match crate::double_click_action(setting.as_deref()) {
+            crate::DoubleClickAction::Minimize => window.performMiniaturize(None),
+            crate::DoubleClickAction::Zoom => window.performZoom(None),
+            crate::DoubleClickAction::Nothing => {}
+        }
+    });
+    on_main_queue(mtm, &act);
+}
+
+/// Run `block` on the main thread after the current call stack returns, from
+/// the main operation queue.
+#[expect(unsafe_code, reason = "queues a block on the main operation queue (ADR-0029, site 28)")]
+fn on_main_queue(_main_thread: MainThreadMarker, block: &block2::DynBlock<dyn Fn()>) {
+    // SAFETY: the main queue runs its operations on the main thread, the
+    // thread that made `block` (the marker proves it), so the block is never
+    // sent to another thread; the queue copies the block and keeps it until it
+    // has run.
+    unsafe { NSOperationQueue::mainQueue().addOperationWithBlock(block) }
 }
 
 /// Make AppKit leave the title-bar strip of a window with a transparent

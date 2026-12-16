@@ -20,9 +20,9 @@ const SITES: [(&str, &str, usize, usize); 9] = [
     ("scroll.rs", include_str!("../src/scroll.rs"), 0, 0),
     // Sites 1–9 and 12–19, the ColorSync declaration, the Mach clock declaration (20), the two application
     // activity notification names (22, 23), the reopen handler's registration (25), the title-bar strip's
-    // `mouseDownCanMoveWindow` added to winit's view class (26) and the title bar a window button sits in (27). Site 24, the reopen handler's class, is objc2's
+    // `mouseDownCanMoveWindow` added to winit's view class (26) the title bar a window button sits in (27) and the title-bar action queued on the main operation queue (28). Site 24, the reopen handler's class, is objc2's
     // `define_class!` syntax, which the lint does not see.
-    ("macos.rs", include_str!("../src/macos.rs"), 22, 2),
+    ("macos.rs", include_str!("../src/macos.rs"), 23, 2),
     // Xlib's XCB connection, and adopting it (ADR-0029's table, 10 and 11).
     ("x11.rs", include_str!("../src/x11.rs"), 2, 0),
 ];
@@ -287,6 +287,8 @@ const MACOS_CALLS: &[(&str, (u32, u32))] = &[
     ("stringForKey", (10, 0)),
     ("performMiniaturize", (10, 0)),
     ("performZoom", (10, 0)),
+    ("mainQueue", (10, 6)),
+    ("addOperationWithBlock", (10, 6)),
     // Rung 1: the app owns its title-bar strip (objc runtime, NSWindow, NSView).
     ("class_addMethod", (10, 5)),
     ("titlebarAppearsTransparent", (10, 10)),
