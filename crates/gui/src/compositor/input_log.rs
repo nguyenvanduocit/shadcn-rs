@@ -362,6 +362,11 @@ pub enum Observation {
     Submitted(u64),
     /// The window still needs a surface submission after this draw.
     PresentPending(u64),
+    /// The window was hidden and a devtools request waited: the render
+    /// thread drew this frame offscreen, presented nothing, and entered it
+    /// into the timeline as a frame on screen (ADR-0056). A replay draws
+    /// it as it draws any `drawn` frame.
+    Offscreen(u64),
     /// Input went straight to the UI from here (ADR-0033's fallback): what
     /// the compositor scrolled, its gesture settled, was handed on, with
     /// the gesture's latch; the UI scrolls the wheels after it.
@@ -689,6 +694,7 @@ fn observation_line(at: f64, what: Observation) -> String {
         Observation::Drawn(n, Some(p)) => format!("drawn {n} {:.6}", p * 1000.0),
         Observation::Submitted(n) => format!("submitted {n}"),
         Observation::PresentPending(n) => format!("present-pending {n}"),
+        Observation::Offscreen(n) => format!("offscreen {n}"),
         Observation::Diverted => "diverted".to_owned(),
         Observation::Restored => "restored".to_owned(),
         Observation::Uncommitted => "uncommitted".to_owned(),
@@ -719,6 +725,7 @@ fn parse_observation(rest: &str) -> Result<Observation, String> {
         ["drawn", n, ms] => Observation::Drawn(frame(n)?, Some(time(ms)?)),
         ["submitted", n] => Observation::Submitted(frame(n)?),
         ["present-pending", n] => Observation::PresentPending(frame(n)?),
+        ["offscreen", n] => Observation::Offscreen(frame(n)?),
         ["diverted"] => Observation::Diverted,
         ["restored"] => Observation::Restored,
         ["uncommitted"] => Observation::Uncommitted,
@@ -2211,6 +2218,15 @@ impl Route {
             if pending {
                 r.observe(Observation::PresentPending(frame));
             }
+        }
+    }
+
+    /// Log a frame drawn offscreen for a hidden window (ADR-0056): drawn
+    /// as any frame is, marked offscreen, nothing submitted.
+    pub(crate) fn drawn_offscreen(&self, frame: u64, present: Instant) {
+        if let Some(r) = &self.recorder {
+            r.drawn(frame, present);
+            r.observe(Observation::Offscreen(frame));
         }
     }
 

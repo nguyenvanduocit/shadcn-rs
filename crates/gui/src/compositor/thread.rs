@@ -123,6 +123,11 @@ pub(crate) enum ToRender {
     /// is drawn; shown again, the next frame is presented. Sent alone as
     /// [`Self::Resize`] is.
     Visible(bool),
+    /// A devtools request waits for a frame (`true`), or none does any more
+    /// (ADR-0056): while one waits, a hidden or occluded window draws the
+    /// frames the UI asks for offscreen, and enters them into the timeline
+    /// with nothing presented. Sent by the UI when it changes.
+    Inspect(bool),
     /// The OS asks for what the window shows again (it was exposed): the
     /// next frame presents it.
     Expose,
@@ -451,6 +456,12 @@ const WAYLAND_PROBE: u32 = 8;
 /// with no event saying it can be shown.
 const OCCLUDED_PROBE: Duration = Duration::from_secs(1);
 
+/// How long an offscreen frame (ADR-0056) waits for the commit owed: no
+/// vblank is to be met with nothing on screen, and a frame drawn without
+/// it would answer the devtools request with the frame before. A second,
+/// well inside the client's wait (`devtools::ANSWER_WITHIN`).
+const OFFSCREEN_WAIT: Duration = Duration::from_secs(1);
+
 type Viewport = ((u32, u32), f32);
 
 struct ResizeEpisode {
@@ -487,6 +498,23 @@ pub(crate) struct RenderThread {
     /// nothing is tried until it is shown or exposed, or this time comes
     /// (a slow probe, which is no frame).
     occluded_until: Option<Instant>,
+    /// A devtools request waits for a frame ([`ToRender::Inspect`]).
+    inspecting: bool,
+    /// The commit applied came while drawing offscreen (ADR-0056): drawn
+    /// offscreen even if the request ends before it is, since the UI
+    /// answered the request on making it and the next act aims at it.
+    applied_offscreen: bool,
+    /// The canvas holds an offscreen frame not presented yet (ADR-0056):
+    /// once no longer drawing offscreen, a frame is due to present it, as
+    /// `dirty` would have asked for had nothing been drawn.
+    offscreen_unpresented: bool,
+    /// No offscreen frame is drawn before this time: one a display
+    /// interval after the last, as a window's own frames come.
+    offscreen_next: Option<Instant>,
+    /// Captures that came while drawing offscreen with a commit taken in
+    /// and not drawn yet: taken once the frame drawing it is drawn, so a
+    /// screenshot is the frame its act reported (ADR-0056).
+    held_captures: Vec<(Option<Scene>, Sender<Option<Pixels>>)>,
     /// A lost device no device answered for yet: asked again at this time,
     /// what comes meanwhile taken in (input scrolled, handed on).
     device_retry: Option<Instant>,
@@ -723,6 +751,11 @@ impl RenderThread {
             retry: false,
             visible: true,
             occluded_until: None,
+            inspecting: false,
+            applied_offscreen: false,
+            offscreen_unpresented: false,
+            offscreen_next: None,
+            held_captures: Vec::new(),
             device_retry: None,
             awaiting_latch: false,
             latch_out: false,
@@ -1393,8 +1426,9 @@ impl RenderThread {
                 }
             }
         }
-        // Another attempt when due, while the window can be seen.
-        if self.device_retry.is_some_and(|t| t > now) || !self.visible {
+        // Another attempt when due, while the window can be seen or draws
+        // offscreen (ADR-0056).
+        if self.device_retry.is_some_and(|t| t > now) || !(self.visible || self.offscreen()) {
             return false;
         }
         self.device_retry = None;
@@ -1474,11 +1508,22 @@ impl RenderThread {
         } else {
             self.device_retry
         };
-        let paused = occluded.into_iter().chain(retry).chain(self.resize_wait()).min();
+        // Hidden with a devtools request waiting, frames are drawn
+        // offscreen (ADR-0056): neither the window's surface nor its
+        // visibility gates them, a display interval apart.
+        let offscreen = self.offscreen();
+        let offscreen_wait = self.offscreen_next.filter(|t| offscreen && *t > now);
+        let paused = occluded
+            .filter(|_| !offscreen)
+            .into_iter()
+            .chain(retry)
+            .chain(self.resize_wait())
+            .chain(offscreen_wait)
+            .min();
         let asleep = !self.busy()
-            || !self.visible
-            || self.surface_pending()
-            || (!self.can_draw() && self.resize_to.is_none())
+            || (!self.visible && !offscreen)
+            || (self.surface_pending() && !offscreen)
+            || (!self.can_draw() && self.resize_to.is_none() && !offscreen)
             || paused.is_some();
         if asleep {
             if let Some(ticks) = &self.timing.ticks {
@@ -1521,6 +1566,9 @@ impl RenderThread {
                 ledger.emit(out);
             });
         }
+        if self.offscreen() {
+            return self.offscreen_frame();
+        }
         // Input woke everything up: the UI starts its frame now, not
         // at the next vblank (cc's `BeginMainFrame` on demand).
         if (asleep || self.resize.is_some()) && self.wants && self.owed.is_none() && self.visible {
@@ -1528,11 +1576,16 @@ impl RenderThread {
             self.grant_now();
         }
         let hidden = self.occluded_until.is_some() || self.gpu.lost() || self.surface_pending();
-        if !self.surface_available() {
-            return self.wait_until(now.checked_add(REMAKE_POLL).unwrap_or(now));
-        }
-        let can_draw_or_configure = self.can_draw() || self.resize_to.is_some();
-        !(self.busy() && self.visible && can_draw_or_configure && !hidden) || self.frame()
+        let served = if self.surface_available() {
+            let can_draw_or_configure = self.can_draw() || self.resize_to.is_some();
+            !(self.busy() && self.visible && can_draw_or_configure && !hidden) || self.frame()
+        } else {
+            self.wait_until(now.checked_add(REMAKE_POLL).unwrap_or(now))
+        };
+        // Captures held for a commit no longer drawn offscreen (the window
+        // shown, or the request over) are taken after the window's own
+        // frame, which draws that commit when it can (ADR-0056).
+        served && self.release_captures()
     }
 
     /// Want the display's ticks (a frame is about to be timed) and take the
@@ -1581,6 +1634,7 @@ impl RenderThread {
         let now = Instant::now();
         self.dirty
             || self.retry
+            || (self.offscreen_unpresented && !self.offscreen())
             || self.gpu.lost()
             || (self.wants && self.owed.is_none())
             || self.compositor.animating(now)
@@ -1653,6 +1707,7 @@ impl RenderThread {
                 }
                 self.ledger.recovery_commit();
                 let recovered = std::mem::replace(&mut self.awaiting_full, false);
+                self.applied_offscreen = self.offscreen() || (self.applied.is_some() && self.applied_offscreen);
                 self.applied = Some(commit.sequence);
                 self.applied_answers = Some(commit.answers);
                 let at = self.forwarding.as_ref().map_or_else(Instant::now, |f| {
@@ -1826,6 +1881,7 @@ impl RenderThread {
                 }
                 self.dirty |= v;
             }
+            ToRender::Inspect(waits) => self.inspecting = waits,
             ToRender::Expose => {
                 self.gpu.expose();
                 self.occluded_until = None;
@@ -1847,6 +1903,11 @@ impl RenderThread {
                     self.dirty = true;
                     self.post_surface(UserEvent::SurfaceRemade);
                 }
+            }
+            // Drawing offscreen with a commit not drawn yet: the capture
+            // waits for the frame that draws it (ADR-0056).
+            ToRender::Capture(overlay, reply) if self.offscreen() && self.applied.is_some() => {
+                self.held_captures.push((overlay, reply));
             }
             ToRender::Capture(overlay, reply) => {
                 let pending = if self.ensure_device() {
@@ -2112,6 +2173,148 @@ impl RenderThread {
             }),
             None => (self.to_ui)(FromRender::Begin(token)),
         }
+    }
+
+    /// Whether the frames the UI asks for are drawn offscreen (ADR-0056): a
+    /// devtools request waits for one, or a commit taken in while one did
+    /// is not drawn yet, and the window is hidden or occluded. Otherwise a
+    /// hidden window draws nothing.
+    fn offscreen(&self) -> bool {
+        let hidden = !self.visible || self.occluded_until.is_some();
+        hidden && (self.inspecting || (self.applied_offscreen && self.applied.is_some()))
+    }
+
+    /// Draw one frame offscreen when one is due (ADR-0056): the UI is
+    /// granted its main frame at once, its commit waited for (no vblank is
+    /// to be met, [`OFFSCREEN_WAIT`]), and the frame composed and drawn into
+    /// the canvas alone. It enters the timeline as a frame on screen from
+    /// its target vblank, so what devtools reads of the screen (its pointer
+    /// aim, its waits for a presented frame, a screenshot) is that frame;
+    /// nothing is presented, and the window presents the canvas once shown.
+    /// Paced a display interval apart. `false` when the UI thread is gone.
+    fn offscreen_frame(&mut self) -> bool {
+        let now = Instant::now();
+        if !self.busy() || self.offscreen_next.is_some_and(|t| t > now) || !self.ensure_device() {
+            return true;
+        }
+        if let Some(size) = self.resize_to.take() {
+            self.gpu.prepare_resize(size);
+        }
+        let epoch = self.timing.epoch;
+        let present = self.aim(now);
+        if self.inspecting && self.wants && self.owed.is_none() {
+            let deadline = present.checked_sub(self.margin()).filter(|d| *d > now).unwrap_or(now);
+            self.grant(epoch, present, deadline);
+        }
+        let until = now.checked_add(OFFSCREEN_WAIT).unwrap_or(now);
+        while self.owed.is_some() && self.offscreen() {
+            match self.next(Some(until)) {
+                Ok(msg) => {
+                    if !self.handle(msg) {
+                        return false;
+                    }
+                }
+                Err(RecvTimeoutError::Timeout) => break,
+                Err(RecvTimeoutError::Disconnected) => return false,
+            }
+        }
+        // Shown meanwhile (the window's own frame draws it), or the device
+        // lost (made again and drawn whole once due).
+        if !self.offscreen() || self.gpu.lost() {
+            return true;
+        }
+        // The timing made afresh while it waited: aimed again, as a
+        // window's own frame is (failure class 43).
+        let (epoch, present) = if self.timing.holds(epoch) {
+            (epoch, present)
+        } else {
+            (self.timing.epoch, self.aim(Instant::now()))
+        };
+        let renewed = std::mem::take(&mut self.renewed);
+        if renewed {
+            self.with_ledger(&mut |l, out| l.gpu_gone(out));
+        }
+        let without_ui = self.owed.is_some();
+        let drawing = Instant::now();
+        let gpu_frame = self.gpu.frame_number();
+        self.compositor.draw_offscreen(&mut self.gpu, present);
+        if self.gpu.lost() {
+            self.lost_draw(true);
+            return true;
+        }
+        let drawn = self.gpu.finish_offscreen();
+        let drew = self.applied.take();
+        self.canvas_viewport = Some(self.layout_viewport());
+        self.timing.reserve(epoch, present);
+        let submitted = Instant::now();
+        let presented = self.compositor.presented();
+        let answers = if drew.is_some() {
+            self.applied_answers.take()
+        } else {
+            None
+        };
+        let draw = Draw {
+            drawn: crate::profile::DrawnCounts::attempt(&drawn, self.layout_viewport().0),
+            composed: true,
+            commit: presented.commit,
+            answers,
+            without_ui,
+            renewed,
+            vblank_ns: clock::nanos(drawing),
+            target_ns: clock::nanos(present),
+            drawing_ns: clock::nanos(drawing),
+            submitted_ns: clock::nanos(submitted),
+            interval_ns: u64::try_from(self.timing.vsync.interval().as_nanos()).unwrap_or(u64::MAX),
+            outcome: Outcome::Offscreen,
+            gpu_tag: self.gpu.timed(gpu_frame).then_some(gpu_frame),
+        };
+        self.with_ledger(&mut |l, out| l.drawn(draw, out));
+        self.take_gpu_times();
+        // Logged as any draw that entered the timeline, marked offscreen: a
+        // replay draws it there (ADR-0033).
+        if let Some(f) = &self.forwarding {
+            f.send(|route| route.drawn_offscreen(presented.frame, present));
+        }
+        if self.compositor.did_present() && self.compositor.timeline().tell() {
+            (self.to_ui)(FromRender::Presented);
+        }
+        self.wants |= self.compositor.scrolled();
+        if let Some(log) = &self.log {
+            log.lock().unwrap_or_else(PoisonError::into_inner).push(FrameStat {
+                vsync: drawing,
+                present_at: present,
+                drawing,
+                submitted,
+                commit: drew,
+                shows: presented.commit,
+                ui_took: drew.and(self.ui_took),
+                granted: drew.and(self.answered),
+                without_ui,
+                renewed,
+            });
+        }
+        if drew.is_some() {
+            (self.to_ui)(FromRender::Drawn(Box::new(Feedback {
+                drawn,
+                held: self.gpu.held(),
+            })));
+        }
+        self.dirty = false;
+        self.retry = false;
+        self.offscreen_unpresented = true;
+        self.offscreen_next = drawing.checked_add(self.timing.vsync.interval());
+        self.release_captures()
+    }
+
+    /// Take the captures held for an offscreen frame (ADR-0056): once it is
+    /// drawn, or once the window draws offscreen no more. `false` to quit.
+    fn release_captures(&mut self) -> bool {
+        for (overlay, reply) in std::mem::take(&mut self.held_captures) {
+            if !self.handle(ToRender::Capture(overlay, reply)) {
+                return false;
+            }
+        }
+        true
     }
 
     /// Draw one frame; `false` when the UI thread is gone.
@@ -2440,6 +2643,7 @@ impl RenderThread {
         // retried at the next vblank. All that came is drawn.
         self.dirty = false;
         self.retry = owed;
+        self.offscreen_unpresented = false;
         true
     }
 }
@@ -3657,6 +3861,285 @@ mod tests {
         assert!(asked.elapsed() >= OCCLUDED_PROBE.mul_f32(0.9), "{:?}", asked.elapsed());
         assert_eq!(thread.gpu.presents(), 1);
         assert_eq!(frames(), 1);
+    }
+
+    /// ADR-0056 (failure class 37): a hidden window draws the frame the UI
+    /// asks for offscreen while a devtools request waits, answering its
+    /// grant with the UI's commit, entering it into the timeline and
+    /// presenting nothing; with no request waiting it grants and draws
+    /// nothing; shown again, it presents the canvas.
+    #[test]
+    fn a_hidden_window_draws_offscreen_only_while_devtools_waits() {
+        let Ok(gpu) = GpuRenderer::with_virtual_window((64, 64)) else {
+            eprintln!("no GPU: skipped");
+            return;
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let ui = tx.clone();
+        let grants = Arc::new(Mutex::new(0_u32));
+        let granted = Arc::clone(&grants);
+        // The UI: each grant answered with a commit of its own colour.
+        let commit = |sequence: u64, answers: u64| {
+            let mut c = Commit::default();
+            let background = if sequence.is_multiple_of(2) {
+                crate::color::Color::BLACK
+            } else {
+                crate::color::Color::WHITE
+            };
+            c.between(&Scene::default(), &Scene::new((64, 64), 1.0, Some(background)));
+            c.sequence = sequence;
+            c.answers = answers;
+            c.full = true;
+            ToRender::Commit(Box::new(c), None)
+        };
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let mut thread = RenderThread::new(
+            Compositor::new(Glyphs::for_os()),
+            gpu,
+            rx,
+            Box::new(move |m| {
+                if let FromRender::Begin(token) = m {
+                    let mut n = granted.lock().unwrap_or_else(PoisonError::into_inner);
+                    *n = n.saturating_add(1);
+                    ui.send(commit(token.sequence.saturating_add(1), token.sequence)).ok();
+                }
+            }),
+            Duration::from_millis(4),
+            Pace::Surface { callbacks: None },
+            Some(Arc::clone(&log)),
+        );
+        let shown = thread.compositor.timeline();
+        let stamped = || match shown.at(u64::MAX) {
+            Shown::Frame(p) => p.commit,
+            _ => 0,
+        };
+        let frames = || log.lock().unwrap_or_else(PoisonError::into_inner).len();
+        let grants = || *grants.lock().unwrap_or_else(PoisonError::into_inner);
+        tx.send(commit(1, 0)).ok();
+        assert!(thread.step());
+        assert_eq!((thread.gpu.presents(), stamped()), (1, 1), "shown: presented");
+
+        // Hidden, no request waiting: nothing granted, nothing drawn.
+        tx.send(ToRender::Visible(false)).ok();
+        tx.send(ToRender::NeedsFrame).ok();
+        assert!(thread.step());
+        assert_eq!((grants(), frames()), (0, 1), "hidden: no grant, no frame");
+
+        // A request waits: the frame asked for is granted, its commit drawn
+        // offscreen and entered into the timeline, nothing presented.
+        tx.send(ToRender::Inspect(true)).ok();
+        assert!(thread.step());
+        assert_eq!(grants(), 1, "granted while hidden");
+        assert_eq!(frames(), 2, "drawn offscreen");
+        assert_eq!(thread.gpu.presents(), 1, "nothing presented");
+        assert_eq!(stamped(), 2, "the timeline holds the UI's commit");
+        let pixels = thread.compositor.capture(&mut thread.gpu, None).expect("read back");
+        assert_eq!(pixels.pixel(8, 8), Some([0, 0, 0, 255]), "the capture is that frame");
+
+        // Answered: the next frame asked for is neither granted nor drawn.
+        tx.send(ToRender::Inspect(false)).ok();
+        tx.send(ToRender::NeedsFrame).ok();
+        assert!(thread.step());
+        assert_eq!((grants(), frames()), (1, 2), "hidden again: no grant, no frame");
+
+        // Shown: the frame owed is granted and the canvas presented.
+        tx.send(ToRender::Visible(true)).ok();
+        assert!(thread.step());
+        assert!(thread.gpu.presents() >= 2, "shown again: presented");
+    }
+
+    /// ADR-0056, Claude review r1 finding 1: a grant left owed (its commit
+    /// came after the offscreen wait gave up), then the UI's commit and a
+    /// screenshot's capture taken in together while the thread slept. The
+    /// capture waits for the offscreen frame that draws the commit, so its
+    /// pixels are that frame's, not the one before.
+    #[test]
+    fn a_capture_taken_in_with_an_undrawn_commit_reads_the_offscreen_frame_that_draws_it() {
+        let Some((mut thread, tx)) = hidden_with_a_grant_owed() else {
+            return;
+        };
+        // The commit answering it, and the screenshot's capture after it.
+        let (reply, pixels) = std::sync::mpsc::channel();
+        tx.send(colour_commit(2, 1, crate::color::Color::BLACK)).ok();
+        tx.send(ToRender::Capture(None, reply)).ok();
+        let shot = answered_capture(&mut thread, &tx, &pixels);
+        assert_eq!(shot.pixel(8, 8), Some([0, 0, 0, 255]), "the frame drawing commit 2");
+    }
+
+    /// A full commit of one colour, answering the grant `answers`.
+    fn colour_commit(sequence: u64, answers: u64, background: crate::color::Color) -> ToRender {
+        let mut c = Commit::default();
+        c.between(&Scene::default(), &Scene::new((64, 64), 1.0, Some(background)));
+        c.sequence = sequence;
+        c.answers = answers;
+        c.full = true;
+        ToRender::Commit(Box::new(c), None)
+    }
+
+    /// The last commit the timeline shows.
+    fn shown_commit(thread: &RenderThread) -> u64 {
+        match thread.compositor.timeline().at(u64::MAX) {
+            Shown::Frame(p) => p.commit,
+            _ => 0,
+        }
+    }
+
+    /// ADR-0056's slow UI: commit 1 (white) presented, then the window
+    /// hidden while a devtools request waits; the offscreen frame's grant
+    /// is left owed, its commit not come within [`OFFSCREEN_WAIT`]. `None`
+    /// with no GPU.
+    fn hidden_with_a_grant_owed() -> Option<(RenderThread, Sender<ToRender>)> {
+        let Ok(gpu) = GpuRenderer::with_virtual_window((64, 64)) else {
+            eprintln!("no GPU: skipped");
+            return None;
+        };
+        let (mut thread, _, tx) = on_surface(gpu, Duration::from_millis(4));
+        tx.send(colour_commit(1, 0, crate::color::Color::WHITE)).ok();
+        assert!(thread.step());
+        tx.send(ToRender::Visible(false)).ok();
+        tx.send(ToRender::Inspect(true)).ok();
+        tx.send(ToRender::NeedsFrame).ok();
+        assert!(thread.step());
+        assert!(thread.owed.is_some(), "the commit did not come within the wait");
+        assert_eq!(shown_commit(&thread), 1);
+        Some((thread, tx))
+    }
+
+    /// Step, woken each turn so no step sleeps for good, until `done` or
+    /// `within` passes; whether `done` came.
+    fn step_until(
+        thread: &mut RenderThread,
+        tx: &Sender<ToRender>,
+        within: Duration,
+        mut done: impl FnMut(&mut RenderThread) -> bool,
+    ) -> bool {
+        let until = Instant::now() + within;
+        while Instant::now() < until {
+            tx.send(ToRender::Wake).ok();
+            assert!(thread.step());
+            if done(thread) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// The pixels a capture sent before is answered with.
+    fn answered_capture(
+        thread: &mut RenderThread,
+        tx: &Sender<ToRender>,
+        pixels: &std::sync::mpsc::Receiver<Option<Pixels>>,
+    ) -> Pixels {
+        let mut shot = None;
+        let answered = step_until(thread, tx, Duration::from_secs(5), |t| {
+            t.finish_captures();
+            shot = pixels.try_recv().ok();
+            shot.is_some()
+        });
+        assert!(answered, "the capture is answered");
+        shot.flatten().expect("read back")
+    }
+
+    /// ADR-0056, Codex review r1 finding 1: the commit of a grant the wait
+    /// gave up on comes with the request's end (the UI answered the client
+    /// on committing it). It is still drawn offscreen, so the timeline, and
+    /// the pointer aim of the next act, is the UI's frame.
+    #[test]
+    fn a_commit_that_comes_with_the_request_end_is_drawn_offscreen() {
+        let Some((mut thread, tx)) = hidden_with_a_grant_owed() else {
+            return;
+        };
+        tx.send(colour_commit(2, 1, crate::color::Color::BLACK)).ok();
+        tx.send(ToRender::Inspect(false)).ok();
+        let drawn = step_until(&mut thread, &tx, Duration::from_secs(2), |t| shown_commit(t) == 2);
+        assert!(drawn, "the timeline holds commit 2, shows {}", shown_commit(&thread));
+        assert_eq!(thread.gpu.presents(), 1, "nothing presented");
+    }
+
+    /// ADR-0056, Codex review r1 finding 2: the surface says it cannot be
+    /// shown while the window is visible. A frame drawn offscreen meanwhile
+    /// is still owed its present: once the request ends, the slow probe
+    /// presents it, as it would the frame the occluded window did not draw.
+    #[test]
+    fn an_offscreen_frame_of_an_occluded_window_is_presented_by_the_probe() {
+        let Ok(gpu) = GpuRenderer::with_virtual_window((64, 64)) else {
+            eprintln!("no GPU: skipped");
+            return;
+        };
+        let (mut thread, _, tx) = on_surface(gpu, Duration::from_millis(4));
+        tx.send(colour_commit(1, 0, crate::color::Color::WHITE)).ok();
+        assert!(thread.step());
+        assert_eq!(thread.gpu.presents(), 1);
+        thread.gpu.virtual_display().faults.push_back(Fault::Occluded);
+        tx.send(ToRender::Expose).ok();
+        assert!(thread.step());
+        assert!(thread.occluded_until.is_some(), "occluded, still visible");
+        tx.send(ToRender::Inspect(true)).ok();
+        tx.send(colour_commit(2, 0, crate::color::Color::BLACK)).ok();
+        let drawn = step_until(&mut thread, &tx, Duration::from_secs(1), |t| shown_commit(t) == 2);
+        assert!(drawn, "drawn offscreen");
+        assert_eq!(thread.gpu.presents(), 1, "nothing presented while occluded");
+        tx.send(ToRender::Inspect(false)).ok();
+        let presented = step_until(&mut thread, &tx, OCCLUDED_PROBE * 3, |t| t.gpu.presents() == 2);
+        assert!(presented, "the probe presents the offscreen frame");
+    }
+
+    /// ADR-0056, Codex review r1 finding 3: the window is shown while a
+    /// capture waits for the commit taken in with it. The capture is the
+    /// frame the window then draws with that commit, not the one before.
+    #[test]
+    fn a_capture_held_when_the_window_is_shown_reads_the_frame_drawing_its_commit() {
+        let Some((mut thread, tx)) = hidden_with_a_grant_owed() else {
+            return;
+        };
+        let (reply, pixels) = std::sync::mpsc::channel();
+        tx.send(colour_commit(2, 1, crate::color::Color::BLACK)).ok();
+        tx.send(ToRender::Capture(None, reply)).ok();
+        tx.send(ToRender::Visible(true)).ok();
+        let shot = answered_capture(&mut thread, &tx, &pixels);
+        assert_eq!(shot.pixel(8, 8), Some([0, 0, 0, 255]), "the frame drawing commit 2");
+    }
+
+    /// ADR-0056 (failure class 43): the display's mode changes while an
+    /// offscreen frame waits for its commit. The frame is aimed again on
+    /// the timing made afresh, so it is reserved there and the next frame
+    /// is aimed after it.
+    #[test]
+    fn an_offscreen_frame_is_aimed_again_when_the_timing_is_made_afresh_meanwhile() {
+        let Ok(gpu) = GpuRenderer::with_virtual_window((64, 64)) else {
+            eprintln!("no GPU: skipped");
+            return;
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let ui = tx.clone();
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let mut thread = RenderThread::new(
+            Compositor::new(Glyphs::for_os()),
+            gpu,
+            rx,
+            // The UI: the mode changes before its commit comes.
+            Box::new(move |m| {
+                if let FromRender::Begin(token) = m {
+                    ui.send(ToRender::Interval(Duration::from_millis(16))).ok();
+                    let (answers, black) = (token.sequence, crate::color::Color::BLACK);
+                    ui.send(colour_commit(answers.saturating_add(1), answers, black)).ok();
+                }
+            }),
+            Duration::from_millis(4),
+            Pace::Surface { callbacks: None },
+            Some(Arc::clone(&log)),
+        );
+        tx.send(colour_commit(1, 0, crate::color::Color::WHITE)).ok();
+        assert!(thread.step());
+        tx.send(ToRender::Visible(false)).ok();
+        tx.send(ToRender::Inspect(true)).ok();
+        tx.send(ToRender::NeedsFrame).ok();
+        assert!(thread.step());
+        let epoch = thread.timing.epoch;
+        assert_eq!(shown_commit(&thread), 2, "drawn offscreen");
+        let stats = log.lock().unwrap_or_else(PoisonError::into_inner);
+        let drawn = stats.last().map(|f| f.present_at);
+        assert_eq!(thread.timing.reserved, drawn, "reserved in epoch {epoch}");
     }
 
     #[test]

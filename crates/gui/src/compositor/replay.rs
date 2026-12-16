@@ -1934,7 +1934,9 @@ fn play_lines(
                 }
                 h.hold = false;
             }
-            Line::Observed(Observation::Submitted(_) | Observation::PresentPending(_)) => {}
+            // An offscreen frame (ADR-0056) is replayed by its `drawn` line,
+            // as any frame that entered the timeline.
+            Line::Observed(Observation::Submitted(_) | Observation::PresentPending(_) | Observation::Offscreen(_)) => {}
             Line::Observed(Observation::Aborted) => {
                 let h = s.parts().1;
                 if let Some((mut commit, _)) = h.held.take() {

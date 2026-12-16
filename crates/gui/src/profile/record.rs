@@ -660,6 +660,9 @@ impl PresentRecord {
     pub(crate) const GPU_TIMED: u8 = 16;
     /// A set was sealed but the record left the ledger before it resolved.
     pub(crate) const GPU_LOST: u8 = 32;
+    /// Drawn offscreen for a hidden window a devtools request waited on
+    /// (ADR-0056): it entered the timeline, nothing was shown.
+    pub(crate) const OFFSCREEN: u8 = 128;
 
     /// Set the GPU time, clipped and flagged past `u32::MAX` ns.
     pub(crate) fn set_gpu(&mut self, ns: u64) {

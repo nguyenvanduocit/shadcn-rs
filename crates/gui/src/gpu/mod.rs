@@ -2173,6 +2173,41 @@ impl GpuRenderer {
         foreign(|| self.device.poll(wgpu::PollType::Poll)).is_ok()
     }
 
+    /// Draw `scene` into the canvas alone, for a hidden window (ADR-0056):
+    /// no window texture is taken, nothing is presented, no overlay is
+    /// drawn. The window owes a present of the canvas from now on.
+    pub(crate) fn render_offscreen(&mut self, scene: &Scene, changed: &Changed, text: &mut Glyphs) {
+        self.render_scene(scene, changed, text, false);
+        self.check_chunks_cold();
+    }
+
+    /// End a frame drawn by [`Self::render_offscreen`]: what a frame holds
+    /// is recycled as [`Renderer::end_frame`] does, and nothing presented;
+    /// its draw counters.
+    pub(crate) fn finish_offscreen(&mut self) -> Drawn {
+        self.recycle_frame();
+        self.drawn()
+    }
+
+    /// What every frame's end does after its present (or none): per-frame
+    /// resources recycled, the frame counted.
+    fn recycle_frame(&mut self) {
+        self.images.end_frame();
+        self.paths.end_frame();
+        let frame = self.frame;
+        self.shape_paths
+            .retain(|_, (_, used)| frame.saturating_sub(*used) < frame::SHAPE_FRAMES);
+        self.end_kept();
+        self.end_layers();
+        self.data.end_frame();
+        self.data.deliver_reads(&self.device, false);
+        self.drawn.raster = self.world.spent();
+        self.drawn.tiles_done = self.world.done();
+        self.world.end_frame(&mut self.data.store);
+        self.frame = self.frame.saturating_add(1);
+        self.overlaid = (false, self.overlaid.0);
+    }
+
     pub(crate) fn begin_capture(
         &mut self,
         scene: &Scene,
@@ -2246,7 +2281,7 @@ impl GpuRenderer {
 
 impl Renderer for GpuRenderer {
     fn render(&mut self, scene: &Scene, changed: &Changed, text: &mut Glyphs) {
-        self.render_scene(scene, changed, text);
+        self.render_scene(scene, changed, text, true);
         self.check_chunks_cold();
     }
 
@@ -2263,20 +2298,7 @@ impl Renderer for GpuRenderer {
         if let Some(w) = self.window.as_mut() {
             w.present(&self.queue);
         }
-        self.images.end_frame();
-        self.paths.end_frame();
-        let frame = self.frame;
-        self.shape_paths
-            .retain(|_, (_, used)| frame.saturating_sub(*used) < frame::SHAPE_FRAMES);
-        self.end_kept();
-        self.end_layers();
-        self.data.end_frame();
-        self.data.deliver_reads(&self.device, false);
-        self.drawn.raster = self.world.spent();
-        self.drawn.tiles_done = self.world.done();
-        self.world.end_frame(&mut self.data.store);
-        self.frame = self.frame.saturating_add(1);
-        self.overlaid = (false, self.overlaid.0);
+        self.recycle_frame();
     }
 
     fn waited(&mut self) -> std::time::Duration {

@@ -284,6 +284,13 @@ pub(crate) trait UiHandler {
     fn mail_end_can_run(&self, _at: crate::mailbox::Address) -> bool {
         true
     }
+
+    /// Whether a devtools request waits for a frame (ADR-0056): told to the
+    /// render thread, which draws a hidden window's frames offscreen
+    /// meanwhile.
+    fn inspecting(&self) -> bool {
+        false
+    }
 }
 
 impl UiHandler for Box<dyn WindowHandler> {
@@ -740,6 +747,8 @@ fn run_turns(
     let mut scale = 1.0_f32;
     let mut wants = false;
     let mut asked = false;
+    // What the render thread was last told of devtools waiting (ADR-0056).
+    let mut inspect_told = false;
     let mut access = false;
     let mut pressed = false;
     let mut held = HeldMoves::default();
@@ -798,6 +807,13 @@ fn run_turns(
     };
     loop {
         let wake = handler.idle(link, turn_clock);
+        // Told before the frame it asks for, so a hidden window draws it
+        // offscreen (ADR-0056).
+        let inspecting = handler.inspecting();
+        if inspecting != inspect_told {
+            link.tx.send(ToRender::Inspect(inspecting)).ok();
+            inspect_told = inspecting;
+        }
         let window = handler.window();
         while access && let Some(update) = window.next_access_delta() {
             platform(ToPlatform::Access(Box::new(update)));

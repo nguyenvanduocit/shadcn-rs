@@ -1,7 +1,9 @@
 //! A live window's devtools socket, driven as an agent drives it
 //! (ADR-0010): two clients are served at once, a request its client was
-//! told did not run never runs later, and an act on a window that draws
-//! no frame says that it ran. And text selectors, headless.
+//! told did not run never runs later, an act on a window that draws no
+//! frame says that it ran, and a hidden window answers acts and
+//! screenshots with frames drawn offscreen (ADR-0056). And text
+//! selectors, headless.
 
 #![expect(clippy::expect_used, reason = "a window that cannot start is a failed test")]
 #![expect(clippy::arithmetic_side_effects, reason = "durations of seconds, set by the test")]
@@ -114,12 +116,25 @@ fn a_live_window_runs_each_request_at_most_once_and_serves_clients_at_once() {
     );
     assert!(ask("frame").contains("frame"), "the window draws again");
 
-    // Hidden: no frame is drawn. The click runs, and its client is told so.
+    // Hidden or covered (ADR-0056): the frame a request waits for is drawn
+    // offscreen. The click is answered with that frame's report, and a
+    // screenshot is that frame's pixels, the window left hidden.
     w.send(Event::Told(Told::Visible(false)));
     thread::sleep(Duration::from_millis(100));
     let hidden = ask("click #add");
-    assert!(hidden.contains("error: taken and run"), "{hidden}");
+    assert!(
+        hidden.contains("handled: click") && !hidden.contains("error"),
+        "{hidden}"
+    );
     assert_eq!(added.load(SeqCst), 3);
+    let shot = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("devtools-hidden.png");
+    let wrote = ask(&format!("screenshot {}", shot.display()));
+    assert!(wrote.contains("wrote") && !wrote.contains("error"), "{wrote}");
+    // With no request waiting, the hidden window draws nothing.
+    thread::sleep(Duration::from_millis(200));
+    let resting = w.presented().frame;
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(w.presented().frame, resting, "hidden, no request: no frame");
     w.send(Event::Told(Told::Visible(true)));
     thread::sleep(Duration::from_millis(500));
     assert_eq!(added.load(SeqCst), 3, "shown again, nothing more runs");

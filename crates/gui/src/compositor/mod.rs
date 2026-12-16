@@ -2694,6 +2694,18 @@ impl Compositor {
         }
     }
 
+    /// Compose the frame at `at` and draw it into `gpu`'s canvas alone, for
+    /// a hidden window a devtools request waits on (ADR-0056): what it
+    /// shows is composed and hit tested as a presented frame's, with no
+    /// overlay and nothing presented.
+    pub(crate) fn draw_offscreen(&mut self, gpu: &mut GpuRenderer, at: impl crate::clock::Moment) {
+        self.tick(at);
+        self.compose(at);
+        gpu.render_offscreen(&self.shown, &self.changed, &mut self.glyphs);
+        self.publish_layers(gpu);
+        self.drew();
+    }
+
     /// The frame just drawn shows the layers `gpu` drew it with: what
     /// hit testing through it reads ([`Presented::stages`]). Set before
     /// the frame is handed to input (after its present, `thread.rs`). A

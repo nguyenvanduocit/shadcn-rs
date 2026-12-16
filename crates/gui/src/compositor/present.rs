@@ -123,6 +123,10 @@ pub(crate) enum Outcome {
     Same,
     /// Its present failed (no texture): owed, its inputs go on to the next.
     Failed,
+    /// Drawn offscreen for a hidden window a devtools request waits on
+    /// (ADR-0056): in the timeline from its target vblank, as `Same`, its
+    /// record flagged [`PresentRecord::OFFSCREEN`] (no photon came of it).
+    Offscreen,
 }
 
 /// What a draw was, as the render thread drew it (session ns).
@@ -529,6 +533,9 @@ impl Ledger {
         if d.renewed {
             flags |= PresentRecord::RENEWED;
         }
+        if d.outcome == Outcome::Offscreen {
+            flags |= PresentRecord::OFFSCREEN;
+        }
         let mut rec = PresentRecord {
             present_seq: next_identity(&mut self.present_seq),
             flags,
@@ -544,7 +551,7 @@ impl Ledger {
                 self.carried = span;
                 Span::default()
             }
-            Outcome::Presented | Outcome::Same => {
+            Outcome::Presented | Outcome::Same | Outcome::Offscreen => {
                 self.last_success = rec.present_seq;
                 span
             }
@@ -567,7 +574,7 @@ impl Ledger {
                 .filter(|g| !g.closing || shows.count > 0)
                 .map(|g| g.id),
         };
-        if d.outcome == Outcome::Same {
+        if matches!(d.outcome, Outcome::Same | Outcome::Offscreen) {
             self.show(&mut p, d.target_ns);
         }
         if self.len >= PENDING {

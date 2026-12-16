@@ -2053,10 +2053,13 @@ impl GpuRenderer {
     /// Bring the canvas up to `scene`, of which `changed` changed since the
     /// last frame: plan and sign only what that reaches (the whole scene on
     /// a first frame, a new canvas, new text settings, or a change only a
-    /// whole plan places), draw its damage, and (with a window) copy the
-    /// canvas onto the window's frame.
+    /// whole plan places), draw its damage, and (with a window, `onto_window`)
+    /// copy the canvas onto the window's frame. Not onto the window (an
+    /// offscreen frame of a hidden window, ADR-0056): no texture is taken and
+    /// nothing is presented; the window owes a present of the canvas, so its
+    /// next frame once shown presents it whole.
     #[expect(clippy::too_many_lines, reason = "a frame's plan, damage and passes, in order")]
-    pub(super) fn render_scene(&mut self, scene: &Scene, changed: &Changed, text: &mut Glyphs) {
+    pub(super) fn render_scene(&mut self, scene: &Scene, changed: &Changed, text: &mut Glyphs, onto_window: bool) {
         self.drawn = Drawn::default();
         let text_was = self.text_generation;
         self.begin(text);
@@ -2241,8 +2244,10 @@ impl GpuRenderer {
         // presents itself ([`Self::overlay_scene`], `end_frame`). A frame
         // texture held for pacing is not a reason ([`super::Window`]).
         let present = self.window.as_ref().is_some_and(|w| w.stale || !rects.is_empty());
-        if present {
+        if present && onto_window {
             passes.push(self.blit_pass());
+        } else if present && let Some(w) = self.window.as_mut() {
+            w.stale = true;
         }
         self.planned = Some(plan);
         // The damage's list goes back for the next frame's.
@@ -4227,7 +4232,7 @@ mod layer_extent_tests {
                         }],
                     );
                 }
-                gpu.render_scene(&scene, &Changed::all(), &mut Glyphs::for_os());
+                gpu.render_scene(&scene, &Changed::all(), &mut Glyphs::for_os(), true);
                 let mut plan = gpu.plan(&scene, viewport);
                 for layer in [4, 5] {
                     plan.layers.get_mut(&layer).expect("filtered layer").clip = 1;

@@ -183,6 +183,7 @@ enum ObsG {
     ),
     Submitted(#[ephyra(gen = gens::int(0u64..=u64::MAX))] u64),
     PresentPending(#[ephyra(gen = gens::int(0u64..=99))] u64),
+    Offscreen(#[ephyra(gen = gens::int(0u64..=u64::MAX))] u64),
     Mail(
         #[ephyra(gen = gens::int(0u64..=u64::MAX))] u64,
         #[ephyra(gen = gens::int(0u64..=99))] u64,
@@ -206,6 +207,7 @@ fn observation(o: &ObsG) -> Observation {
         ObsG::Drawn(n, t) => Observation::Drawn(n, t),
         ObsG::Submitted(n) => Observation::Submitted(n),
         ObsG::PresentPending(n) => Observation::PresentPending(n),
+        ObsG::Offscreen(n) => Observation::Offscreen(n),
         ObsG::Mail(a, b) => Observation::Mail(a, b),
         ObsG::Seen(n) => Observation::Seen(n),
         ObsG::Frame(n, d) => Observation::Frame(n, d),

@@ -148,7 +148,9 @@ self-test in the first frame, and 135 µs with the old renderer freed inline. A 
 doubling from `REBUILD_RETRY` (100 ms) to `REBUILD_MAX` (5 s); the loss is told once and the recovery once, never a
 line per attempt; and no attempt is made while the window is hidden. **No frame, no tick** (round 12, Opus P2):
 while no frame is drawn (no device, hidden, occluded), nothing ticks a gesture's resampling or fling, so before
-input, a `Told` or a grant is handed on, the gesture is settled whole (`settle_undrawn`) and `obs settled` logged; a
+input, a `Told` or a grant is handed on, the gesture is settled whole (`settle_undrawn`) and `obs settled` logged
+(a hidden window that draws offscreen while devtools waits, [ADR-0056](0056-a-hidden-window-draws-offscreen-while-devtools-waits.md),
+logs those frames as `drawn` then `offscreen`, and a replay draws them there); a
 click after a trackpad step while the device is lost reads the list at 30, not 0. **The switch follows "the
 compositor can scroll"**
 (round 10). A recovered render thread has a fresh compositor with no scroll tree, so it does not restore the switch

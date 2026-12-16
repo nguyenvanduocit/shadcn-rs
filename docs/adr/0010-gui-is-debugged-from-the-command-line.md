@@ -38,7 +38,8 @@ Option 3. The user asked for it: "only the CLI, as complete as possible, so an a
   for a panic, a failed layout and a slow frame, and the heap compared at rest before and after).
 - **Act**: `click`, `rclick`, `hover`, `leave`, `drag`, `wheel`, `type`, `press` (chords such as `shift+tab` and
   `cmd+k`; `mod+` is the platform's shortcut key), and AccessKit's `activate`, `focus` and `setvalue`, which need
-  no pointer. Every action draws the next frame and prints its report. A pointer action says which node the point
+  no pointer. Every action draws the next frame and prints its report; on a hidden or covered window that frame is
+  drawn offscreen ([ADR-0056](0056-a-hidden-window-draws-offscreen-while-devtools-waits.md)). A pointer action says which node the point
   reaches, and which node covers it when that is a different one.
 - **Selectors are what an agent can see or reuse**: `@PATH` (a node's `NodePath`, printed by every command), `#NAME[:N]`,
   `X,Y`, or text (exact, a link span, then contained, any case, matched on text, input value, placeholder and accessible label).

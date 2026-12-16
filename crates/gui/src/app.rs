@@ -2756,6 +2756,10 @@ impl window::UiHandler for Live {
         WindowHandler::idle(self, target)
     }
 
+    fn inspecting(&self) -> bool {
+        self.attached.as_ref().is_some_and(Attached::waits_for_frame)
+    }
+
     fn mail_end_can_run(&self, at: mailbox::Address) -> bool {
         mailbox::end_can_release(at)
     }

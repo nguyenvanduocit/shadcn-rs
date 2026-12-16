@@ -257,6 +257,9 @@ compositing tables), `interact.rs` (`shift_of`, `hit_shifted`, `apply_scroll`), 
   that says the window cannot be shown (wgpu's `Occluded`: minimized, covered) is not a timeout. Nothing more is tried
   until the window is shown, exposed or resized, or a second passes (`OCCLUDED_PROBE`). That try is no frame: nothing
   is logged or counted for it. Resizes that come together configure the surface once, at the last size.
+  Superseded for one case by [ADR-0056](0056-a-hidden-window-draws-offscreen-while-devtools-waits.md): while a
+  devtools request waits for a frame, a hidden or occluded window draws the frames the UI asks for offscreen and
+  enters them into the timeline, presenting nothing.
 
   A main frame granted while the thread slept is for the vblank `aim` gives then. The frame drawn next keeps that
   vblank (`granted_for`) however long its acquire takes, so the UI's motion and the compositor's sample one time,

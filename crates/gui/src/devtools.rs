@@ -2617,8 +2617,8 @@ pub fn socket_path() -> PathBuf {
 /// the loopback address and its token.
 const SOCKET_EXT: &str = if cfg!(unix) { "sock" } else { "addr" };
 
-/// How long a request waits for the window to answer (a frame it waits for
-/// is not drawn while the window is hidden).
+/// How long a request waits for the window to answer (a hidden window draws
+/// the frame it waits for offscreen, ADR-0056; a stopped one draws none).
 pub const ANSWER_WITHIN: Duration = Duration::from_secs(10);
 
 /// The sockets of the apps listening now, newest first; a stale socket file
@@ -2887,8 +2887,8 @@ fn given_up(ticket: &Ticket, rx: &std::sync::mpsc::Receiver<String>) -> String {
     let within = ANSWER_WITHIN.as_secs();
     if taken {
         format!(
-            "error: taken and run (an act it made is done), but no frame came within {within} s to report on (a \
-             hidden or minimised window draws no frames; selectors meanwhile read the last frame drawn)"
+            "error: taken and run (an act it made is done), but no frame came within {within} s to report on (the \
+             window is stopped or its frame could not be drawn; selectors meanwhile read the last frame drawn)"
         )
     } else {
         format!("error: not run: the window did not take it within {within} s (it is busy or stopped); it never will")
@@ -2942,7 +2942,7 @@ struct Rerun {
     /// How many times it scrolled.
     tries: usize,
     /// When it began to wait, on the UI clock: past [`AGAIN_WAIT`] it is
-    /// answered with an error (a window hidden or stopped presents nothing).
+    /// answered with an error (a stopped window presents nothing).
     since: Duration,
     /// The timer that answers it then ([`Attached::deadline`]).
     wake: Option<crate::clock::TimerId>,
@@ -3079,6 +3079,14 @@ impl Attached {
         due
     }
 
+    /// Whether a request waits for a frame: an act or screenshot for the
+    /// next one, or a command for one that shows its node. While one does,
+    /// a hidden window draws its frames offscreen (ADR-0056). A `record`
+    /// asks for no frame of its own, so it is not one.
+    pub(crate) fn waits_for_frame(&self) -> bool {
+        !self.waiting.is_empty() || !self.again.borrow().is_empty()
+    }
+
     /// Whether a `record` is under way: the UI loop wakes again within
     /// [`RECORD_POLL`] to sample it, with no frame asked.
     pub(crate) fn poll(&self) -> bool {
@@ -3113,7 +3121,7 @@ impl Attached {
     /// each command still waiting then that no frame showing its node was
     /// presented. A timer, so the UI loop wakes for it with nothing else
     /// going on (it sleeps until the next timer, [`crate::window::Wake`]):
-    /// a hidden or stopped window presents nothing and sends no input,
+    /// a stopped window presents nothing and sends no input,
     /// and without one the command would wait unanswered.
     fn deadline(&self, since: Duration) -> crate::clock::TimerId {
         let left = AGAIN_WAIT.saturating_sub(crate::clock::current_time().saturating_sub(since));
@@ -3127,13 +3135,13 @@ impl Attached {
                 }
                 let answer = if r.waited.is_empty() {
                     format!(
-                        "error: {}no frame showing it was presented within {} s (the window is hidden or stopped)",
+                        "error: {}no frame showing it was presented within {} s (the window is stopped)",
                         r.scrolled,
                         AGAIN_WAIT.as_secs()
                     )
                 } else {
                     format!(
-                        "error: {}{}: still after {} s (or the window is hidden or stopped)",
+                        "error: {}{}: still after {} s (or the window is stopped)",
                         r.scrolled,
                         r.waited.trim_end_matches('\n'),
                         AGAIN_WAIT.as_secs()
