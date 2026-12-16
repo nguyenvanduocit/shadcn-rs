@@ -493,7 +493,7 @@ def measure(run: bool, commit: str, only: str | None = None) -> tuple[dict, list
 
 
 def process() -> dict:
-    from guard_kanban import transaction
+    from kanban import transaction
     with transaction(ROOT) as state:
         tasks, issues = state["tasks"], state["issues"]
     crit = {k: t for k, t in tasks.items() if t["lane"] == "critical" and t["status"] != "parked"}

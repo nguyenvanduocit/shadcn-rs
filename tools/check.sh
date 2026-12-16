@@ -3,9 +3,10 @@
 #
 #   tools/check.sh [PATH...]  # fmt, clippy and check scoped to the touched crates, then score; PATHs (your
 #                             # task's claimed paths) limit the scope to your files in the shared tree
-#   tools/check.sh --flows    # also run the composition flows (plain and cold) and the measure harnesses
+#   tools/check.sh --flows    # also run the composition flows (plain and cold)
 #   tools/check.sh --motion   # run the motion referee over the docs gallery
-#   tools/check.sh --full     # RELEASE only (owner): every step on every crate, workspace build of all targets
+#   tools/check.sh --full     # RELEASE / major version only: every step on every crate, workspace build of all
+#                             # targets, plus the performance checks (generic-edge scan, measure harnesses; D475)
 #
 # D238: the default run is scoped to what changed. It links no test binary of an untouched crate and runs a
 # step (motion walks, public API, doctests, deny) only when a crate or file it covers changed. Test runs stay
@@ -110,8 +111,8 @@ remind() {
  * Tests: run only the tests you just wrote or changed, filtered by name, plus your repro and your scenarios
    (also GUI_COLD_CHECK=1). Never cargo test --workspace, an unfiltered cargo test -p <crate>, stress,
    all-page bench or full verdict: those run only at RELEASE.
- * Commit (D336): only the merger agent commits. Others request `guard.py merge <TASK> --msg MSG <paths>`.
-   A FAIL in a file the request did not touch belongs to another task: tell its owner, do not fix it.
+ * Commit (D474): after this check passes, commit only your paths: git add <paths> && git commit -m MSG -- <paths>.
+   A FAIL in a file you did not touch belongs to another task: file it as an issue, do not fix it.
 -------------------------------------------------------------------------------------------------------------
 EOF
 }
@@ -215,15 +216,16 @@ PY
 fi
 
 # D262, D269: a fn generic over a closure or element stays a shell. A standalone syn bin (no dependency of the
-# library crates), about half a second warm; its allowlist is tools/edgescan/allow.tsv.
-if [ "$mode" = "--full" ] || touched gui gui-tls primitives shadcn || printf '%s\n' "$files" | grep -q '^tools/edgescan/'; then
+# library crates), about half a second warm; its allowlist is tools/edgescan/allow.tsv. A performance rule, so
+# it runs only with --full at a major version (D475), or when edgescan itself changed.
+if [ "$mode" = "--full" ] || printf '%s\n' "$files" | grep -q '^tools/edgescan/'; then
   step "generic-edge scan (gui, gui-tls, primitives, shadcn; tools/edgescan/allow.tsv)"
   cargo run -q --release --locked --manifest-path tools/edgescan/Cargo.toml || fail=1
   if printf '%s\n' "$files" | grep -q '^tools/edgescan/'; then
     cargo test -q --release --locked --manifest-path tools/edgescan/Cargo.toml || fail=1
   fi
 else
-  skip "generic-edge scan" "gui, gui-tls, primitives, shadcn and tools/edgescan untouched"
+  skip "generic-edge scan" "performance rule: runs only with --full at a major version (D475)"
 fi
 
 step "clippy -D warnings (touched crates, all targets)"
@@ -255,12 +257,15 @@ fi
 
 # score.py runs the design shape test itself.
 step "scoreboard ratchets"
-if [ "$mode" = "--flows" ]; then python3 tools/score.py --flows --measure || fail=1; else python3 tools/score.py || fail=1; fi
+# D475: measure counts are performance and run only at a major version (--full, perf-check skill).
+if [ "$mode" = "--flows" ]; then python3 tools/score.py --flows || fail=1
+elif [ "$mode" = "--full" ]; then python3 tools/score.py --flows --measure || fail=1
+else python3 tools/score.py || fail=1; fi
 
 if [ "$fail" = 0 ]; then
   if [ -n "$stamp" ] && [ "$reused" = 0 ]; then printf '%s\n%s\n' "$stamp" "$(date '+%Y-%m-%d %H:%M:%S')" > "$(stamp_file)"; fi
   echo "check: PASS -- commit only your own paths (git add <paths>), never git add -A"
 else
-  echo "check: FAIL -- fix failures in your files; a failure only in another task's files goes to guard.py issue"
+  echo "check: FAIL -- fix failures in your files; a failure only in another task's files is filed as a kanban issue"
   exit 1
 fi

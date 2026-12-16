@@ -23,7 +23,6 @@ exact strings."""
 adr_dir = "docs/adr"
 failure_classes = "docs/failure-classes.md"
 decisions = "docs/decisions.tsv"
-ledger = ".claude/guard/ledger.json"
 
 # Work areas of AGENTS.md mapped onto peer code. Each glob matches the lowercased
 # "repo/path" of a file (SQLite GLOB: * matches across directories). `refx ... --area <name>`

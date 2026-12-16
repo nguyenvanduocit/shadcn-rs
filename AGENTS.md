@@ -16,7 +16,7 @@ ones fail those goals. Hot reload is out of scope.
 
 ## Principles (D116; each line names what enforces it)
 
-This section is canonical. If any other text (a role file, a skill, a memory, an older decision) disagrees,
+This section is canonical. If any other text (a skill, a memory, an older decision) disagrees,
 this section wins, and the newer decision wins over the older. The audit behind it is
 [principles-audit](docs/m10/principles-audit.md).
 
@@ -27,6 +27,13 @@ Product
 - Port the value of shadcn, not its CSS mechanics. Render shadcn React in Chrome, with Vue fallbacks per D185.
   [verdict floor, `better.tsv`]
 - Use the simplest mechanism that gives the guarantee. Extra complexity names the guarantee or budget it buys. [review checklist]
+- Pace (the user, 2026-12-16, D473, D475): work goes features first, then visual bugs, then functional and logic
+  bugs. While building, nothing is optimised: write the simplest code that makes the feature, layout, compute and
+  rendering work and correct, with no perf gate, perf review finding or perf rule to satisfy. Performance is run
+  and fixed all at once only when a major version `n.0.0` is cut (`perf-check` skill). Each item follows the
+  `aio-make-it-work` skill (Make it work, then make it right; make it fast later), and Rust code follows the
+  `aio-rust` skill (no panic paths, its replacement table) inside this workspace's lints and the `gui-display`
+  unsafe exception. [review checklist]
 
 Engineering invariants
 - No unsafe code outside `crates/gui-display` (ADR-0029). [`forbid(unsafe_code)`; gui-display site lints]
@@ -37,27 +44,37 @@ Engineering invariants
   variant shows can catch the bug. [`GUI_COLD_CHECK=1` on scenarios; seeded generators]
 - Ordinary wrong app code (a panic, re-entry, disposal mid-flight, a late answer) leaves the engine correct.
   Hostile code gets a fault that names it. [failure-class tests, `docs/failure-classes.md`]
-- No remount that loses state, no per-row work in a long list, no redraw in a steady frame.
-  [`score.py --measure`: setups, unmounts and bindings never rise]
+- No remount that loses state (a correctness bug, fixed like any bug). [scenario tests]
 - Time and randomness go only through `gui::clock` and `gui::random`, so replay is deterministic.
   [component lints; clippy.toml bans]
+
+Performance targets, checked and fixed only at a major version `n.0.0` (D475; `perf-check` skill)
+- No per-row work in a long list, no redraw in a steady frame; setups, unmounts and bindings per interaction do
+  not rise. [`score.py --measure`]
 - A generic fn in gui, primitives or shadcn that takes a closure or an element only boxes it or forwards it to a
   non-generic or per-T helper, except a small inlinable hot path whose cold and debug-only steps are out of line;
-  dyn at most once per user-code call, never per read.
-  [`tools/check.sh` generic-edge scan; `score.py` mono-stats ratchet]
+  dyn at most once per user-code call, never per read. [`tools/check.sh --full` generic-edge scan; mono-stats]
+- Bench timings, allocations, memory and frame budgets. [bench, `docs/plan-2026-11-21.md` budgets]
 
 Process
-- Every decision has one owning role and a row in `docs/decisions.tsv`; a later row supersedes it. [guard decide/approve records it; roles are
-  self-declared (`--as`, `GUARD_USER`), so who owns a decision is a review-checklist item (D306)]
+- No role agents and no guard (the user, 2026-12-16, D474). Every agent can do every job through the project
+  skills in `.claude/skills`: `implement-task`, `review`, `architect`, `plan-next`, `perf-check`,
+  `batch-code-then-test`. Every decision is a row in `docs/decisions.tsv` with its why; a later row supersedes it.
+  [review checklist]
 - Engine lane (a gui contract): research note, red failure-class tests, a generator edit, Codex + Claude review,
   one hunt then verify only, cap 3. Port lane: port, scenarios also run cold, score not worse, one Codex review
-  for IMPORTANT findings, cap 2; engine changes are filed, not patched (D112). [guard caps; review skill]
+  for IMPORTANT findings, cap 2; engine changes are filed, not patched (D112). [review skill]
 - An IMPORTANT finding needs a code path and a repro that was run. A fix needs a test that fails without it. [review checklist]
-- Round caps are hard. The engineering-manager grants up to base+2; beyond that is the user's call. A class that
-  repeats goes to the architect, not into another round. [guard hook, on launches tagged `[guard:TASK rN]`]
-- Out-of-scope findings go to `guard.py issue`. A task with open issues is not done. [guard `done`] A re-home
-  names a reason a reviewer can check, not only "later"; `guard.py rehome` is read by Jev and logged (D306).
-  [JEV rows in `.claude/guard/log.tsv`, shadow mode]
+- Round caps are hard. Up to base+2 with a written reason; beyond that is the user's call. A class that
+  repeats goes to the `architect` skill, not into another round. [rounds counted in the task's card]
+- Notice loops without being asked, including loops that span tasks. Signs: a rule rewritten three times or
+  superseded within a day; a chain of partial fixes; new findings each time an area is fixed; the same class in r2; an
+  issue re-homed twice; a referee that agreed with the bug. Then stop the fix rounds, start a fresh architect researcher
+  that applies named mental models and reads at least two or three peers, plus every other peer in `references/`
+  that solves the same contract (to understand, not to copy), and close the class by design.
+  [the user, 2026-12-12; [loop breaking](docs/process-loop-breaking.md); review checklist]
+- Out-of-scope findings become issues on the owner's kanban card ("Issues and decisions" below). A task with
+  open issues is not done. A re-home names a reason a reviewer can check, not only "later". [review checklist]
 - Test a thing the way peers test it: before writing tests, look up in [references](references/) how the
   closest two or three peers test the same behaviour. OS and platform integration (windows, surfaces, resize,
   displays, input devices) is proved by small property tests plus one live check that drives the real OS path
@@ -68,12 +85,11 @@ Process
   written to the same design, but it is assumed to work: no cross-target checks, no live checks on other OSes,
   and no fixes for them until an issue is reported from that OS (D302). [review checklist]
 - Test only what you just wrote (D106, D238). Never run a full suite on your own initiative; full suites run only
-  at RELEASE, launched by the owner. The merger runs `tools/check.sh` before each commit. Local runs decide; CI does not (D102). [`tools/check.sh`]
+  at RELEASE, launched by the owner. `tools/check.sh <paths>` runs before each commit. Local runs decide; CI does not (D102). [`tools/check.sh`]
 - One checkout on `master`. Edit with Edit/Write only. No stash, restore, reset, clean, branch, worktree, hand-set
-  target dir or `/tmp`. Only the merger agent writes git history (D336): once a task's review passes and its own
-  tests are green, ask it with `python3 .claude/guard/guard.py merge <TASK> --msg "<message>" <paths>` and keep
-  those paths still until it answers with the sha or the failure. Never `git add`, `commit`, `push` yourself
-  (Codex agents too). [guard hook; review skill]
+  target dir or `/tmp`. Once a task's review passes, its tests are green and `tools/check.sh <paths>` exits 0, the
+  agent that did the task commits only its own paths (`git add <paths> && git commit -m "..." -- <paths>`; D474,
+  superseding the merger of D336). Never commit another agent's files; push only when asked. [review checklist]
 - One writer at a time (the user, 2026-12-11, D340). Only one engineer edits source at a time; never run engineers
   in parallel. Reviewers are read-only and may run alongside it, with repro tests only in their own
   `crates/<crate>/tests/poc_*.rs` files. When a task goes to review, the next task's engineer may start. Keep the
@@ -82,11 +98,14 @@ Process
   each agent its own target dir (D236, D237). New machine: `tools/setup-toolchain.sh`. [`rust-toolchain.toml`]
 
 Measurement
-- `tools/score.py` ratchets: legacy sites only go down, the test count never does, flows only go up, measure
-  counts never rise, verdict stays at or above floor. Write a row at each family done, GATE, K8 and RELEASE.
-  [`score.py` exit code]
-- Bench timings are recorded, not gated, until RELEASE (D114). Take them only on a quiet machine (load below the
-  CPU count). A change of more than +20% is filed as an issue. [score.py WARN]
+- `tools/score.py` ratchets: legacy sites only go down, the test count never does, flows only go up, verdict
+  stays at or above floor. Write a row at each family done and at each release. [`score.py` exit code]
+- Performance runs only at a major version `n.0.0` (D473, D475). Before tagging `n.0.0`, the `perf-check` skill runs
+  every perf check (`score.py --measure`, bench, generic-edge scan, mono-stats, budgets) and every finding is fixed
+  before the tag. Between majors no task runs them, writes perf code or blocks on them; a perf idea is at most an
+  issue on the `PERF-<n>` card. A user-reported slowdown that makes a feature unusable is a functional bug.
+  [`perf-check` skill]
+- Take timings only on a quiet machine (load below the CPU count).
 - Sub-visible numeric differences are a NIT unless they drift, break determinism or flip an outcome. [review checklist]
 
 ## How we decide and build
@@ -104,7 +123,7 @@ Measurement
   components, demos and tests to run-once, `Lay` and typed parts) has none of that: it ports,
   adds scenario tests for the behaviour (also run with `GUI_COLD_CHECK=1`), keeps
   [the scoreboard](tools/score.py) from getting worse, gets one Codex review for IMPORTANT findings only,
-  and has cap 2. A port that needs an engine contract changed stops and files it with `guard.py issue`.
+  and has cap 2. A port that needs an engine contract changed stops and files it as an issue.
   Tasks and prompts: [goals](docs/m10/goals-2026-11-29.md).
 - Before coding an engine-lane task, research and test its failure modes first:
   - **Peer research.** If its ADR has no peer section for the contract the task builds, read how the
@@ -170,13 +189,12 @@ Measurement
   reference failures, specs, or papers inform the chosen design. Round caps
   are hard. A consequential finding that is still open at the cap goes to the
   architect for a different design, or is closed as a filed issue; it does not
-  get extra rounds. File deferred ordinary findings with `guard.py issue`.
-- **Shared working tree.** Several agents share this checkout (one engineer writing, reviewers reading, the merger
-  committing; D340):
+  get extra rounds. File deferred ordinary findings as issues.
+- **Shared working tree.** Several agents share this checkout (one engineer writing and committing its own
+  paths, reviewers reading; D340, D474):
   - Edit source only with file edit tools. Never use `sed -i`, redirections, `git stash`, `restore`,
-    `checkout --`, `reset --hard` or `clean`. The guard hook enforces this for Claude agents only; Codex
-    agents must follow it themselves.
-  - Leave the tree compiling when you hand back a claim.
+    `checkout --`, `reset --hard` or `clean`. No hook enforces this; every agent follows it.
+  - Leave the tree compiling when you hand work back.
   - Trunk-based: everyone works in this one checkout on `master`. No branches per task, no worktrees, no
     scratch copies, no hand-set `--target-dir` or `CARGO_TARGET_DIR`. Code is edited here. `cargo` resolves to
     `tools/bin/cargo` (through the pinned toolchain), which compiles through Forge and builds into this agent's own directory on the build
@@ -185,7 +203,6 @@ Measurement
     or `tools/bin/target-dir`, never from `target/` directly. Never write to `/tmp`.
   - Coordination notes (progress, briefs, findings, handoffs, research drafts) go in `docs/m10/` and are
     committed with each task's checkpoint; `*.log` and `*.output` there are ignored.
-  - Take perf measurements only on a quiet machine, with the 1-minute load below the CPU count.
 - **Safety holds.** Keep the workspace's `forbid(unsafe_code)` and denied lints.
   [ADR-0029](docs/adr/0029-one-crate-holds-the-os-display-boundary.md) defines the
   sole OS boundary exception in `crates/gui-display`, with site-level expectations,
@@ -214,11 +231,37 @@ without styling, and [shadcn](crates/shadcn/) owns styled components.
 | Behaviour and styles | [layers and focus](docs/adr/0024-the-engine-keeps-the-layer-stack-and-focus-scopes.md), [behaviour rules](docs/adr/0025-primitives-hold-behaviour-in-one-rule-per-concern.md), [typed design and theme](docs/adr/0022-a-style-is-a-typed-value-components-read.md), [style research](docs/research-2026-11-21-style.md) |
 | Frame replay and verification | [fork and cold check](docs/adr/0028-a-frame-can-fork-in-release.md), [testing](crates/gui/src/testing.rs), [verification ADR](docs/adr/0023-gui-verifies-itself-by-thread-seed-and-phase.md) |
 
-Work is split between role agents in [.claude/agents](.claude/agents/): product-manager, engineering-manager,
-architect, performance-dx-lead, engineer and reviewer. Each role owns its decision areas. The guard
-(`python3 .claude/guard/guard.py`) holds tasks, path claims, round caps, decisions (`docs/decisions.tsv`) and
-issues (`docs/issues.tsv`). An agent consults the role that owns a decision instead of making it. It records
-out-of-scope findings with `guard.py issue`.
+There are no role agents. Any agent does any job by loading the matching skill in
+[.claude/skills](.claude/skills/) (D474): `implement-task` to build or fix, `review` to review or be a reviewer,
+`architect` for design decisions and loop breaking, `plan-next` for what comes next and triage, `perf-check` at a
+major version, `batch-code-then-test` for bulk work. Rust code also follows the `aio-rust` skill, and the order
+of work follows the `aio-make-it-work` skill (D473).
+
+### Issues and decisions
+
+The [kanban board](.kanban/board.md) lists tasks in the columns Backlog, Todo, Doing, Done and Blocked; each
+entry links its card in `.kanban/tasks/`. Edit the board and cards with Edit/Write; `score.py` reads them
+through `tools/kanban.py`, so keep the line formats.
+- **File an issue:** on the owner's card (`Issues assigned to <OWNER>`, or the task's own card), add a line under
+  `### Open issues` with the next free number across the board:
+  `- #N (open, <systemic|architectural|long-term|minor>) · <date> · <who> · from <TASK> · owner <OWNER>: <text>`,
+  and a Gherkin block under `## Criteria`:
+
+  ```gherkin
+  Scenario: Issue #N
+    Given content shrinkage clamped offset 50 to 20
+    When the content grows again
+    Then the offset stays at 20
+  ```
+- **Resolve:** change `open` to `fixed` (or `wontfix`) and append ` | <date> <who>: <how, test or sha>`.
+  **Re-home:** move the line to the new owner's card with ` | <date> <who>: re-homed A->B: <checkable reason>`.
+- **Move a task:** move its board line to the new column and set `- status:` on its card (`parked` Backlog,
+  `planned` Todo, `active` Doing, `done` Done, `blocked` Blocked); count review rounds in `- round:`.
+- **Record a decision:** append a tab-separated row to `docs/decisions.tsv` with the next `Dnnn`:
+  `id date by area owner status decision why supersedes` (`by` is `owner` for the user's calls, else `agent`).
+
+Imported findings with only triage or disposition evidence carry that evidence in Criteria. Refine those
+steps against the actual workload when taking the issue.
 
 Use the [ADR index](docs/adr/README.md) for decisions and the
 [milestone plan](docs/plan-2026-11-21.md) for sequencing, status, and acceptance
@@ -227,53 +270,6 @@ contract. Update the plan and ADR status when the milestone's checks demonstrate
 its goals. See the [architecture research](docs/research-2026-11-21.md) for design rationale, and
 [engineering](docs/engineering.md) for the catalogue of engineering problems (problem, why it is hard, our
 approach, status, source); update its entry when a task changes an ADR's status.
-
-## The guard and its hooks: fix it when it costs you work (D306)
-
-The guard is process tooling, and it must never cost work for nothing (the user, 2026-11-27: block only what
-is needed, never stupidly). A wrong block, a crash, a wrong summary or a judge error is a guard bug. Fix it
-in the same turn instead of working around it or waiting.
-
-What is wired (`.claude/` is not committed; the files are shared live by every agent):
-- `.claude/settings.json` runs `guard.py --hook` on SessionStart (prints the goal and active tasks), and
-  on PreToolUse for agent launches (`Agent`, `SendMessage`, `mcp__paseo__create_agent`,
-  `mcp__paseo__send_agent_prompt`: round cap on `[guard:TASK rN]`) and `Bash` (`shell_source_write`: no shell
-  rewrites of source, stash, restore, reset --hard, clean, branches, worktrees, `/tmp`, foreign target dirs).
-  It also runs the status line (`--statusline`). These hooks run for Claude agents only. Codex agents get
-  the CLI checks but not the hooks.
-- `.claude/guard/guard.py` CLI: ledger (`ledger.json`), `issue`/`resolve`/`rehome` (`docs/issues.tsv`),
-  `decide` (`docs/decisions.tsv`), and the `done` gate. Every action is a row in `.claude/guard/log.tsv`.
-- Judge: `guard.py rehome` asks Jev (`typesafe/jev-1.13`, OpenRouter Decisions API, key `OPENROUTER_API_KEY`
-  from the env or the repo `.env`) whether the note gives a checkable reason, and how severe the finding is.
-  It logs a `JEV` row with `would=allow|warn|block` and blocks nothing (shadow mode). Errors are
-  `JEV-ERR` rows and fail open. `guard.py jev-replay` re-judges past re-homes into
-  `docs/m10/jev-rehome-replay.tsv`, and that file is the evidence behind the thresholds.
-
-Fix it yourself, without asking:
-- A shell-rule false block or a missed write, a parse error, a crash, a wrong summary or status line, a
-  Jev request the API now rejects, a timeout. Also prompt wording, when a replay shows the new wording
-  separates better.
-
-Ask first: the engineering-manager decides, and the change is recorded as a `Dnnn`.
-- A new gate or block. A change to what a rule is for. Rehome thresholds (cite a `jev-replay` run).
-  Moving Jev from shadow to blocking. Removing a rule. Putting an LLM judge on a hot path: a hook on every
-  `Bash` call stays a deterministic command hook. LLM or agent hooks (Claude Code `prompt`/`agent` types,
-  or Jev) go only where calls are rare, and they stay advisory until a replay supports them.
-
-Never:
-- Dodge a correct block (python, perl or heredoc writes into source; hand edits of `ledger.json` or
-  `log.tsv` to change rounds, caps or history; `GUARD_JEV=off` for your own re-home).
-- Leave `guard.py` failing. It runs on every Claude agent's every `Bash` call.
-
-How to fix it:
-1. Add the failing case first. Shell commands go in `SHELL_DENY`/`SHELL_ALLOW`; rehome-policy cases go in
-   the table in `selftest()`. Show that `python3 .claude/guard/guard.py selftest` fails.
-2. Fix with Edit/Write (the source rule applies to the guard too). Keep the edit small and finish it in one
-   go.
-3. Run `python3 .claude/guard/guard.py selftest`: PASS, exit 0. It makes two live Jev calls, about
-   $0.0001, and skips them without a key.
-4. Leave a trail, because `.claude/` is not committed: run `guard.py issue GUARD minor "<what broke, what
-   changed>"`, then `guard.py resolve N fixed "selftest PASS"`.
 
 ## Verification
 
@@ -303,20 +299,18 @@ How to fix it:
   - legacy call sites per family, which only go down;
   - the `#[test]` count, which never goes down;
   - flows across components (`crates/shadcn/tests/flow_*.rs`), which pass plain and cold;
-  - deterministic counts per interaction (`<NAME>-MEASURE` lines from harnesses listed in `tools/measures.txt`).
-    A rise in `setups`, `unmounts` or `bindings` is a REGRESS;
+  - deterministic counts per interaction (`<NAME>-MEASURE` lines from harnesses listed in `tools/measures.txt`),
+    only with `--measure` at a major version (D475);
   - verdict against its floor, bench numbers and process cost.
 
-  Append a row with `--write` when a family is done, and at GATE, K8 and RELEASE. The command exits non-zero on
-  a RATCHET or REGRESS. Bench timings are recorded, not gated, until RELEASE; a change of more than +20% prints
-  WARN and is filed as an issue.
+  Append a row with `--write` when a family is done and at each release. The command exits non-zero on a RATCHET,
+  or on a measure REGRESS when `--measure` runs at a major version.
 - Every scenario step must match a cold rebuild. Keep the cold path independent
   enough to detect missed writes and structural changes. For reactive changes,
   exercise the seeded tests against the recompute-everything oracle.
-- Measure render-path changes with deterministic counts first: a `<NAME>-MEASURE` harness in
-  `tools/measures.txt`, through `score.py --measure`. Measure timings with the [bench](crates/shadcn/bench.sh)
-  only on a quiet machine, comparing like workloads and build settings. Record the workload, environment and
-  results for claims about display-rate scale.
+- At a major version, measure render paths with deterministic counts first (`<NAME>-MEASURE` harnesses in
+  `tools/measures.txt`, `score.py --measure`), then timings with the [bench](crates/shadcn/bench.sh) on a quiet
+  machine, comparing like workloads and build settings. Record the workload, environment and results.
 - Use [verdict](crates/shadcn/verdict/run.sh) for visual changes. Compare the affected
   demos against the applicable per-style baseline and the mapped React example or Vue fallback in Chrome. Treat
   regressions as bugs and document deliberate improvements in
