@@ -46,13 +46,16 @@ pub enum BubbleAlign {
 /// What a bubble's content reads from it. In an end-aligned
 /// [`crate::message()`] give the bubble [`BubbleAlign::End`]: Vue reads
 /// that from the message.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
 #[non_exhaustive]
 pub struct BubbleProps {
     /// Visual treatment applied to the bubble.
     pub variant: BubbleVariant,
     /// Inline edge to which the bubble’s content aligns.
     pub align: BubbleAlign,
+    /// Widest the bubble grows, as a fraction of its message's width. `None` keeps the variant's own: a ghost
+    /// bubble spans the message, any other stops at 0.8.
+    pub max_width: Option<f32>,
 }
 
 impl BubbleProps {
@@ -60,6 +63,13 @@ impl BubbleProps {
         variant: BubbleVariant,
         align: BubbleAlign,
     );
+
+    /// Set [`max_width`](Self::max_width) to `fraction` of the message's width.
+    #[must_use]
+    pub const fn max_width(mut self, fraction: f32) -> Self {
+        self.max_width = Some(fraction);
+        self
+    }
 }
 
 /// A message bubble with its required content. A reaction belongs to this bubble.
@@ -111,7 +121,8 @@ fn bubble_node(p: BubbleProps) -> Div {
         .flex_direction(FlexDirection::Column)
         .gap(4.0)
         .min_width(0.0);
-    d.style_mut().max_width = Length::Fraction(if p.variant == BubbleVariant::Ghost { 1.0 } else { 0.8 });
+    let widest = p.max_width.unwrap_or(if p.variant == BubbleVariant::Ghost { 1.0 } else { 0.8 });
+    d.style_mut().max_width = Length::Fraction(widest);
     match p.align {
         BubbleAlign::Start => d.align_self(Align::Start),
         BubbleAlign::End => d.align_self(Align::End),
