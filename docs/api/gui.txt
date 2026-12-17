@@ -85,6 +85,7 @@
 #[non_exhaustive] pub struct gui::figure::Stroke
 #[non_exhaustive] pub struct gui::focus::FocusScope
 #[non_exhaustive] pub struct gui::gpu::GpuOptions
+#[non_exhaustive] pub struct gui::grid::GridMouse
 #[non_exhaustive] pub struct gui::heap::Heap
 #[non_exhaustive] pub struct gui::heap::ThreadHeap
 #[non_exhaustive] pub struct gui::inspect::Footprint
@@ -236,6 +237,7 @@ impl !core::marker::Send for gui::element::TextSpec
 impl !core::marker::Send for gui::engine::SlabId
 impl !core::marker::Send for gui::focus::FocusRoot
 impl !core::marker::Send for gui::geometry::NodePath
+impl !core::marker::Send for gui::grid::Grid
 impl !core::marker::Send for gui::interact::InputState
 impl !core::marker::Send for gui::layer::Layer
 impl !core::marker::Send for gui::layer::Layer
@@ -318,6 +320,7 @@ impl !core::marker::Sync for gui::engine::SlabId
 impl !core::marker::Sync for gui::focus::FocusRoot
 impl !core::marker::Sync for gui::geometry::NodePath
 impl !core::marker::Sync for gui::gpu::GpuRenderer
+impl !core::marker::Sync for gui::grid::Grid
 impl !core::marker::Sync for gui::interact::InputState
 impl !core::marker::Sync for gui::layer::Layer
 impl !core::marker::Sync for gui::layer::Layer
@@ -390,6 +393,7 @@ impl !core::panic::unwind_safe::RefUnwindSafe for gui::element::SpanActs
 impl !core::panic::unwind_safe::RefUnwindSafe for gui::element::SpanActs
 impl !core::panic::unwind_safe::RefUnwindSafe for gui::element::TextSpec
 impl !core::panic::unwind_safe::RefUnwindSafe for gui::gpu::GpuRenderer
+impl !core::panic::unwind_safe::RefUnwindSafe for gui::grid::Grid
 impl !core::panic::unwind_safe::RefUnwindSafe for gui::interact::InputState
 impl !core::panic::unwind_safe::RefUnwindSafe for gui::layer::Layer
 impl !core::panic::unwind_safe::RefUnwindSafe for gui::layer::Layer
@@ -452,6 +456,7 @@ impl !core::panic::unwind_safe::UnwindSafe for gui::element::SpanActs
 impl !core::panic::unwind_safe::UnwindSafe for gui::element::SpanActs
 impl !core::panic::unwind_safe::UnwindSafe for gui::element::TextSpec
 impl !core::panic::unwind_safe::UnwindSafe for gui::gpu::GpuRenderer
+impl !core::panic::unwind_safe::UnwindSafe for gui::grid::Grid
 impl !core::panic::unwind_safe::UnwindSafe for gui::interact::InputState
 impl !core::panic::unwind_safe::UnwindSafe for gui::layer::Layer
 impl !core::panic::unwind_safe::UnwindSafe for gui::layer::Layer
@@ -675,6 +680,15 @@ impl core::clone::Clone for gui::geometry::PathSeg
 impl core::clone::Clone for gui::gesture::Gesture
 impl core::clone::Clone for gui::gesture::Phase
 impl core::clone::Clone for gui::gpu::GpuOptions
+impl core::clone::Clone for gui::grid::CellText
+impl core::clone::Clone for gui::grid::Cursor
+impl core::clone::Clone for gui::grid::CursorShape
+impl core::clone::Clone for gui::grid::GridCell
+impl core::clone::Clone for gui::grid::GridModel
+impl core::clone::Clone for gui::grid::GridMouse
+impl core::clone::Clone for gui::grid::GridPoint
+impl core::clone::Clone for gui::grid::MouseKind
+impl core::clone::Clone for gui::grid::Underline
 impl core::clone::Clone for gui::hash::Fixed
 impl core::clone::Clone for gui::heap::Heap
 impl core::clone::Clone for gui::heap::ThreadHeap
@@ -1130,6 +1144,12 @@ impl core::clone::TrivialClone for gui::geometry::PathSeg
 impl core::clone::TrivialClone for gui::gesture::Gesture
 impl core::clone::TrivialClone for gui::gesture::Phase
 impl core::clone::TrivialClone for gui::gpu::GpuOptions
+impl core::clone::TrivialClone for gui::grid::Cursor
+impl core::clone::TrivialClone for gui::grid::CursorShape
+impl core::clone::TrivialClone for gui::grid::GridMouse
+impl core::clone::TrivialClone for gui::grid::GridPoint
+impl core::clone::TrivialClone for gui::grid::MouseKind
+impl core::clone::TrivialClone for gui::grid::Underline
 impl core::clone::TrivialClone for gui::heap::Heap
 impl core::clone::TrivialClone for gui::heap::ThreadHeap
 impl core::clone::TrivialClone for gui::holder::Registration
@@ -1499,6 +1519,12 @@ impl core::cmp::Eq for gui::geometry::NodeId
 impl core::cmp::Eq for gui::geometry::NodePath
 impl core::cmp::Eq for gui::geometry::PathSeg
 impl core::cmp::Eq for gui::gesture::Phase
+impl core::cmp::Eq for gui::grid::CellText
+impl core::cmp::Eq for gui::grid::CursorShape
+impl core::cmp::Eq for gui::grid::GridMouse
+impl core::cmp::Eq for gui::grid::GridPoint
+impl core::cmp::Eq for gui::grid::MouseKind
+impl core::cmp::Eq for gui::grid::Underline
 impl core::cmp::Eq for gui::heap::Heap
 impl core::cmp::Eq for gui::heap::ThreadHeap
 impl core::cmp::Eq for gui::holder::Registration
@@ -1666,6 +1692,7 @@ impl core::cmp::Ord for gui::canvas::zkey::ZKey
 impl core::cmp::Ord for gui::compositor::NodeKey
 impl core::cmp::Ord for gui::focus::WindowId
 impl core::cmp::Ord for gui::geometry::NodeId
+impl core::cmp::Ord for gui::grid::GridPoint
 impl core::cmp::Ord for gui::reactive::Phase
 impl core::cmp::Ord for gui::scene::ChunkId
 impl core::cmp::PartialEq for gui::Effect
@@ -1845,6 +1872,15 @@ impl core::cmp::PartialEq for gui::geometry::NodePath
 impl core::cmp::PartialEq for gui::geometry::PathSeg
 impl core::cmp::PartialEq for gui::gesture::Gesture
 impl core::cmp::PartialEq for gui::gesture::Phase
+impl core::cmp::PartialEq for gui::grid::CellText
+impl core::cmp::PartialEq for gui::grid::Cursor
+impl core::cmp::PartialEq for gui::grid::CursorShape
+impl core::cmp::PartialEq for gui::grid::GridCell
+impl core::cmp::PartialEq for gui::grid::GridModel
+impl core::cmp::PartialEq for gui::grid::GridMouse
+impl core::cmp::PartialEq for gui::grid::GridPoint
+impl core::cmp::PartialEq for gui::grid::MouseKind
+impl core::cmp::PartialEq for gui::grid::Underline
 impl core::cmp::PartialEq for gui::heap::Heap
 impl core::cmp::PartialEq for gui::heap::ThreadHeap
 impl core::cmp::PartialEq for gui::holder::Registration
@@ -2163,12 +2199,14 @@ impl core::cmp::PartialOrd for gui::canvas::zkey::ZKey
 impl core::cmp::PartialOrd for gui::compositor::NodeKey
 impl core::cmp::PartialOrd for gui::focus::WindowId
 impl core::cmp::PartialOrd for gui::geometry::NodeId
+impl core::cmp::PartialOrd for gui::grid::GridPoint
 impl core::cmp::PartialOrd for gui::reactive::Phase
 impl core::cmp::PartialOrd for gui::scene::ChunkId
 impl core::convert::From<&str> for gui::element::Span
 impl core::convert::From<&str> for gui::element::Span
 impl core::convert::From<alloc::string::String> for gui::element::Span
 impl core::convert::From<alloc::string::String> for gui::element::Span
+impl core::convert::From<char> for gui::grid::CellText
 impl core::convert::From<core::io::error::Error> for gui::app::ScenarioError
 impl core::convert::From<core::io::error::Error> for gui::app::ScenarioError
 impl core::convert::From<gui::color::Color> for gui::color::Oklch
@@ -2260,6 +2298,12 @@ impl core::default::Default for gui::geometry::Bounds
 impl core::default::Default for gui::geometry::NodeId
 impl core::default::Default for gui::geometry::NodePath
 impl core::default::Default for gui::gpu::GpuOptions
+impl core::default::Default for gui::grid::CellText
+impl core::default::Default for gui::grid::Cursor
+impl core::default::Default for gui::grid::CursorShape
+impl core::default::Default for gui::grid::GridCell
+impl core::default::Default for gui::grid::GridPoint
+impl core::default::Default for gui::grid::Underline
 impl core::default::Default for gui::hash::Fixed
 impl core::default::Default for gui::inspect::Footprint
 impl core::default::Default for gui::inspect::FrameReport
@@ -2625,6 +2669,15 @@ impl core::fmt::Debug for gui::gesture::Gesture
 impl core::fmt::Debug for gui::gesture::Phase
 impl core::fmt::Debug for gui::gpu::GpuError
 impl core::fmt::Debug for gui::gpu::GpuOptions
+impl core::fmt::Debug for gui::grid::CellText
+impl core::fmt::Debug for gui::grid::Cursor
+impl core::fmt::Debug for gui::grid::CursorShape
+impl core::fmt::Debug for gui::grid::GridCell
+impl core::fmt::Debug for gui::grid::GridModel
+impl core::fmt::Debug for gui::grid::GridMouse
+impl core::fmt::Debug for gui::grid::GridPoint
+impl core::fmt::Debug for gui::grid::MouseKind
+impl core::fmt::Debug for gui::grid::Underline
 impl core::fmt::Debug for gui::hash::Fixed
 impl core::fmt::Debug for gui::heap::Heap
 impl core::fmt::Debug for gui::heap::ThreadHeap
@@ -3035,6 +3088,9 @@ impl core::hash::Hash for gui::geometry::Domain
 impl core::hash::Hash for gui::geometry::NodeId
 impl core::hash::Hash for gui::geometry::NodePath
 impl core::hash::Hash for gui::geometry::PathSeg
+impl core::hash::Hash for gui::grid::CursorShape
+impl core::hash::Hash for gui::grid::GridPoint
+impl core::hash::Hash for gui::grid::Underline
 impl core::hash::Hash for gui::holder::Registration
 impl core::hash::Hash for gui::holder::Registration
 impl core::hash::Hash for gui::icon::Icon
@@ -3210,6 +3266,12 @@ impl core::marker::Copy for gui::geometry::PathSeg
 impl core::marker::Copy for gui::gesture::Gesture
 impl core::marker::Copy for gui::gesture::Phase
 impl core::marker::Copy for gui::gpu::GpuOptions
+impl core::marker::Copy for gui::grid::Cursor
+impl core::marker::Copy for gui::grid::CursorShape
+impl core::marker::Copy for gui::grid::GridMouse
+impl core::marker::Copy for gui::grid::GridPoint
+impl core::marker::Copy for gui::grid::MouseKind
+impl core::marker::Copy for gui::grid::Underline
 impl core::marker::Copy for gui::heap::Heap
 impl core::marker::Copy for gui::heap::ThreadHeap
 impl core::marker::Copy for gui::holder::Registration
@@ -3685,6 +3747,16 @@ impl core::marker::Freeze for gui::gesture::Gesture
 impl core::marker::Freeze for gui::gesture::Phase
 impl core::marker::Freeze for gui::gpu::GpuError
 impl core::marker::Freeze for gui::gpu::GpuOptions
+impl core::marker::Freeze for gui::grid::CellText
+impl core::marker::Freeze for gui::grid::Cursor
+impl core::marker::Freeze for gui::grid::CursorShape
+impl core::marker::Freeze for gui::grid::Grid
+impl core::marker::Freeze for gui::grid::GridCell
+impl core::marker::Freeze for gui::grid::GridModel
+impl core::marker::Freeze for gui::grid::GridMouse
+impl core::marker::Freeze for gui::grid::GridPoint
+impl core::marker::Freeze for gui::grid::MouseKind
+impl core::marker::Freeze for gui::grid::Underline
 impl core::marker::Freeze for gui::hash::Fixed
 impl core::marker::Freeze for gui::heap::Heap
 impl core::marker::Freeze for gui::heap::ThreadHeap
@@ -4224,6 +4296,15 @@ impl core::marker::Send for gui::gesture::Phase
 impl core::marker::Send for gui::gpu::GpuError
 impl core::marker::Send for gui::gpu::GpuOptions
 impl core::marker::Send for gui::gpu::GpuRenderer
+impl core::marker::Send for gui::grid::CellText
+impl core::marker::Send for gui::grid::Cursor
+impl core::marker::Send for gui::grid::CursorShape
+impl core::marker::Send for gui::grid::GridCell
+impl core::marker::Send for gui::grid::GridModel
+impl core::marker::Send for gui::grid::GridMouse
+impl core::marker::Send for gui::grid::GridPoint
+impl core::marker::Send for gui::grid::MouseKind
+impl core::marker::Send for gui::grid::Underline
 impl core::marker::Send for gui::hash::Fixed
 impl core::marker::Send for gui::heap::Heap
 impl core::marker::Send for gui::heap::ThreadHeap
@@ -4710,6 +4791,15 @@ impl core::marker::StructuralPartialEq for gui::geometry::NodeId
 impl core::marker::StructuralPartialEq for gui::geometry::PathSeg
 impl core::marker::StructuralPartialEq for gui::gesture::Gesture
 impl core::marker::StructuralPartialEq for gui::gesture::Phase
+impl core::marker::StructuralPartialEq for gui::grid::CellText
+impl core::marker::StructuralPartialEq for gui::grid::Cursor
+impl core::marker::StructuralPartialEq for gui::grid::CursorShape
+impl core::marker::StructuralPartialEq for gui::grid::GridCell
+impl core::marker::StructuralPartialEq for gui::grid::GridModel
+impl core::marker::StructuralPartialEq for gui::grid::GridMouse
+impl core::marker::StructuralPartialEq for gui::grid::GridPoint
+impl core::marker::StructuralPartialEq for gui::grid::MouseKind
+impl core::marker::StructuralPartialEq for gui::grid::Underline
 impl core::marker::StructuralPartialEq for gui::heap::Heap
 impl core::marker::StructuralPartialEq for gui::heap::ThreadHeap
 impl core::marker::StructuralPartialEq for gui::holder::Registration
@@ -5198,6 +5288,15 @@ impl core::marker::Sync for gui::gesture::Gesture
 impl core::marker::Sync for gui::gesture::Phase
 impl core::marker::Sync for gui::gpu::GpuError
 impl core::marker::Sync for gui::gpu::GpuOptions
+impl core::marker::Sync for gui::grid::CellText
+impl core::marker::Sync for gui::grid::Cursor
+impl core::marker::Sync for gui::grid::CursorShape
+impl core::marker::Sync for gui::grid::GridCell
+impl core::marker::Sync for gui::grid::GridModel
+impl core::marker::Sync for gui::grid::GridMouse
+impl core::marker::Sync for gui::grid::GridPoint
+impl core::marker::Sync for gui::grid::MouseKind
+impl core::marker::Sync for gui::grid::Underline
 impl core::marker::Sync for gui::hash::Fixed
 impl core::marker::Sync for gui::heap::Heap
 impl core::marker::Sync for gui::heap::ThreadHeap
@@ -5754,6 +5853,16 @@ impl core::marker::Unpin for gui::gesture::Phase
 impl core::marker::Unpin for gui::gpu::GpuError
 impl core::marker::Unpin for gui::gpu::GpuOptions
 impl core::marker::Unpin for gui::gpu::GpuRenderer
+impl core::marker::Unpin for gui::grid::CellText
+impl core::marker::Unpin for gui::grid::Cursor
+impl core::marker::Unpin for gui::grid::CursorShape
+impl core::marker::Unpin for gui::grid::Grid
+impl core::marker::Unpin for gui::grid::GridCell
+impl core::marker::Unpin for gui::grid::GridModel
+impl core::marker::Unpin for gui::grid::GridMouse
+impl core::marker::Unpin for gui::grid::GridPoint
+impl core::marker::Unpin for gui::grid::MouseKind
+impl core::marker::Unpin for gui::grid::Underline
 impl core::marker::Unpin for gui::hash::Fixed
 impl core::marker::Unpin for gui::heap::Heap
 impl core::marker::Unpin for gui::heap::ThreadHeap
@@ -6346,6 +6455,16 @@ impl core::marker::UnsafeUnpin for gui::gesture::Phase
 impl core::marker::UnsafeUnpin for gui::gpu::GpuError
 impl core::marker::UnsafeUnpin for gui::gpu::GpuOptions
 impl core::marker::UnsafeUnpin for gui::gpu::GpuRenderer
+impl core::marker::UnsafeUnpin for gui::grid::CellText
+impl core::marker::UnsafeUnpin for gui::grid::Cursor
+impl core::marker::UnsafeUnpin for gui::grid::CursorShape
+impl core::marker::UnsafeUnpin for gui::grid::Grid
+impl core::marker::UnsafeUnpin for gui::grid::GridCell
+impl core::marker::UnsafeUnpin for gui::grid::GridModel
+impl core::marker::UnsafeUnpin for gui::grid::GridMouse
+impl core::marker::UnsafeUnpin for gui::grid::GridPoint
+impl core::marker::UnsafeUnpin for gui::grid::MouseKind
+impl core::marker::UnsafeUnpin for gui::grid::Underline
 impl core::marker::UnsafeUnpin for gui::hash::Fixed
 impl core::marker::UnsafeUnpin for gui::heap::Heap
 impl core::marker::UnsafeUnpin for gui::heap::ThreadHeap
@@ -6909,6 +7028,15 @@ impl core::panic::unwind_safe::RefUnwindSafe for gui::gesture::Gesture
 impl core::panic::unwind_safe::RefUnwindSafe for gui::gesture::Phase
 impl core::panic::unwind_safe::RefUnwindSafe for gui::gpu::GpuError
 impl core::panic::unwind_safe::RefUnwindSafe for gui::gpu::GpuOptions
+impl core::panic::unwind_safe::RefUnwindSafe for gui::grid::CellText
+impl core::panic::unwind_safe::RefUnwindSafe for gui::grid::Cursor
+impl core::panic::unwind_safe::RefUnwindSafe for gui::grid::CursorShape
+impl core::panic::unwind_safe::RefUnwindSafe for gui::grid::GridCell
+impl core::panic::unwind_safe::RefUnwindSafe for gui::grid::GridModel
+impl core::panic::unwind_safe::RefUnwindSafe for gui::grid::GridMouse
+impl core::panic::unwind_safe::RefUnwindSafe for gui::grid::GridPoint
+impl core::panic::unwind_safe::RefUnwindSafe for gui::grid::MouseKind
+impl core::panic::unwind_safe::RefUnwindSafe for gui::grid::Underline
 impl core::panic::unwind_safe::RefUnwindSafe for gui::hash::Fixed
 impl core::panic::unwind_safe::RefUnwindSafe for gui::heap::Heap
 impl core::panic::unwind_safe::RefUnwindSafe for gui::heap::ThreadHeap
@@ -7439,6 +7567,15 @@ impl core::panic::unwind_safe::UnwindSafe for gui::gesture::Gesture
 impl core::panic::unwind_safe::UnwindSafe for gui::gesture::Phase
 impl core::panic::unwind_safe::UnwindSafe for gui::gpu::GpuError
 impl core::panic::unwind_safe::UnwindSafe for gui::gpu::GpuOptions
+impl core::panic::unwind_safe::UnwindSafe for gui::grid::CellText
+impl core::panic::unwind_safe::UnwindSafe for gui::grid::Cursor
+impl core::panic::unwind_safe::UnwindSafe for gui::grid::CursorShape
+impl core::panic::unwind_safe::UnwindSafe for gui::grid::GridCell
+impl core::panic::unwind_safe::UnwindSafe for gui::grid::GridModel
+impl core::panic::unwind_safe::UnwindSafe for gui::grid::GridMouse
+impl core::panic::unwind_safe::UnwindSafe for gui::grid::GridPoint
+impl core::panic::unwind_safe::UnwindSafe for gui::grid::MouseKind
+impl core::panic::unwind_safe::UnwindSafe for gui::grid::Underline
 impl core::panic::unwind_safe::UnwindSafe for gui::hash::Fixed
 impl core::panic::unwind_safe::UnwindSafe for gui::heap::Heap
 impl core::panic::unwind_safe::UnwindSafe for gui::heap::ThreadHeap
@@ -7935,6 +8072,10 @@ impl gui::element::IntoElement for gui::element::Text
 impl gui::element::IntoElement for gui::element::TextInput
 impl gui::element::IntoElement for gui::element::TextInput
 impl gui::element::IntoElement for gui::element::TextInput
+impl gui::element::IntoElement for gui::grid::Grid
+impl gui::element::IntoElement for gui::grid::Grid
+impl gui::element::IntoElement for gui::grid::Grid
+impl gui::element::IntoElement for gui::grid::Grid
 impl gui::element::Node<alloc::vec::Vec<gui::element::Element>>
 impl gui::element::Node<gui::element::InputSpec>
 impl gui::element::Node<gui::element::TextSpec>
@@ -8084,6 +8225,11 @@ impl gui::gpu::GpuOptions
 impl gui::gpu::GpuRenderer
 impl gui::gpu::GpuRenderer
 impl gui::gpu::GpuRenderer
+impl gui::grid::CellText
+impl gui::grid::Grid
+impl gui::grid::GridCell
+impl gui::grid::GridModel
+impl gui::grid::GridPoint
 impl gui::heap::Heap
 impl gui::heap::ThreadHeap
 impl gui::holder::Registration
@@ -9513,6 +9659,16 @@ pub const fn gui::focus::WindowId::get(self) -> u64
 pub const fn gui::gpu::GpuOptions::atlas_side(self, u32) -> Self
 pub const fn gui::gpu::GpuOptions::dual_source(self, bool) -> Self
 pub const fn gui::gpu::GpuOptions::max_pages(self, u32) -> Self
+pub const fn gui::grid::CellText::first(&self) -> char
+pub const fn gui::grid::CellText::new(char) -> Self
+pub const fn gui::grid::Grid::font_family(self, gui::style::FontFamily) -> Self
+pub const fn gui::grid::Grid::font_size(self, f32) -> Self
+pub const fn gui::grid::Grid::named(self, &'static str) -> Self
+pub const fn gui::grid::Grid::selection_color(self, gui::color::Color) -> Self
+pub const fn gui::grid::GridModel::cols(&self) -> u16
+pub const fn gui::grid::GridModel::cursor(&self) -> gui::grid::Cursor
+pub const fn gui::grid::GridModel::selection(&self) -> core::option::Option<(gui::grid::GridPoint, gui::grid::GridPoint)>
+pub const fn gui::grid::GridPoint::new(u16, u16) -> Self
 pub const fn gui::icon::SvgIcon::name(&self) -> &'static str
 pub const fn gui::icon::SvgIcon::name(&self) -> &'static str
 pub const fn gui::icon::SvgIcon::new(&'static str, &'static str) -> Self
@@ -9897,6 +10053,8 @@ pub const gui::gesture::LONG_PRESS: core::time::Duration
 pub const gui::gesture::NOISE: f32
 pub const gui::gesture::SLOP: f32
 pub const gui::gpu::RASTER_BUDGET: u32
+pub const gui::grid::BLINK: core::time::Duration
+pub const gui::grid::CellText::BLANK: Self
 pub const gui::heap::COUNTING: gui::heap::Counting
 pub const gui::icon::Icon::ALL: &[gui::icon::Icon]
 pub const gui::icon::Icon::ALL: &[gui::icon::Icon]
@@ -10118,6 +10276,9 @@ pub enum gui::geometry::Domain
 pub enum gui::geometry::PathSeg
 pub enum gui::gesture::Gesture
 pub enum gui::gesture::Phase
+pub enum gui::grid::CursorShape
+pub enum gui::grid::MouseKind
+pub enum gui::grid::Underline
 pub enum gui::icon::Icon
 pub enum gui::inspect::Change
 pub enum gui::interact::Flag
@@ -13972,6 +14133,73 @@ pub fn gui::gpu::GpuRenderer::resize(&mut self, (u32, u32))
 pub fn gui::gpu::GpuRenderer::set_raster_blocking(&mut self, bool)
 pub fn gui::gpu::GpuRenderer::shown_stages(&self) -> alloc::sync::Arc<[gui::scene_types::LayerStage]>
 pub fn gui::gpu::GpuRenderer::wake_on_lost(&self, impl core::ops::function::Fn() + core::marker::Send + 'static)
+pub fn gui::grid::CellText::assert_fields_are_eq(&self)
+pub fn gui::grid::CellText::clone(&self) -> gui::grid::CellText
+pub fn gui::grid::CellText::default() -> Self
+pub fn gui::grid::CellText::eq(&self, &gui::grid::CellText) -> bool
+pub fn gui::grid::CellText::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::grid::CellText::from(char) -> Self
+pub fn gui::grid::CellText::is_blank(&self) -> bool
+pub fn gui::grid::CellText::push(&mut self, char)
+pub fn gui::grid::CellText::rest(&self) -> &str
+pub fn gui::grid::CellText::with_combining(char, &str) -> Self
+pub fn gui::grid::Cursor::clone(&self) -> gui::grid::Cursor
+pub fn gui::grid::Cursor::default() -> Self
+pub fn gui::grid::Cursor::eq(&self, &gui::grid::Cursor) -> bool
+pub fn gui::grid::Cursor::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::grid::CursorShape::assert_fields_are_eq(&self)
+pub fn gui::grid::CursorShape::clone(&self) -> gui::grid::CursorShape
+pub fn gui::grid::CursorShape::default() -> gui::grid::CursorShape
+pub fn gui::grid::CursorShape::eq(&self, &gui::grid::CursorShape) -> bool
+pub fn gui::grid::CursorShape::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::grid::CursorShape::hash<__H: core::hash::Hasher>(&self, &mut __H)
+pub fn gui::grid::Grid::into_element(self) -> gui::element::Element
+pub fn gui::grid::Grid::into_element(self) -> gui::element::Element
+pub fn gui::grid::Grid::into_element(self) -> gui::element::Element
+pub fn gui::grid::Grid::into_element(self) -> gui::element::Element
+pub fn gui::grid::Grid::on_key(self, impl core::ops::function::Fn(&gui::events::KeyEvent) -> bool + 'static) -> Self
+pub fn gui::grid::Grid::on_mouse(self, impl core::ops::function::Fn(gui::grid::GridMouse) + 'static) -> Self
+pub fn gui::grid::Grid::on_scroll(self, impl core::ops::function::Fn(i32) + 'static) -> Self
+pub fn gui::grid::Grid::on_size(self, impl core::ops::function::Fn(u16, u16) + 'static) -> Self
+pub fn gui::grid::Grid::on_text(self, impl core::ops::function::Fn(&str) + 'static) -> Self
+pub fn gui::grid::GridCell::clone(&self) -> gui::grid::GridCell
+pub fn gui::grid::GridCell::colors(&self) -> (gui::color::Color, gui::color::Color)
+pub fn gui::grid::GridCell::default() -> Self
+pub fn gui::grid::GridCell::eq(&self, &gui::grid::GridCell) -> bool
+pub fn gui::grid::GridCell::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::grid::GridModel::clone(&self) -> gui::grid::GridModel
+pub fn gui::grid::GridModel::eq(&self, &gui::grid::GridModel) -> bool
+pub fn gui::grid::GridModel::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::grid::GridModel::new(u16, u16) -> Self
+pub fn gui::grid::GridModel::resize(&mut self, u16, u16)
+pub fn gui::grid::GridModel::row(&self, u16) -> core::option::Option<&[gui::grid::GridCell]>
+pub fn gui::grid::GridModel::rows(&self) -> u16
+pub fn gui::grid::GridModel::set_cursor(&mut self, gui::grid::Cursor)
+pub fn gui::grid::GridModel::set_row(&mut self, u16, &[gui::grid::GridCell]) -> bool
+pub fn gui::grid::GridModel::set_selection(&mut self, core::option::Option<(gui::grid::GridPoint, gui::grid::GridPoint)>)
+pub fn gui::grid::GridMouse::assert_fields_are_eq(&self)
+pub fn gui::grid::GridMouse::clone(&self) -> gui::grid::GridMouse
+pub fn gui::grid::GridMouse::eq(&self, &gui::grid::GridMouse) -> bool
+pub fn gui::grid::GridMouse::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::grid::GridPoint::assert_fields_are_eq(&self)
+pub fn gui::grid::GridPoint::clone(&self) -> gui::grid::GridPoint
+pub fn gui::grid::GridPoint::cmp(&self, &gui::grid::GridPoint) -> core::cmp::Ordering
+pub fn gui::grid::GridPoint::default() -> gui::grid::GridPoint
+pub fn gui::grid::GridPoint::eq(&self, &gui::grid::GridPoint) -> bool
+pub fn gui::grid::GridPoint::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::grid::GridPoint::hash<__H: core::hash::Hasher>(&self, &mut __H)
+pub fn gui::grid::GridPoint::partial_cmp(&self, &gui::grid::GridPoint) -> core::option::Option<core::cmp::Ordering>
+pub fn gui::grid::MouseKind::assert_fields_are_eq(&self)
+pub fn gui::grid::MouseKind::clone(&self) -> gui::grid::MouseKind
+pub fn gui::grid::MouseKind::eq(&self, &gui::grid::MouseKind) -> bool
+pub fn gui::grid::MouseKind::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::grid::Underline::assert_fields_are_eq(&self)
+pub fn gui::grid::Underline::clone(&self) -> gui::grid::Underline
+pub fn gui::grid::Underline::default() -> gui::grid::Underline
+pub fn gui::grid::Underline::eq(&self, &gui::grid::Underline) -> bool
+pub fn gui::grid::Underline::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::grid::Underline::hash<__H: core::hash::Hasher>(&self, &mut __H)
+pub fn gui::grid::grid(gui::Signal<gui::grid::GridModel>) -> gui::grid::Grid
 pub fn gui::hash::Fixed::build_hasher(&self) -> Self::Hasher
 pub fn gui::hash::Fixed::clone(&self) -> gui::hash::Fixed
 pub fn gui::hash::Fixed::default() -> Self
@@ -18753,6 +18981,40 @@ pub gui::gesture::Phase::Pressed
 pub gui::gpu::GpuOptions::atlas_side: u32
 pub gui::gpu::GpuOptions::dual_source: bool
 pub gui::gpu::GpuOptions::max_pages: u32
+pub gui::grid::Cursor::blinking: bool
+pub gui::grid::Cursor::color: gui::color::Color
+pub gui::grid::Cursor::point: gui::grid::GridPoint
+pub gui::grid::Cursor::shape: gui::grid::CursorShape
+pub gui::grid::Cursor::visible: bool
+pub gui::grid::CursorShape::Bar
+pub gui::grid::CursorShape::Block
+pub gui::grid::CursorShape::HollowBlock
+pub gui::grid::CursorShape::Underline
+pub gui::grid::GridCell::bg: gui::color::Color
+pub gui::grid::GridCell::bold: bool
+pub gui::grid::GridCell::fg: gui::color::Color
+pub gui::grid::GridCell::inverse: bool
+pub gui::grid::GridCell::italic: bool
+pub gui::grid::GridCell::strike: bool
+pub gui::grid::GridCell::text: gui::grid::CellText
+pub gui::grid::GridCell::underline: gui::grid::Underline
+pub gui::grid::GridCell::wide: bool
+pub gui::grid::GridMouse::button: core::option::Option<gui::layer::PointerButton>
+pub gui::grid::GridMouse::kind: gui::grid::MouseKind
+pub gui::grid::GridMouse::mods: gui::events::Modifiers
+pub gui::grid::GridMouse::point: gui::grid::GridPoint
+pub gui::grid::GridPoint::col: u16
+pub gui::grid::GridPoint::row: u16
+pub gui::grid::MouseKind::Drag
+pub gui::grid::MouseKind::Move
+pub gui::grid::MouseKind::Press
+pub gui::grid::MouseKind::Release
+pub gui::grid::Underline::Curly
+pub gui::grid::Underline::Dashed
+pub gui::grid::Underline::Dotted
+pub gui::grid::Underline::Double
+pub gui::grid::Underline::None
+pub gui::grid::Underline::Single
 pub gui::heap::Heap::allocated: u64
 pub gui::heap::Heap::allocations: usize
 pub gui::heap::Heap::live: u64
@@ -20259,6 +20521,7 @@ pub mod gui::focus
 pub mod gui::geometry
 pub mod gui::gesture
 pub mod gui::gpu
+pub mod gui::grid
 pub mod gui::hash
 pub mod gui::heap
 pub mod gui::holder
@@ -20475,6 +20738,12 @@ pub struct gui::geometry::NodeId(_)
 pub struct gui::geometry::NodePath(pub alloc::rc::Rc<[gui::geometry::PathSeg]>, _)
 pub struct gui::gpu::GpuError(_)
 pub struct gui::gpu::GpuRenderer
+pub struct gui::grid::CellText
+pub struct gui::grid::Cursor
+pub struct gui::grid::Grid
+pub struct gui::grid::GridCell
+pub struct gui::grid::GridModel
+pub struct gui::grid::GridPoint
 pub struct gui::hash::Fixed(_)
 pub struct gui::holder::Holder<T: 'static>
 pub struct gui::holder::Iter<'a, T>
@@ -20789,6 +21058,9 @@ shape enum gui::geometry::Domain exhaustive
 shape enum gui::geometry::PathSeg exhaustive
 shape enum gui::gesture::Gesture exhaustive
 shape enum gui::gesture::Phase exhaustive
+shape enum gui::grid::CursorShape exhaustive
+shape enum gui::grid::MouseKind exhaustive
+shape enum gui::grid::Underline exhaustive
 shape enum gui::icon::Icon exhaustive
 shape enum gui::inspect::Change exhaustive
 shape enum gui::interact::Flag exhaustive
@@ -21015,6 +21287,13 @@ shape struct gui::geometry::NodePath opaque private_fields
 shape struct gui::gpu::GpuError opaque private_fields
 shape struct gui::gpu::GpuOptions non_exhaustive
 shape struct gui::gpu::GpuRenderer opaque private_fields
+shape struct gui::grid::CellText opaque private_fields
+shape struct gui::grid::Cursor literal
+shape struct gui::grid::Grid opaque private_fields
+shape struct gui::grid::GridCell literal
+shape struct gui::grid::GridModel opaque private_fields
+shape struct gui::grid::GridMouse non_exhaustive
+shape struct gui::grid::GridPoint literal
 shape struct gui::hash::Fixed opaque private_fields
 shape struct gui::heap::Heap non_exhaustive
 shape struct gui::heap::ThreadHeap non_exhaustive
@@ -21358,6 +21637,20 @@ shape variant gui::gesture::Gesture::Tap exhaustive struct x:public y:public
 shape variant gui::gesture::Phase::Long exhaustive plain
 shape variant gui::gesture::Phase::Pan exhaustive plain
 shape variant gui::gesture::Phase::Pressed exhaustive plain
+shape variant gui::grid::CursorShape::Bar exhaustive plain
+shape variant gui::grid::CursorShape::Block exhaustive plain
+shape variant gui::grid::CursorShape::HollowBlock exhaustive plain
+shape variant gui::grid::CursorShape::Underline exhaustive plain
+shape variant gui::grid::MouseKind::Drag exhaustive plain
+shape variant gui::grid::MouseKind::Move exhaustive plain
+shape variant gui::grid::MouseKind::Press exhaustive plain
+shape variant gui::grid::MouseKind::Release exhaustive plain
+shape variant gui::grid::Underline::Curly exhaustive plain
+shape variant gui::grid::Underline::Dashed exhaustive plain
+shape variant gui::grid::Underline::Dotted exhaustive plain
+shape variant gui::grid::Underline::Double exhaustive plain
+shape variant gui::grid::Underline::None exhaustive plain
+shape variant gui::grid::Underline::Single exhaustive plain
 shape variant gui::icon::Icon::Activity exhaustive plain
 shape variant gui::icon::Icon::AlignCenter exhaustive plain
 shape variant gui::icon::Icon::AlignLeft exhaustive plain

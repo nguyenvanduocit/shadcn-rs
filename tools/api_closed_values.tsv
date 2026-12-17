@@ -4,6 +4,9 @@ gui::RangeRect	D258 defines a visual fragment by its bounds, line and reading di
 gui::TextRange	D258 defines a logical range by its two byte offsets and optional value revision.
 gui::color::Color	Red, green, blue and alpha channels define the colour.
 gui::geometry::Bounds	Origin and extents define an axis-aligned rectangle.
+gui::grid::Cursor	ADR-0057: its cell, shape, colour, visibility and blinking are what a grid draws of a cursor.
+gui::grid::GridCell	ADR-0057: a cell's text, colours, weight, slant, lines, inverse and width are what a grid draws of it.
+gui::grid::GridPoint	ADR-0057: a cell is named by its column and row.
 gui::layout::engine::typed::Anchor	The horizontal and vertical edges identify an anchor.
 gui::layout::engine::typed::Offset	The pixel and fractional terms define the offset.
 gui::layout::engine::typed::Place	The horizontal and vertical alignments define placement.

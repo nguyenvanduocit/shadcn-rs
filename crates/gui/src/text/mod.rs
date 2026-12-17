@@ -15,6 +15,7 @@
 mod access;
 mod case;
 use case::DisplayText;
+pub(crate) mod cells;
 mod color_glyph;
 mod fonts;
 pub mod gamma;
