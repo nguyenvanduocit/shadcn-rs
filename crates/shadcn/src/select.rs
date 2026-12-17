@@ -101,6 +101,7 @@ pub struct SelectRoot<M: SelectModel> {
     open: Bind<bool>,
     disabled: Value<bool>,
     required: Value<bool>,
+    indicator: Value<bool>,
     body: Rc<dyn Fn(SelectHandle<M>) -> Vec<Element>>,
 }
 
@@ -150,6 +151,7 @@ pub fn select<M: SelectModel>(
         open: Bind::default(),
         disabled: Value::Fixed(false),
         required: Value::Fixed(false),
+        indicator: Value::Fixed(true),
         body: Rc::new(move |select| {
             body(SelectCx {
                 select,
@@ -239,6 +241,13 @@ impl<M: SelectModel> SelectRoot<M> {
         self.required = required.into_value();
         self
     }
+
+    /// Whether the trigger ends with its chevron; on by default. Off for a
+    /// trigger squeezed to its icon, where the chevron would be most of it.
+    pub fn indicator<K>(mut self, indicator: impl IntoValue<bool, K>) -> Self {
+        self.indicator = indicator.into_value();
+        self
+    }
 }
 
 impl<M: SelectModel> Fluent for SelectRoot<M> {}
@@ -284,6 +293,7 @@ impl<M: SelectModel> IntoElement for SelectRoot<M> {
             open,
             disabled,
             required,
+            indicator,
             body,
         } = self;
         once::component(move || {
@@ -307,10 +317,13 @@ impl<M: SelectModel> IntoElement for SelectRoot<M> {
                     }
                 })
                 .children(body(select))
-                .child(
-                    // vega `cn-select-trigger-icon`: `text-muted-foreground size-4`, no opacity (style-vega.css:963).
-                    icon(Icon::ChevronDown).text_color(th.bind_ink(Tone::role(ColorRole::MutedForeground))),
-                );
+                .child(show(
+                    move || flag(&indicator),
+                    move || {
+                        // vega `cn-select-trigger-icon`: `text-muted-foreground size-4`, no opacity (style-vega.css:963).
+                        icon(Icon::ChevronDown).text_color(th.bind_ink(Tone::role(ColorRole::MutedForeground)))
+                    },
+                ));
             select.trigger_bound(root)
         })
         .named("select")
