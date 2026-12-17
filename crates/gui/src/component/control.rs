@@ -1429,6 +1429,30 @@ fn row_may_exit(inst: Id) -> bool {
     })
 }
 
+/// The instances below row `row` that a nested control node's branch holds
+/// (its rows and every instance under them), by owner: where the row's own
+/// elements end (D486). An exit is local to its block, as Svelte's
+/// (`pause_children` passes `local` through a component, not through a
+/// nested block): the row's leaving copy plays and waits for the exits of
+/// its own elements only.
+fn nested_branches(row: Id) -> Set<crate::reactive::OwnerId> {
+    with_tree(|t| {
+        let mut nested = Set::default();
+        let mut todo = vec![(row, false)];
+        while let Some((at, inside)) = todo.pop() {
+            let Some(i) = t.get(at) else { continue };
+            let below = inside || i.control.is_some();
+            for &child in i.children.values() {
+                if below && let Some(c) = t.get(child) {
+                    nested.insert(c.scope.id().owner_id());
+                }
+                todo.push((child, below));
+            }
+        }
+        nested
+    })
+}
+
 /// A revived row: its scope thawed.
 fn thaw(inst: Id) {
     if let Some(own) = with_tree(|t| t.get(inst).map(|i| i.scope)) {
@@ -2053,8 +2077,9 @@ pub(super) fn resolve_control(id: Id, published: &mut crate::profile::Cause) -> 
         resolve_into(row, &mut out, published);
         if leaving.contains(&row) {
             let owner = with_tree(|t| t.get(row).map(|i| i.scope.id().owner_id()));
+            let nested = nested_branches(row);
             for el in out.get_mut(from..).unwrap_or_default() {
-                leaving_copy(el, owner);
+                leaving_copy(el, owner, &nested);
             }
         }
     }

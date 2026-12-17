@@ -78,6 +78,12 @@ fn close(kind: Kind) {
     assert_eq!(take(&log), [Entering, Entered]);
     open.set(false);
     frame(&mut s);
+    if matches!(kind, Kind::Nested) {
+        // An exit is local to its block (D486): the nested `show`'s leaf
+        // does not hold the row, and leaves with it at once.
+        assert_eq!(take(&log), [Exiting, Exited]);
+        return;
+    }
     assert_eq!(take(&log), [Exiting]);
     wait(&mut s, 100);
     assert!(take(&log).is_empty());
@@ -334,6 +340,43 @@ fn row_removal() {
 #[test]
 fn nested_show_in_leaving_row() {
     close(Kind::Nested);
+}
+
+/// A row that plays its own exit lives as long as that exit, not as long
+/// as a longer one inside a nested `show`, whose leaf stays as it was and
+/// leaves with the row (D486).
+#[test]
+fn a_nested_branch_neither_plays_nor_extends_its_leaving_row() {
+    let open = Signal::new(true);
+    let (row, inner) = (Log::default(), Log::default());
+    let (row_seen, inner_seen) = (row.clone(), inner.clone());
+    let mut s = scenario(move || {
+        let (row_seen, inner_seen) = (row_seen.clone(), inner_seen.clone());
+        let branch = each(
+            move || if open.get() { vec![0] } else { vec![] },
+            |k| *k,
+            move |_| {
+                let (row_seen, inner_seen) = (row_seen.clone(), inner_seen.clone());
+                leaf(move |stage| row_seen.borrow_mut().push(stage)).child(show(
+                    || true,
+                    move || {
+                        let inner_seen = inner_seen.clone();
+                        leaf(move |stage| inner_seen.borrow_mut().push(stage)).duration_ms(400.0)
+                    },
+                ))
+            },
+        );
+        div().child(branch).into_element()
+    });
+    assert_eq!(take(&row), [Entering, Entered]);
+    assert_eq!(take(&inner), [Entering, Entered]);
+    open.set(false);
+    frame(&mut s);
+    assert_eq!(take(&row), [Exiting]);
+    assert!(take(&inner).is_empty(), "the nested leaf played its exit");
+    wait(&mut s, 201);
+    assert_eq!(take(&row), [Exited]);
+    assert_eq!(take(&inner), [Exiting, Exited]);
 }
 
 #[test]

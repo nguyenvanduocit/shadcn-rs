@@ -113,3 +113,55 @@ fn command_k_opens_the_palette_and_enter_runs_the_action() -> Result<(), gui::Sc
     assert!(!open.get_untracked());
     Ok(())
 }
+
+/// Closing the navigation menu plays the viewport's exit (zoom out, 100ms)
+/// with the panel kept in it, unfaded, as Radix keeps the last content
+/// mounted while the viewport animates out and gives it no motion when the
+/// menu closes (navigation-menu.tsx:1144, :1004). The panel's own fade is
+/// for moving between panels (D486).
+#[test]
+fn closing_the_navigation_menu_plays_the_viewport_exit_only() -> Result<(), gui::ScenarioError> {
+    use shadcn::{
+        navigation_menu, navigation_menu_content, navigation_menu_item, navigation_menu_list, navigation_menu_trigger,
+    };
+    use std::time::Duration;
+    let value = Signal::new(Some("one".to_owned()));
+    let mut s = Scenario::measuring(
+        move || {
+            navigation_menu()
+                .model(value)
+                .child(
+                    navigation_menu_list().child(
+                        navigation_menu_item("one")
+                            .child(navigation_menu_trigger("One"))
+                            .child(navigation_menu_content().child(gui::text("Panel one"))),
+                    ),
+                )
+                .into_element()
+        },
+        800,
+        600,
+        1.0,
+    )?;
+    s.play_motion();
+    s.settle()?;
+    s.wait(Duration::from_millis(600));
+    s.settle()?;
+    s.locate("Panel one")?;
+    s.act("close", || value.set(None));
+    s.settle()?;
+    let moving = |s: &Scenario, name| s.last().walk().any(|n| n.name == Some(name) && n.moving.is_some());
+    assert!(moving(&s, "navigation-menu-viewport"), "the viewport zooms out");
+    assert!(
+        !moving(&s, "navigation-menu-content"),
+        "the panel fades as the menu closes"
+    );
+    s.wait(Duration::from_millis(90));
+    s.settle()?;
+    s.locate("Panel one")?;
+    s.wait(Duration::from_millis(20));
+    s.settle()?;
+    s.settle()?;
+    assert!(s.locate("Panel one").is_err(), "the menu outlived its viewport's exit");
+    Ok(())
+}

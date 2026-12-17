@@ -300,7 +300,7 @@ impl LayoutTree {
                         {
                             checks = checks.saturating_add(1);
                         }
-                        self.resolved_exit_duration(slot)
+                        self.resolved_exit_duration(slot, owner)
                     })
                     .max()
             });
@@ -313,12 +313,20 @@ impl LayoutTree {
         }
     }
 
-    /// Read the placed subtree and the deferred layers it owns.
-    fn resolved_exit_duration(&self, slot: u32) -> Option<u64> {
+    /// Read the placed subtree and the deferred layers it owns: the exits
+    /// of `owner`'s own elements (D486), not those of a nested control
+    /// node's branch inside it.
+    fn resolved_exit_duration(&self, slot: u32, owner: crate::reactive::OwnerId) -> Option<u64> {
         let start = self.placed_at(&self.frame, slot)?;
         let mut duration = None;
         for (_, node) in self.frame.subtree(start) {
             let ex = self.by_id.get(&node.id).and_then(|&(u, _)| self.extra(u))?;
+            for layer in ex.layers.iter().filter_map(|l| l.node.as_ref()) {
+                duration = duration.max(self.resolved_exit_duration(layer.user, owner));
+            }
+            if ex.element.common().and_then(|c| c.exit_of) != Some(owner) {
+                continue;
+            }
             let style = ex
                 .style_binding
                 .as_deref()
@@ -329,9 +337,6 @@ impl LayoutTree {
                 .and_then(|m| m.exit_end(0))
                 .filter(|&d| d > 0);
             duration = duration.max(own);
-            for layer in ex.layers.iter().filter_map(|l| l.node.as_ref()) {
-                duration = duration.max(self.resolved_exit_duration(layer.user));
-            }
         }
         duration
     }

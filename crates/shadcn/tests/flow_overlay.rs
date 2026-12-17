@@ -353,3 +353,67 @@ fn a_mounted_alert_dialog_uses_the_current_dismiss_veto() -> Result<(), Scenario
     assert!(!open.get_untracked());
     Ok(())
 }
+
+/// The last toast dismissed plays its whole exit (200ms): the toaster keeps
+/// its stack mounted while a toast leaves, as sonner keeps a deleted toast
+/// in its list until it unmounts (D486).
+#[test]
+fn the_last_toast_dismissed_plays_its_whole_exit() -> Result<(), ScenarioError> {
+    use std::time::Duration;
+    let mut s = Scenario::measuring(toaster, 640, 480, 1.0)?;
+    s.play_motion();
+    s.settle()?;
+    let mut id = None;
+    s.act("notify", || id = Some(toast("Saved")));
+    s.settle()?;
+    s.wait(Duration::from_millis(600));
+    s.settle()?;
+    s.locate("Saved")?;
+    s.act("dismiss", || toast::dismiss(id.expect("shown")));
+    s.settle()?;
+    s.wait(Duration::from_millis(190));
+    s.settle()?;
+    s.locate("Saved")?;
+    s.wait(Duration::from_millis(20));
+    s.settle()?;
+    s.settle()?;
+    assert!(s.locate("Saved").is_err(), "the toast outlived its exit");
+    Ok(())
+}
+
+/// An exit is local to its block (D486): an open tooltip's fade belongs to
+/// its own `show`, so it does not hold the branch a key change removes.
+#[test]
+fn a_branch_with_an_open_tooltip_leaves_in_the_frame_its_key_changes() -> Result<(), ScenarioError> {
+    let key = Signal::new(0_u8);
+    let mut s = Scenario::measuring(
+        move || {
+            div()
+                .child(gui::component::dynamic_view(
+                    move || key.get(),
+                    |k| {
+                        div()
+                            .child(if *k == 0 { "OLDROW" } else { "NEWROW" })
+                            .child(shadcn::tooltip(div().child("Help"), "tip").default_open(true))
+                    },
+                ))
+                .into_element()
+        },
+        640,
+        480,
+        1.0,
+    )?;
+    s.play_motion();
+    s.settle()?;
+    s.wait(std::time::Duration::from_millis(500));
+    s.settle()?;
+    s.locate("tip")?;
+    s.act("change the key", || key.set(1));
+    s.settle()?;
+    s.locate("NEWROW")?;
+    assert!(
+        s.locate("OLDROW").is_err(),
+        "the old branch waited for its tooltip's exit"
+    );
+    Ok(())
+}

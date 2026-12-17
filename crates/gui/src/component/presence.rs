@@ -78,18 +78,35 @@ pub(crate) fn leave_style(style: &mut crate::Style) {
 /// Make the leaving subtree inert and stamp its bindings with the row's
 /// owner so they keep their last values. Layout uses the root stamp to
 /// report the exit duration and applies [`leave_style`] after style resolve.
-pub(crate) fn leaving_copy(el: &mut Element, owner: Option<crate::reactive::OwnerId>) {
-    let mut todo = vec![(el, true)];
-    while let Some((el, root)) = todo.pop() {
+///
+/// An exit is local to its block (D486): the row's own elements (`exit_of`)
+/// play their exits and hold the row. From the root of a branch of a nested
+/// control node (its instance in `nested`) down, the elements are that
+/// node's; they keep the exit a ledger of their own gave them, if any.
+pub(crate) fn leaving_copy(
+    el: &mut Element,
+    owner: Option<crate::reactive::OwnerId>,
+    nested: &crate::hash::Set<crate::reactive::OwnerId>,
+) {
+    let mut todo = vec![(el, true, true)];
+    while let Some((el, root, own)) = todo.pop() {
         if let Element::Deferred(d) = el {
-            todo.push((&mut Rc::make_mut(d).child, root));
+            todo.push((&mut Rc::make_mut(d).child, root, own));
             continue;
         }
+        let own = own
+            && !el
+                .common()
+                .and_then(|c| c.handlers.instance)
+                .is_some_and(|i| nested.contains(&i));
         if let Some(c) = el.common_mut() {
             c.held_by = owner;
             c.fix("node_ref", |a| a.semantics.node = None);
             if root {
                 c.exit_root = owner;
+            }
+            if own {
+                c.exit_of = owner;
             }
             // Inert, but the same node: the instance its root is placed by
             // is what the retained tree keeps it by (`Evidence`), so it
@@ -105,7 +122,7 @@ pub(crate) fn leaving_copy(el: &mut Element, owner: Option<crate::reactive::Owne
             c.fix("inert", |a| a.inert = true);
         }
         if let Some(kids) = el.kids_mut() {
-            todo.extend(kids.iter_mut().map(|kid| (kid, false)));
+            todo.extend(kids.iter_mut().map(|kid| (kid, false, own)));
         }
     }
 }

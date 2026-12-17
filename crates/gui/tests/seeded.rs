@@ -244,11 +244,27 @@ enum ExitStyle {
     Parent,
     Descendant,
     Layer,
+    /// The exit inside an ordinary nested component: still the row's own
+    /// element, so it holds the row (a component is not a block, D486).
+    Component,
     Removed,
     BoundOnly,
+    /// The exit inside a nested `show`'s branch: that block's, so it does
+    /// not hold the row (D486).
+    NestedShow,
+    /// The same inside a layer the row declares (an open tooltip's shape).
+    NestedLayer,
 }
 
 impl ExitStyle {
+    /// Whether the row leaves in the frame it is removed: no exit of its own.
+    fn ends_at_once(self) -> bool {
+        matches!(
+            self,
+            Self::Removed | Self::BoundOnly | Self::NestedShow | Self::NestedLayer
+        )
+    }
+
     fn row(self, ms: f32) -> gui::Element {
         use gui::prelude::*;
         use gui::{Animation, Positioning, div};
@@ -264,6 +280,18 @@ impl ExitStyle {
             Self::Descendant => div().child(Self::Parent.row(ms)).into_element(),
             Self::Layer => div()
                 .child(gui::deferred(Positioning::Fill, Self::Parent.row(ms)))
+                .into_element(),
+            Self::Component => div()
+                .child(gui::component::once::component(move || Self::Parent.row(ms)))
+                .into_element(),
+            Self::NestedShow => div()
+                .child(gui::component::show(|| true, move || Self::Parent.row(ms)))
+                .into_element(),
+            Self::NestedLayer => div()
+                .child(gui::deferred(
+                    Positioning::Fill,
+                    gui::component::show(|| true, move || Self::Parent.row(ms)),
+                ))
                 .into_element(),
             Self::Removed => Self::Fixed.row(ms).restyle(|mut s| {
                 s.motion = None;
@@ -310,8 +338,8 @@ fn exercise_exit(style: ExitStyle, duration_ms: u16, revive: bool) -> Result<(),
     let id = row(&s).expect("mounted fade").0;
     s.act("hide", || shown.set(false));
     s.frame("first exit frame")?;
-    if matches!(style, ExitStyle::Removed | ExitStyle::BoundOnly) {
-        assert_eq!(ended.get(), 1, "{style:?}: no resolved exit");
+    if style.ends_at_once() {
+        assert_eq!(ended.get(), 1, "{style:?}: no exit of its own");
         assert!(row(&s).is_none());
         return Ok(());
     }
@@ -346,8 +374,15 @@ fn identity_restyle_preserves_the_fixed_fade() {
 
 #[test]
 fn descendant_and_layer_exits_keep_the_row() {
-    for style in [ExitStyle::Descendant, ExitStyle::Layer] {
+    for style in [ExitStyle::Descendant, ExitStyle::Layer, ExitStyle::Component] {
         exercise_exit(style, 200, false).expect("nested fade");
+    }
+}
+
+#[test]
+fn a_nested_control_nodes_exit_does_not_hold_the_row() {
+    for style in [ExitStyle::NestedShow, ExitStyle::NestedLayer] {
+        exercise_exit(style, 200, false).expect("local exit");
     }
 }
 
@@ -546,8 +581,11 @@ fn generated_exit_rows_match_lifetime_and_compositor_referees() {
             ExitStyle::Parent,
             ExitStyle::Descendant,
             ExitStyle::Layer,
+            ExitStyle::Component,
             ExitStyle::Removed,
             ExitStyle::BoundOnly,
+            ExitStyle::NestedShow,
+            ExitStyle::NestedLayer,
         ];
         for i in (1..styles.len()).rev() {
             styles.swap(i, rng.index(i.saturating_add(1)));

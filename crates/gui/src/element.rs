@@ -336,6 +336,10 @@ pub struct Common {
     /// A leaving row's spliced output root (D058). Descendants still
     /// carry `held_by` for bindings, independent of this placement mark.
     pub(crate) exit_root: Option<crate::reactive::OwnerId>,
+    /// The leaving row whose own element it is (D486): it plays its exit
+    /// as that row leaves, and its exit holds the row. A node a nested
+    /// control node's branch made inside the row has none from it.
+    pub(crate) exit_of: Option<crate::reactive::OwnerId>,
     /// Its slot in a typed parent (ADR-0027): an item parameter its
     /// parent's `Lay` writes, which no style setter or restyle reaches.
     pub(crate) slot: Option<crate::layout::engine::Item>,

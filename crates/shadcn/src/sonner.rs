@@ -248,6 +248,10 @@ static NEXT: gui::engine::IdKind = gui::engine::IdKind::new("sonner toast");
 #[derive(Clone, Copy, PartialEq)]
 struct Store {
     toasts: Toaster<Toast>,
+    /// The toast rows mounted, leaving ones included: the stack stays
+    /// while one plays its exit (D486), as sonner keeps a deleted toast in
+    /// its list until it unmounts.
+    rows: gui::Signal<usize>,
 }
 
 impl Store {
@@ -391,13 +395,20 @@ impl ToasterPosition {
 
     /// The overlay anchor, `OFFSET` in from the edges it touches.
     fn anchor(self) -> Anchor {
-        let (start, end, centre) = (Edge::Start(Offset::px(OFFSET)), Edge::End(Offset::px(OFFSET)), Edge::Center(Offset::px(0.0)));
+        let (start, end, centre) = (
+            Edge::Start(Offset::px(OFFSET)),
+            Edge::End(Offset::px(OFFSET)),
+            Edge::Center(Offset::px(0.0)),
+        );
         let x = match self {
             Self::TopLeft | Self::BottomLeft => start,
             Self::TopCenter | Self::BottomCenter => centre,
             Self::TopRight | Self::BottomRight => end,
         };
-        Anchor { x, y: if self.top() { start } else { end } }
+        Anchor {
+            x,
+            y: if self.top() { start } else { end },
+        }
     }
 }
 
@@ -424,6 +435,7 @@ pub fn toaster_at(position: ToasterPosition) -> Element {
                             .modifiers(Modifiers::default().alt(true)),
                     ),
                 ),
+                rows: gui::Signal::labeled("toast rows mounted", 0),
             };
             // In the toasters while mounted: a setup never pushes into the
             // shared list (one that never mounts, a cold re-render's, leaves it).
@@ -434,7 +446,16 @@ pub fn toaster_at(position: ToasterPosition) -> Element {
                     TOASTERS.try_with(|t| t.with_mut(|t| t.forget(&n))).ok();
                 }
             });
-            gui::component::show(move || store.toasts.with(|all| !all.is_empty()), move || stack(store, position))
+            // Shown while a toast is listed, then until the last one leaving
+            // has played its exit and unmounted (an exit is local to its
+            // block, D486): sonner's list holds a deleted toast until it
+            // unmounts (`if (!filteredToasts.length) return null`). The rows
+            // are read only once the list is empty, so a row mounting does
+            // not run this again.
+            gui::component::show(
+                move || store.toasts.with(|all| !all.is_empty()) || store.rows.get() > 0,
+                move || stack(store, position),
+            )
         },
     )
     .into_element()
@@ -491,6 +512,12 @@ fn stack(store: Store, position: ToasterPosition) -> Element {
         },
         |item| item.id,
         move |row| {
+            // Counted while mounted: a leaving row is counted until its exit
+            // ends and it unmounts.
+            gui::while_mounted(move || {
+                store.rows.update(|n| *n = n.saturating_add(1));
+                move || store.rows.update(|n| *n = n.saturating_sub(1))
+            });
             let depth = move || {
                 if expanded() {
                     0.0

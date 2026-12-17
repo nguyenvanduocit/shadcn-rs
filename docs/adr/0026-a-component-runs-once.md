@@ -326,6 +326,10 @@ Today the virtual list chooses its window when it renders (`list/virtual_list.rs
   (`Motion::leaving` is a `Vec` today; Floem's single slot is what loses a child.)
 - **An exit is owned by the control node that removed the branch.** A toast's exit is owned by the toaster's `each`,
   not by the toast.
+- **An exit is local to its block** ([ADR-0058](0058-an-exit-is-local-to-its-block.md), D486). A removed branch
+  waits for and plays the exits of its own elements only (its roots, their descendants and layers, through
+  components). A nested control node's branch inside it plays its exit only when that node removes it, and never
+  holds the outer branch. Nothing opts in.
 - **A leaving `each` row stays in the retained child order at its old position** until its exit ends. It is excluded
   from `index()`, from `Members` (roving and typeahead), from focus and from hit testing.
 - **A leaving branch is frozen.** Its bindings and effects stop: their trackers are disposed and the last values are
