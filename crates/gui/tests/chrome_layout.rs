@@ -883,7 +883,7 @@ fn slot_of(s: &Style, row: bool, build: Build) -> engine::Item {
     } else if s.flex_grow > 0.0 {
         engine::Slot::Fill(s.flex_grow)
     } else if s.flex_shrink == 0.0 {
-        px_of(main).map_or(engine::Slot::Hug, engine::Slot::Fixed)
+        px_of(main).map_or(engine::Slot::Hug, |v| engine::Slot::Fixed(engine::Px::new(v)))
     } else if row || min == Length::Px(0.0) || overflow != Overflow::Visible {
         engine::Slot::Fit(s.flex_shrink)
     } else {
@@ -891,8 +891,8 @@ fn slot_of(s: &Style, row: bool, build: Build) -> engine::Item {
     };
     engine::Item {
         slot,
-        min: px_of(min).filter(|&v| v > 0.0),
-        max: px_of(max),
+        min: px_of(min).filter(|&v| v > 0.0).map(engine::Px::new),
+        max: px_of(max).map(engine::Px::new),
         align: s.align_self.map(|a| match a {
             Align::Start => engine::Align::Start,
             Align::Center => engine::Align::Center,

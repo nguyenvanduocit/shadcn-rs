@@ -1,0 +1,15 @@
+# Chrome's boxes for flex_column_percent.html, written by crates/shadcn/verdict/layout.mjs: border boxes
+# (x y width height, logical px) in document order, indented by depth; Chrome 145,
+# a 800x600 window at 1x, gui's Inter.
+div 0 0 500 242
+  div 100 0 400 100
+    div 100 0 400 100
+      div 109 9 600 10
+      p 109 19 382 72
+  div 100 100 400 100
+    div 100 100 400 100
+      div 109 109 600 10
+      p 109 119 382 72
+  div 0 200 58.5 42
+    div 0 200 58.5 42
+      p 9 209 40.5 24

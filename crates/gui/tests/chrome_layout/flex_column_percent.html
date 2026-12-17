@@ -1,0 +1,20 @@
+<!-- A flex column item that does not stretch takes its width before its height is measured, so a percentage inside it resolves against that width: a box at max-width 100% holding something wider than the item stays as wide as the item, its words wrap there, and the item is as tall as the wrapped words, clipped or not. A narrow item keeps its content's width. -->
+<div style="display: flex; flex-direction: column; width: 500px">
+  <div style="display: flex; flex-direction: column; align-self: end; max-width: 80%">
+    <div style="max-width: 100%; overflow: hidden; align-self: end; padding: 9px">
+      <div style="width: 600px; height: 10px"></div>
+      <p>Words that wrap over several lines once the box is as wide as its item and no wider, so the item grows as tall as every line they take</p>
+    </div>
+  </div>
+  <div style="display: flex; flex-direction: column; align-self: end; max-width: 80%">
+    <div style="max-width: 100%; align-self: end; padding: 9px">
+      <div style="width: 600px; height: 10px"></div>
+      <p>Words that wrap over several lines once the box is as wide as its item and no wider, so the item grows as tall as every line they take</p>
+    </div>
+  </div>
+  <div style="display: flex; flex-direction: column; align-self: start; max-width: 80%">
+    <div style="max-width: 100%; overflow: hidden; padding: 9px">
+      <p>Short</p>
+    </div>
+  </div>
+</div>

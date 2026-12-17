@@ -286,18 +286,49 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, input
     let mut inputs = inputs.sized(styled).with_definite(known_dimensions_are_definite);
 
     // A single-line row whose width is not known: sized and laid out as
-    // Chrome does (`row::settled_width`).
-    let one_line_row = {
+    // Chrome does (`row::settled_width`). So is a single-line column whose
+    // items read its width (a percentage): Chrome lays a box out at its
+    // inline size, so a `max-width: 100%` item resolves against the
+    // column's width, not against none (it stayed as wide as a long word
+    // inside it, and its height was measured there: fewer lines than it
+    // shows, clipped by `overflow: hidden`).
+    let (one_line_row, one_line_column) = {
         let style = view.node.style.view();
-        matches!(style.flex_direction(), FlexDirection::Row | FlexDirection::RowReverse)
-            && style.flex_wrap() == taffy::FlexWrap::NoWrap
+        let row = matches!(style.flex_direction(), FlexDirection::Row | FlexDirection::RowReverse);
+        let one_line = style.flex_wrap() == taffy::FlexWrap::NoWrap;
+        (row && one_line, !row && one_line)
     };
-    if one_line_row
+    // (A column only for a size question: its final layout has the width
+    // its parent gives it, which may be wider.)
+    let settles = one_line_row
+        || one_line_column && run_mode == RunMode::ComputeSize && super::row::items_read_width(view);
+    if settles
         && ratio.is_none()
         && styled.width.is_none()
         && !view.node.children.is_empty()
         && let Some(width) = super::row::settled_width(view, inputs)
     {
+        // The column takes the width its parent will give it: its content's,
+        // within its own minimum and maximum, which a content-size question
+        // leaves to the parent.
+        let width = if one_line_column {
+            let style = view.node.style.view();
+            let calc = S::calc;
+            let adjust = if style.box_sizing() == BoxSizing::ContentBox {
+                size_add(
+                    inputs.edges(style.padding(), calc).sum_axes(),
+                    inputs.edges(style.border(), calc).sum_axes(),
+                )
+                .width
+            } else {
+                0.0
+            };
+            let min = inputs.resolve(style.min_size().map(Dimension::from), calc).width.maybe_add(adjust);
+            let max = inputs.resolve(style.max_size().map(Dimension::from), calc).width.maybe_add(adjust);
+            width.maybe_clamp(min, max)
+        } else {
+            width
+        };
         inputs = super::row::at_width(inputs, width);
     }
 
