@@ -595,6 +595,8 @@ impl IntoElement for Grid {
             .named(name)
             .track_focus(focus)
             .position(crate::style::Position::Relative)
+            // The box it is given, whatever its rows: they follow from it (`on_size`), not the other way.
+            .size(crate::style::pct(100.0))
             .overflow(crate::style::Overflow::Hidden)
             .cursor(crate::style::Cursor::Text)
             .child(rows)
