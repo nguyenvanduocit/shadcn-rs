@@ -1,6 +1,6 @@
 # ADR-0057: A grid of cells draws terminal-like content on the GPU
 
-Status: accepted 2026-12-17 (agent, D483); built; the 8.3 ms budget still to be measured on a quiet machine (§5). Asked for by cove (its terminal, Task 8 of
+Status: accepted 2026-12-17 (agent, D483); built; the 8.3 ms budget measured met (§5). Asked for by cove (its terminal, Task 8 of
 `cove/docs/superpowers/specs/2026-12-17-terminal-design.md`, "The grid widget").
 
 ## 1. Context
@@ -94,20 +94,20 @@ How peers draw it:
 - Frame time: a key on the focused grid shifts every cell's colours and text, so all 50 rows are recorded again;
   the frame report's `time` line is read. Measured: see the numbers below.
 
-Measured 2026-12-17 with `cargo test --release -p gui --test grid_cells -- --nocapture` (MacBook, scale 2, a
-3140×1740 surface), on a machine that was not quiet: other agents were compiling, load average 37 to 46 on 10 cores.
-A headless scenario's `paint` time includes the synchronous GPU render of the frame, which a window does on its
-render thread.
+Measured 2026-12-17 16:56 with `cargo test --release -p gui --test grid_cells -- --nocapture` (MacBook, scale 2, a
+3140×1740 surface) on a quiet machine (load average 3.9 on 10 cores). A headless scenario's `paint` time includes the
+synchronous GPU render of the frame, which a window does on its render thread, so these are upper bounds for the UI
+thread.
 
-| Frame (20 or 10 runs) | build + layout + paint, best | median | rows recorded |
-|---|---|---|---|
-| new colours on all 10 000 cells | 11.0 ms | about 14 ms | 50 |
-| new colours and letters on all cells | 11.8 ms | about 16 ms | 50 |
-| the cursor moves one cell | 3.7 ms | | 1 |
+| Frame (runs) | build + layout + paint: median | best | worst | rows recorded |
+|---|---|---|---|---|
+| new colours on all 10 000 cells (20) | 4.7 ms | 3.7 ms | 10.7 ms (first after focus) | 50 |
+| new colours and letters on all cells (10) | 3.9 ms | 3.6 ms | 4.8 ms | 50 |
+| the cursor moves one cell (1) | 0.6 ms | | | 1 |
 
-The one-row frame shows a fixed headless cost of about 3.5 ms. The 8.3 ms budget is **not yet shown**: it needs the
-same command on a quiet machine (load below the CPU count, AGENTS.md "Measurement"). An earlier run the same day (load 31 to
-56) had a best full-colour frame of 8.1 ms and a median near 16 ms: the spread is the machine's.
+The budget is met: a full redraw with a different colour on every cell takes about 4.7 ms, and 18 of 20 such frames
+are under 8.3 ms. The two over it (9.0 and 10.7 ms) are the first two after the grid takes focus: warm-up, as new
+glyphs are rasterized into the atlas and the instance buffers grow. Under a load average of 37 to 46 (other agents compiling) the same frames took 11 to 16 ms.
 
 ## 6. Revisit when
 
