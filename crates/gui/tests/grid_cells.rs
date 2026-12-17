@@ -14,6 +14,7 @@
 use gui::grid::{CellText, Cursor, CursorShape, GridCell, GridModel, GridPoint, Underline, grid};
 use gui::prelude::*;
 use gui::{Color, NamedKey, Scenario, Signal, div};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 const COLS: u16 = 200;
 const ROWS: u16 = 50;
@@ -244,6 +245,7 @@ fn a_grid_of_200_by_50_cells_draws_every_cell_in_its_column() {
         let model = Signal::new(GridModel::new(COLS, ROWS));
         let (hues, letters) = (Signal::new(0_u16), Signal::new(0_u16));
         model.update(|m| fill(m, 0, 0));
+        TABS.store(0, Ordering::Relaxed);
         div().size(pct(100.0)).background(Color::hex(0x0a_0a_0a)).child(
             grid(model)
                 .font_size(13.0)
@@ -256,6 +258,10 @@ fn a_grid_of_200_by_50_cells_draws_every_cell_in_its_column() {
                             letters.set(letters.get_untracked() + 1);
                         }
                         _ => {}
+                    }
+                    if k.key == gui::Key::Named(NamedKey::Tab) {
+                        TABS.fetch_add(1, Ordering::Relaxed);
+                        return true;
                     }
                     if k.key == gui::Key::Named(NamedKey::ArrowRight) {
                         model.update(|m| {
@@ -285,4 +291,13 @@ fn a_grid_of_200_by_50_cells_draws_every_cell_in_its_column() {
         times("letters", &s.run("press b").expect("a key"));
     }
     times("cursor ", &s.run("press right").expect("a key"));
+    s.run("press tab").expect("a key");
+    assert_eq!(
+        TABS.load(Ordering::Relaxed),
+        1,
+        "Tab reaches on_key, not focus navigation"
+    );
 }
+
+/// How many Tab presses reached the grid's `on_key`.
+static TABS: AtomicU32 = AtomicU32::new(0);
