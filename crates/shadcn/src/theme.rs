@@ -16,6 +16,7 @@ mod ink;
 mod palette;
 mod scale;
 mod spec;
+mod weights;
 
 use crate::icons::IconSet;
 pub use handle::{Colors, ScopeBody, TextStyle, ThemeHandle, install, use_theme, with_theme};
@@ -27,6 +28,7 @@ pub use scale::{
     TextStep, TrackingScale, TypeScale, TypeStep,
 };
 pub use spec::{SpecError, ThemeSpec};
+pub use weights::FontWeights;
 
 /// A theme: every token a component reads.
 #[derive(Clone, Debug, PartialEq)]
@@ -42,6 +44,8 @@ pub struct Theme {
     pub fonts: Fonts,
     /// Supplies font sizes, line heights and letter spacing.
     pub type_scale: TypeScale,
+    /// The weight drawn for each weight text asks for.
+    pub weights: FontWeights,
     /// Resolves named elevation steps to shadow layers.
     pub shadows: ShadowScale,
     /// Configures palette overrides and translucent menu surfaces.
@@ -55,6 +59,7 @@ impl Theme {
         colors: Palettes,
         fonts: Fonts,
         type_scale: TypeScale,
+        weights: FontWeights,
         shadows: ShadowScale,
     );
 }
@@ -69,6 +74,7 @@ impl Theme {
             radius: Radius::Default.px(),
             fonts: Fonts::default(),
             type_scale: TypeScale::TAILWIND,
+            weights: FontWeights::CSS,
             shadows: ShadowScale::tailwind(),
             menu: Menu::default(),
             icons: IconSet::default(),

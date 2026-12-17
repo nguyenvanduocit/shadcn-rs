@@ -12,7 +12,7 @@ use gui::value::{FixedOr, Group, Grouped};
 use gui::{Color, ComponentElement, Computed, IntoElement, Signal, detached, provide, use_context};
 
 use super::{
-    ColorRole, Fonts, Menu, MenuAccent, Palette, Palettes, Scheme, ShadowScale, ShadowStep, Theme, Tone, TypeScale,
+    ColorRole, FontWeights, Fonts, Menu, MenuAccent, Palette, Palettes, Scheme, ShadowScale, ShadowStep, Theme, Tone, TypeScale,
 };
 use crate::design::{Case, Corner, Design, DesignHandle, FontRole, Leading, TextRole, TextSize, Tracking};
 use crate::icons::IconSet;
@@ -57,6 +57,7 @@ struct Groups {
     radius: Computed<f32>,
     fonts: Computed<Fonts>,
     type_scale: Computed<TypeScale>,
+    weights: Computed<FontWeights>,
     shadows: Computed<ShadowScale>,
     menu: Computed<Menu>,
     icons: Computed<IconSet>,
@@ -89,6 +90,7 @@ impl Groups {
             radius,
             fonts: Computed::new(move || whole.with(|t| t.fonts)),
             type_scale: Computed::new(move || whole.with(|t| t.type_scale)),
+            weights: Computed::new(move || whole.with(|t| t.weights)),
             shadows,
             menu,
             icons: Computed::new(move || whole.with(|t| t.icons)),
@@ -200,6 +202,12 @@ impl ThemeHandle {
     #[must_use]
     pub fn type_scale(self) -> TypeScale {
         self.groups(|g| g.type_scale).get()
+    }
+
+    /// Read the weight the current theme draws for each weight text asks for.
+    #[must_use]
+    pub fn weights(self) -> FontWeights {
+        self.groups(|g| g.weights).get()
     }
 
     /// Read the elevations used by surfaces in the current theme.
@@ -341,7 +349,7 @@ impl ThemeHandle {
         TextStyle {
             size,
             line_height,
-            weight: role.weight,
+            weight: self.weights().drawn(role.weight),
             tracking: match role.tracking {
                 Tracking::Tighter => t.tighter,
                 Tracking::Tight => t.tight,
