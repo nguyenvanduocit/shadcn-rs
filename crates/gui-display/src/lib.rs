@@ -48,6 +48,8 @@ pub use app::{AppActivity, Reopen, app_active, on_reopen, watch_activity};
 pub use keyboard::{KeyboardFrame, KeyboardWatch, watch_keyboard};
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub use open::open_url;
+#[cfg(target_os = "macos")]
+pub use open::reveal;
 pub use scroll::{Scroll, ScrollModifiers, ScrollPhase, ScrollTap, tap_scrolls};
 
 #[cfg(target_os = "macos")]

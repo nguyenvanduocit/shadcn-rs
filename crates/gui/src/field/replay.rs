@@ -290,6 +290,7 @@ struct Trace {
 enum Clip {
     Text(Option<String>),
     Image(Option<crate::clipboard::Image>),
+    Files(Option<Vec<std::path::PathBuf>>),
 }
 
 impl Clip {
@@ -297,6 +298,7 @@ impl Clip {
         match self {
             Clip::Text(_) => "text",
             Clip::Image(_) => "image",
+            Clip::Files(_) => "files",
         }
     }
 }
@@ -352,6 +354,14 @@ pub(crate) fn read_paste() -> Option<Option<String>> {
 pub(crate) fn read_paste_image() -> Option<Option<crate::clipboard::Image>> {
     read_clipboard("image", |clip| match clip {
         Clip::Image(image) => Ok(image),
+        other => Err(other),
+    })
+}
+
+/// The next recorded clipboard files read, as [`read_paste`].
+pub(crate) fn read_paste_files() -> Option<Option<Vec<std::path::PathBuf>>> {
+    read_clipboard("files", |clip| match clip {
+        Clip::Files(files) => Ok(files),
         other => Err(other),
     })
 }
@@ -910,6 +920,9 @@ fn prepare(log: &InputLog) -> Result<(Trace, bool), String> {
                     mime,
                 })
             })));
+        }
+        if let Event::Told(Told::PasteFiles(files)) = &event.event {
+            trace.clipboard.push_back(Clip::Files(files.clone()));
         }
     }
     Ok((trace, env_differs))

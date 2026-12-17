@@ -45,6 +45,30 @@ pub fn url<C: 'static>(url: String, context: C, answer: Port<(Opened, C)>) {
     platform(url, move |opened| answer.post((opened, context)));
 }
 
+/// Show the file at `path` selected in the system's file manager (the
+/// Finder); `answer` gets how it ended with `context`. The same rules as
+/// [`url`]: nothing is shown inside a fork, under a closed window or in a
+/// replay. macOS only; elsewhere the answer says it is not supported.
+pub fn reveal<C: 'static>(path: std::path::PathBuf, context: C, answer: Port<(Opened, C)>) {
+    if crate::engine::forking()
+        || matches!(crate::engine::admit(), crate::engine::Admission::Refuse)
+        || crate::field::replay::active()
+    {
+        return;
+    }
+    #[cfg(target_os = "macos")]
+    let opened = {
+        gui_display::reveal(&path);
+        Ok(())
+    };
+    #[cfg(not(target_os = "macos"))]
+    let opened = Err(format!(
+        "showing {} is not supported on this system yet",
+        path.display()
+    ));
+    answer.post((opened, context));
+}
+
 /// The URLs to open the platform thread is to be handed, oldest first, each
 /// with the id to answer it under.
 pub(crate) fn take_pending() -> Vec<(u64, String)> {

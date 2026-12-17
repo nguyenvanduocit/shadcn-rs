@@ -1220,6 +1220,17 @@ pub(crate) fn paste_image(image: Option<&crate::clipboard::Image>) {
     });
 }
 
+/// A clipboard files read ([`crate::clipboard::paste_files`]) as the field
+/// log keeps it.
+pub(crate) fn paste_files(files: Option<&[std::path::PathBuf]>) {
+    with_live(|live| {
+        if let Some(sender) = &live.sender {
+            let told = Told::PasteFiles(files.map(<[std::path::PathBuf]>::to_vec));
+            sender.send(Instant::now(), Line::Event(Event::Told(told)));
+        }
+    });
+}
+
 pub(crate) fn begin_frame() {
     with_live(|live| {
         live.frame = live.frame.saturating_add(1);

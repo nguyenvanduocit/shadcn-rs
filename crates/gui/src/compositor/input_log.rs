@@ -238,6 +238,9 @@ pub enum Told {
     /// A clipboard image read ([`crate::clipboard::paste_image`]): `None`
     /// when the clipboard held no image.
     PasteImage(Option<PastedImage>),
+    /// A clipboard files read ([`crate::clipboard::paste_files`]): `None`
+    /// when the clipboard held no files.
+    PasteFiles(Option<Vec<std::path::PathBuf>>),
     /// The window closes.
     Quit,
     /// A primary press at the pointer landed on a part of the frame shown
@@ -948,6 +951,11 @@ fn told_text(t: &Told) -> String {
             len,
             bytes: Some(bytes),
         })) => format!("paste-image {mime} {len} {}", hex(bytes)),
+        Told::PasteFiles(None) => "paste-files -".to_owned(),
+        Told::PasteFiles(Some(paths)) => {
+            let words: Vec<String> = paths.iter().map(|p| quote(&p.to_string_lossy())).collect();
+            format!("paste-files {}", words.join(" "))
+        }
         Told::Quit => "quit".to_owned(),
         Told::WindowDrag { clicks } => format!("window-drag {clicks}"),
     }
@@ -1012,6 +1020,10 @@ fn parse_told(w: &[&str]) -> Result<Option<Told>, String> {
         ["lost"] => Told::Lost,
         ["paste", "-"] => Told::Paste { len: None, text: None },
         ["paste-image", "-"] => Told::PasteImage(None),
+        ["paste-files", "-"] => Told::PasteFiles(None),
+        ["paste-files", paths @ ..] if !paths.is_empty() => {
+            Told::PasteFiles(Some(paths.iter().map(std::path::PathBuf::from).collect()))
+        }
         ["paste-image", mime, len, tail @ ..] if tail.len() <= 1 => Told::PasteImage(Some(PastedImage {
             mime: (*mime).to_owned(),
             len: len.parse().map_err(|_| format!("not an image length: {len}"))?,
@@ -2102,6 +2114,11 @@ fn redact(event: &mut Event) {
         Event::Told(Told::Chrome(c)) => c.title = mask(&c.title),
         Event::Told(Told::Paste { text, .. }) => *text = None,
         Event::Told(Told::PasteImage(Some(image))) => image.bytes = None,
+        Event::Told(Told::PasteFiles(Some(paths))) => {
+            for p in paths.iter_mut() {
+                *p = mask(&p.to_string_lossy()).into();
+            }
+        }
         _ => {}
     }
 }
@@ -2651,6 +2668,8 @@ mod tests {
             Told::PasteImage(None),
             Told::PasteImage(Some(image(None))),
             Told::PasteImage(Some(image(Some(vec![0x89, 0x50, 0x0a])))),
+            Told::PasteFiles(None),
+            Told::PasteFiles(Some(vec!["/tmp/a b.txt".into(), "/tmp/c".into()])),
         ] {
             let event = Event::Told(told);
             assert_eq!(round_trip(event.clone()), event);

@@ -72,6 +72,20 @@ pub fn paste_image() -> Option<Image> {
     image
 }
 
+/// The files on the clipboard (what Finder copies), as paths, if it holds
+/// any: an input read, as [`paste`]. A copied file also puts its icon and
+/// name on the clipboard, so read this before [`paste_image`] and [`paste`].
+/// macOS only; `None` elsewhere.
+#[must_use]
+pub fn paste_files() -> Option<Vec<std::path::PathBuf>> {
+    if let Some(files) = crate::field::replay::read_paste_files() {
+        return files;
+    }
+    let files = platform::files();
+    crate::field::paste_files(files.as_deref());
+    files
+}
+
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod platform {
     use gui_display::pasteboard;
@@ -91,6 +105,10 @@ mod platform {
     pub(super) fn image() -> Option<super::Image> {
         pasteboard::image().map(|(bytes, mime)| super::Image { bytes, mime })
     }
+
+    pub(super) fn files() -> Option<Vec<std::path::PathBuf>> {
+        pasteboard::files()
+    }
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "ios")))]
@@ -108,6 +126,10 @@ mod platform {
     /// Not read here yet: arboard reads images only through the `image`
     /// crate, a weight no app on these systems has asked for.
     pub(super) fn image() -> Option<super::Image> {
+        None
+    }
+
+    pub(super) fn files() -> Option<Vec<std::path::PathBuf>> {
         None
     }
 }

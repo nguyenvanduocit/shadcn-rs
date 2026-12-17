@@ -822,6 +822,37 @@ impl<F: 'static> RowOf<F> for MenuGroup<F> {
     }
 }
 
+/// A row the menu has only when `when` holds as it opens: an item that applies
+/// to what the menu was opened on (a context menu's target), absent from the
+/// panel and its keyboard navigation otherwise. Read as the panel mounts, so
+/// it holds for as long as the menu stays open.
+pub fn menu_row_if<F, R: RowOf<F>>(when: impl Fn() -> bool + 'static, row: R) -> MenuRowIf<F> {
+    MenuRowIf {
+        when: Rc::new(when),
+        row: row.into_row(),
+        family: Default::default(),
+    }
+}
+
+/// A row present only while its condition held at opening ([`menu_row_if`]).
+#[derive(Clone)]
+pub struct MenuRowIf<F> {
+    when: Rc<dyn Fn() -> bool>,
+    row: RowBody,
+    family: std::marker::PhantomData<F>,
+}
+impl<F: 'static> RowOf<F> for MenuRowIf<F> {
+    fn into_row(self) -> RowBody {
+        RowBody::new(move |menu| {
+            if gui::untracked(|| (self.when)()) {
+                self.row.build(menu)
+            } else {
+                gui::div().into_element()
+            }
+        })
+    }
+}
+
 /// A group of radio choices sharing one selected string value.
 #[derive(Clone)]
 pub struct MenuChoices<F> {

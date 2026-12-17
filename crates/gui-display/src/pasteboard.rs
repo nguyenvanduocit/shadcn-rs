@@ -31,6 +31,14 @@ pub fn image() -> Option<(Vec<u8>, &'static str)> {
     imp::image()
 }
 
+/// The files on the pasteboard (what Finder copies), as paths, in order, if
+/// it holds any. macOS only; `None` on iOS, whose pasteboard holds data, not
+/// files.
+#[must_use]
+pub fn files() -> Option<Vec<std::path::PathBuf>> {
+    imp::files()
+}
+
 fn kind(uti: &str) -> objc2::rc::Retained<NSString> {
     NSString::from_str(uti)
 }
@@ -62,6 +70,10 @@ mod imp {
         [(PNG, "image/png"), ("public.jpeg", "image/jpeg")]
             .into_iter()
             .find_map(|(uti, mime)| data(uti).map(|bytes| (bytes, mime)))
+    }
+
+    pub(super) fn files() -> Option<Vec<std::path::PathBuf>> {
+        None
     }
 }
 
@@ -95,6 +107,20 @@ mod imp {
         let tiff = board.dataForType(&kind("public.tiff"))?;
         let rep = NSBitmapImageRep::imageRepWithData(&tiff)?;
         Some((png_of(&rep)?.to_vec(), "image/png"))
+    }
+
+    /// Each item's `public.file-url` (`file:///…`) as the path it names.
+    pub(super) fn files() -> Option<Vec<std::path::PathBuf>> {
+        let items = NSPasteboard::generalPasteboard().pasteboardItems()?;
+        let files: Vec<std::path::PathBuf> = items
+            .iter()
+            .filter_map(|item| {
+                let url = item.stringForType(&kind("public.file-url"))?;
+                let path = objc2_foundation::NSURL::URLWithString(&url)?.path()?;
+                Some(std::path::PathBuf::from(path.to_string()))
+            })
+            .collect();
+        (!files.is_empty()).then_some(files)
     }
 
     /// `rep` encoded as PNG with AppKit's default settings.

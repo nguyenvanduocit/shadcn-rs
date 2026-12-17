@@ -1211,7 +1211,11 @@ fn run_turns(
                     }
                     // The press moved the window: the UI holds no press
                     // state for it (class 37), so nothing is done.
-                    Said::Settings(_) | Said::Paste { .. } | Said::PasteImage(_) | Said::WindowDrag { .. } => {}
+                    Said::Settings(_)
+                    | Said::Paste { .. }
+                    | Said::PasteImage(_)
+                    | Said::PasteFiles(_)
+                    | Said::WindowDrag { .. } => {}
                     Said::Quit => return turn,
                 }
             }

@@ -15,6 +15,14 @@ pub fn open_url(url: &str, done: impl FnOnce(Result<(), String>) + 'static) {
     }
 }
 
+/// Show the file at `path` selected in a Finder window. macOS only.
+#[cfg(target_os = "macos")]
+pub fn reveal(path: &std::path::Path) {
+    let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
+    let urls = objc2_foundation::NSArray::from_retained_slice(&[url]);
+    objc2_app_kit::NSWorkspace::sharedWorkspace().activateFileViewerSelectingURLs(&urls);
+}
+
 #[cfg(target_os = "macos")]
 mod imp {
     use objc2_app_kit::NSWorkspace;

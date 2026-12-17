@@ -3712,6 +3712,10 @@ impl Scenario {
         );
         self.blank = Pixels::new(pw, ph).ok_or(ScenarioError::Size(pw, ph))?;
         self.size = (pw, ph);
+        // The window's code sees the new size as a live window's does (`environment::window_size`).
+        let window = Rc::clone(&self.pipeline.focus);
+        let logical = (u32_to_f32(width), u32_to_f32(height));
+        crate::engine::turn(&window, |t| crate::environment::put_window_size(t, logical));
         Ok(())
     }
 
@@ -3769,7 +3773,12 @@ impl Scenario {
             Told::Lost => self.pipeline.recommit(),
             // A press the platform gave the window server: the UI got
             // nothing then, and a replay sends it nothing now.
-            Told::Focused | Told::Quit | Told::Paste { .. } | Told::PasteImage(_) | Told::WindowDrag { .. } => {}
+            Told::Focused
+            | Told::Quit
+            | Told::Paste { .. }
+            | Told::PasteImage(_)
+            | Told::PasteFiles(_)
+            | Told::WindowDrag { .. } => {}
         }
         Ok(())
     }
