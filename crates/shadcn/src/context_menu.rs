@@ -24,19 +24,27 @@ use crate::motion::popper;
 use crate::theme::{ColorRole, use_theme};
 
 /// The context menu's root (`ContextMenu`): give it a
-/// [`context_menu_trigger`] area and a [`context_menu_content`].
+/// [`context_menu_trigger`] area and a [`context_menu_content`]. Radix's root
+/// adds no box, so the area lays out as its parent's child: the root is a
+/// column that stretches the area across its width.
 #[must_use]
 pub fn context_menu() -> ScopedMenu<ContextMenu> {
-    ScopedMenu::new(div().named("context-menu").display(Display::Flex), |props| {
-        let menu = ContextMenu::new(
-            gui::component::once::use_model(props.open_bind().clone()),
-            props.options(),
-        );
-        match props.press_open_delay {
-            Some(delay) => menu.press_open_delay(delay),
-            None => menu,
-        }
-    })
+    ScopedMenu::new(
+        div()
+            .named("context-menu")
+            .display(Display::Flex)
+            .flex_direction(FlexDirection::Column),
+        |props| {
+            let menu = ContextMenu::new(
+                gui::component::once::use_model(props.open_bind().clone()),
+                props.options(),
+            );
+            match props.press_open_delay {
+                Some(delay) => menu.press_open_delay(delay),
+                None => menu,
+            }
+        },
+    )
 }
 
 /// The area a right click, a long press or the context-menu key opens the
