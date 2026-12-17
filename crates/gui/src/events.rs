@@ -73,8 +73,8 @@ pub struct ClickEvent {
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct FileDrop {
-    /// The files' paths. macOS tells each file of a drop on its own, so a
-    /// drop of several calls the handler once for each.
+    /// The files' paths: every file of the one drop, like a web `drop`
+    /// event's `dataTransfer.files`.
     pub paths: Vec<std::path::PathBuf>,
     /// Where it was dropped, in window coordinates.
     pub window_position: (f32, f32),

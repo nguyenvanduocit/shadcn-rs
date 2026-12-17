@@ -978,9 +978,9 @@ impl Pipeline {
                     ..Outcome::default()
                 }
             }
-            Input::FileDropped { x, y, path } => {
+            Input::FilesDropped { x, y, paths } => {
                 crate::environment::set_files_hovering(false);
-                f.with_current(|| self.input_state.drop_files(f, x, y, vec![path]))
+                f.with_current(|| self.input_state.drop_files(f, x, y, paths))
             }
         };
         while let Some(action) = out.label_click.take() {
@@ -2174,7 +2174,7 @@ fn input_kind(input: &Input) -> crate::profile::InputKind {
         Input::Key(_) | Input::KeyUp(_) | Input::Modifiers(_) => InputKind::Key,
         Input::Touch(_) => InputKind::Touch,
         Input::Ime(_) => InputKind::Text,
-        Input::Blur | Input::Act(_) | Input::FilesHovered(_) | Input::FileDropped { .. } => InputKind::Other,
+        Input::Blur | Input::Act(_) | Input::FilesHovered(_) | Input::FilesDropped { .. } => InputKind::Other,
     }
 }
 

@@ -1186,6 +1186,7 @@ impl LayoutTree {
             attrs.tab_reversed,
             attrs.window_drag,
         );
+        let passes_secondary = attrs.passes_secondary;
         let disabled = inherit.disabled || own_disabled;
         if disabled != was_disabled {
             self.bind_flags(pass.state, el, common, disabled, ex, layer, focused);
@@ -1775,6 +1776,7 @@ impl LayoutTree {
             || ex.behaviour.disabled != disabled
             || ex.behaviour.pass_through != pass_through
             || ex.behaviour.window_drag != window_drag
+            || ex.behaviour.passes_secondary != passes_secondary
         {
             ex.behaviour = Rc::new(Behaviour {
                 handlers: crate::element::Handlers {
@@ -1786,6 +1788,7 @@ impl LayoutTree {
                 disabled,
                 pass_through,
                 window_drag,
+                passes_secondary,
                 cursor: style.cursor,
                 field,
                 spans,

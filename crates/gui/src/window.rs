@@ -137,15 +137,15 @@ pub enum Input {
     /// Files another app drags came over the window (`true`), or left it
     /// or were dropped (`false`).
     FilesHovered(bool),
-    /// A file another app dragged was dropped at this position: to the
-    /// nearest [`crate::Div::on_drop_files`] under it.
-    FileDropped {
+    /// Files another app dragged were dropped at this position, all in one
+    /// drop: to the nearest [`crate::Div::on_drop_files`] under it.
+    FilesDropped {
         /// Horizontal position from the left edge in logical pixels.
         x: f32,
         /// Vertical position from the top edge in logical pixels.
         y: f32,
-        /// The file's path.
-        path: std::path::PathBuf,
+        /// The files' paths, in the order the platform told them.
+        paths: Vec<std::path::PathBuf>,
     },
 }
 
@@ -2008,6 +2008,11 @@ struct Platform {
     /// ([`Platform::take_scrolls`]): each is taken in before the next
     /// event winit hands on, so input keeps the order the OS sent it in.
     tapped: Rc<RefCell<VecDeque<gui_display::Scroll>>>,
+    /// The files of a drop told so far: winit tells each file of one drop
+    /// on its own, one after another, and the UI takes them as one drop
+    /// (like a web `drop` event's `dataTransfer.files`), sent before any
+    /// other event and when winit waits ([`Platform::send_drop`]).
+    dropping: Vec<std::path::PathBuf>,
     /// Presses that moved the window, read as a title bar's are for a
     /// double click (where the platform gives no click count: macOS gives
     /// one, `gui_display::drag_window`).
@@ -2116,6 +2121,7 @@ pub(crate) fn run_field_until_closed_with(
         displays: None,
         told: Told::default(),
         tapped: Rc::default(),
+        dropping: Vec::new(),
         #[cfg(not(target_os = "macos"))]
         title_clicks: decoration::Caption::default(),
     };
@@ -2546,6 +2552,147 @@ fn wheel_phase(s: &gui_display::Scroll) -> crate::compositor::WheelPhase {
 }
 
 impl Platform {
+    /// One step of the live resize check (`testing`): resizes the window
+    /// every 90 ms and closes it after 40 steps.
+    #[cfg(feature = "testing")]
+    fn live_resize_check(&mut self, event_loop: &ActiveEventLoop) {
+        let Some(s) = &mut self.state else { return };
+        let Some(check) = &mut s.live_resize_check else { return };
+        let now = Instant::now();
+        if now < check.next {
+            event_loop.set_control_flow(ControlFlow::WaitUntil(check.next));
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(finished) = gui_display::poll_mouse_resize_check(u64::from(s.window.id())) {
+            if finished {
+                self.close(event_loop);
+            } else {
+                check.next = now.checked_add(Duration::from_millis(90)).unwrap_or(now);
+                event_loop.set_control_flow(ControlFlow::WaitUntil(check.next));
+            }
+            return;
+        }
+        if check.sent >= 40 {
+            #[cfg(target_os = "macos")]
+            {
+                let passed = check.observed == check.sent && check.failed == 0;
+                eprintln!(
+                    "resize check {}: {} observed, {} failed",
+                    if passed { "PASS" } else { "FAIL" },
+                    check.observed,
+                    check.failed
+                );
+                if !passed {
+                    self.error = Some("live resize check failed".to_owned());
+                }
+            }
+            #[cfg(not(target_os = "macos"))]
+            eprintln!("resize check sent {} native geometry changes", check.sent);
+            self.close(event_loop);
+            return;
+        }
+        let step = check.sent;
+        let width = 630.0 + f64::from(step.abs_diff(19)) * 5.0;
+        let height = 520.0 + f64::from(step) * 3.0;
+        check.sent = step.saturating_add(1);
+        check.next = now.checked_add(Duration::from_millis(90)).unwrap_or(now);
+        event_loop.set_control_flow(ControlFlow::WaitUntil(check.next));
+        #[cfg(target_os = "macos")]
+        gui_display::set_frame(u64::from(s.window.id()), width, height);
+        #[cfg(not(target_os = "macos"))]
+        let _ = s.window.request_inner_size(LogicalSize::new(width, height));
+    }
+
+    /// Sends the drop told so far ([`Self::dropping`]) as one event, where
+    /// the pointer is.
+    fn send_drop(&mut self) {
+        if self.dropping.is_empty() {
+            return;
+        }
+        let paths = std::mem::take(&mut self.dropping);
+        // AppKit tells a file dragged in without the pointer's moves:
+        // the drop lands where the window server has the pointer now.
+        #[cfg(target_os = "macos")]
+        if let Some(s) = &self.state
+            && let Some((x, y)) = gui_display::pointer_in_window(u64::from(s.window.id()))
+        {
+            use crate::convert::f64_to_f32;
+            self.forward(input_log::Event::Moved(f64_to_f32(x), f64_to_f32(y)), Instant::now());
+        }
+        self.forward(input_log::Event::FilesDropped(paths), Instant::now());
+    }
+
+    fn window_event_now(&mut self, event_loop: &ActiveEventLoop, event: WindowEvent) {
+        self.take_scrolls();
+        if let Some(state) = self.state.as_mut() {
+            state.access.process_event(&state.window, &event);
+        }
+        let scale = self.scale();
+        if display_may_change(&event) {
+            self.follow_display();
+        }
+        match event {
+            WindowEvent::CloseRequested => self.close_requested(event_loop),
+            WindowEvent::Focused(focused) => {
+                self.focused = focused;
+                if focused {
+                    self.tell(Said::Focused);
+                }
+                // Losing focus releases held keys and cancels pointers,
+                // in order with the input before it.
+                if !focused {
+                    self.key_pairs.clear();
+                    self.forward(input_log::Event::Blur, Instant::now());
+                }
+                self.follow_chrome();
+            }
+            WindowEvent::ThemeChanged(_) => self.follow_chrome(),
+            WindowEvent::Occluded(hidden) => {
+                if let Some(s) = &mut self.state {
+                    s.visible = !hidden;
+                }
+                self.tell(Said::Visible(!hidden));
+            }
+            WindowEvent::Resized(size) => {
+                // A configure: maximized or fullscreen may have changed with the size.
+                self.follow_chrome();
+                self.resized(Some((size.width, size.height)));
+            }
+            WindowEvent::ScaleFactorChanged { .. } => {
+                self.follow_chrome();
+                self.resized(None);
+            }
+            // On Wayland, the frame callback asked for after a present: the
+            // render thread may draw again. Elsewhere the OS asks for what
+            // the window shows (it was exposed): the next frame presents it.
+            WindowEvent::RedrawRequested => {
+                if let Some(s) = &self.state {
+                    let m = if is_wayland(&s.window) {
+                        ToRender::FrameCallback(Instant::now())
+                    } else {
+                        ToRender::Expose
+                    };
+                    s.threads.to_render.send(m).ok();
+                }
+            }
+            // A scroll event winit made: where the window's scroll tap
+            // takes them (macOS), winit makes none.
+            event => {
+                let physical = match &event {
+                    WindowEvent::KeyboardInput { device_id, event, .. } => Some((*device_id, event.physical_key)),
+                    _ => None,
+                };
+                if let Some(mut input) = input_log::from_winit(event, scale) {
+                    if let Some(physical) = physical {
+                        self.key_pairs.pair(physical, &mut input);
+                    }
+                    self.forward(input, Instant::now());
+                }
+            }
+        }
+    }
+
     /// Take in the scroll events the window's tap took, in the order the
     /// OS sent them, each stamped with its own time.
     fn take_scrolls(&mut self) {
@@ -3156,134 +3303,21 @@ impl ApplicationHandler<UserEvent> for Platform {
         self.resized(None);
     }
 
-    #[cfg(feature = "testing")]
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        let Some(s) = &mut self.state else { return };
-        let Some(check) = &mut s.live_resize_check else { return };
-        let now = Instant::now();
-        if now < check.next {
-            event_loop.set_control_flow(ControlFlow::WaitUntil(check.next));
-            return;
-        }
-        #[cfg(target_os = "macos")]
-        if let Some(finished) = gui_display::poll_mouse_resize_check(u64::from(s.window.id())) {
-            if finished {
-                self.close(event_loop);
-            } else {
-                check.next = now.checked_add(Duration::from_millis(90)).unwrap_or(now);
-                event_loop.set_control_flow(ControlFlow::WaitUntil(check.next));
-            }
-            return;
-        }
-        if check.sent >= 40 {
-            #[cfg(target_os = "macos")]
-            {
-                let passed = check.observed == check.sent && check.failed == 0;
-                eprintln!(
-                    "resize check {}: {} observed, {} failed",
-                    if passed { "PASS" } else { "FAIL" },
-                    check.observed,
-                    check.failed
-                );
-                if !passed {
-                    self.error = Some("live resize check failed".to_owned());
-                }
-            }
-            #[cfg(not(target_os = "macos"))]
-            eprintln!("resize check sent {} native geometry changes", check.sent);
-            self.close(event_loop);
-            return;
-        }
-        let step = check.sent;
-        let width = 630.0 + f64::from(step.abs_diff(19)) * 5.0;
-        let height = 520.0 + f64::from(step) * 3.0;
-        check.sent = step.saturating_add(1);
-        check.next = now.checked_add(Duration::from_millis(90)).unwrap_or(now);
-        event_loop.set_control_flow(ControlFlow::WaitUntil(check.next));
-        #[cfg(target_os = "macos")]
-        gui_display::set_frame(u64::from(s.window.id()), width, height);
-        #[cfg(not(target_os = "macos"))]
-        let _ = s.window.request_inner_size(LogicalSize::new(width, height));
+        self.send_drop();
+        #[cfg(feature = "testing")]
+        self.live_resize_check(event_loop);
+        #[cfg(not(feature = "testing"))]
+        let _ = event_loop;
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
-        self.take_scrolls();
-        if let Some(state) = self.state.as_mut() {
-            state.access.process_event(&state.window, &event);
+        if let WindowEvent::DroppedFile(path) = event {
+            self.dropping.push(path);
+            return;
         }
-        let scale = self.scale();
-        if display_may_change(&event) {
-            self.follow_display();
-        }
-        match event {
-            WindowEvent::CloseRequested => self.close_requested(event_loop),
-            WindowEvent::Focused(focused) => {
-                self.focused = focused;
-                if focused {
-                    self.tell(Said::Focused);
-                }
-                // Losing focus releases held keys and cancels pointers,
-                // in order with the input before it.
-                if !focused {
-                    self.key_pairs.clear();
-                    self.forward(input_log::Event::Blur, Instant::now());
-                }
-                self.follow_chrome();
-            }
-            WindowEvent::ThemeChanged(_) => self.follow_chrome(),
-            WindowEvent::Occluded(hidden) => {
-                if let Some(s) = &mut self.state {
-                    s.visible = !hidden;
-                }
-                self.tell(Said::Visible(!hidden));
-            }
-            WindowEvent::Resized(size) => {
-                // A configure: maximized or fullscreen may have changed with the size.
-                self.follow_chrome();
-                self.resized(Some((size.width, size.height)));
-            }
-            WindowEvent::ScaleFactorChanged { .. } => {
-                self.follow_chrome();
-                self.resized(None);
-            }
-            // On Wayland, the frame callback asked for after a present: the
-            // render thread may draw again. Elsewhere the OS asks for what
-            // the window shows (it was exposed): the next frame presents it.
-            WindowEvent::RedrawRequested => {
-                if let Some(s) = &self.state {
-                    let m = if is_wayland(&s.window) {
-                        ToRender::FrameCallback(Instant::now())
-                    } else {
-                        ToRender::Expose
-                    };
-                    s.threads.to_render.send(m).ok();
-                }
-            }
-            // A scroll event winit made: where the window's scroll tap
-            // takes them (macOS), winit makes none.
-            event => {
-                let physical = match &event {
-                    WindowEvent::KeyboardInput { device_id, event, .. } => Some((*device_id, event.physical_key)),
-                    _ => None,
-                };
-                // AppKit tells a file dragged in without the pointer's moves:
-                // the drop lands where the window server has the pointer now.
-                #[cfg(target_os = "macos")]
-                if matches!(event, WindowEvent::DroppedFile(_))
-                    && let Some(s) = &self.state
-                    && let Some((x, y)) = gui_display::pointer_in_window(u64::from(s.window.id()))
-                {
-                    use crate::convert::f64_to_f32;
-                    self.forward(input_log::Event::Moved(f64_to_f32(x), f64_to_f32(y)), Instant::now());
-                }
-                if let Some(mut input) = input_log::from_winit(event, scale) {
-                    if let Some(physical) = physical {
-                        self.key_pairs.pair(physical, &mut input);
-                    }
-                    self.forward(input, Instant::now());
-                }
-            }
-        }
+        self.send_drop();
+        self.window_event_now(event_loop, event);
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {

@@ -451,7 +451,7 @@ pub struct Grid {
     on_text: Option<TextHandler>,
     on_mouse: Handler<GridMouse>,
     on_scroll: Handler<GridScroll>,
-    secondary: bool,
+    secondary: crate::value::Value<bool>,
 }
 
 /// The width and height of one cell of a grid in `family` at `size`, in
@@ -479,7 +479,7 @@ pub fn grid(model: Signal<GridModel>) -> Grid {
         on_text: None,
         on_mouse: None,
         on_scroll: None,
-        secondary: true,
+        secondary: crate::value::Value::Fixed(true),
     }
 }
 
@@ -549,11 +549,12 @@ impl Grid {
     }
 
     /// Whether it takes a secondary click (a right click) and tells
-    /// [`Self::on_mouse`] of it (`true` by default). Off, the click goes on
-    /// to the node around it, such as a context menu's area, as the web's
+    /// [`Self::on_mouse`] of it (`true` by default); a closure is read as it
+    /// changes, like [`crate::Div::window_drag`]. Off, the click goes on to
+    /// the node around it, such as a context menu's area, as the web's
     /// `contextmenu` does when nothing inside takes it.
-    pub const fn secondary_clicks(mut self, on: bool) -> Self {
-        self.secondary = on;
+    pub fn secondary_clicks<M>(mut self, on: impl crate::value::IntoValue<bool, M>) -> Self {
+        self.secondary = on.into_value();
         self
     }
 
@@ -790,7 +791,7 @@ fn pointer(
     cell: CellMetrics,
     mouse: Handler<GridMouse>,
     scroll: Handler<GridScroll>,
-    secondary: bool,
+    secondary: crate::value::Value<bool>,
 ) -> crate::Div {
     if mouse.is_none() && scroll.is_none() {
         return node;
@@ -830,18 +831,18 @@ fn pointer(
     };
     let (down, up, drag, moved, right) = (send.clone(), send.clone(), send.clone(), send.clone(), send);
     let (k1, k2, k3, k4) = (Rc::clone(&kind), Rc::clone(&kind), Rc::clone(&kind), Rc::clone(&kind));
-    let node = if secondary {
-        node.on_secondary_click(move |e| {
-            right(ev(
-                k4.get(),
-                MouseKind::Press,
-                Some(PointerButton::Secondary),
-                e.modifiers,
-                at(e.x, e.y, &e.bounds),
-            ));
-        })
-    } else {
-        node
+    let node = node.on_secondary_click(move |e| {
+        right(ev(
+            k4.get(),
+            MouseKind::Press,
+            Some(PointerButton::Secondary),
+            e.modifiers,
+            at(e.x, e.y, &e.bounds),
+        ));
+    });
+    let node = match secondary {
+        crate::value::Value::Fixed(on) => node.passes_secondary(!on),
+        crate::value::Value::Bound(on) => node.passes_secondary(move || !on()),
     };
     let (h1, h2, h3, h4) = (Rc::clone(&held), Rc::clone(&held), Rc::clone(&held), held);
     node.on_mouse_down(move |e| {

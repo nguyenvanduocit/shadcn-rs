@@ -596,10 +596,10 @@ fn apply(s: &mut Scenario, path: Path, step: Step, cx: &Ctx) {
         Step::Drop(x, y) => send(
             s,
             path,
-            Input::FileDropped {
+            Input::FilesDropped {
                 x,
                 y,
-                path: "/tmp/dropped".into(),
+                paths: vec!["/tmp/dropped".into()],
             },
         ),
         Step::Key(k) => send(s, path, Input::Key(key(k))),

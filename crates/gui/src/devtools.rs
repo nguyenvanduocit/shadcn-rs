@@ -585,15 +585,12 @@ fn execute_one(target: &mut dyn Target, log: &FrameLog, words: &[String]) -> Res
             let (x, y, about) = aim!(sel);
             target.send(Input::PointerMoved { x, y });
             target.send(Input::FilesHovered(true));
-            let mut out = Vec::new();
-            for path in paths {
-                out.push(handled(&target.send(Input::FileDropped {
-                    x,
-                    y,
-                    path: path.into(),
-                })));
-            }
-            Ok(Done::Acted(format!("{about}\n{}", out.join("\n"))))
+            let out = target.send(Input::FilesDropped {
+                x,
+                y,
+                paths: paths.iter().map(Into::into).collect(),
+            });
+            Ok(Done::Acted(format!("{about}\n{}", handled(&out))))
         }
         "hover" => {
             let sel = arg(0, "a node (SEL)")?;

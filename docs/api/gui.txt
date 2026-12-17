@@ -17,6 +17,7 @@
 #[non_exhaustive] pub struct gui::DragEvent
 #[non_exhaustive] pub struct gui::EdgeBar
 #[non_exhaustive] pub struct gui::Figure
+#[non_exhaustive] pub struct gui::FileDrop
 #[non_exhaustive] pub struct gui::FocusScope
 #[non_exhaustive] pub struct gui::FontFamily
 #[non_exhaustive] pub struct gui::InputMode
@@ -71,6 +72,7 @@
 #[non_exhaustive] pub struct gui::element::ValueRange
 #[non_exhaustive] pub struct gui::events::ClickEvent
 #[non_exhaustive] pub struct gui::events::DragEvent
+#[non_exhaustive] pub struct gui::events::FileDrop
 #[non_exhaustive] pub struct gui::events::KeyEvent
 #[non_exhaustive] pub struct gui::events::Modifiers
 #[non_exhaustive] pub struct gui::events::PointerEvent
@@ -620,6 +622,8 @@ impl core::clone::Clone for gui::events::DragEvent
 impl core::clone::Clone for gui::events::DragEvent
 impl core::clone::Clone for gui::events::DragPhase
 impl core::clone::Clone for gui::events::DragPhase
+impl core::clone::Clone for gui::events::FileDrop
+impl core::clone::Clone for gui::events::FileDrop
 impl core::clone::Clone for gui::events::ImeEvent
 impl core::clone::Clone for gui::events::ImeEvent
 impl core::clone::Clone for gui::events::KeyEvent
@@ -1813,6 +1817,8 @@ impl core::cmp::PartialEq for gui::events::DragEvent
 impl core::cmp::PartialEq for gui::events::DragEvent
 impl core::cmp::PartialEq for gui::events::DragPhase
 impl core::cmp::PartialEq for gui::events::DragPhase
+impl core::cmp::PartialEq for gui::events::FileDrop
+impl core::cmp::PartialEq for gui::events::FileDrop
 impl core::cmp::PartialEq for gui::events::ImeEvent
 impl core::cmp::PartialEq for gui::events::ImeEvent
 impl core::cmp::PartialEq for gui::events::KeyEvent
@@ -2608,6 +2614,8 @@ impl core::fmt::Debug for gui::events::DragEvent
 impl core::fmt::Debug for gui::events::DragEvent
 impl core::fmt::Debug for gui::events::DragPhase
 impl core::fmt::Debug for gui::events::DragPhase
+impl core::fmt::Debug for gui::events::FileDrop
+impl core::fmt::Debug for gui::events::FileDrop
 impl core::fmt::Debug for gui::events::ImeEvent
 impl core::fmt::Debug for gui::events::ImeEvent
 impl core::fmt::Debug for gui::events::KeyEvent
@@ -3687,6 +3695,8 @@ impl core::marker::Freeze for gui::events::DragEvent
 impl core::marker::Freeze for gui::events::DragEvent
 impl core::marker::Freeze for gui::events::DragPhase
 impl core::marker::Freeze for gui::events::DragPhase
+impl core::marker::Freeze for gui::events::FileDrop
+impl core::marker::Freeze for gui::events::FileDrop
 impl core::marker::Freeze for gui::events::ImeEvent
 impl core::marker::Freeze for gui::events::ImeEvent
 impl core::marker::Freeze for gui::events::KeyEvent
@@ -4238,6 +4248,8 @@ impl core::marker::Send for gui::events::DragEvent
 impl core::marker::Send for gui::events::DragEvent
 impl core::marker::Send for gui::events::DragPhase
 impl core::marker::Send for gui::events::DragPhase
+impl core::marker::Send for gui::events::FileDrop
+impl core::marker::Send for gui::events::FileDrop
 impl core::marker::Send for gui::events::ImeEvent
 impl core::marker::Send for gui::events::ImeEvent
 impl core::marker::Send for gui::events::KeyEvent
@@ -4740,6 +4752,8 @@ impl core::marker::StructuralPartialEq for gui::events::DragEvent
 impl core::marker::StructuralPartialEq for gui::events::DragEvent
 impl core::marker::StructuralPartialEq for gui::events::DragPhase
 impl core::marker::StructuralPartialEq for gui::events::DragPhase
+impl core::marker::StructuralPartialEq for gui::events::FileDrop
+impl core::marker::StructuralPartialEq for gui::events::FileDrop
 impl core::marker::StructuralPartialEq for gui::events::ImeEvent
 impl core::marker::StructuralPartialEq for gui::events::ImeEvent
 impl core::marker::StructuralPartialEq for gui::events::KeyEvent
@@ -5233,6 +5247,8 @@ impl core::marker::Sync for gui::events::DragEvent
 impl core::marker::Sync for gui::events::DragEvent
 impl core::marker::Sync for gui::events::DragPhase
 impl core::marker::Sync for gui::events::DragPhase
+impl core::marker::Sync for gui::events::FileDrop
+impl core::marker::Sync for gui::events::FileDrop
 impl core::marker::Sync for gui::events::ImeEvent
 impl core::marker::Sync for gui::events::ImeEvent
 impl core::marker::Sync for gui::events::KeyEvent
@@ -5796,6 +5812,8 @@ impl core::marker::Unpin for gui::events::DragEvent
 impl core::marker::Unpin for gui::events::DragEvent
 impl core::marker::Unpin for gui::events::DragPhase
 impl core::marker::Unpin for gui::events::DragPhase
+impl core::marker::Unpin for gui::events::FileDrop
+impl core::marker::Unpin for gui::events::FileDrop
 impl core::marker::Unpin for gui::events::ImeEvent
 impl core::marker::Unpin for gui::events::ImeEvent
 impl core::marker::Unpin for gui::events::KeyEvent
@@ -6399,6 +6417,8 @@ impl core::marker::UnsafeUnpin for gui::events::DragEvent
 impl core::marker::UnsafeUnpin for gui::events::DragEvent
 impl core::marker::UnsafeUnpin for gui::events::DragPhase
 impl core::marker::UnsafeUnpin for gui::events::DragPhase
+impl core::marker::UnsafeUnpin for gui::events::FileDrop
+impl core::marker::UnsafeUnpin for gui::events::FileDrop
 impl core::marker::UnsafeUnpin for gui::events::ImeEvent
 impl core::marker::UnsafeUnpin for gui::events::ImeEvent
 impl core::marker::UnsafeUnpin for gui::events::KeyEvent
@@ -6974,6 +6994,8 @@ impl core::panic::unwind_safe::RefUnwindSafe for gui::events::DragEvent
 impl core::panic::unwind_safe::RefUnwindSafe for gui::events::DragEvent
 impl core::panic::unwind_safe::RefUnwindSafe for gui::events::DragPhase
 impl core::panic::unwind_safe::RefUnwindSafe for gui::events::DragPhase
+impl core::panic::unwind_safe::RefUnwindSafe for gui::events::FileDrop
+impl core::panic::unwind_safe::RefUnwindSafe for gui::events::FileDrop
 impl core::panic::unwind_safe::RefUnwindSafe for gui::events::ImeEvent
 impl core::panic::unwind_safe::RefUnwindSafe for gui::events::ImeEvent
 impl core::panic::unwind_safe::RefUnwindSafe for gui::events::KeyEvent
@@ -7514,6 +7536,8 @@ impl core::panic::unwind_safe::UnwindSafe for gui::events::DragEvent
 impl core::panic::unwind_safe::UnwindSafe for gui::events::DragEvent
 impl core::panic::unwind_safe::UnwindSafe for gui::events::DragPhase
 impl core::panic::unwind_safe::UnwindSafe for gui::events::DragPhase
+impl core::panic::unwind_safe::UnwindSafe for gui::events::FileDrop
+impl core::panic::unwind_safe::UnwindSafe for gui::events::FileDrop
 impl core::panic::unwind_safe::UnwindSafe for gui::events::ImeEvent
 impl core::panic::unwind_safe::UnwindSafe for gui::events::ImeEvent
 impl core::panic::unwind_safe::UnwindSafe for gui::events::KeyEvent
@@ -11468,6 +11492,7 @@ pub fn gui::chunk::series::key(f32) -> u32
 pub fn gui::chunk::series::unkey(u32) -> f32
 pub fn gui::chunk::series::valid(f32) -> bool
 pub fn gui::clipboard::paste() -> core::option::Option<alloc::string::String>
+pub fn gui::clipboard::paste_files() -> core::option::Option<alloc::vec::Vec<std::path::PathBuf>>
 pub fn gui::clipboard::write<C: 'static>(alloc::string::String, C, gui::port::Port<(gui::clipboard::Wrote, C)>)
 pub fn gui::clock::Moment::nanos(self) -> u64
 pub fn gui::clock::TimerId::assert_fields_are_eq(&self)
@@ -12430,6 +12455,7 @@ pub fn gui::element::Node<K>::nowrap<M>(self, impl gui::value::IntoValue<bool, M
 pub fn gui::element::Node<K>::nowrap<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
 pub fn gui::element::Node<K>::on_click(self, impl core::ops::function::Fn(&gui::events::ClickEvent) + 'static) -> Self
 pub fn gui::element::Node<K>::on_drag(self, impl core::ops::function::Fn(&gui::events::DragEvent) + 'static) -> Self
+pub fn gui::element::Node<K>::on_drop_files(self, impl core::ops::function::Fn(&gui::events::FileDrop) + 'static) -> Self
 pub fn gui::element::Node<K>::on_hover(self, impl core::ops::function::Fn(bool) + 'static) -> Self
 pub fn gui::element::Node<K>::on_ime(self, impl core::ops::function::Fn(&gui::events::ImeEvent) + 'static) -> Self
 pub fn gui::element::Node<K>::on_key_down(self, impl core::ops::function::Fn(&gui::events::KeyEvent) -> bool + 'static) -> Self
@@ -13653,6 +13679,7 @@ pub fn gui::engine::forking() -> bool
 pub fn gui::engine::shared_init<R>(&'static str, impl core::ops::function::FnOnce() -> R) -> R
 pub fn gui::engine::shutdown()
 pub fn gui::engine::unique_id(&'static gui::engine::IdKind) -> u64
+pub fn gui::environment::files_hovering() -> bool
 pub fn gui::environment::reduced_motion() -> bool
 pub fn gui::environment::set_reduced_motion(bool)
 pub fn gui::environment::set_window_size((f32, f32))
@@ -13693,6 +13720,12 @@ pub fn gui::events::DragPhase::eq(&self, &gui::events::DragPhase) -> bool
 pub fn gui::events::DragPhase::eq(&self, &gui::events::DragPhase) -> bool
 pub fn gui::events::DragPhase::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn gui::events::DragPhase::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::events::FileDrop::clone(&self) -> gui::events::FileDrop
+pub fn gui::events::FileDrop::clone(&self) -> gui::events::FileDrop
+pub fn gui::events::FileDrop::eq(&self, &gui::events::FileDrop) -> bool
+pub fn gui::events::FileDrop::eq(&self, &gui::events::FileDrop) -> bool
+pub fn gui::events::FileDrop::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::events::FileDrop::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn gui::events::ImeEvent::assert_fields_are_eq(&self)
 pub fn gui::events::ImeEvent::assert_fields_are_eq(&self)
 pub fn gui::events::ImeEvent::clone(&self) -> gui::events::ImeEvent
@@ -14180,6 +14213,7 @@ pub fn gui::grid::Grid::on_mouse(self, impl core::ops::function::Fn(gui::grid::G
 pub fn gui::grid::Grid::on_scroll(self, impl core::ops::function::Fn(gui::grid::GridScroll) + 'static) -> Self
 pub fn gui::grid::Grid::on_size(self, impl core::ops::function::Fn(u16, u16) + 'static) -> Self
 pub fn gui::grid::Grid::on_text(self, impl core::ops::function::Fn(&str) + 'static) -> Self
+pub fn gui::grid::Grid::secondary_clicks<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
 pub fn gui::grid::GridCell::clone(&self) -> gui::grid::GridCell
 pub fn gui::grid::GridCell::colors(&self) -> (gui::color::Color, gui::color::Color)
 pub fn gui::grid::GridCell::default() -> Self
@@ -14222,6 +14256,7 @@ pub fn gui::grid::Underline::default() -> gui::grid::Underline
 pub fn gui::grid::Underline::eq(&self, &gui::grid::Underline) -> bool
 pub fn gui::grid::Underline::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn gui::grid::Underline::hash<__H: core::hash::Hasher>(&self, &mut __H)
+pub fn gui::grid::cell_size(gui::style::FontFamily, f32) -> (f32, f32)
 pub fn gui::grid::grid(gui::Signal<gui::grid::GridModel>) -> gui::grid::Grid
 pub fn gui::hash::Fixed::build_hasher(&self) -> Self::Hasher
 pub fn gui::hash::Fixed::clone(&self) -> gui::hash::Fixed
@@ -14522,6 +14557,7 @@ pub fn gui::interact::InputState::blur(&mut self, &gui::layout::Frame) -> gui::i
 pub fn gui::interact::InputState::button_down(&mut self, &gui::layout::Frame, f32, f32, gui::layer::PointerButton) -> gui::interact::Outcome
 pub fn gui::interact::InputState::cursor(&self, &gui::layout::Frame) -> gui::style::Cursor
 pub fn gui::interact::InputState::default() -> gui::interact::InputState
+pub fn gui::interact::InputState::drop_files(&mut self, &gui::layout::Frame, f32, f32, alloc::vec::Vec<std::path::PathBuf>) -> gui::interact::Outcome
 pub fn gui::interact::InputState::ime(&mut self, &gui::layout::Frame, &gui::events::ImeEvent) -> gui::interact::Outcome
 pub fn gui::interact::InputState::ime_target(&mut self, &gui::layout::Frame, &mut gui::text::TextSystem) -> core::option::Option<gui::interact::ImeTarget>
 pub fn gui::interact::InputState::mouse_down(&mut self, &gui::layout::Frame, &mut gui::text::TextSystem, f32, f32) -> gui::interact::Outcome
@@ -15496,6 +15532,7 @@ pub fn gui::on_mounted(impl core::ops::function::FnOnce() + 'static)
 pub fn gui::on_unmounted(impl core::ops::function::FnOnce() + 'static)
 pub fn gui::once::component<E, F>(F) -> gui::component::ComponentElement where E: gui::element::IntoElement, F: core::ops::function::FnOnce() -> E + core::clone::Clone + 'static
 pub fn gui::once::use_model<T: core::clone::Clone + core::cmp::PartialEq + 'static>(gui::component::Bind<T>) -> gui::component::once::UseModel<T>
+pub fn gui::open::reveal<C: 'static>(std::path::PathBuf, C, gui::port::Port<(gui::open::Opened, C)>)
 pub fn gui::paint::Painter::default() -> gui::paint::Painter
 pub fn gui::paint::Painter::held(&self) -> (usize, u64)
 pub fn gui::paint::Painter::painted(&self) -> &[gui::inspect::Repaint]
@@ -18082,6 +18119,8 @@ pub gui::Element::Instance(alloc::rc::Rc<gui::component::ComponentElement>)
 pub gui::Element::Text(alloc::rc::Rc<gui::element::Text>)
 pub gui::Figure::path: gui::figure::Path
 pub gui::Figure::style: gui::figure::PathStyle
+pub gui::FileDrop::paths: alloc::vec::Vec<std::path::PathBuf>
+pub gui::FileDrop::window_position: (f32, f32)
 pub gui::FillRule::EvenOdd
 pub gui::FillRule::NonZero
 pub gui::Filter::Blur(f32)
@@ -18838,6 +18877,7 @@ pub gui::engine::Site::Click
 pub gui::engine::Site::Derive
 pub gui::engine::Site::Dismiss
 pub gui::engine::Site::Drag
+pub gui::engine::Site::DropFiles
 pub gui::engine::Site::Effect
 pub gui::engine::Site::FocusOnPress
 pub gui::engine::Site::Hover
@@ -18877,6 +18917,8 @@ pub gui::events::DragPhase::Cancel
 pub gui::events::DragPhase::End
 pub gui::events::DragPhase::Move
 pub gui::events::DragPhase::Start
+pub gui::events::FileDrop::paths: alloc::vec::Vec<std::path::PathBuf>
+pub gui::events::FileDrop::window_position: (f32, f32)
 pub gui::events::ImeEvent::Commit(alloc::string::String)
 pub gui::events::ImeEvent::Preedit(gui::edit::Preedit)
 pub gui::events::KeyEvent::key: winit::keyboard::Key
@@ -20461,6 +20503,11 @@ pub gui::window::Input::ButtonDown
 pub gui::window::Input::ButtonDown::button: gui::layer::PointerButton
 pub gui::window::Input::ButtonDown::x: f32
 pub gui::window::Input::ButtonDown::y: f32
+pub gui::window::Input::FilesDropped
+pub gui::window::Input::FilesDropped::paths: alloc::vec::Vec<std::path::PathBuf>
+pub gui::window::Input::FilesDropped::x: f32
+pub gui::window::Input::FilesDropped::y: f32
+pub gui::window::Input::FilesHovered(bool)
 pub gui::window::Input::Ime(gui::events::ImeEvent)
 pub gui::window::Input::Key(gui::events::KeyEvent)
 pub gui::window::Input::KeyUp(gui::events::KeyEvent)
@@ -21288,6 +21335,7 @@ shape struct gui::engine::WorldRefCell opaque private_fields
 shape struct gui::events::CaptureGroup opaque private_fields
 shape struct gui::events::ClickEvent non_exhaustive
 shape struct gui::events::DragEvent non_exhaustive
+shape struct gui::events::FileDrop non_exhaustive
 shape struct gui::events::KeyEvent non_exhaustive
 shape struct gui::events::Modifiers non_exhaustive
 shape struct gui::events::PointerEvent non_exhaustive
@@ -21584,6 +21632,7 @@ shape variant gui::engine::Site::Click exhaustive plain
 shape variant gui::engine::Site::Derive exhaustive plain
 shape variant gui::engine::Site::Dismiss exhaustive plain
 shape variant gui::engine::Site::Drag exhaustive plain
+shape variant gui::engine::Site::DropFiles exhaustive plain
 shape variant gui::engine::Site::Effect exhaustive plain
 shape variant gui::engine::Site::FocusOnPress exhaustive plain
 shape variant gui::engine::Site::Hover exhaustive plain
@@ -22193,6 +22242,8 @@ shape variant gui::value::Value::Fixed exhaustive tuple 0:public
 shape variant gui::window::Input::Act exhaustive tuple 0:public
 shape variant gui::window::Input::Blur exhaustive plain
 shape variant gui::window::Input::ButtonDown exhaustive struct x:public y:public button:public
+shape variant gui::window::Input::FilesDropped exhaustive struct x:public y:public paths:public
+shape variant gui::window::Input::FilesHovered exhaustive tuple 0:public
 shape variant gui::window::Input::Ime exhaustive tuple 0:public
 shape variant gui::window::Input::Key exhaustive tuple 0:public
 shape variant gui::window::Input::KeyUp exhaustive tuple 0:public

@@ -367,6 +367,9 @@ pub(crate) struct Attrs {
     pub(crate) pass_through_all: bool,
     /// A press on it moves the window ([`Div::window_drag`]).
     pub(crate) window_drag: bool,
+    /// A secondary click passes it by to the nearest node around it that
+    /// takes one ([`Div::passes_secondary`]).
+    pub(crate) passes_secondary: bool,
     /// Tab visits its children last first ([`Div::tab_children_reversed`]).
     pub(crate) tab_reversed: bool,
     /// [`Div::aria_pos_in_set`]'s position and size as each was given:
@@ -2744,6 +2747,14 @@ impl<K> Node<K> {
     #[must_use]
     pub fn window_drag<M>(self, on: impl crate::value::IntoValue<bool, M>) -> Self {
         self.attr("window_drag", on, |a, v| a.window_drag = v)
+    }
+
+    /// While `on`, a secondary click passes this node's own
+    /// [`Self::on_secondary_click`] by and runs the nearest one around it, as
+    /// a web `contextmenu` goes on when nothing inside takes it
+    /// ([`crate::grid::Grid::secondary_clicks`]).
+    pub(crate) fn passes_secondary<M>(self, on: impl crate::value::IntoValue<bool, M>) -> Self {
+        self.attr("passes_secondary", on, |a, v| a.passes_secondary = v)
     }
 
     /// `f` as a handler of this node: run inside the component instance

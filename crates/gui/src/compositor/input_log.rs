@@ -184,8 +184,9 @@ pub enum Event {
     FileHovered(std::path::PathBuf),
     /// The files dragged over the window were taken away.
     FileHoverEnded,
-    /// A file another app dragged was dropped, where the pointer is.
-    FileDropped(std::path::PathBuf),
+    /// Files another app dragged were dropped, all at once, where the
+    /// pointer is.
+    FilesDropped(Vec<std::path::PathBuf>),
     /// An assistive technology asked a node to act.
     Act(accesskit::ActionRequest),
     /// The platform told the UI of its window ([`Told`]).
@@ -863,7 +864,10 @@ fn event_line(at: f64, event: &Event) -> String {
         }
         Event::FileHovered(p) => s.push_str(&format!("file-hover {}", quote(&p.to_string_lossy()))),
         Event::FileHoverEnded => s.push_str("file-hover-end"),
-        Event::FileDropped(p) => s.push_str(&format!("file-drop {}", quote(&p.to_string_lossy()))),
+        Event::FilesDropped(paths) => {
+            let words: Vec<String> = paths.iter().map(|p| quote(&p.to_string_lossy())).collect();
+            s.push_str(&format!("file-drop {}", words.join(" ")));
+        }
         Event::Touch { id, pen, phase, x, y } => {
             let what = if *pen { "pen" } else { "finger" };
             let phase = match phase {
@@ -1296,7 +1300,7 @@ fn parse_event(rest: &str) -> Result<Event, String> {
         ["commit", text] => Event::Commit((*text).to_owned()),
         ["file-hover", path] => Event::FileHovered((*path).into()),
         ["file-hover-end"] => Event::FileHoverEnded,
-        ["file-drop", path] => Event::FileDropped((*path).into()),
+        ["file-drop", paths @ ..] if !paths.is_empty() => Event::FilesDropped(paths.iter().map(Into::into).collect()),
         ["act", rest @ ..] => parse_act(rest)?,
         _ => return Err("unknown event".to_owned()),
     })
@@ -1871,7 +1875,7 @@ pub fn from_winit(event: winit::event::WindowEvent, scale: f32) -> Option<Event>
         WindowEvent::Ime(Ime::Disabled) => Event::Preedit(Preedit::default()),
         WindowEvent::HoveredFile(path) => Event::FileHovered(path),
         WindowEvent::HoveredFileCancelled => Event::FileHoverEnded,
-        WindowEvent::DroppedFile(path) => Event::FileDropped(path),
+        WindowEvent::DroppedFile(path) => Event::FilesDropped(vec![path]),
         _ => return None,
     })
 }
@@ -1987,7 +1991,7 @@ impl Router {
             Event::Commit(t) => Input::Ime(ImeEvent::Commit(t)),
             Event::FileHovered(_) => Input::FilesHovered(true),
             Event::FileHoverEnded => Input::FilesHovered(false),
-            Event::FileDropped(path) => Input::FileDropped { x, y, path },
+            Event::FilesDropped(paths) => Input::FilesDropped { x, y, paths },
             Event::Act(r) => Input::Act(r),
             Event::Told(t) => return Routed::Told(t),
             Event::Touch { id, pen, phase, x, y } => Input::Touch(TouchEvent {
@@ -2105,7 +2109,12 @@ fn redact(event: &mut Event) {
             p.text = mask(&p.text);
         }
         Event::Commit(s) => *s = mask(s),
-        Event::FileHovered(p) | Event::FileDropped(p) => *p = mask(&p.to_string_lossy()).into(),
+        Event::FileHovered(p) => *p = mask(&p.to_string_lossy()).into(),
+        Event::FilesDropped(paths) => {
+            for p in paths {
+                *p = mask(&p.to_string_lossy()).into();
+            }
+        }
         Event::Act(r) => match &mut r.data {
             Some(accesskit::ActionData::Value(s)) => *s = mask(s).into(),
             Some(accesskit::ActionData::NumericValue(v)) => *v = 0.0,
@@ -2674,6 +2683,8 @@ mod tests {
             let event = Event::Told(told);
             assert_eq!(round_trip(event.clone()), event);
         }
+        let dropped = Event::FilesDropped(vec!["/tmp/a b.txt".into(), "/tmp/c".into()]);
+        assert_eq!(round_trip(dropped.clone()), dropped);
         assert!(parse_told(&["paste-image", "image/png", "3", "zz"]).is_err());
     }
 

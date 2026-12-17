@@ -403,10 +403,10 @@ fn inputs(s: &mut Scenario) {
             button: gui::PointerButton::Secondary,
         },
         Input::MouseUp { x: 110.0, y: 50.0 },
-        Input::FileDropped {
+        Input::FilesDropped {
             x: 110.0,
             y: 50.0,
-            path: "/tmp/dropped".into(),
+            paths: vec!["/tmp/dropped".into()],
         },
         // Pressed on B, released over A: A's release.
         Input::MouseDown { x: 110.0, y: 50.0 },

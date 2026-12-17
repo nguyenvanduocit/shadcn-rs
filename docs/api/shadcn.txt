@@ -7409,6 +7409,10 @@ impl<F: 'static> shadcn::RowOf<F> for shadcn::MenuGroup<F>
 impl<F: 'static> shadcn::RowOf<F> for shadcn::MenuGroup<F>
 impl<F: 'static> shadcn::RowOf<F> for shadcn::MenuGroup<F>
 impl<F: 'static> shadcn::RowOf<F> for shadcn::MenuGroup<F>
+impl<F: 'static> shadcn::RowOf<F> for shadcn::MenuRowIf<F>
+impl<F: 'static> shadcn::RowOf<F> for shadcn::MenuRowIf<F>
+impl<F: 'static> shadcn::RowOf<F> for shadcn::MenuRowIf<F>
+impl<F: 'static> shadcn::RowOf<F> for shadcn::MenuRowIf<F>
 impl<F: core::clone::Clone, V: core::clone::Clone> core::clone::Clone for shadcn::MenuEntry<F, V>
 impl<F: core::clone::Clone, V: core::clone::Clone> core::clone::Clone for shadcn::MenuEntry<F, V>
 impl<F: core::clone::Clone> core::clone::Clone for shadcn::MenuChoices<F>
@@ -7417,6 +7421,8 @@ impl<F: core::clone::Clone> core::clone::Clone for shadcn::MenuGroup<F>
 impl<F: core::clone::Clone> core::clone::Clone for shadcn::MenuGroup<F>
 impl<F: core::clone::Clone> core::clone::Clone for shadcn::MenuPanel<F>
 impl<F: core::clone::Clone> core::clone::Clone for shadcn::MenuPanel<F>
+impl<F: core::clone::Clone> core::clone::Clone for shadcn::MenuRowIf<F>
+impl<F: core::clone::Clone> core::clone::Clone for shadcn::MenuRowIf<F>
 impl<F: core::clone::Clone> core::clone::Clone for shadcn::MenuSlot<F>
 impl<F: core::clone::Clone> core::clone::Clone for shadcn::MenuSlot<F>
 impl<F: core::clone::Clone> core::clone::Clone for shadcn::MenuTrigger<F>
@@ -7443,6 +7449,8 @@ impl<F> !core::marker::Send for shadcn::MenuGroup<F>
 impl<F> !core::marker::Send for shadcn::MenuGroup<F>
 impl<F> !core::marker::Send for shadcn::MenuPanel<F>
 impl<F> !core::marker::Send for shadcn::MenuPanel<F>
+impl<F> !core::marker::Send for shadcn::MenuRowIf<F>
+impl<F> !core::marker::Send for shadcn::MenuRowIf<F>
 impl<F> !core::marker::Send for shadcn::MenuSlot<F>
 impl<F> !core::marker::Send for shadcn::MenuSlot<F>
 impl<F> !core::marker::Send for shadcn::MenuTrigger<F>
@@ -7459,6 +7467,8 @@ impl<F> !core::marker::Sync for shadcn::MenuGroup<F>
 impl<F> !core::marker::Sync for shadcn::MenuGroup<F>
 impl<F> !core::marker::Sync for shadcn::MenuPanel<F>
 impl<F> !core::marker::Sync for shadcn::MenuPanel<F>
+impl<F> !core::marker::Sync for shadcn::MenuRowIf<F>
+impl<F> !core::marker::Sync for shadcn::MenuRowIf<F>
 impl<F> !core::marker::Sync for shadcn::MenuSlot<F>
 impl<F> !core::marker::Sync for shadcn::MenuSlot<F>
 impl<F> !core::marker::Sync for shadcn::MenuTrigger<F>
@@ -7475,6 +7485,8 @@ impl<F> !core::panic::unwind_safe::RefUnwindSafe for shadcn::MenuGroup<F>
 impl<F> !core::panic::unwind_safe::RefUnwindSafe for shadcn::MenuGroup<F>
 impl<F> !core::panic::unwind_safe::RefUnwindSafe for shadcn::MenuPanel<F>
 impl<F> !core::panic::unwind_safe::RefUnwindSafe for shadcn::MenuPanel<F>
+impl<F> !core::panic::unwind_safe::RefUnwindSafe for shadcn::MenuRowIf<F>
+impl<F> !core::panic::unwind_safe::RefUnwindSafe for shadcn::MenuRowIf<F>
 impl<F> !core::panic::unwind_safe::RefUnwindSafe for shadcn::MenuSlot<F>
 impl<F> !core::panic::unwind_safe::RefUnwindSafe for shadcn::MenuSlot<F>
 impl<F> !core::panic::unwind_safe::RefUnwindSafe for shadcn::MenuTrigger<F>
@@ -7489,6 +7501,8 @@ impl<F> !core::panic::unwind_safe::UnwindSafe for shadcn::MenuGroup<F>
 impl<F> !core::panic::unwind_safe::UnwindSafe for shadcn::MenuGroup<F>
 impl<F> !core::panic::unwind_safe::UnwindSafe for shadcn::MenuPanel<F>
 impl<F> !core::panic::unwind_safe::UnwindSafe for shadcn::MenuPanel<F>
+impl<F> !core::panic::unwind_safe::UnwindSafe for shadcn::MenuRowIf<F>
+impl<F> !core::panic::unwind_safe::UnwindSafe for shadcn::MenuRowIf<F>
 impl<F> !core::panic::unwind_safe::UnwindSafe for shadcn::MenuSlot<F>
 impl<F> !core::panic::unwind_safe::UnwindSafe for shadcn::MenuSlot<F>
 impl<F> !core::panic::unwind_safe::UnwindSafe for shadcn::MenuTrigger<F>
@@ -7511,6 +7525,8 @@ impl<F> core::marker::Freeze for shadcn::MenuGroup<F> where core::marker::Phanto
 impl<F> core::marker::Freeze for shadcn::MenuGroup<F> where core::marker::PhantomData<F>: core::marker::Freeze
 impl<F> core::marker::Freeze for shadcn::MenuPanel<F> where fn(F) -> primitives::menu::Menu: core::marker::Freeze, MenuPlace<F>: core::marker::Freeze
 impl<F> core::marker::Freeze for shadcn::MenuPanel<F> where fn(F) -> primitives::menu::Menu: core::marker::Freeze, MenuPlace<F>: core::marker::Freeze
+impl<F> core::marker::Freeze for shadcn::MenuRowIf<F> where core::marker::PhantomData<F>: core::marker::Freeze
+impl<F> core::marker::Freeze for shadcn::MenuRowIf<F> where core::marker::PhantomData<F>: core::marker::Freeze
 impl<F> core::marker::Freeze for shadcn::MenuSlot<F> where shadcn::MenuTrigger<F>: core::marker::Freeze, alloc::boxed::Box<shadcn::MenuPanel<F>>: core::marker::Freeze
 impl<F> core::marker::Freeze for shadcn::MenuSlot<F> where shadcn::MenuTrigger<F>: core::marker::Freeze, alloc::boxed::Box<shadcn::MenuPanel<F>>: core::marker::Freeze
 impl<F> core::marker::Freeze for shadcn::MenuTrigger<F> where alloc::rc::Rc<dyn core::ops::function::Fn(F) -> gui::element::Element>: core::marker::Freeze
@@ -7527,6 +7543,8 @@ impl<F> core::marker::Unpin for shadcn::MenuGroup<F> where core::marker::Phantom
 impl<F> core::marker::Unpin for shadcn::MenuGroup<F> where core::marker::PhantomData<F>: core::marker::Unpin
 impl<F> core::marker::Unpin for shadcn::MenuPanel<F> where fn(F) -> primitives::menu::Menu: core::marker::Unpin, MenuPlace<F>: core::marker::Unpin
 impl<F> core::marker::Unpin for shadcn::MenuPanel<F> where fn(F) -> primitives::menu::Menu: core::marker::Unpin, MenuPlace<F>: core::marker::Unpin
+impl<F> core::marker::Unpin for shadcn::MenuRowIf<F> where core::marker::PhantomData<F>: core::marker::Unpin
+impl<F> core::marker::Unpin for shadcn::MenuRowIf<F> where core::marker::PhantomData<F>: core::marker::Unpin
 impl<F> core::marker::Unpin for shadcn::MenuSlot<F> where shadcn::MenuTrigger<F>: core::marker::Unpin, alloc::boxed::Box<shadcn::MenuPanel<F>>: core::marker::Unpin
 impl<F> core::marker::Unpin for shadcn::MenuSlot<F> where shadcn::MenuTrigger<F>: core::marker::Unpin, alloc::boxed::Box<shadcn::MenuPanel<F>>: core::marker::Unpin
 impl<F> core::marker::Unpin for shadcn::MenuTrigger<F> where alloc::rc::Rc<dyn core::ops::function::Fn(F) -> gui::element::Element>: core::marker::Unpin
@@ -7543,6 +7561,8 @@ impl<F> core::marker::UnsafeUnpin for shadcn::MenuGroup<F> where core::marker::P
 impl<F> core::marker::UnsafeUnpin for shadcn::MenuGroup<F> where core::marker::PhantomData<F>: core::marker::UnsafeUnpin
 impl<F> core::marker::UnsafeUnpin for shadcn::MenuPanel<F> where fn(F) -> primitives::menu::Menu: core::marker::UnsafeUnpin, MenuPlace<F>: core::marker::UnsafeUnpin
 impl<F> core::marker::UnsafeUnpin for shadcn::MenuPanel<F> where fn(F) -> primitives::menu::Menu: core::marker::UnsafeUnpin, MenuPlace<F>: core::marker::UnsafeUnpin
+impl<F> core::marker::UnsafeUnpin for shadcn::MenuRowIf<F> where core::marker::PhantomData<F>: core::marker::UnsafeUnpin
+impl<F> core::marker::UnsafeUnpin for shadcn::MenuRowIf<F> where core::marker::PhantomData<F>: core::marker::UnsafeUnpin
 impl<F> core::marker::UnsafeUnpin for shadcn::MenuSlot<F> where shadcn::MenuTrigger<F>: core::marker::UnsafeUnpin, alloc::boxed::Box<shadcn::MenuPanel<F>>: core::marker::UnsafeUnpin
 impl<F> core::marker::UnsafeUnpin for shadcn::MenuSlot<F> where shadcn::MenuTrigger<F>: core::marker::UnsafeUnpin, alloc::boxed::Box<shadcn::MenuPanel<F>>: core::marker::UnsafeUnpin
 impl<F> core::marker::UnsafeUnpin for shadcn::MenuTrigger<F> where alloc::rc::Rc<dyn core::ops::function::Fn(F) -> gui::element::Element>: core::marker::UnsafeUnpin
@@ -9759,6 +9779,12 @@ pub fn shadcn::MenuRootProps::open(self, gui::component::Bind<bool>) -> Self
 pub fn shadcn::MenuRootProps::open(self, gui::component::Bind<bool>) -> Self
 pub fn shadcn::MenuRootProps::press_open_delay(self, core::option::Option<core::time::Duration>) -> Self
 pub fn shadcn::MenuRootProps::press_open_delay(self, core::option::Option<core::time::Duration>) -> Self
+pub fn shadcn::MenuRowIf<F>::clone(&self) -> shadcn::MenuRowIf<F>
+pub fn shadcn::MenuRowIf<F>::clone(&self) -> shadcn::MenuRowIf<F>
+pub fn shadcn::MenuRowIf<F>::into_row(self) -> shadcn::RowBody
+pub fn shadcn::MenuRowIf<F>::into_row(self) -> shadcn::RowBody
+pub fn shadcn::MenuRowIf<F>::into_row(self) -> shadcn::RowBody
+pub fn shadcn::MenuRowIf<F>::into_row(self) -> shadcn::RowBody
 pub fn shadcn::MenuSlot<F>::clone(&self) -> shadcn::MenuSlot<F>
 pub fn shadcn::MenuSlot<F>::clone(&self) -> shadcn::MenuSlot<F>
 pub fn shadcn::MenuSlot<F>::from(shadcn::MenuPanel<F>) -> Self
@@ -11795,6 +11821,7 @@ pub fn shadcn::dropdown_menu::dropdown_menu_sub() -> shadcn::Submenu<primitives:
 pub fn shadcn::dropdown_menu::dropdown_menu_sub_content() -> shadcn::MenuPanel<shadcn::SubScope<primitives::dropdown_menu::DropdownMenu>>
 pub fn shadcn::dropdown_menu::dropdown_menu_sub_trigger(&str, shadcn::MenuItem) -> shadcn::MenuTrigger<shadcn::SubScope<primitives::dropdown_menu::DropdownMenu>>
 pub fn shadcn::dropdown_menu::dropdown_menu_trigger(impl core::convert::Into<gui::element::Div>) -> shadcn::MenuTrigger<primitives::dropdown_menu::DropdownMenu>
+pub fn shadcn::dropdown_menu::menu_row_if<F, R: shadcn::RowOf<F>>(impl core::ops::function::Fn() -> bool + 'static, R) -> shadcn::MenuRowIf<F>
 pub fn shadcn::dropdown_menu_checkbox_item(&str, bool) -> shadcn::MenuEntry<primitives::dropdown_menu::DropdownMenu, gui::component::Bind<bool>>
 pub fn shadcn::dropdown_menu_content() -> shadcn::MenuPanel<primitives::dropdown_menu::DropdownMenu>
 pub fn shadcn::dropdown_menu_group() -> shadcn::MenuGroup<primitives::dropdown_menu::DropdownMenu>
@@ -11946,6 +11973,7 @@ pub fn shadcn::marker::marker_link(gui::element::Div) -> gui::element::Div
 pub fn shadcn::marker_button(gui::element::Div) -> gui::element::Div
 pub fn shadcn::marker_column(impl gui::element::IntoElement, impl for<'s> core::ops::function::FnOnce(shadcn::base_parts::Parts<'s, shadcn::base_parts::Content>) -> shadcn::base_parts::Parts<'s, shadcn::base_parts::Content>) -> gui::element::Div
 pub fn shadcn::marker_link(gui::element::Div) -> gui::element::Div
+pub fn shadcn::menu_row_if<F, R: shadcn::RowOf<F>>(impl core::ops::function::Fn() -> bool + 'static, R) -> shadcn::MenuRowIf<F>
 pub fn shadcn::menubar() -> shadcn::MenubarRoot
 pub fn shadcn::menubar::menubar() -> shadcn::MenubarRoot
 pub fn shadcn::menubar::menubar_checkbox_item(&str, bool) -> shadcn::MenuEntry<primitives::menubar::MenubarMenu, gui::component::Bind<bool>>
@@ -13838,6 +13866,7 @@ pub struct shadcn::MenuChoices<F>
 pub struct shadcn::MenuEntry<F, V>
 pub struct shadcn::MenuGroup<F>
 pub struct shadcn::MenuPanel<F>
+pub struct shadcn::MenuRowIf<F>
 pub struct shadcn::MenuTrigger<F>(_)
 pub struct shadcn::MenubarRoot
 pub struct shadcn::MessageContent(_)
@@ -13960,6 +13989,7 @@ pub struct shadcn::dropdown_menu::MenuChoices<F>
 pub struct shadcn::dropdown_menu::MenuEntry<F, V>
 pub struct shadcn::dropdown_menu::MenuGroup<F>
 pub struct shadcn::dropdown_menu::MenuPanel<F>
+pub struct shadcn::dropdown_menu::MenuRowIf<F>
 pub struct shadcn::dropdown_menu::MenuTrigger<F>(_)
 pub struct shadcn::dropdown_menu::RowBody(_)
 pub struct shadcn::dropdown_menu::ScopedMenu<F>
@@ -14463,6 +14493,7 @@ shape struct shadcn::dropdown_menu::MenuGroup opaque private_fields
 shape struct shadcn::dropdown_menu::MenuItem non_exhaustive
 shape struct shadcn::dropdown_menu::MenuPanel opaque private_fields
 shape struct shadcn::dropdown_menu::MenuRootProps non_exhaustive
+shape struct shadcn::dropdown_menu::MenuRowIf opaque private_fields
 shape struct shadcn::dropdown_menu::MenuTrigger opaque private_fields
 shape struct shadcn::dropdown_menu::RowBody opaque private_fields
 shape struct shadcn::dropdown_menu::ScopedMenu opaque private_fields

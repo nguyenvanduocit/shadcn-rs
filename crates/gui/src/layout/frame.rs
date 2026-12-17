@@ -1005,6 +1005,9 @@ pub struct Behaviour {
     /// resolves what a press on it does to the window
     /// ([`crate::compositor::Hit::window`]).
     pub(crate) window_drag: bool,
+    /// Its own mark ([`crate::Div::passes_secondary`]): a secondary click
+    /// passes its handler by.
+    pub(crate) passes_secondary: bool,
     pub(crate) cursor: Option<Cursor>,
     pub(crate) field: Option<TextField>,
     /// The spans of a paragraph that act on the pointer (links).

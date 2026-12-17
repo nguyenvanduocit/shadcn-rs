@@ -763,10 +763,13 @@ fn toast_pieces(store: Store, row: ToastItem, depth: impl Fn() -> f32 + Copy + '
                         .child(content)
                 });
                 part(
+                    // Shrinks below its longest word (a flex item's min-width is that word otherwise), so a long
+                    // description wraps and the action keeps its width.
                     div()
                         .named("toast-content")
                         .display(Display::Flex)
                         .flex_direction(FlexDirection::Column)
+                        .min_width(0.0)
                         .row_gap(2.0)
                         .child(
                             gui::text_bound(move || row.with_item(|r| r.content.title.clone()))

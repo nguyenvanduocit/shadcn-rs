@@ -2938,7 +2938,9 @@ impl InputState {
         );
         let mut out = Outcome::redraw();
         let Some(h) = h else { return out };
-        let target = Reach::Gesture.target(frame, h, |b| b.handlers.secondary_click.is_some());
+        let target = Reach::Gesture.target(frame, h, |b| {
+            b.handlers.secondary_click.is_some() && !b.passes_secondary
+        });
         if let Some(i) = target
             && let Some(f) = frame.behaviour(i).and_then(|b| b.handlers.secondary_click.clone())
         {
