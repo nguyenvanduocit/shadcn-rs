@@ -31,7 +31,7 @@ It goes to the toolkit's shared Datadog (US1 intake), or to the one whose client
 `tools/field.py` reads ([fixtures README](../../tools/fixtures/field/README.md), ADR-0051 §4–§7).
 
 Every log carries: `ddsource` (`gui`), `service` (app name), `version`, `commit` (`APP_COMMIT`; these three cut to
-100 characters), `session_id` (a random id made per run), `ddtags` (`env:field`, version, OS, CPU architecture), `date` (epoch ms), `message`,
+100 characters), `session_id` (a random id made per run), `ddtags` (`env:field`, version, OS, CPU architecture, `simulator:true` for an iOS Simulator build, else `false`), `date` (epoch ms), `message`,
 `status` and `kind`. The logs are:
 
 - `session`, once per run: `mono0_epoch_ms` (the epoch ms of the session's monotonic 0, which every `*_ns` time counts

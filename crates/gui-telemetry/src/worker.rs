@@ -316,13 +316,16 @@ pub(crate) fn decorate(app: &gui::field::App, session: &str, mut log: Map<String
     log.insert("version".to_owned(), app.version.into());
     log.insert("commit".to_owned(), app.commit.into());
     log.insert("session_id".to_owned(), session.into());
+    // `simulator`: an iOS Simulator build runs on the Mac's CPU and GPU at the Simulator's frame pacing, so its frames
+    // say nothing of a device's; every log carries it so a query can keep the two apart.
     log.insert(
         "ddtags".to_owned(),
         format!(
-            "env:field,version:{},os:{},arch:{}",
+            "env:field,version:{},os:{},arch:{},simulator:{}",
             app.version,
             std::env::consts::OS,
-            std::env::consts::ARCH
+            std::env::consts::ARCH,
+            cfg!(target_env = "sim")
         )
         .into(),
     );
