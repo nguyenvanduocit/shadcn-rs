@@ -235,7 +235,7 @@ fn open_lock(path: &std::path::Path) -> Option<File> {
 }
 
 /// The lock on `path` if no one holds it now.
-fn lock_file(path: &std::path::Path) -> Option<Lock> {
+pub(crate) fn lock_file(path: &std::path::Path) -> Option<Lock> {
     let file = open_lock(path)?;
     file.try_lock().ok()?;
     Some(Lock(file))

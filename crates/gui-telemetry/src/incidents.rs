@@ -309,8 +309,15 @@ fn cause_name(why: u32, names: &Names) -> String {
 /// The lines already spooled (the spool sends them), so a restart sends none twice.
 const SENT_FILE: &str = "telemetry-sent.tsv";
 
+/// Held by the one process that sends a folder's reports. Apps that share a name share the folder, and every one of
+/// them would otherwise send every report.
+const SENDER_LOCK: &str = "telemetry-sender.lock";
+
 pub(crate) struct Incidents {
     directory: PathBuf,
+    /// The folder's sender lock while this process holds it, for the rest of its run.
+    sender: Option<crate::spool::Lock>,
+    /// Read from [`SENT_FILE`] when this process becomes the sender: the ledger has one writer, the sender.
     sent: BTreeSet<String>,
     queued: HashSet<String>,
     /// The length each report had when last read.
@@ -319,15 +326,29 @@ pub(crate) struct Incidents {
 
 impl Incidents {
     pub(crate) fn new(directory: PathBuf) -> Self {
-        let sent = fs::read_to_string(directory.join(SENT_FILE))
-            .map(|text| text.lines().map(str::to_owned).collect())
-            .unwrap_or_default();
         Self {
             directory,
-            sent,
+            sender: None,
+            sent: BTreeSet::new(),
             queued: HashSet::new(),
             read: HashMap::new(),
         }
+    }
+
+    /// Whether this process sends the folder's reports: it holds the sender lock, or takes it now that no one does,
+    /// and then reads what the senders before it recorded.
+    fn sending(&mut self) -> bool {
+        if self.sender.is_some() {
+            return true;
+        }
+        let Some(lock) = crate::spool::lock_file(&self.directory.join(SENDER_LOCK)) else {
+            return false;
+        };
+        self.sent = fs::read_to_string(self.directory.join(SENT_FILE))
+            .map(|text| text.lines().map(str::to_owned).collect())
+            .unwrap_or_default();
+        self.sender = Some(lock);
+        true
     }
 
     /// The reports folder this reads.
@@ -338,6 +359,9 @@ impl Incidents {
     /// One log for each incident line not yet sent or queued, with the key it is remembered by.
     pub(crate) fn collect(&mut self) -> Vec<(String, Map<String, Value>)> {
         let mut found = Vec::new();
+        if !self.sending() {
+            return found;
+        }
         let Ok(entries) = fs::read_dir(&self.directory) else {
             return found;
         };
@@ -382,6 +406,9 @@ impl Incidents {
 
     /// Best effort: a lost write only repeats logs after a restart.
     pub(crate) fn save(&self) {
+        if self.sender.is_none() {
+            return;
+        }
         let text: String = self.sent.iter().map(|key| format!("{key}\n")).collect();
         let pending = self.directory.join("telemetry-sent.pending");
         if fs::write(&pending, text).is_ok() {
@@ -487,5 +514,38 @@ mod tests {
         assert_eq!(first.get("incident.kind"), Some(&Value::from("panic")));
         assert_eq!(first.get("status"), Some(&Value::from("error")));
         assert_eq!(first.get("recording.gui"), Some(&Value::from("0.2.1 -")));
+    }
+
+    /// Several apps that share a name (cove, cove Dev A, cove Dev B) share one reports folder. Each process read
+    /// every report and kept what it had sent to itself, so a report went out once per running process (Datadog:
+    /// one report's abort and hang three times each, from three sessions alive at once). One process sends a
+    /// folder's reports; the next takes over when it ends, from what the ledger says was sent.
+    #[test]
+    fn processes_sharing_a_folder_send_each_report_once() {
+        let dir = crate::testkit::folder("incidents-one-sender");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("gui-field-1.log"),
+            "gui 0.2.1 -\n3.0 incident hang 00ab frame 3 site frame\n",
+        )
+        .unwrap();
+        let mut first = Incidents::new(dir.clone());
+        let mut second = Incidents::new(dir.clone());
+        let taken = first.collect();
+        assert_eq!(taken.len(), 1);
+        assert!(second.collect().is_empty(), "a second process sends nothing while the first sends");
+
+        // The sender ends before it records the incident as sent (a crash after spooling, or before): nothing is
+        // lost, the next sender sends it.
+        drop(first);
+        assert_eq!(second.collect().len(), 1, "the next sender sends what the last left unrecorded");
+        for (key, _) in taken {
+            second.sent(key);
+        }
+        second.save();
+        drop(second);
+
+        let mut third = Incidents::new(dir);
+        assert!(third.collect().is_empty(), "a sender that takes over sends nothing already recorded");
     }
 }
