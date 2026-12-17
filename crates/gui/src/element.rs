@@ -97,6 +97,9 @@ pub struct Handlers {
     /// Each pointer pressing it drags and touches it, not only the first
     /// ([`Div::multi_pointer`]).
     pub(crate) multi_pointer: bool,
+    /// A finger drags it only once held into a long press; its quicker
+    /// pans scroll ([`Div::drag_after_long_press`]).
+    pub(crate) drag_after_long_press: bool,
     /// The component instance whose render made it: its handlers run
     /// there, and a node another instance makes at its path is another
     /// node (a drag, a press, a click it held does not pass to it).
@@ -2852,6 +2855,21 @@ impl<K> Node<K> {
     #[must_use]
     pub fn multi_pointer(mut self) -> Self {
         self.common.handlers.multi_pointer = true;
+        self
+    }
+
+    /// A finger drags it only after a long press: held still for
+    /// [`crate::gesture::LONG_PRESS`], its drag starts where it was held
+    /// (in place of [`Self::on_long_press`]) and follows the finger until
+    /// it lifts; a finger that moves past [`crate::gesture::SLOP`] sooner
+    /// scrolls, as on any node without a drag. A mouse or a pen drags it
+    /// as it presses. This is how touch platforms tell a scroll from a
+    /// drag on content that also scrolls: text selection on iOS and
+    /// Android, Flutter's `ReorderableDelayedDragStartListener`,
+    /// SortableJS's `delayOnTouchOnly`.
+    #[must_use]
+    pub fn drag_after_long_press(mut self) -> Self {
+        self.common.handlers.drag_after_long_press = true;
         self
     }
 

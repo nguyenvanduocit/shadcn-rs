@@ -406,6 +406,12 @@ fn interactive(b: &Behaviour) -> bool {
 
 /// An ancestor may drag from a disabled or unavailable control. A live text
 /// field keeps its existing selection gesture even when unavailable.
+/// Whether node `i` waits for a finger's long press before it drags
+/// ([`crate::Div::drag_after_long_press`]).
+fn drags_after_long_press(frame: &Frame, i: usize) -> bool {
+    frame.behaviour(i).is_some_and(|b| b.handlers.drag_after_long_press)
+}
+
 fn on_control(frame: &Frame, chain: impl Iterator<Item = usize>, ancestor: usize) -> bool {
     chain
         .take_while(|&i| i != ancestor)
@@ -3539,7 +3545,7 @@ impl InputState {
         let Some(p) = self.pointers.iter_mut().find(|p| p.id == id) else {
             return Outcome::default();
         };
-        let began = p.gesture.as_mut().and_then(|g| g.moved(x, y)) == Some(Gesture::PanStart);
+        let began = p.gesture.as_mut().and_then(|g| g.moved(x, y)) == Some(Gesture::PanStart) && p.drag.is_none();
         let mut delta = (p.last.0 - x, p.last.1 - y);
         p.last = (x, y);
         if p.long {
@@ -3553,7 +3559,9 @@ impl InputState {
         if began {
             p.pressing = false;
             self.write_pressed(frame);
-            let drags = hit.and_then(|h| Reach::Gesture.target(frame, h, |b| b.handlers.drag.is_some()));
+            let drags = hit
+                .and_then(|h| Reach::Gesture.target(frame, h, |b| b.handlers.drag.is_some()))
+                .filter(|&d| kind != PointerKind::Touch || !drags_after_long_press(frame, d));
             // A scroll container inside the dragged node that can still
             // scroll the way the finger goes takes the pan first (a list
             // in a drawer scrolls until its edge).
@@ -3769,6 +3777,48 @@ impl InputState {
         }
     }
 
+    /// Start the drag of `d` for pointer `k` (`id`, of `kind`), held still
+    /// on `h` at `at` into a long press ([`crate::Div::drag_after_long_press`]).
+    /// Captured by another pointer, nothing starts.
+    #[expect(clippy::too_many_arguments, reason = "one pointer's press, as long_presses holds it")]
+    fn start_held_drag(
+        &mut self,
+        frame: &Frame,
+        k: usize,
+        h: usize,
+        d: usize,
+        at: (f32, f32),
+        id: PointerId,
+        kind: PointerKind,
+    ) -> Outcome {
+        if self.captured(frame, d, id) {
+            return Outcome::default();
+        }
+        let Some(grip) = Grip::of(frame, &self.shown(frame), d, drag_of) else {
+            return Outcome::default();
+        };
+        let chain: Vec<usize> = frame.ancestors(h).collect();
+        let on_control = on_control(frame, chain.iter().copied(), d);
+        let (x, y) = self.shown(frame).to_node(d, at);
+        let ev = DragEvent {
+            x,
+            y,
+            window_position: at,
+            bounds: grip.shown_box,
+            phase: DragPhase::Start,
+            pointer: id,
+            kind,
+            on_control,
+        };
+        let claimed = claiming(|| (grip.handler)(&ev));
+        if let Some(p) = self.pointers.get_mut(k) {
+            p.on_control = on_control;
+            p.drag = Some(grip);
+            p.claimed |= claimed;
+        }
+        Outcome::by(format!("long press drag ({x:.0},{y:.0}) -> {}", label(frame, d)))
+    }
+
     /// Run the long presses due by now: on each contact still down whose
     /// press is, the nearest `on_long_press` where it went down, else
     /// `on_secondary_click`.
@@ -3784,6 +3834,7 @@ impl InputState {
                 continue;
             };
             p.pressing = false;
+            let (id, kind) = (p.id, p.kind);
             let hit = p.hit.as_ref().and_then(|h| h.find(frame));
             self.write_pressed(frame);
             // The node it went down on, as the frame has it now: gone
@@ -3791,6 +3842,16 @@ impl InputState {
             // and its lift is no release (an item of that modal layer
             // under it then is not picked by a contact it never saw).
             let h = hit.filter(|&h| !self.layers.blocked(frame, h));
+            // A finger held on a node that drags after a long press starts
+            // that drag, where it was held, in place of the long press.
+            if kind == PointerKind::Touch
+                && let Some(h) = h
+                && let Some(d) = Reach::Gesture.target(frame, h, |b| b.handlers.drag.is_some())
+                && drags_after_long_press(frame, d)
+            {
+                out = out.merge(self.start_held_drag(frame, k, h, d, (x, y), id, kind));
+                continue;
+            }
             let long = h.and_then(|h| {
                 let i = Reach::Gesture.target(frame, h, |b| b.handlers.long_press.is_some())?;
                 Some((i, frame.behaviour(i)?.handlers.long_press.clone()?))
