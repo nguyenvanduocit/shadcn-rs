@@ -88,6 +88,9 @@ pub struct Handlers {
     /// What an input method does while focus is on it (or inside it) and
     /// it is not a text input.
     pub(crate) ime: Option<Handler<crate::events::ImeEvent>>,
+    /// Where in its box an input method's candidates go, given the box
+    /// ([`Div::ime_area`]); none: the whole box.
+    pub(crate) ime_area: Option<Rc<dyn Fn(crate::Bounds) -> crate::Bounds>>,
     /// The floating layer whose region it is ([`crate::layer`]).
     pub(crate) layer: Option<Rc<crate::layer::Layer>>,
     /// Told the node's box in window pixels after each layout.
@@ -3086,6 +3089,17 @@ impl<K> Node<K> {
     pub fn on_ime(mut self, f: impl Fn(&crate::events::ImeEvent) + 'static) -> Self {
         let f = self.owned(Site::Ime, f);
         self.common.handlers.ime = Some(then(self.common.handlers.ime.take(), f));
+        self
+    }
+
+    /// Where in its box an input method composing into it through
+    /// [`Self::on_ime`] places its candidates: `f` is given the node's box
+    /// and returns the part of it, in the same coordinates, the composition
+    /// sits on (a grid's cursor cell). Asked each frame; without it the
+    /// candidates go by the whole box.
+    #[must_use]
+    pub fn ime_area(mut self, f: impl Fn(crate::Bounds) -> crate::Bounds + 'static) -> Self {
+        self.common.handlers.ime_area = Some(Rc::new(f));
         self
     }
 

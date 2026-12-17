@@ -4556,9 +4556,13 @@ impl InputState {
         let shown = Shown::new(frame, self.shown.as_deref(), &self.hit_keys);
         let Some((mode, _)) = Self::input_mode(frame, i) else {
             // A node an input method types into through `on_ime`: its
-            // candidates go by the focused node.
-            Self::ime_handler(frame, i)?;
-            let area = shown.rect_on_screen(i, shown.bounds(i));
+            // candidates go by the part of it its `ime_area` names, else by
+            // the focused node.
+            let (at, _) = Self::ime_handler(frame, i)?;
+            let area = match frame.behaviour(at).and_then(|b| b.handlers.ime_area.clone()) {
+                Some(f) => shown.rect_on_screen(at, f(shown.bounds(at))),
+                None => shown.rect_on_screen(i, shown.bounds(i)),
+            };
             return Some(ImeTarget { field: id, area });
         };
         if !mode.composes() {

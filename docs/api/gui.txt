@@ -86,6 +86,7 @@
 #[non_exhaustive] pub struct gui::focus::FocusScope
 #[non_exhaustive] pub struct gui::gpu::GpuOptions
 #[non_exhaustive] pub struct gui::grid::GridMouse
+#[non_exhaustive] pub struct gui::grid::GridScroll
 #[non_exhaustive] pub struct gui::heap::Heap
 #[non_exhaustive] pub struct gui::heap::ThreadHeap
 #[non_exhaustive] pub struct gui::inspect::Footprint
@@ -687,6 +688,7 @@ impl core::clone::Clone for gui::grid::GridCell
 impl core::clone::Clone for gui::grid::GridModel
 impl core::clone::Clone for gui::grid::GridMouse
 impl core::clone::Clone for gui::grid::GridPoint
+impl core::clone::Clone for gui::grid::GridScroll
 impl core::clone::Clone for gui::grid::MouseKind
 impl core::clone::Clone for gui::grid::Underline
 impl core::clone::Clone for gui::hash::Fixed
@@ -1148,6 +1150,7 @@ impl core::clone::TrivialClone for gui::grid::Cursor
 impl core::clone::TrivialClone for gui::grid::CursorShape
 impl core::clone::TrivialClone for gui::grid::GridMouse
 impl core::clone::TrivialClone for gui::grid::GridPoint
+impl core::clone::TrivialClone for gui::grid::GridScroll
 impl core::clone::TrivialClone for gui::grid::MouseKind
 impl core::clone::TrivialClone for gui::grid::Underline
 impl core::clone::TrivialClone for gui::heap::Heap
@@ -1523,6 +1526,7 @@ impl core::cmp::Eq for gui::grid::CellText
 impl core::cmp::Eq for gui::grid::CursorShape
 impl core::cmp::Eq for gui::grid::GridMouse
 impl core::cmp::Eq for gui::grid::GridPoint
+impl core::cmp::Eq for gui::grid::GridScroll
 impl core::cmp::Eq for gui::grid::MouseKind
 impl core::cmp::Eq for gui::grid::Underline
 impl core::cmp::Eq for gui::heap::Heap
@@ -1879,6 +1883,7 @@ impl core::cmp::PartialEq for gui::grid::GridCell
 impl core::cmp::PartialEq for gui::grid::GridModel
 impl core::cmp::PartialEq for gui::grid::GridMouse
 impl core::cmp::PartialEq for gui::grid::GridPoint
+impl core::cmp::PartialEq for gui::grid::GridScroll
 impl core::cmp::PartialEq for gui::grid::MouseKind
 impl core::cmp::PartialEq for gui::grid::Underline
 impl core::cmp::PartialEq for gui::heap::Heap
@@ -2676,6 +2681,7 @@ impl core::fmt::Debug for gui::grid::GridCell
 impl core::fmt::Debug for gui::grid::GridModel
 impl core::fmt::Debug for gui::grid::GridMouse
 impl core::fmt::Debug for gui::grid::GridPoint
+impl core::fmt::Debug for gui::grid::GridScroll
 impl core::fmt::Debug for gui::grid::MouseKind
 impl core::fmt::Debug for gui::grid::Underline
 impl core::fmt::Debug for gui::hash::Fixed
@@ -3270,6 +3276,7 @@ impl core::marker::Copy for gui::grid::Cursor
 impl core::marker::Copy for gui::grid::CursorShape
 impl core::marker::Copy for gui::grid::GridMouse
 impl core::marker::Copy for gui::grid::GridPoint
+impl core::marker::Copy for gui::grid::GridScroll
 impl core::marker::Copy for gui::grid::MouseKind
 impl core::marker::Copy for gui::grid::Underline
 impl core::marker::Copy for gui::heap::Heap
@@ -3755,6 +3762,7 @@ impl core::marker::Freeze for gui::grid::GridCell
 impl core::marker::Freeze for gui::grid::GridModel
 impl core::marker::Freeze for gui::grid::GridMouse
 impl core::marker::Freeze for gui::grid::GridPoint
+impl core::marker::Freeze for gui::grid::GridScroll
 impl core::marker::Freeze for gui::grid::MouseKind
 impl core::marker::Freeze for gui::grid::Underline
 impl core::marker::Freeze for gui::hash::Fixed
@@ -4303,6 +4311,7 @@ impl core::marker::Send for gui::grid::GridCell
 impl core::marker::Send for gui::grid::GridModel
 impl core::marker::Send for gui::grid::GridMouse
 impl core::marker::Send for gui::grid::GridPoint
+impl core::marker::Send for gui::grid::GridScroll
 impl core::marker::Send for gui::grid::MouseKind
 impl core::marker::Send for gui::grid::Underline
 impl core::marker::Send for gui::hash::Fixed
@@ -4798,6 +4807,7 @@ impl core::marker::StructuralPartialEq for gui::grid::GridCell
 impl core::marker::StructuralPartialEq for gui::grid::GridModel
 impl core::marker::StructuralPartialEq for gui::grid::GridMouse
 impl core::marker::StructuralPartialEq for gui::grid::GridPoint
+impl core::marker::StructuralPartialEq for gui::grid::GridScroll
 impl core::marker::StructuralPartialEq for gui::grid::MouseKind
 impl core::marker::StructuralPartialEq for gui::grid::Underline
 impl core::marker::StructuralPartialEq for gui::heap::Heap
@@ -5295,6 +5305,7 @@ impl core::marker::Sync for gui::grid::GridCell
 impl core::marker::Sync for gui::grid::GridModel
 impl core::marker::Sync for gui::grid::GridMouse
 impl core::marker::Sync for gui::grid::GridPoint
+impl core::marker::Sync for gui::grid::GridScroll
 impl core::marker::Sync for gui::grid::MouseKind
 impl core::marker::Sync for gui::grid::Underline
 impl core::marker::Sync for gui::hash::Fixed
@@ -5861,6 +5872,7 @@ impl core::marker::Unpin for gui::grid::GridCell
 impl core::marker::Unpin for gui::grid::GridModel
 impl core::marker::Unpin for gui::grid::GridMouse
 impl core::marker::Unpin for gui::grid::GridPoint
+impl core::marker::Unpin for gui::grid::GridScroll
 impl core::marker::Unpin for gui::grid::MouseKind
 impl core::marker::Unpin for gui::grid::Underline
 impl core::marker::Unpin for gui::hash::Fixed
@@ -6463,6 +6475,7 @@ impl core::marker::UnsafeUnpin for gui::grid::GridCell
 impl core::marker::UnsafeUnpin for gui::grid::GridModel
 impl core::marker::UnsafeUnpin for gui::grid::GridMouse
 impl core::marker::UnsafeUnpin for gui::grid::GridPoint
+impl core::marker::UnsafeUnpin for gui::grid::GridScroll
 impl core::marker::UnsafeUnpin for gui::grid::MouseKind
 impl core::marker::UnsafeUnpin for gui::grid::Underline
 impl core::marker::UnsafeUnpin for gui::hash::Fixed
@@ -7035,6 +7048,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for gui::grid::GridCell
 impl core::panic::unwind_safe::RefUnwindSafe for gui::grid::GridModel
 impl core::panic::unwind_safe::RefUnwindSafe for gui::grid::GridMouse
 impl core::panic::unwind_safe::RefUnwindSafe for gui::grid::GridPoint
+impl core::panic::unwind_safe::RefUnwindSafe for gui::grid::GridScroll
 impl core::panic::unwind_safe::RefUnwindSafe for gui::grid::MouseKind
 impl core::panic::unwind_safe::RefUnwindSafe for gui::grid::Underline
 impl core::panic::unwind_safe::RefUnwindSafe for gui::hash::Fixed
@@ -7574,6 +7588,7 @@ impl core::panic::unwind_safe::UnwindSafe for gui::grid::GridCell
 impl core::panic::unwind_safe::UnwindSafe for gui::grid::GridModel
 impl core::panic::unwind_safe::UnwindSafe for gui::grid::GridMouse
 impl core::panic::unwind_safe::UnwindSafe for gui::grid::GridPoint
+impl core::panic::unwind_safe::UnwindSafe for gui::grid::GridScroll
 impl core::panic::unwind_safe::UnwindSafe for gui::grid::MouseKind
 impl core::panic::unwind_safe::UnwindSafe for gui::grid::Underline
 impl core::panic::unwind_safe::UnwindSafe for gui::hash::Fixed
@@ -9661,12 +9676,14 @@ pub const fn gui::gpu::GpuOptions::dual_source(self, bool) -> Self
 pub const fn gui::gpu::GpuOptions::max_pages(self, u32) -> Self
 pub const fn gui::grid::CellText::first(&self) -> char
 pub const fn gui::grid::CellText::new(char) -> Self
+pub const fn gui::grid::Grid::focus(self, gui::focus::FocusHandle) -> Self
 pub const fn gui::grid::Grid::font_family(self, gui::style::FontFamily) -> Self
 pub const fn gui::grid::Grid::font_size(self, f32) -> Self
 pub const fn gui::grid::Grid::named(self, &'static str) -> Self
 pub const fn gui::grid::Grid::selection_color(self, gui::color::Color) -> Self
 pub const fn gui::grid::GridModel::cols(&self) -> u16
 pub const fn gui::grid::GridModel::cursor(&self) -> gui::grid::Cursor
+pub const fn gui::grid::GridModel::scrollback(&self) -> (u32, u32)
 pub const fn gui::grid::GridModel::selection(&self) -> core::option::Option<(gui::grid::GridPoint, gui::grid::GridPoint)>
 pub const fn gui::grid::GridPoint::new(u16, u16) -> Self
 pub const fn gui::icon::SvgIcon::name(&self) -> &'static str
@@ -12285,6 +12302,7 @@ pub fn gui::element::Node<K>::icon_size<M>(self, impl gui::value::IntoValue<f32,
 pub fn gui::element::Node<K>::icon_size<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::element::Node<K>::icon_size<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::element::Node<K>::icon_size<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::element::Node<K>::ime_area(self, impl core::ops::function::Fn(gui::geometry::Bounds) -> gui::geometry::Bounds + 'static) -> Self
 pub fn gui::element::Node<K>::inert<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
 pub fn gui::element::Node<K>::inline<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
 pub fn gui::element::Node<K>::inline<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
@@ -14159,7 +14177,7 @@ pub fn gui::grid::Grid::into_element(self) -> gui::element::Element
 pub fn gui::grid::Grid::into_element(self) -> gui::element::Element
 pub fn gui::grid::Grid::on_key(self, impl core::ops::function::Fn(&gui::events::KeyEvent) -> bool + 'static) -> Self
 pub fn gui::grid::Grid::on_mouse(self, impl core::ops::function::Fn(gui::grid::GridMouse) + 'static) -> Self
-pub fn gui::grid::Grid::on_scroll(self, impl core::ops::function::Fn(i32) + 'static) -> Self
+pub fn gui::grid::Grid::on_scroll(self, impl core::ops::function::Fn(gui::grid::GridScroll) + 'static) -> Self
 pub fn gui::grid::Grid::on_size(self, impl core::ops::function::Fn(u16, u16) + 'static) -> Self
 pub fn gui::grid::Grid::on_text(self, impl core::ops::function::Fn(&str) + 'static) -> Self
 pub fn gui::grid::GridCell::clone(&self) -> gui::grid::GridCell
@@ -14176,6 +14194,7 @@ pub fn gui::grid::GridModel::row(&self, u16) -> core::option::Option<&[gui::grid
 pub fn gui::grid::GridModel::rows(&self) -> u16
 pub fn gui::grid::GridModel::set_cursor(&mut self, gui::grid::Cursor)
 pub fn gui::grid::GridModel::set_row(&mut self, u16, &[gui::grid::GridCell]) -> bool
+pub fn gui::grid::GridModel::set_scrollback(&mut self, u32, u32)
 pub fn gui::grid::GridModel::set_selection(&mut self, core::option::Option<(gui::grid::GridPoint, gui::grid::GridPoint)>)
 pub fn gui::grid::GridMouse::assert_fields_are_eq(&self)
 pub fn gui::grid::GridMouse::clone(&self) -> gui::grid::GridMouse
@@ -14189,6 +14208,10 @@ pub fn gui::grid::GridPoint::eq(&self, &gui::grid::GridPoint) -> bool
 pub fn gui::grid::GridPoint::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn gui::grid::GridPoint::hash<__H: core::hash::Hasher>(&self, &mut __H)
 pub fn gui::grid::GridPoint::partial_cmp(&self, &gui::grid::GridPoint) -> core::option::Option<core::cmp::Ordering>
+pub fn gui::grid::GridScroll::assert_fields_are_eq(&self)
+pub fn gui::grid::GridScroll::clone(&self) -> gui::grid::GridScroll
+pub fn gui::grid::GridScroll::eq(&self, &gui::grid::GridScroll) -> bool
+pub fn gui::grid::GridScroll::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn gui::grid::MouseKind::assert_fields_are_eq(&self)
 pub fn gui::grid::MouseKind::clone(&self) -> gui::grid::MouseKind
 pub fn gui::grid::MouseKind::eq(&self, &gui::grid::MouseKind) -> bool
@@ -19003,8 +19026,13 @@ pub gui::grid::GridMouse::button: core::option::Option<gui::layer::PointerButton
 pub gui::grid::GridMouse::kind: gui::grid::MouseKind
 pub gui::grid::GridMouse::mods: gui::events::Modifiers
 pub gui::grid::GridMouse::point: gui::grid::GridPoint
+pub gui::grid::GridMouse::pointer: gui::layer::PointerKind
 pub gui::grid::GridPoint::col: u16
 pub gui::grid::GridPoint::row: u16
+pub gui::grid::GridScroll::lines: i32
+pub gui::grid::GridScroll::mods: gui::events::Modifiers
+pub gui::grid::GridScroll::point: gui::grid::GridPoint
+pub gui::grid::GridScroll::pointer: gui::layer::PointerKind
 pub gui::grid::MouseKind::Drag
 pub gui::grid::MouseKind::Move
 pub gui::grid::MouseKind::Press
@@ -21294,6 +21322,7 @@ shape struct gui::grid::GridCell literal
 shape struct gui::grid::GridModel opaque private_fields
 shape struct gui::grid::GridMouse non_exhaustive
 shape struct gui::grid::GridPoint literal
+shape struct gui::grid::GridScroll non_exhaustive
 shape struct gui::hash::Fixed opaque private_fields
 shape struct gui::heap::Heap non_exhaustive
 shape struct gui::heap::ThreadHeap non_exhaustive

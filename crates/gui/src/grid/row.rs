@@ -21,6 +21,19 @@ pub(super) struct Font {
     pub(super) cell: CellMetrics,
 }
 
+/// How a grid draws its rows now, besides its model.
+#[derive(Clone, Debug)]
+pub(super) struct Look {
+    pub(super) font: Font,
+    pub(super) selection: Color,
+    /// A blinking cursor is in its shown half.
+    pub(super) blink_on: bool,
+    /// The grid has focus.
+    pub(super) focused: bool,
+    /// What an input method is composing, drawn at the cursor.
+    pub(super) preedit: Option<Arc<str>>,
+}
+
 /// The cursor as one row draws it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct RowCursor {
@@ -53,20 +66,39 @@ impl PartialEq for RowPicture {
 }
 
 impl RowPicture {
-    /// Row `y` of `m`, its cursor shown if `blink_on` or it does not blink.
-    pub(super) fn of(m: &GridModel, y: u16, font: Font, selection: Color, blink_on: bool) -> Drawing {
+    /// Row `y` of `m` as `look` has it: its cursor shown if it blinks in
+    /// its shown half or does not blink, hollow without focus; a
+    /// composition on the cursor's row laid over the cells from the
+    /// cursor, underlined, the cursor a bar after it.
+    pub(super) fn of(m: &GridModel, y: u16, look: &Look) -> Drawing {
         let c = m.cursor;
-        let cursor = (c.visible && c.point.row == y && (blink_on || !c.blinking)).then_some(RowCursor {
-            col: c.point.col,
-            shape: c.shape,
-            color: c.color,
-        });
+        let on_row = c.point.row == y;
+        let mut cursor =
+            (c.visible && on_row && (look.blink_on || !c.blinking || !look.focused)).then_some(RowCursor {
+                col: c.point.col,
+                shape: if look.focused {
+                    c.shape
+                } else {
+                    CursorShape::HollowBlock
+                },
+                color: c.color,
+            });
+        let mut cells = m.lines.get(usize::from(y)).map_or_else(|| Arc::from([]), Arc::clone);
+        if let Some(text) = look.preedit.as_deref().filter(|_| on_row) {
+            let (row, end) = composed(&cells, c.point.col, text);
+            cells = row.into();
+            cursor = (look.focused && usize::from(end) < cells.len()).then_some(RowCursor {
+                col: end,
+                shape: CursorShape::Bar,
+                color: c.color,
+            });
+        }
         Drawing::new(Self {
-            cells: m.lines.get(usize::from(y)).map_or_else(|| Arc::from([]), Arc::clone),
-            font,
+            cells,
+            font: look.font,
             cursor,
             selected: m.selected_in(y),
-            selection,
+            selection: look.selection,
             glyphs: Mutex::default(),
         })
     }
@@ -81,6 +113,82 @@ impl RowPicture {
             nowrap: true,
             ..ResolvedText::root(Color::BLACK)
         }
+    }
+}
+
+/// `cells` with `text` laid over them from column `at`, a cell (two for a
+/// wide character) for each character in the cell's colours at `at`,
+/// underlined; and the column after it.
+fn composed(cells: &[GridCell], at: u16, text: &str) -> (Vec<GridCell>, u16) {
+    let mut row = cells.to_vec();
+    let base = cells.get(usize::from(at)).cloned().unwrap_or_default();
+    let (fg, bg) = base.colors();
+    let style = GridCell {
+        fg,
+        bg,
+        underline: Underline::Single,
+        ..GridCell::default()
+    };
+    let mut col = usize::from(at);
+    let mut last: Option<usize> = None;
+    for ch in text.chars() {
+        let w = char_cells(ch);
+        if w == 0 {
+            if let Some(cell) = last.and_then(|i| row.get_mut(i)) {
+                cell.text.push(ch);
+            }
+            continue;
+        }
+        let wide = w == 2;
+        if let Some(cell) = row.get_mut(col) {
+            *cell = GridCell {
+                text: ch.into(),
+                wide,
+                ..style.clone()
+            };
+            last = Some(col);
+        }
+        if wide && let Some(cell) = row.get_mut(col.saturating_add(1)) {
+            *cell = style.clone();
+        }
+        col = col.saturating_add(usize::from(w));
+    }
+    (row, u16::try_from(col).unwrap_or(u16::MAX))
+}
+
+/// The cells `text` takes when composed at the cursor ([`composed`]).
+pub(super) fn preedit_width(text: &str) -> u16 {
+    text.chars()
+        .fold(0_u16, |n, c| n.saturating_add(u16::from(char_cells(c))))
+}
+
+/// The cells a character takes: 0 for a combining mark, a variation
+/// selector or a joiner; 2 for an East Asian wide character or an emoji;
+/// else 1 (Unicode's East Asian Width, its main ranges).
+fn char_cells(c: char) -> u8 {
+    match u32::from(c) {
+        0x0300..=0x036F
+        | 0x1AB0..=0x1AFF
+        | 0x1DC0..=0x1DFF
+        | 0x200B..=0x200F
+        | 0x20D0..=0x20FF
+        | 0xFE00..=0xFE0F
+        | 0xFE20..=0xFE2F => 0,
+        0x1100..=0x115F
+        | 0x2E80..=0x303E
+        | 0x3041..=0x33FF
+        | 0x3400..=0x4DBF
+        | 0x4E00..=0x9FFF
+        | 0xA000..=0xA4CF
+        | 0xAC00..=0xD7A3
+        | 0xF900..=0xFAFF
+        | 0xFE30..=0xFE4F
+        | 0xFF00..=0xFF60
+        | 0xFFE0..=0xFFE6
+        | 0x1F300..=0x1F64F
+        | 0x1F900..=0x1F9FF
+        | 0x20000..=0x3FFFD => 2,
+        _ => 1,
     }
 }
 

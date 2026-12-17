@@ -35,7 +35,9 @@ use std::time::Duration;
 use crate::color::Color;
 use crate::element::{Element, IntoElement, drawing};
 use crate::events::{ImeEvent, KeyEvent, Modifiers};
-use crate::layer::PointerButton;
+use crate::focus::FocusHandle;
+use crate::geometry::Bounds;
+use crate::layer::{PointerButton, PointerKind};
 use crate::reactive::{Computed, Effect, Signal};
 use crate::style::FontFamily;
 use crate::styled::Styled;
@@ -247,6 +249,7 @@ pub struct GridModel {
     lines: Vec<Arc<[GridCell]>>,
     cursor: Cursor,
     selection: Option<(GridPoint, GridPoint)>,
+    scrollback: (u32, u32),
 }
 
 impl GridModel {
@@ -259,6 +262,7 @@ impl GridModel {
             lines: (0..rows).map(|_| Arc::clone(&blank)).collect(),
             cursor: Cursor::default(),
             selection: None,
+            scrollback: (0, 0),
         }
     }
 
@@ -347,6 +351,21 @@ impl GridModel {
         self.selection = selection;
     }
 
+    /// How far back the rows shown are scrolled, and how many rows there
+    /// are above the screen to scroll back to: `(offset, history)`. The
+    /// grid shows it as a thumb on its right edge while `offset` is not 0
+    /// and while it is scrolled ([`Grid::on_scroll`]).
+    #[must_use]
+    pub const fn scrollback(&self) -> (u32, u32) {
+        self.scrollback
+    }
+
+    /// Set how far back the rows shown are scrolled (kept within
+    /// `history`) and how many rows there are to scroll back to.
+    pub fn set_scrollback(&mut self, offset: u32, history: u32) {
+        self.scrollback = (offset.min(history), history);
+    }
+
     /// The columns of row `y` the selection covers, `start..end`.
     fn selected_in(&self, y: u16) -> Option<(u16, u16)> {
         let (a, b) = self.selection?;
@@ -393,6 +412,25 @@ pub struct GridMouse {
     pub kind: MouseKind,
     /// The modifiers held as the button went down (none for a move).
     pub mods: Modifiers,
+    /// What pressed: a mouse, a pen, or a finger's tap (a finger's pan
+    /// scrolls instead, [`Grid::on_scroll`]).
+    pub pointer: PointerKind,
+}
+
+/// A scroll over a [`grid`]: the wheel or a trackpad, or a finger's pan.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct GridScroll {
+    /// Whole rows, positive towards the bottom (the pixels kept until they
+    /// make a row).
+    pub lines: i32,
+    /// The cell under the pointer or the finger, clamped to the grid.
+    pub point: GridPoint,
+    /// The modifiers held (none for a finger).
+    pub mods: Modifiers,
+    /// What scrolled: [`PointerKind::Mouse`] for the wheel or a trackpad,
+    /// [`PointerKind::Touch`] for a finger.
+    pub pointer: PointerKind,
 }
 
 type Handler<T> = Option<Rc<dyn Fn(T)>>;
@@ -407,11 +445,12 @@ pub struct Grid {
     size: f32,
     selection: Color,
     name: &'static str,
+    focus: Option<FocusHandle>,
     on_size: Handler<(u16, u16)>,
     on_key: Option<KeyHandler>,
     on_text: Option<TextHandler>,
     on_mouse: Handler<GridMouse>,
-    on_scroll: Handler<i32>,
+    on_scroll: Handler<GridScroll>,
 }
 
 /// A grid showing `model`: as many rows as it has, each a row of cells,
@@ -424,6 +463,7 @@ pub fn grid(model: Signal<GridModel>) -> Grid {
         size: 13.0,
         selection: Color::hex(0x3b_82_f6).opacity(0.4),
         name: "grid",
+        focus: None,
         on_size: None,
         on_key: None,
         on_text: None,
@@ -459,6 +499,15 @@ impl Grid {
         self
     }
 
+    /// Focus it through `handle` ([`FocusHandle::focus`]) and ask it
+    /// whether it has focus ([`FocusHandle::is_focused`]). Without focus
+    /// its cursor is drawn as a [`CursorShape::HollowBlock`] that does not
+    /// blink, whatever its shape.
+    pub const fn focus(mut self, handle: FocusHandle) -> Self {
+        self.focus = Some(handle);
+        self
+    }
+
     /// Called with how many columns and rows of cells fit its box, after
     /// layout, and again whenever that changes.
     pub fn on_size(mut self, f: impl Fn(u16, u16) + 'static) -> Self {
@@ -473,21 +522,24 @@ impl Grid {
         self
     }
 
-    /// Called with what an input method commits while it has focus.
+    /// Called with what an input method commits while it has focus. What
+    /// it composes meanwhile is drawn at the cursor, underlined, and its
+    /// candidates are placed there.
     pub fn on_text(mut self, f: impl Fn(&str) + 'static) -> Self {
         self.on_text = Some(Rc::new(f));
         self
     }
 
-    /// Called as the mouse presses, drags, releases and moves over it.
+    /// Called as the mouse presses, drags, releases and moves over it, and
+    /// as a finger taps it.
     pub fn on_mouse(mut self, f: impl Fn(GridMouse) + 'static) -> Self {
         self.on_mouse = Some(Rc::new(f));
         self
     }
 
-    /// Called with whole rows the wheel scrolled, positive towards the
-    /// bottom (the wheel's pixels kept until they make a row).
-    pub fn on_scroll(mut self, f: impl Fn(i32) + 'static) -> Self {
+    /// Called as the wheel, a trackpad or a finger's pan scrolls it, with
+    /// whole rows and where.
+    pub fn on_scroll(mut self, f: impl Fn(GridScroll) + 'static) -> Self {
         self.on_scroll = Some(Rc::new(f));
         self
     }
@@ -501,6 +553,7 @@ impl IntoElement for Grid {
             size,
             selection,
             name,
+            focus,
             on_size,
             on_key,
             on_text,
@@ -508,9 +561,12 @@ impl IntoElement for Grid {
             on_scroll,
         } = self;
         let cell = cell_metrics(family, size);
-        let blink = blink_phase(model);
+        let focus = focus.unwrap_or_default();
+        let blink = blink_phase(model, focus);
+        // What an input method composes, drawn at the cursor until it commits.
+        let preedit: Signal<Option<Arc<str>>> = Signal::new(None);
         let font = row::Font { family, size, cell };
-        let mut node = crate::layout::column(move |l| {
+        let rows = crate::layout::column(move |l| {
             l.each(
                 move || (0..model.with(GridModel::rows)).collect::<Vec<u16>>(),
                 |y| *y,
@@ -519,18 +575,48 @@ impl IntoElement for Grid {
                     l.fixed(
                         cell.height,
                         drawing(move || {
-                            let shown = blink.get();
-                            model.with(|m| row::RowPicture::of(m, y, font, selection, shown))
+                            let look = row::Look {
+                                font,
+                                selection,
+                                blink_on: blink.get(),
+                                focused: focus.is_focused(),
+                                preedit: preedit.get(),
+                            };
+                            model.with(|m| row::RowPicture::of(m, y, &look))
                         })
                         .named("grid-row"),
                     );
                 },
             );
-        })
-        .named(name)
-        .focusable()
-        .overflow(crate::style::Overflow::Hidden)
-        .cursor(crate::style::Cursor::Text);
+        });
+        // Whether it was scrolled in the last moment, which shows the thumb.
+        let scrolling = Signal::new(false);
+        let mut node = crate::element::div()
+            .named(name)
+            .track_focus(focus)
+            .position(crate::style::Position::Relative)
+            .overflow(crate::style::Overflow::Hidden)
+            .cursor(crate::style::Cursor::Text)
+            .child(rows)
+            .child(thumb(model, scrolling))
+            .ime_area(move |b| {
+                let (at, span) = (model.with_untracked(|m| m.cursor.point), preedit_cols(preedit));
+                Bounds {
+                    x: f32::from(at.col).mul_add(cell.width, b.x),
+                    y: f32::from(at.row).mul_add(cell.height, b.y),
+                    width: f32::from(span.max(1)) * cell.width,
+                    height: cell.height,
+                }
+            })
+            .on_ime(move |e| match e {
+                ImeEvent::Preedit(p) => preedit.set((!p.text.is_empty()).then(|| Arc::from(p.text.as_str()))),
+                ImeEvent::Commit(s) => {
+                    preedit.set(None);
+                    if let Some(f) = &on_text {
+                        f(s);
+                    }
+                }
+            });
         if let Some(f) = on_size {
             let last = Cell::new((0_u16, 0_u16));
             node = node.on_measured(move |p| {
@@ -543,30 +629,96 @@ impl IntoElement for Grid {
         if let Some(f) = on_key {
             node = node.on_key_down(move |e| f(e));
         }
-        if let Some(f) = on_text {
-            node = node.on_ime(move |e| {
-                if let ImeEvent::Commit(s) = e {
-                    f(s);
-                }
-            });
-        }
-        if let Some(f) = on_mouse {
-            node = mouse(node, model, cell, &f);
-        }
-        if let Some(f) = on_scroll {
+        let point = point_of(model, cell);
+        // Show the thumb, and hide it a moment after the last scroll.
+        let scrolled = {
+            let tick = Rc::new(Cell::new(0_u64));
+            move || {
+                let n = tick.get().wrapping_add(1);
+                tick.set(n);
+                scrolling.set(true);
+                let tick = Rc::clone(&tick);
+                crate::clock::after(THUMB_SHOWN, move || {
+                    if tick.get() == n {
+                        scrolling.set(false);
+                    }
+                });
+            }
+        };
+        let on_scroll: Handler<GridScroll> = on_scroll.map(|f| -> Rc<dyn Fn(GridScroll)> {
+            Rc::new(move |s: GridScroll| {
+                scrolled();
+                f(s);
+            })
+        });
+        if let Some(f) = on_scroll.clone() {
             let rest = Cell::new(0.0_f32);
             node = node.on_wheel(move |e| {
-                let px = rest.get() + e.dy;
-                let rows = (px / cell.height).trunc();
-                rest.set(rows.mul_add(-cell.height, px));
-                if rows != 0.0 {
-                    f(crate::convert::f32_to_i32(rows));
+                if let Some(lines) = whole_rows(&rest, e.dy, cell.height) {
+                    f(GridScroll {
+                        lines,
+                        point: point(e.x - e.bounds.x, e.y - e.bounds.y),
+                        mods: e.modifiers,
+                        pointer: PointerKind::Mouse,
+                    });
                 }
                 true
             });
         }
+        node = pointer(node, point, cell, on_mouse, on_scroll);
         node.into_element()
     }
+}
+
+/// How long the scroll thumb stays shown after the last scroll, as a
+/// virtual list's overlay scrollbar.
+const THUMB_SHOWN: Duration = Duration::from_millis(500);
+
+/// The scroll thumb of `model`: a bar at the right edge as tall as the rows
+/// shown are of all the rows, as far down as they are, shown while it is
+/// scrolled back or `scrolling`.
+fn thumb(model: Signal<GridModel>, scrolling: Signal<bool>) -> crate::Div {
+    // Its top and height, percent of the grid's box.
+    let place = move || {
+        model.with(|m| {
+            let (offset, history) = m.scrollback;
+            let rows = crate::convert::u32_to_f32(u32::from(m.rows()));
+            let all = rows + crate::convert::u32_to_f32(history);
+            let above = crate::convert::u32_to_f32(history.saturating_sub(offset));
+            (history > 0 && all > 0.0).then(|| (above / all * 100.0, rows / all * 100.0))
+        })
+    };
+    let shown = move || model.with(|m| m.scrollback.0 > 0) || scrolling.get();
+    crate::element::div()
+        .named("grid-thumb")
+        .position(crate::style::Position::Absolute)
+        .right(2.0)
+        .width(6.0)
+        .radius(3.0)
+        .background(Color::hex(0x80_80_80).opacity(0.6))
+        .top(move || crate::style::pct(place().map_or(0.0, |(top, _)| top)))
+        .height(move || crate::style::pct(place().map_or(0.0, |(_, h)| h)))
+        .display(move || {
+            if shown() && place().is_some() {
+                crate::style::Display::Block
+            } else {
+                crate::style::Display::None
+            }
+        })
+}
+
+/// The cells the composition takes at the cursor, none without one.
+fn preedit_cols(preedit: Signal<Option<Arc<str>>>) -> u16 {
+    preedit.with_untracked(|p| p.as_deref().map_or(0, row::preedit_width))
+}
+
+/// Whole rows of `cell` that `rest` plus `px` make, the remainder kept in
+/// `rest`; none while it makes none.
+fn whole_rows(rest: &Cell<f32>, px: f32, cell: f32) -> Option<i32> {
+    let px = rest.get() + px;
+    let rows = (px / cell).trunc();
+    rest.set(rows.mul_add(-cell, px));
+    (rows != 0.0).then(|| crate::convert::f32_to_i32(rows))
 }
 
 /// How many cells of `cell` fit `len`, at least one.
@@ -576,11 +728,11 @@ fn fit(len: f32, cell: f32) -> u16 {
         .max(1)
 }
 
-/// Whether a blinking cursor shows now: true while it does not blink,
-/// flipped every [`BLINK`] while it does.
-fn blink_phase(model: Signal<GridModel>) -> Signal<bool> {
+/// Whether a blinking cursor shows now: true while it does not blink or
+/// the grid has no focus, flipped every [`BLINK`] while it does.
+fn blink_phase(model: Signal<GridModel>, focus: FocusHandle) -> Signal<bool> {
     let shown = Signal::new(true);
-    let blinking = Computed::new(move || model.with(|m| m.cursor.visible && m.cursor.blinking));
+    let blinking = Computed::new(move || model.with(|m| m.cursor.visible && m.cursor.blinking) && focus.is_focused());
     // Runs again on each flip (it reads `shown`), and when the cursor starts
     // or stops blinking; its timer is cancelled as it runs again.
     let _blink = Effect::new(move || {
@@ -594,9 +746,9 @@ fn blink_phase(model: Signal<GridModel>) -> Signal<bool> {
     shown
 }
 
-/// The mouse handlers of `node`, telling `f` in cells.
-fn mouse(node: crate::Div, model: Signal<GridModel>, cell: CellMetrics, f: &Rc<dyn Fn(GridMouse)>) -> crate::Div {
-    let point = move |x: f32, y: f32| {
+/// The cell at `(x, y)` in a grid's box, clamped to the grid.
+fn point_of(model: Signal<GridModel>, cell: CellMetrics) -> impl Fn(f32, f32) -> GridPoint + Copy {
+    move |x: f32, y: f32| {
         let (cols, rows) = model.with_untracked(|m| (m.cols(), m.rows()));
         let at = |v: f32, size: f32, n: u16| {
             u16::try_from(crate::convert::f32_to_u32((v / size).floor().max(0.0)))
@@ -604,57 +756,126 @@ fn mouse(node: crate::Div, model: Signal<GridModel>, cell: CellMetrics, f: &Rc<d
                 .min(n.saturating_sub(1))
         };
         GridPoint::new(at(x, cell.width, cols), at(y, cell.height, rows))
-    };
+    }
+}
+
+/// The pointer handlers of `node`: the mouse and a pen to `mouse` in cells,
+/// a finger's tap to `mouse` and its pan to `scroll`.
+fn pointer(
+    node: crate::Div,
+    point: impl Fn(f32, f32) -> GridPoint + Copy + 'static,
+    cell: CellMetrics,
+    mouse: Handler<GridMouse>,
+    scroll: Handler<GridScroll>,
+) -> crate::Div {
+    if mouse.is_none() && scroll.is_none() {
+        return node;
+    }
+    // What is down: a contact's kind from the moment it touches until it
+    // lifts (its tap's press and release run in between), else the mouse.
+    let kind = Rc::new(Cell::new(PointerKind::Mouse));
     // The modifiers of the press a drag goes on from, while one is down.
     let held: Rc<Cell<Option<Modifiers>>> = Rc::default();
-    let send = move |kind, button, mods, (x, y): (f32, f32)| GridMouse {
-        point: point(x, y),
+    // Where a finger's pan was, and the pixels it moved short of a row.
+    let pan = Rc::new(Cell::new(0.0_f32));
+    let rest = Rc::new(Cell::new(0.0_f32));
+    let at = move |x: f32, y: f32, b: &Bounds| point(x - b.x, y - b.y);
+    let send = {
+        let mouse = mouse.clone();
+        move |m: GridMouse| {
+            if let Some(f) = &mouse {
+                f(m);
+            }
+        }
+    };
+    let ev = move |kind_now: PointerKind, kind: MouseKind, button, mods, point| GridMouse {
+        point,
         button,
         kind,
         mods,
+        pointer: kind_now,
     };
-    let (down, up, drag, moved, right) = (
-        (Rc::clone(f), Rc::clone(&held)),
-        (Rc::clone(f), Rc::clone(&held)),
-        (Rc::clone(f), Rc::clone(&held)),
-        (Rc::clone(f), Rc::clone(&held)),
-        Rc::clone(f),
-    );
+    let primary = Some(PointerButton::Primary);
+    let node = {
+        let kind = Rc::clone(&kind);
+        node.on_touch(move |e| match e.phase {
+            crate::events::TouchPhase::Started => kind.set(e.kind),
+            crate::events::TouchPhase::Moved => {}
+            crate::events::TouchPhase::Ended | crate::events::TouchPhase::Cancelled => kind.set(PointerKind::Mouse),
+        })
+    };
+    let (down, up, drag, moved, right) = (send.clone(), send.clone(), send.clone(), send.clone(), send);
+    let (k1, k2, k3, k4) = (Rc::clone(&kind), Rc::clone(&kind), Rc::clone(&kind), Rc::clone(&kind));
+    let (h1, h2, h3, h4) = (Rc::clone(&held), Rc::clone(&held), Rc::clone(&held), held);
     node.on_mouse_down(move |e| {
-        down.1.set(Some(e.modifiers));
-        let at = (e.x - e.bounds.x, e.y - e.bounds.y);
-        (down.0)(send(MouseKind::Press, Some(PointerButton::Primary), e.modifiers, at));
+        h1.set(Some(e.modifiers));
+        down(ev(
+            k1.get(),
+            MouseKind::Press,
+            primary,
+            e.modifiers,
+            at(e.x, e.y, &e.bounds),
+        ));
     })
     .on_click(move |e| {
-        if let Some(mods) = up.1.take() {
-            let at = (e.x - e.bounds.x, e.y - e.bounds.y);
-            (up.0)(send(MouseKind::Release, Some(PointerButton::Primary), mods, at));
+        if let Some(mods) = h2.take() {
+            up(ev(k2.get(), MouseKind::Release, primary, mods, at(e.x, e.y, &e.bounds)));
         }
     })
     .on_drag(move |e| {
-        let at = (e.x - e.bounds.x, e.y - e.bounds.y);
-        let Some(mods) = drag.1.get() else {
+        let here = at(e.x, e.y, &e.bounds);
+        if e.kind == PointerKind::Touch {
+            // A finger's pan scrolls, content following the finger.
+            match e.phase {
+                crate::events::DragPhase::Start => {
+                    pan.set(e.y);
+                    rest.set(0.0);
+                }
+                crate::events::DragPhase::Move => {
+                    let dy = pan.replace(e.y) - e.y;
+                    if let (Some(f), Some(lines)) = (&scroll, whole_rows(&rest, dy, cell.height)) {
+                        f(GridScroll {
+                            lines,
+                            point: here,
+                            mods: Modifiers::default(),
+                            pointer: PointerKind::Touch,
+                        });
+                    }
+                }
+                crate::events::DragPhase::End | crate::events::DragPhase::Cancel => {}
+            }
+            return;
+        }
+        let Some(mods) = h3.get() else {
             return;
         };
         match e.phase {
             crate::events::DragPhase::Start => {}
-            crate::events::DragPhase::Move => {
-                (drag.0)(send(MouseKind::Drag, Some(PointerButton::Primary), mods, at));
-            }
+            crate::events::DragPhase::Move => drag(ev(e.kind, MouseKind::Drag, primary, mods, here)),
             crate::events::DragPhase::End | crate::events::DragPhase::Cancel => {
-                drag.1.set(None);
-                (drag.0)(send(MouseKind::Release, Some(PointerButton::Primary), mods, at));
+                h3.set(None);
+                drag(ev(e.kind, MouseKind::Release, primary, mods, here));
             }
         }
     })
     .on_pointer_move(move |e| {
-        if moved.1.get().is_none() {
-            let at = (e.x - e.bounds.x, e.y - e.bounds.y);
-            (moved.0)(send(MouseKind::Move, None, Modifiers::default(), at));
+        if h4.get().is_none() {
+            moved(ev(
+                k3.get(),
+                MouseKind::Move,
+                None,
+                Modifiers::default(),
+                at(e.x, e.y, &e.bounds),
+            ));
         }
     })
     .on_secondary_click(move |e| {
-        let at = (e.x - e.bounds.x, e.y - e.bounds.y);
-        right(send(MouseKind::Press, Some(PointerButton::Secondary), e.modifiers, at));
+        right(ev(
+            k4.get(),
+            MouseKind::Press,
+            Some(PointerButton::Secondary),
+            e.modifiers,
+            at(e.x, e.y, &e.bounds),
+        ));
     })
 }

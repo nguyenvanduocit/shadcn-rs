@@ -19,19 +19,19 @@ fn arms(c: char) -> Option<Arms> {
         '━' => [0, 2, 0, 2],
         '│' => [1, 0, 1, 0],
         '┃' => [2, 0, 2, 0],
-        '┌' | '╭' => [0, 1, 1, 0],
+        '┌' => [0, 1, 1, 0],
         '┍' => [0, 2, 1, 0],
         '┎' => [0, 1, 2, 0],
         '┏' => [0, 2, 2, 0],
-        '┐' | '╮' => [0, 0, 1, 1],
+        '┐' => [0, 0, 1, 1],
         '┑' => [0, 0, 1, 2],
         '┒' => [0, 0, 2, 1],
         '┓' => [0, 0, 2, 2],
-        '└' | '╰' => [1, 1, 0, 0],
+        '└' => [1, 1, 0, 0],
         '┕' => [1, 2, 0, 0],
         '┖' => [2, 1, 0, 0],
         '┗' => [2, 2, 0, 0],
-        '┘' | '╯' => [1, 0, 0, 1],
+        '┘' => [1, 0, 0, 1],
         '┙' => [1, 0, 0, 2],
         '┚' => [2, 0, 0, 1],
         '┛' => [2, 0, 0, 2],
@@ -142,15 +142,33 @@ fn block(c: char) -> Option<(&'static [[u8; 4]], f32)> {
     })
 }
 
+/// The arms of a rounded corner, which turns on a quarter circle:
+/// `╭ ╮ ╰ ╯`, as light corners.
+fn rounded(c: char) -> Option<Arms> {
+    Some(match c {
+        '╭' => [0, 1, 1, 0],
+        '╮' => [0, 0, 1, 1],
+        '╰' => [1, 1, 0, 0],
+        '╯' => [1, 0, 0, 1],
+        _ => return None,
+    })
+}
+
 /// Whether `c` is drawn here rather than by a font.
 pub(super) fn drawn(c: char) -> bool {
-    arms(c).is_some() || block(c).is_some()
+    arms(c).is_some() || rounded(c).is_some() || block(c).is_some()
 }
 
 /// Draw `c` into `cell` (its edges on device pixels) in `color`, at
 /// `scale`; `width` is the cell's width, which sets the line thickness.
 pub(super) fn draw(c: char, cell: Bounds, width: f32, scale: f32, color: Color, out: &mut Vec<Item>) {
     let snap = |v: f32| (v * scale).round() / scale;
+    // A light line is a tenth of the cell's width, at least a device pixel.
+    let light = snap(width / 10.0).max(1.0 / scale);
+    if let Some(arms) = rounded(c) {
+        corner(arms, cell, light, snap, color, out);
+        return;
+    }
     let mut fill = |x0: f32, y0: f32, x1: f32, y1: f32, color: Color| {
         let (x0, y0, x1, y1) = (snap(x0), snap(y0), snap(x1), snap(y1));
         if x1 > x0 && y1 > y0 {
@@ -176,8 +194,6 @@ pub(super) fn draw(c: char, cell: Bounds, width: f32, scale: f32, color: Color, 
     let Some([up, right, down, left]) = arms(c) else {
         return;
     };
-    // A light line is a tenth of the cell's width, at least a device pixel.
-    let light = snap(width / 10.0).max(1.0 / scale);
     let thick = |w: u8| if w == 2 { light * 2.0 } else { light };
     let (cx, cy) = (snap(cell.x + cell.width / 2.0), snap(cell.y + cell.height / 2.0));
     let (right_edge, bottom) = (cell.right(), cell.bottom());
@@ -212,4 +228,44 @@ pub(super) fn draw(c: char, cell: Bounds, width: f32, scale: f32, color: Color, 
     };
     horizontal(left, cell.x, cx + across_v);
     horizontal(right, cx - across_v, right_edge);
+}
+
+/// A rounded corner with `arms` (one vertical, one horizontal) in `cell`:
+/// each arm straight from the cell's edge, then a quarter circle of half
+/// the cell's width between them, stroked `light` wide down the same
+/// centre lines a square corner's arms take, so it joins its neighbours.
+fn corner(arms: Arms, cell: Bounds, light: f32, snap: impl Fn(f32) -> f32, color: Color, out: &mut Vec<Item>) {
+    let [up, right, ..] = arms;
+    // In the cell's own coordinates, the centre lines on device pixels.
+    let cx = snap(cell.x + cell.width / 2.0) - cell.x;
+    let cy = snap(cell.y + cell.height / 2.0) - cell.y;
+    let r = cell.width / 2.0;
+    // The vertical arm's end at the edge, and where it turns; likewise the
+    // horizontal arm's.
+    let (v_edge, v_turn) = if up > 0 { (0.0, cy - r) } else { (cell.height, cy + r) };
+    let (h_edge, h_turn) = if right > 0 { (cell.width, cx + r) } else { (0.0, cx - r) };
+    // A quarter circle as a cubic: its controls `KAPPA` of the radius from
+    // each end towards the corner.
+    const KAPPA: f32 = 0.552_284_8;
+    let path = crate::figure::PathBuilder::default()
+        .move_to(cx, v_edge)
+        .line_to(cx, v_turn)
+        .cubic_to(
+            cx,
+            (cy - v_turn).mul_add(KAPPA, v_turn),
+            (cx - h_turn).mul_add(KAPPA, h_turn),
+            cy,
+            h_turn,
+            cy,
+        )
+        .line_to(h_edge, cy)
+        .build();
+    out.push(Item::Path {
+        origin: (cell.x, cell.y),
+        path,
+        style: crate::figure::PathStyle::stroke(
+            crate::scene::Gradient::Solid(color),
+            crate::figure::Stroke::new(light),
+        ),
+    });
 }
