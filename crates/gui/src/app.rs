@@ -142,6 +142,11 @@ pub struct Pipeline {
     frames: u64,
     causes: Vec<String>,
     size: (f32, f32),
+    /// Points of the window's bottom the on-screen keyboard covers: the
+    /// tree is laid out above it (the viewport resized, as a browser does),
+    /// so the page and every layer keep clear of it with no part of the app
+    /// asking.
+    keyboard: f32,
     overlay: bool,
     /// A frame is due that only the pipeline knows of (a rehover, a pull
     /// taken in, what routing asked, a composited motion's end, the HUD's
@@ -340,6 +345,7 @@ impl Pipeline {
             frames: 0,
             causes: Vec::new(),
             size: (0.0, 0.0),
+            keyboard: 0.0,
             overlay: false,
             dirty: false,
             animating: false,
@@ -1293,7 +1299,7 @@ impl Pipeline {
             self.tree.invalidate_all();
         }
         let (size, state, motion, text, tree) = (
-            self.size,
+            (self.size.0, (self.size.1 - self.keyboard).max(0.0)),
             self.input_state.state(),
             &mut self.motion,
             &mut self.text,
@@ -2661,16 +2667,27 @@ impl WindowHandler for Live {
         let signal = self.chrome;
         self.pipeline.turn_with(|p, t| {
             p.window_active_in(t, chrome.active);
-            let buttons = chrome.window_buttons.map(|[x, y, width, height]| {
-                use crate::convert::u32_to_f32 as f;
-                crate::Bounds {
-                    x: f(x),
-                    y: f(y),
-                    width: f(width),
-                    height: f(height),
-                }
+            use crate::convert::u32_to_f32 as f;
+            let buttons = chrome.window_buttons.map(|[x, y, width, height]| crate::Bounds {
+                x: f(x),
+                y: f(y),
+                width: f(width),
+                height: f(height),
             });
             crate::environment::put_window_buttons(t, buttons);
+            let keyboard = f(chrome.keyboard);
+            let safe = chrome.safe_area.map(|[top, right, bottom, left]| crate::Edges {
+                top: f(top),
+                right: f(right),
+                bottom: (f(bottom) - keyboard).max(0.0),
+                left: f(left),
+            });
+            crate::environment::put_safe_area(t, safe);
+            crate::environment::put_keyboard_inset(t, keyboard);
+            if keyboard != p.keyboard {
+                p.keyboard = keyboard;
+                p.dirty = true;
+            }
             signal.set(chrome);
         });
         true

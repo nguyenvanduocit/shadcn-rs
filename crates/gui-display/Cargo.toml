@@ -74,3 +74,12 @@ x11-dl = "2.21"
 [[test]]
 name = "live"
 harness = false
+
+# iOS: UIKit's on-screen keyboard (its frame notifications, the main
+# screen's bounds), through objc2's generated bindings.
+[target.'cfg(target_os = "ios")'.dependencies]
+objc2 = "0.6"
+block2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSDictionary", "NSGeometry", "NSNotification", "NSObject", "NSOperation", "NSString", "NSValue"] }
+objc2-ui-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "UIGeometry", "UIResponder", "UIScreen", "UIView", "UIWindow"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes"] }

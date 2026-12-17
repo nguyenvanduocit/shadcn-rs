@@ -30,6 +30,9 @@ mod app;
 mod counts;
 pub mod edid;
 pub mod gamut;
+#[cfg(target_os = "ios")]
+mod ios;
+mod keyboard;
 #[cfg(target_os = "macos")]
 mod macos;
 mod scroll;
@@ -38,10 +41,15 @@ mod ticks;
 mod x11;
 
 pub use app::{AppActivity, Reopen, app_active, on_reopen, watch_activity};
+pub use keyboard::{KeyboardWatch, watch_keyboard};
 pub use scroll::{Scroll, ScrollModifiers, ScrollPhase, ScrollTap, tap_scrolls};
 
 #[cfg(target_os = "macos")]
 pub use counts::thread_instructions;
+#[cfg(all(target_os = "macos", feature = "testing"))]
+pub use macos::may_post_hid_events;
+#[cfg(target_os = "macos")]
+pub use macos::{DragCounts, WindowDrag, drag_counts, drag_window, own_title_bar_drags, title_bar_double_click};
 #[cfg(all(target_os = "macos", feature = "testing"))]
 pub use macos::{
     LayerGeometry, ResizePointer, ResizeWindow, layer_geometry, poll_mouse_resize_check, set_frame,
@@ -49,13 +57,8 @@ pub use macos::{
 };
 #[cfg(target_os = "macos")]
 pub use macos::{
-    ResizeLayers, host_ticks, host_timebase, show_unified_toolbar, transaction, unified_title_bar,
-    window_buttons,
+    ResizeLayers, host_ticks, host_timebase, show_unified_toolbar, transaction, unified_title_bar, window_buttons,
 };
-#[cfg(target_os = "macos")]
-pub use macos::{DragCounts, WindowDrag, drag_counts, drag_window, own_title_bar_drags, title_bar_double_click};
-#[cfg(all(target_os = "macos", feature = "testing"))]
-pub use macos::may_post_hid_events;
 
 /// What a double click on a window's title bar does, by the user's
 /// setting (macOS's `AppleActionOnDoubleClick`, System Settings, Desktop &

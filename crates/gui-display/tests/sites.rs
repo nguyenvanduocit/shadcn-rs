@@ -9,7 +9,7 @@
 /// declarations (extern blocks, impls, functions) it may hold. Each of them
 /// is lifted by one `#[expect(unsafe_code, …)]` on its own function or
 /// extern block, so the count of those is the sum.
-const SITES: [(&str, &str, usize, usize); 9] = [
+const SITES: [(&str, &str, usize, usize); 11] = [
     ("lib.rs", include_str!("../src/lib.rs"), 0, 0),
     ("app.rs", include_str!("../src/app.rs"), 0, 0),
     // Site 21: the thread_selfcounts declaration.
@@ -18,6 +18,10 @@ const SITES: [(&str, &str, usize, usize); 9] = [
     ("gamut.rs", include_str!("../src/gamut.rs"), 0, 0),
     ("edid.rs", include_str!("../src/edid.rs"), 0, 0),
     ("scroll.rs", include_str!("../src/scroll.rs"), 0, 0),
+    ("keyboard.rs", include_str!("../src/keyboard.rs"), 0, 0),
+    // Sites 29–34: the notification a keyboard block is handed, UIKit's keyboard notification name and frame key,
+    // the observer's registration and removal, and the keyboard frame unboxed from its NSValue.
+    ("ios.rs", include_str!("../src/ios.rs"), 6, 0),
     // Sites 1–9 and 12–19, the ColorSync declaration, the Mach clock declaration (20), the two application
     // activity notification names (22, 23), the reopen handler's registration (25), the title-bar strip's
     // `mouseDownCanMoveWindow` added to winit's view class (26), the title bar a window button sits in (27) and the

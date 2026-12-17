@@ -398,6 +398,9 @@ pub(crate) enum UserEvent {
     /// The application became active (`true`) or stopped being active
     /// ([`gui_display::watch_activity`]).
     Activity(bool),
+    /// The on-screen keyboard now covers this many points from the bottom
+    /// of the screen ([`gui_display::watch_keyboard`]).
+    Keyboard(f64),
     /// The user asked the running app to reopen, a click on its Dock icon
     /// ([`gui_display::on_reopen`]): a hidden window shows again.
     Reopen,
@@ -1733,6 +1736,7 @@ struct WindowState {
     _scrolls: Option<gui_display::ScrollTap>,
     /// The application's activity, told while the window lives.
     _activity: Option<gui_display::AppActivity>,
+    _keyboard: Option<gui_display::KeyboardWatch>,
     /// Reopens taken while the window lives, when closing hides it.
     _reopen: Option<gui_display::Reopen>,
     window: Arc<Window>,
@@ -1952,6 +1956,9 @@ struct Platform {
     /// The application is active ([`gui_display::app_active`]): with
     /// [`Self::focused`], whether the window has the keyboard focus.
     app_active: bool,
+    /// Points of the screen the on-screen keyboard covers from its bottom
+    /// (`UserEvent::Keyboard`), told with the decorations.
+    keyboard: f64,
     /// The OS's displays (ADR-0029), where it reads them: made with the
     /// window, on this thread, which owns them.
     displays: Option<gui_display::Displays>,
@@ -2065,6 +2072,7 @@ pub(crate) fn run_field_until_closed_with(
         forced: forced_decorations(),
         focused: true,
         app_active: true,
+        keyboard: 0.0,
         displays: None,
         told: Told::default(),
         tapped: Rc::default(),
@@ -2290,19 +2298,48 @@ fn on_display(
     }
 }
 
+/// The insets of `window` the system draws over for good, in points: on
+/// iOS, where the surface covers the whole screen, around winit's safe
+/// area (status bar, notch, home indicator); none elsewhere. The on-screen
+/// keyboard is told apart (`Chrome::keyboard`).
+fn safe_area(window: &Window) -> Option<[u32; 4]> {
+    #[cfg(target_os = "ios")]
+    {
+        // In points (logical) and floats throughout: an inset is a
+        // difference of two rectangles' edges, never below zero.
+        let scale = window.scale_factor();
+        let inner = window.inner_position().ok()?.to_logical::<f64>(scale);
+        let outer = window.outer_position().ok()?.to_logical::<f64>(scale);
+        let inner_size = window.inner_size().to_logical::<f64>(scale);
+        let outer_size = window.outer_size().to_logical::<f64>(scale);
+        let top = inner.y - outer.y;
+        let left = inner.x - outer.x;
+        let bottom = outer_size.height - inner_size.height - top;
+        let right = outer_size.width - inner_size.width - left;
+        let points = |v: f64| u32::try_from(crate::convert::f64_to_u64(v.max(0.0).round())).unwrap_or(0);
+        let insets = [points(top), points(right), points(bottom), points(left)];
+        (insets != [0; 4]).then_some(insets)
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        let _ = window;
+        None
+    }
+}
+
 fn native_of(window: &Window) -> Option<u32> {
     #[cfg(target_os = "macos")]
     {
         use winit::platform::macos::MonitorHandleExtMacOS;
         window.current_monitor().map(|m| m.native_id())
     }
-    #[cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))]
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
     {
         use winit::platform::x11::MonitorHandleExtX11;
         window.current_monitor().map(|m| m.native_id())
     }
     // No displays are read here yet (ADR-0029): no handle names one.
-    #[cfg(not(any(target_os = "macos", all(unix, not(target_os = "android")))))]
+    #[cfg(not(any(target_os = "macos", all(unix, not(any(target_os = "ios", target_os = "android"))))))]
     {
         window.current_monitor().and(None)
     }
@@ -2612,6 +2649,8 @@ impl Platform {
             dark: w.theme() == Some(Theme::Dark),
             resizable: w.is_resizable(),
             window_buttons: self.window_buttons(w),
+            safe_area: safe_area(w),
+            keyboard: u32::try_from(crate::convert::f64_to_u64(self.keyboard.max(0.0).round())).unwrap_or(0),
         };
         if chrome != self.chrome {
             #[cfg(target_os = "macos")]
@@ -2671,6 +2710,15 @@ impl Platform {
         s.window.set_visible(shown);
         s.visible = shown;
         self.tell(Said::Visible(shown));
+    }
+
+    /// The window cannot run: the error ends `run` with it. On iOS the event
+    /// loop never returns, so the error is also written out where it happens.
+    fn fail(&mut self, event_loop: &ActiveEventLoop, error: String) {
+        #[cfg(target_os = "ios")]
+        eprintln!("gui: {error}");
+        self.error = Some(error);
+        event_loop.exit();
     }
 
     fn close(&self, event_loop: &ActiveEventLoop) {
@@ -2841,9 +2889,12 @@ impl ApplicationHandler<UserEvent> for Platform {
         // be before the window first shows.
         let attrs = WindowAttributes::default()
             .with_title(self.title.clone())
-            .with_inner_size(LogicalSize::new(1280.0, 820.0))
             .with_visible(false)
             .with_active(!self.hooks.open_inactive);
+        // On iOS the window is its screen: a size asked for becomes the
+        // window's frame there, larger than the screen it shows on.
+        #[cfg(not(target_os = "ios"))]
+        let attrs = attrs.with_inner_size(LogicalSize::new(1280.0, 820.0));
         #[cfg(target_os = "macos")]
         let attrs = if self.hooks.title_bar != TitleBar::Native {
             use winit::platform::macos::WindowAttributesExtMacOS;
@@ -2857,8 +2908,7 @@ impl ApplicationHandler<UserEvent> for Platform {
         let window = match event_loop.create_window(attrs) {
             Ok(w) => Arc::new(w),
             Err(e) => {
-                self.error = Some(format!("create_window: {e}"));
-                event_loop.exit();
+                self.fail(event_loop, format!("create_window: {e}"));
                 return;
             }
         };
@@ -2892,8 +2942,7 @@ impl ApplicationHandler<UserEvent> for Platform {
         let gpu = match GpuRenderer::for_window(Arc::clone(&window)) {
             Ok(r) => r,
             Err(e) => {
-                self.error = Some(format!("no GPU to paint the window on: {e}"));
-                event_loop.exit();
+                self.fail(event_loop, format!("no GPU to paint the window on: {e}"));
                 return;
             }
         };
@@ -2948,8 +2997,7 @@ impl ApplicationHandler<UserEvent> for Platform {
         ) {
             Ok(t) => t,
             Err(e) => {
-                self.error = Some(format!("cannot start the UI and render threads: {e}"));
-                event_loop.exit();
+                self.fail(event_loop, format!("cannot start the UI and render threads: {e}"));
                 return;
             }
         };
@@ -2984,6 +3032,10 @@ impl ApplicationHandler<UserEvent> for Platform {
             wake.send_event(UserEvent::Activity(active)).ok();
         });
         let wake = self.proxy.clone();
+        let keyboard = gui_display::watch_keyboard(move |covered| {
+            wake.send_event(UserEvent::Keyboard(covered)).ok();
+        });
+        let wake = self.proxy.clone();
         let reopen = (self.hooks.close == CloseAction::Hide)
             .then(|| {
                 gui_display::on_reopen(move || {
@@ -2997,6 +3049,7 @@ impl ApplicationHandler<UserEvent> for Platform {
             threads,
             _scrolls: scrolls,
             _activity: activity,
+            _keyboard: keyboard,
             _reopen: reopen,
             resize,
             #[cfg(target_os = "macos")]
@@ -3193,6 +3246,10 @@ impl ApplicationHandler<UserEvent> for Platform {
             }
             UserEvent::Activity(active) => {
                 self.app_active = active;
+                self.follow_chrome();
+            }
+            UserEvent::Keyboard(covered) => {
+                self.keyboard = covered;
                 self.follow_chrome();
             }
             UserEvent::Reopen => self.show(true),
@@ -3444,7 +3501,8 @@ impl Offscreen {
     pub fn resize(&mut self, size: (u32, u32), scale: f32) {
         let now = Instant::now();
         let shown = self.threads.presented.seen_at(clock::nanos(now));
-        self.threads.told(Said::Resized { size, scale }, now, shown, self.recording);
+        self.threads
+            .told(Said::Resized { size, scale }, now, shown, self.recording);
     }
 
     /// Turn the wheel at the pointer by `delta` (a trackpad's when `precise`).

@@ -65,6 +65,46 @@ pub(crate) fn put_window_buttons(t: &Turn, at: Option<crate::Bounds>) {
     commit(t, |c| s.window_buttons.put(at, c));
 }
 
+/// What of the current window the system draws over, in logical pixels
+/// from each edge (tracked): a phone's status bar, notch and home
+/// indicator. `None` where nothing is; content that must stay readable and
+/// pressable is padded by it, as CSS `env(safe-area-inset-*)`. While the
+/// on-screen keyboard shows, the window is laid out above it and the
+/// bottom inset is what the keyboard leaves of it, `max(0, inset -
+/// keyboard)` (Flutter's `MediaQueryData.padding`): usually none.
+#[must_use]
+pub fn safe_area() -> Option<crate::Edges<f32>> {
+    crate::focus::window_signals().safe_area.get()
+}
+
+/// The system draws over the current window's `insets`, in the turn `t`.
+pub(crate) fn put_safe_area(t: &Turn, insets: Option<crate::Edges<f32>>) {
+    // Under a closed window's code after its close, no window (D083).
+    let Some(s) = crate::focus::window_signals_to_write() else {
+        return;
+    };
+    commit(t, |c| s.safe_area.put(insets, c));
+}
+
+/// Points of the window's bottom the on-screen keyboard covers (tracked):
+/// 0 while it is hidden and where there is none. The window is already laid
+/// out above it, so content needs it only to know the keyboard is there
+/// (as Flutter's `MediaQueryData.viewInsets`).
+#[must_use]
+pub fn keyboard_inset() -> f32 {
+    crate::focus::window_signals().keyboard.get()
+}
+
+/// The on-screen keyboard covers `points` of the current window's bottom,
+/// in the turn `t`.
+pub(crate) fn put_keyboard_inset(t: &Turn, points: f32) {
+    // Under a closed window's code after its close, no window (D083).
+    let Some(s) = crate::focus::window_signals_to_write() else {
+        return;
+    };
+    commit(t, |c| s.keyboard.put(points, c));
+}
+
 /// Whether motion is reduced (tracked).
 #[must_use]
 pub fn reduced_motion() -> bool {

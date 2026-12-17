@@ -869,11 +869,17 @@ fn told_text(t: &Told) -> String {
             let buttons = c
                 .window_buttons
                 .map(|b| format!("buttons{}", b.map(|v| v.to_string()).join(",")));
+            let safe = c
+                .safe_area
+                .map(|b| format!("safe{}", b.map(|v| v.to_string()).join(",")));
+            let keyboard = (c.keyboard > 0).then(|| format!("keyboard{}", c.keyboard));
             let flags: Vec<&str> = CHROME_FLAGS
                 .iter()
                 .zip(on)
                 .filter_map(|(n, on)| on.then_some(*n))
                 .chain(buttons.as_deref())
+                .chain(safe.as_deref())
+                .chain(keyboard.as_deref())
                 .collect();
             let flags = if flags.is_empty() {
                 "none".to_owned()
@@ -943,6 +949,19 @@ fn parse_told(w: &[&str]) -> Result<Option<Told>, String> {
                         .collect::<Result<_, _>>()
                         .map_err(|_| format!("not window buttons: {flag}"))?;
                     c.window_buttons = Some(at.try_into().map_err(|_| format!("not window buttons: {flag}"))?);
+                    continue;
+                }
+                if let Some(points) = flag.strip_prefix("keyboard") {
+                    c.keyboard = points.parse().map_err(|_| format!("not a keyboard inset: {flag}"))?;
+                    continue;
+                }
+                if let Some(insets) = flag.strip_prefix("safe") {
+                    let insets: Vec<u32> = insets
+                        .split(',')
+                        .map(str::parse)
+                        .collect::<Result<_, _>>()
+                        .map_err(|_| format!("not a safe area: {flag}"))?;
+                    c.safe_area = Some(insets.try_into().map_err(|_| format!("not a safe area: {flag}"))?);
                     continue;
                 }
                 let on = match flag {
@@ -2568,6 +2587,8 @@ mod tests {
             title: "cove".to_owned(),
             active: true,
             window_buttons: Some([19, 19, 60, 14]),
+            safe_area: Some([47, 0, 34, 0]),
+            keyboard: 336,
             ..crate::window::Chrome::default()
         };
         let told = Event::Told(Told::Chrome(chrome));

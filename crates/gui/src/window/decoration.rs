@@ -84,6 +84,13 @@ pub struct Chrome {
     /// width, height]` in points. `None` with a native or client-drawn bar,
     /// and in full screen.
     pub window_buttons: Option<[u32; 4]>,
+    /// What of the window the system draws over for good (a phone's status
+    /// bar, notch and home indicator): `[top, right, bottom, left]` in
+    /// points. `None` where nothing is drawn over the app.
+    pub safe_area: Option<[u32; 4]>,
+    /// Points of the window's bottom the on-screen keyboard covers while it
+    /// shows; 0 when it does not (and where there is none).
+    pub keyboard: u32,
 }
 
 impl Chrome {
