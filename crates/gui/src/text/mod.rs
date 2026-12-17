@@ -803,7 +803,7 @@ impl TextSystem {
             family_names: Scratch::default(),
             scratch: DrawScratch::default(),
             pinned: Map::default(),
-            whole_origins: cfg!(all(unix, not(target_os = "macos"))),
+            whole_origins: cfg!(all(unix, not(any(target_os = "macos", target_os = "ios")))),
             units: Units::default(),
             trims: Vec::new(),
             apart_order: Vec::new(),

@@ -51,12 +51,12 @@ testing = ["objc2-app-kit/NSGraphicsContext", "objc2-core-graphics/CGEvent", "ob
 objc2 = "0.6"
 block2 = "0.6"
 # NSUserDefaults: the title-bar double-click setting (`AppleActionOnDoubleClick`, WINDOW-DRAG).
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSAppleEventManager", "NSArray", "NSData", "NSDate", "NSDictionary", "NSEnumerator", "NSGeometry", "NSNotification", "NSNull", "NSObject", "NSOperation", "NSProcessInfo", "NSString", "NSUserDefaults", "NSValue"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSAppleEventManager", "NSArray", "NSData", "NSDate", "NSDictionary", "NSEnumerator", "NSGeometry", "NSNotification", "NSNull", "NSObject", "NSOperation", "NSProcessInfo", "NSString", "NSURL", "NSUserDefaults", "NSValue"] }
 # NSEvent: a local monitor takes each scroll event to the app's window
 # whole, its phases and time (the toolkit's wheel events carry them; winit
 # 0.30 folds them into one); NSWindow and NSView, the window it goes to and
 # where it is in that window's content.
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "block2", "NSApplication", "NSColorSpace", "NSEvent", "NSGraphics", "NSResponder", "NSButton", "NSControl", "NSScreen", "NSToolbar", "NSView", "NSWindow", "objc2-core-foundation", "objc2-core-graphics", "objc2-quartz-core"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "block2", "NSApplication", "NSBitmapImageRep", "NSColorSpace", "NSEvent", "NSGraphics", "NSImageRep", "NSPasteboard", "NSResponder", "NSButton", "NSWorkspace", "NSControl", "NSScreen", "NSToolbar", "NSView", "NSWindow", "objc2-core-foundation", "objc2-core-graphics", "objc2-quartz-core"] }
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes", "CFUUID"] }
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGDirectDisplay"] }
 objc2-core-video = { version = "0.3", default-features = false, features = ["std", "CVBase", "CVDisplayLink", "CVHostTime", "CVReturn", "objc2-core-graphics"] }
@@ -67,7 +67,7 @@ objc2-quartz-core = { version = "0.3", default-features = false, features = ["st
 # connection through libX11-xcb, which x11-dl loads), and a connection of our
 # own, in safe Rust, that only hears RandR's notifications. Both crates and
 # these features are winit's already.
-[target.'cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))'.dependencies]
+[target.'cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))'.dependencies]
 x11rb = { version = "0.13", features = ["randr", "allow-unsafe-code", "dl-libxcb"] }
 x11-dl = "2.21"
 
@@ -75,11 +75,10 @@ x11-dl = "2.21"
 name = "live"
 harness = false
 
-# iOS: UIKit's on-screen keyboard (its frame notifications, the main
-# screen's bounds), through objc2's generated bindings.
+# iOS: UIKit's on-screen keyboard (its frame notifications) and the general
+# pasteboard, through objc2's generated bindings.
 [target.'cfg(target_os = "ios")'.dependencies]
 objc2 = "0.6"
 block2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSDictionary", "NSGeometry", "NSNotification", "NSObject", "NSOperation", "NSString", "NSValue"] }
-objc2-ui-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "UIGeometry", "UIResponder", "UIScreen", "UIView", "UIWindow"] }
-objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-core-foundation", "NSData", "NSDictionary", "NSGeometry", "NSNotification", "NSObject", "NSOperation", "NSString", "NSURL", "NSValue"] }
+objc2-ui-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-core-foundation", "UIApplication", "UIPasteboard", "UIResponder", "UIView", "UIWindow"] }

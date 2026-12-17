@@ -168,7 +168,10 @@ pub fn parse_rgba(value: &str) -> Option<Subpixel> {
 
 /// One XSETTINGS value.
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg(any(test, all(unix, not(target_os = "macos"), not(target_os = "android"))))]
+#[cfg(any(
+    test,
+    all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android")))
+))]
 pub(crate) enum XValue {
     /// A signed 32-bit integer.
     Int(i32),
@@ -180,7 +183,10 @@ pub(crate) enum XValue {
 
 /// One named XSETTINGS entry.
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg(any(test, all(unix, not(target_os = "macos"), not(target_os = "android"))))]
+#[cfg(any(
+    test,
+    all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android")))
+))]
 pub(crate) struct XSetting {
     /// The setting's name, such as `Xft/RGBA`.
     pub name: String,
@@ -192,7 +198,10 @@ pub(crate) struct XSetting {
 
 /// The decoded `_XSETTINGS_SETTINGS` property.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
-#[cfg(any(test, all(unix, not(target_os = "macos"), not(target_os = "android"))))]
+#[cfg(any(
+    test,
+    all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android")))
+))]
 pub(crate) struct XSettings {
     /// The serial of the whole set, bumped by the manager on every change.
     pub serial: u32,
@@ -200,7 +209,10 @@ pub(crate) struct XSettings {
     pub settings: Vec<XSetting>,
 }
 
-#[cfg(any(test, all(unix, not(target_os = "macos"), not(target_os = "android"))))]
+#[cfg(any(
+    test,
+    all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android")))
+))]
 impl XSettings {
     /// The value named `name`, if present.
     #[must_use]
@@ -238,14 +250,20 @@ pub fn from_xft(antialias: Option<i32>, rgba: Option<&str>) -> TextSettings {
 }
 
 /// A cursor over the XSETTINGS wire format in its declared byte order.
-#[cfg(any(test, all(unix, not(target_os = "macos"), not(target_os = "android"))))]
+#[cfg(any(
+    test,
+    all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android")))
+))]
 struct XReader<'a> {
     bytes: &'a [u8],
     at: usize,
     big_endian: bool,
 }
 
-#[cfg(any(test, all(unix, not(target_os = "macos"), not(target_os = "android"))))]
+#[cfg(any(
+    test,
+    all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android")))
+))]
 impl<'a> XReader<'a> {
     fn take(&mut self, len: usize) -> Option<&'a [u8]> {
         let end = self.at.checked_add(len)?;
@@ -306,7 +324,10 @@ impl<'a> XReader<'a> {
 /// Returns `None` when the blob is malformed. An entry of an unknown type ends the parse, since
 /// its size is unknown; the entries before it are kept.
 #[must_use]
-#[cfg(any(test, all(unix, not(target_os = "macos"), not(target_os = "android"))))]
+#[cfg(any(
+    test,
+    all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android")))
+))]
 pub(crate) fn parse_xsettings(bytes: &[u8]) -> Option<XSettings> {
     let big_endian = match bytes.first()? {
         0 => false,
@@ -496,7 +517,10 @@ pub fn from_macos(apple_font_smoothing: Option<i64>) -> TextSettings {
 /// Runs `work` on a helper thread and waits at most `limit` for it, so a hung D-Bus daemon or X
 /// server cannot stall the UI thread; the helper thread is left to finish on its own.
 #[cfg_attr(
-    not(any(test, all(unix, not(target_os = "macos"), not(target_os = "android")))),
+    not(any(
+        test,
+        all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android")))
+    )),
     expect(dead_code, reason = "only the Linux and BSD readers talk to other processes")
 )]
 fn with_deadline<T: Send + 'static>(limit: Duration, work: impl FnOnce() -> Option<T> + Send + 'static) -> Option<T> {
@@ -589,7 +613,7 @@ mod platform {
     }
 }
 
-#[cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))]
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
 mod platform {
     use super::{TextSettings, parse_xsettings, with_deadline};
     use std::time::Duration;
@@ -704,7 +728,7 @@ mod platform {
 #[cfg(not(any(
     target_os = "macos",
     windows,
-    all(unix, not(target_os = "macos"), not(target_os = "android"))
+    all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android")))
 )))]
 mod platform {
     use super::TextSettings;

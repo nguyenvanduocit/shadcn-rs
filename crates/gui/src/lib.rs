@@ -89,6 +89,7 @@ pub mod mailbox;
 pub mod members;
 pub mod motion;
 pub mod observe;
+pub mod open;
 pub mod overlay;
 pub mod paint;
 pub mod place;

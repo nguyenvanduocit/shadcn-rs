@@ -31,7 +31,6 @@ gui-display = { path = "../gui-display" }
 # to the platform's accessibility API through the winit window.
 accesskit = "0.25"
 accesskit_winit = "0.34"
-arboard = { version = "3", default-features = false }
 cpu-time = "1"
 memory-stats = "1"
 png = "0.18.1"
@@ -99,10 +98,15 @@ libproc = "0.15"
 [target.'cfg(target_os = "linux")'.dependencies]
 perf-event = "0.4"
 
+# The clipboard where the system pasteboard is not gui-display's (Windows,
+# Linux and the BSDs).
+[target.'cfg(not(any(target_os = "macos", target_os = "ios")))'.dependencies]
+arboard = { version = "3", default-features = false }
+
 [target.'cfg(windows)'.dependencies]
 winreg = "0.56"
 
-[target.'cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))'.dependencies]
+[target.'cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))'.dependencies]
 x11rb = "0.13"
 zbus = { version = "5", default-features = false, features = ["blocking-api", "async-io"] }
 # fontconfig loaded when run, not linked when built: no development package needed to build.

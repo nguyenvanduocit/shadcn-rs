@@ -186,6 +186,17 @@ pub enum Event {
     Told(Told),
 }
 
+/// An image read off the clipboard, as the log keeps it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PastedImage {
+    /// Its MIME type (`image/png`, `image/jpeg`).
+    pub mime: String,
+    /// The encoded file's length in bytes.
+    pub len: usize,
+    /// The encoded file, when recording permits the contents.
+    pub bytes: Option<Vec<u8>>,
+}
+
 /// What the platform tells the UI of its window besides input: sent in one
 /// order with input (ADR-0033's one producer), through the render thread
 /// while it serves, logged where it is taken, and replayed from the log.
@@ -218,6 +229,9 @@ pub enum Told {
         /// Captured clipboard text when recording permits the contents.
         text: Option<String>,
     },
+    /// A clipboard image read ([`crate::clipboard::paste_image`]): `None`
+    /// when the clipboard held no image.
+    PasteImage(Option<PastedImage>),
     /// The window closes.
     Quit,
     /// A primary press at the pointer landed on a part of the frame shown
@@ -918,6 +932,13 @@ fn told_text(t: &Told) -> String {
             len: Some(len),
             text: Some(text),
         } => format!("paste {len} {}", quote(text)),
+        Told::PasteImage(None) => "paste-image -".to_owned(),
+        Told::PasteImage(Some(PastedImage { mime, len, bytes: None })) => format!("paste-image {mime} {len}"),
+        Told::PasteImage(Some(PastedImage {
+            mime,
+            len,
+            bytes: Some(bytes),
+        })) => format!("paste-image {mime} {len} {}", hex(bytes)),
         Told::Quit => "quit".to_owned(),
         Told::WindowDrag { clicks } => format!("window-drag {clicks}"),
     }
@@ -981,6 +1002,12 @@ fn parse_told(w: &[&str]) -> Result<Option<Told>, String> {
         ["access", "off"] => Told::Access(false),
         ["lost"] => Told::Lost,
         ["paste", "-"] => Told::Paste { len: None, text: None },
+        ["paste-image", "-"] => Told::PasteImage(None),
+        ["paste-image", mime, len, tail @ ..] if tail.len() <= 1 => Told::PasteImage(Some(PastedImage {
+            mime: (*mime).to_owned(),
+            len: len.parse().map_err(|_| format!("not an image length: {len}"))?,
+            bytes: tail.first().map(|h| unhex(h)).transpose()?,
+        })),
         ["paste", len, tail @ ..] if tail.len() <= 1 => Told::Paste {
             len: Some(len.parse().map_err(|_| format!("not a paste length: {len}"))?),
             text: tail.first().map(|s| (*s).to_owned()),
@@ -1628,6 +1655,33 @@ fn parse_key<'a, 'w>(words: &'a [&'w str]) -> Result<(Key, &'a [&'w str]), Strin
 }
 
 /// `s` quoted, as [`tokens`] reads it back.
+/// `bytes` as lowercase hex, two digits a byte.
+fn hex(bytes: &[u8]) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut s = String::with_capacity(bytes.len().saturating_mul(2));
+    for b in bytes {
+        for nibble in [b >> 4, b & 0x0f] {
+            s.push(char::from(DIGITS.get(usize::from(nibble)).copied().unwrap_or(b'0')));
+        }
+    }
+    s
+}
+
+/// The bytes `s`, two hex digits each, spells.
+fn unhex(s: &str) -> Result<Vec<u8>, String> {
+    if !s.len().is_multiple_of(2) {
+        return Err("an odd number of hex digits".to_owned());
+    }
+    (0..s.len())
+        .step_by(2)
+        .map(|i| {
+            s.get(i..i.saturating_add(2))
+                .and_then(|d| u8::from_str_radix(d, 16).ok())
+                .ok_or_else(|| format!("not hex at {i}"))
+        })
+        .collect()
+}
+
 pub(crate) fn quote(s: &str) -> String {
     let mut out = String::with_capacity(s.len().saturating_add(2));
     out.push('"');
@@ -2028,6 +2082,7 @@ fn redact(event: &mut Event) {
         },
         Event::Told(Told::Chrome(c)) => c.title = mask(&c.title),
         Event::Told(Told::Paste { text, .. }) => *text = None,
+        Event::Told(Told::PasteImage(Some(image))) => image.bytes = None,
         _ => {}
     }
 }
@@ -2562,6 +2617,26 @@ mod tests {
             Ok(mut back) if back.events.len() == 1 => back.events.remove(0).event,
             other => panic!("{text} read back as {other:?}"),
         }
+    }
+
+    /// A clipboard image read is logged with its bytes (none, with them, or
+    /// only their length) and read back as it was; bad hex is refused.
+    #[test]
+    fn a_pasted_image_round_trips() {
+        let image = |bytes: Option<Vec<u8>>| PastedImage {
+            mime: "image/png".to_owned(),
+            len: 3,
+            bytes,
+        };
+        for told in [
+            Told::PasteImage(None),
+            Told::PasteImage(Some(image(None))),
+            Told::PasteImage(Some(image(Some(vec![0x89, 0x50, 0x0a])))),
+        ] {
+            let event = Event::Told(told);
+            assert_eq!(round_trip(event.clone()), event);
+        }
+        assert!(parse_told(&["paste-image", "image/png", "3", "zz"]).is_err());
     }
 
     /// Class 37 (WINDOW-DRAG): the platform's decision is logged and read

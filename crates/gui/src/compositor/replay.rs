@@ -1646,7 +1646,7 @@ fn play_lines(
                 let now = nanos(e.at);
                 advance(s, e.at);
                 if let Some(field) = &field
-                    && !matches!(e.event, Event::Told(Told::Paste { .. }))
+                    && !matches!(e.event, Event::Told(Told::Paste { .. } | Told::PasteImage(_)))
                 {
                     field.action();
                 }
@@ -1727,7 +1727,7 @@ fn play_lines(
                                 });
                                 return Ok(());
                             }
-                            if matches!(told, Told::Paste { .. }) {
+                            if matches!(told, Told::Paste { .. } | Told::PasteImage(_)) {
                                 field.paste()?;
                             }
                         }

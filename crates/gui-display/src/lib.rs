@@ -35,13 +35,19 @@ mod ios;
 mod keyboard;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod open;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub mod pasteboard;
 mod scroll;
 mod ticks;
-#[cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))]
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
 mod x11;
 
 pub use app::{AppActivity, Reopen, app_active, on_reopen, watch_activity};
-pub use keyboard::{KeyboardWatch, watch_keyboard};
+pub use keyboard::{KeyboardFrame, KeyboardWatch, watch_keyboard};
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub use open::open_url;
 pub use scroll::{Scroll, ScrollModifiers, ScrollPhase, ScrollTap, tap_scrolls};
 
 #[cfg(target_os = "macos")]
@@ -86,7 +92,7 @@ pub fn double_click_action(setting: Option<&str>) -> DoubleClickAction {
         _ => DoubleClickAction::Zoom,
     }
 }
-#[cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))]
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
 pub use x11::pin_window;
 
 use std::marker::PhantomData;
@@ -532,7 +538,7 @@ fn system(
     }
 }
 
-#[cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))]
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
 fn system(
     display: raw_window_handle::RawDisplayHandle,
     surface: Option<raw_window_handle::RawWindowHandle>,
@@ -548,7 +554,7 @@ fn system(
     }
 }
 
-#[cfg(not(any(target_os = "macos", all(unix, not(target_os = "android")))))]
+#[cfg(not(any(target_os = "macos", all(unix, not(any(target_os = "ios", target_os = "android"))))))]
 fn system(
     _: raw_window_handle::RawDisplayHandle,
     _: Option<raw_window_handle::RawWindowHandle>,

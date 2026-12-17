@@ -347,6 +347,8 @@ pub(crate) enum ToUi {
     /// The final sender went, after the mailbox's value notifications.
     MailEnded(crate::mailbox::Address, Option<Instant>),
     SlowInput(Duration),
+    /// How an open the platform was handed ([`ToPlatform::OpenUrl`]) went.
+    Opened(u64, crate::open::Opened),
     Record(Instant, input_log::Line),
     RecordEvent(input_log::StampedEvent),
     /// The app stops (an offscreen window dropped, a test's end).
@@ -373,6 +375,10 @@ pub(crate) enum ToPlatform {
     RenderFailed(String),
     Ime(Option<ImeTarget>),
     Access(Box<accesskit::TreeUpdate>),
+    /// Open this URL with the system's handler for it (iOS opens URLs from
+    /// the main thread only; [`crate::open`]); how it went comes back as
+    /// [`ToUi::Opened`] under the id.
+    OpenUrl(u64, String),
 }
 
 /// What reaches the event loop from elsewhere: the accessibility adapter,
@@ -398,9 +404,9 @@ pub(crate) enum UserEvent {
     /// The application became active (`true`) or stopped being active
     /// ([`gui_display::watch_activity`]).
     Activity(bool),
-    /// The on-screen keyboard now covers this many points from the bottom
-    /// of the screen ([`gui_display::watch_keyboard`]).
-    Keyboard(f64),
+    /// The on-screen keyboard moved to this frame on the screen
+    /// ([`gui_display::watch_keyboard`]).
+    Keyboard(gui_display::KeyboardFrame),
     /// The user asked the running app to reopen, a click on its Dock icon
     /// ([`gui_display::on_reopen`]): a hidden window shows again.
     Reopen,
@@ -798,6 +804,9 @@ fn run_turns(
         for action in handler.window_actions() {
             platform(ToPlatform::Window(action));
         }
+        for (id, url) in crate::open::take_pending() {
+            platform(ToPlatform::OpenUrl(id, url));
+        }
         let c = edge.map_or_else(|| cursor_icon(handler.cursor()), Edge::cursor);
         if *cursor != Some(c) {
             *cursor = Some(c);
@@ -895,6 +904,7 @@ fn run_turns(
                     | ToUi::Told(..)
                     | ToUi::Mail(..)
                     | ToUi::MailEnded(..)
+                    | ToUi::Opened(..)
                     | ToUi::Render(FromRender::Wheel { .. })
             )
         {
@@ -1188,7 +1198,7 @@ fn run_turns(
                     }
                     // The press moved the window: the UI holds no press
                     // state for it (class 37), so nothing is done.
-                    Said::Settings(_) | Said::Paste { .. } | Said::WindowDrag { .. } => {}
+                    Said::Settings(_) | Said::Paste { .. } | Said::PasteImage(_) | Said::WindowDrag { .. } => {}
                     Said::Quit => return turn,
                 }
             }
@@ -1222,6 +1232,19 @@ fn run_turns(
                 wants |= handler.window().mail_ended(at);
             }
             ToUi::SlowInput(took) => crate::field::slow_input(took),
+            // The caller's answer runs as a turn of its own, in order with
+            // the input around it, as mail does.
+            ToUi::Opened(id, opened) => {
+                let _turn = start_ui_turn(handler, &mut wants, turn_clock);
+                let handler = handler.window();
+                // The answer can change what shows: a frame follows.
+                wants = true;
+                if let Some(last) = held.flush() {
+                    wants |= send_move(handler, last);
+                }
+                crate::open::answered(id, opened);
+                follow(handler, edge, &mut cursor, &mut ime);
+            }
             ToUi::Record(at, line) => crate::field::record(at, line),
             ToUi::RecordEvent(event) => crate::field::record_event(event),
             ToUi::Quit => return quit_turn(handler, &mut wants, turn_clock),
@@ -1956,9 +1979,9 @@ struct Platform {
     /// The application is active ([`gui_display::app_active`]): with
     /// [`Self::focused`], whether the window has the keyboard focus.
     app_active: bool,
-    /// Points of the screen the on-screen keyboard covers from its bottom
-    /// (`UserEvent::Keyboard`), told with the decorations.
-    keyboard: f64,
+    /// Where the on-screen keyboard is on the screen (`UserEvent::Keyboard`);
+    /// what of the window it covers is told with the decorations.
+    keyboard: Option<gui_display::KeyboardFrame>,
     /// The OS's displays (ADR-0029), where it reads them: made with the
     /// window, on this thread, which owns them.
     displays: Option<gui_display::Displays>,
@@ -2072,7 +2095,7 @@ pub(crate) fn run_field_until_closed_with(
         forced: forced_decorations(),
         focused: true,
         app_active: true,
-        keyboard: 0.0,
+        keyboard: None,
         displays: None,
         told: Told::default(),
         tapped: Rc::default(),
@@ -2157,7 +2180,7 @@ fn is_wayland(window: &Window) -> bool {
 }
 
 fn pin_x11_pixels(window: &Window) {
-    #[cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))]
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
     {
         use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 
@@ -2167,7 +2190,7 @@ fn pin_x11_pixels(window: &Window) {
             eprintln!("pinning X11 window content: {error}");
         }
     }
-    #[cfg(not(all(unix, not(target_os = "macos"), not(target_os = "android"))))]
+    #[cfg(not(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android")))))]
     let _ = window;
 }
 
@@ -2327,6 +2350,41 @@ fn safe_area(window: &Window) -> Option<[u32; 4]> {
     }
 }
 
+/// Open `url` with the system's handler, on the platform thread; `done`
+/// gets how it went ([`crate::open`]).
+fn open_url(url: &str, done: impl FnOnce(crate::open::Opened) + 'static) {
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    gui_display::open_url(url, done);
+    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+    done(Err(format!("opening {url} is not supported on this system yet")));
+}
+
+/// Points of `window`'s bottom the on-screen keyboard at `frame` covers.
+fn keyboard_cover(window: &Window, frame: gui_display::KeyboardFrame) -> u32 {
+    let scale = window.scale_factor();
+    let Ok(origin) = window.outer_position().map(|p| p.to_logical::<f64>(scale)) else {
+        return 0;
+    };
+    let size = window.outer_size().to_logical::<f64>(scale);
+    let covered = covered_bottom((origin.x, origin.y, size.width, size.height), frame);
+    u32::try_from(crate::convert::f64_to_u64(covered.round())).unwrap_or(0)
+}
+
+/// How much of the bottom of a window at `(x, y, width, height)` a keyboard
+/// at `frame` covers, all in the screen's coordinate space: the window's
+/// part below the keyboard's top edge. Only a keyboard over the window
+/// across and reaching its bottom edge covers it; one beside the window, a
+/// floating or undocked one above that edge (left whole, as Flutter's iOS
+/// embedder does) and a hidden one below the window cover none.
+fn covered_bottom((x, y, width, height): (f64, f64, f64, f64), frame: gui_display::KeyboardFrame) -> f64 {
+    let bottom = y + height;
+    let across = frame.left < x + width && frame.right > x;
+    if !across || frame.bottom < bottom - 0.5 {
+        return 0.0;
+    }
+    (bottom - frame.top).clamp(0.0, height.max(0.0))
+}
+
 fn native_of(window: &Window) -> Option<u32> {
     #[cfg(target_os = "macos")]
     {
@@ -2361,7 +2419,7 @@ fn window_header(window: &Window) -> input_log::Header {
         input_log::Platform::Windows
     } else if is_wayland(window) {
         input_log::Platform::Wayland
-    } else if cfg!(unix) {
+    } else if cfg!(all(unix, not(any(target_os = "ios", target_os = "android")))) {
         input_log::Platform::X11
     } else {
         input_log::Platform::Other
@@ -2650,7 +2708,7 @@ impl Platform {
             resizable: w.is_resizable(),
             window_buttons: self.window_buttons(w),
             safe_area: safe_area(w),
-            keyboard: u32::try_from(crate::convert::f64_to_u64(self.keyboard.max(0.0).round())).unwrap_or(0),
+            keyboard: self.keyboard.map_or(0, |k| keyboard_cover(w, k)),
         };
         if chrome != self.chrome {
             #[cfg(target_os = "macos")]
@@ -3248,8 +3306,8 @@ impl ApplicationHandler<UserEvent> for Platform {
                 self.app_active = active;
                 self.follow_chrome();
             }
-            UserEvent::Keyboard(covered) => {
-                self.keyboard = covered;
+            UserEvent::Keyboard(frame) => {
+                self.keyboard = Some(frame);
                 self.follow_chrome();
             }
             UserEvent::Reopen => self.show(true),
@@ -3296,6 +3354,15 @@ impl ApplicationHandler<UserEvent> for Platform {
             }
             UserEvent::Ui(ToPlatform::Window(action)) => self.act(event_loop, action),
             UserEvent::Ui(ToPlatform::Ime(target)) => self.follow_ime(target),
+            // With the window gone, no one waits for the answer.
+            UserEvent::Ui(ToPlatform::OpenUrl(id, url)) => {
+                if let Some(s) = &self.state {
+                    let to_ui = s.threads.to_ui.clone();
+                    open_url(&url, move |opened| {
+                        to_ui.send(ToUi::Opened(id, opened)).ok();
+                    });
+                }
+            }
             UserEvent::Ui(ToPlatform::RenderFailed(why)) => {
                 eprintln!("the render thread stopped ({why}); the window shows its last frame and still takes input");
                 self.failed = true;
@@ -3731,8 +3798,43 @@ impl Drop for ResizeScript {
 #[cfg(test)]
 mod tests {
     use super::PointerResampler;
+    use super::covered_bottom;
     use super::input_log::Router;
     use crate::events::Modifiers;
+
+    /// A keyboard covers a window's part below its top only when it is over
+    /// the window across and reaches its bottom edge: an iPhone (window =
+    /// screen), an iPad window ending above the screen's bottom, a floating
+    /// keyboard, a hidden one and one beside a Stage Manager window.
+    #[test]
+    fn keyboard_covers_the_window_below_its_top_when_docked() {
+        let frame = |left, top, right, bottom| gui_display::KeyboardFrame {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        assert_eq!(
+            covered_bottom((0.0, 0.0, 390.0, 844.0), frame(0.0, 508.0, 390.0, 844.0)),
+            336.0
+        );
+        assert_eq!(
+            covered_bottom((0.0, 100.0, 768.0, 600.0), frame(0.0, 650.0, 1024.0, 1024.0)),
+            50.0
+        );
+        assert_eq!(
+            covered_bottom((0.0, 0.0, 1024.0, 1024.0), frame(300.0, 300.0, 620.0, 600.0)),
+            0.0
+        );
+        assert_eq!(
+            covered_bottom((0.0, 0.0, 390.0, 844.0), frame(0.0, 844.0, 390.0, 1180.0)),
+            0.0
+        );
+        assert_eq!(
+            covered_bottom((0.0, 100.0, 500.0, 600.0), frame(650.0, 500.0, 970.0, 750.0)),
+            0.0
+        );
+    }
 
     /// What the compositor scrolled `take` numbers, one container's worth.
     fn pulled(take: u64) -> crate::compositor::Pulled {

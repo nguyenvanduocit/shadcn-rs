@@ -1,4 +1,6 @@
-//! The system clipboard, for text (ADR-0028, "The outbox").
+//! The system clipboard, for text and pasted images (ADR-0028, "The
+//! outbox"): on macOS and iOS the system pasteboard (`gui_display::
+//! pasteboard`), elsewhere arboard.
 //!
 //! Writing is an effect with an outcome, so it is confirm-then-act: the
 //! answer comes back through a port with the caller's context, and nothing
@@ -32,10 +34,7 @@ pub(crate) fn answered<C>(text: String, context: C, answer: impl FnOnce(Wrote, C
         answer(Ok(()), context);
         return;
     }
-    let wrote = arboard::Clipboard::new()
-        .and_then(|mut c| c.set_text(text))
-        .map_err(|e| e.to_string());
-    answer(wrote, context);
+    answer(platform::set_text(text), context);
 }
 
 /// The clipboard's text, if it holds any: an input read.
@@ -44,7 +43,71 @@ pub fn paste() -> Option<String> {
     if let Some(text) = crate::field::replay::read_paste() {
         return text;
     }
-    let text = arboard::Clipboard::new().and_then(|mut c| c.get_text()).ok();
+    let text = platform::text();
     crate::field::paste(text.as_deref());
     text
+}
+
+/// An image on the clipboard: an encoded file and its MIME type, the types
+/// a browser's clipboard offers (`image/png`, and on iOS `image/jpeg` as
+/// Photos copies it).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Image {
+    /// The encoded file.
+    pub bytes: Vec<u8>,
+    /// Its MIME type.
+    pub mime: &'static str,
+}
+
+/// The clipboard's image, if it holds one: an input read, as [`paste`].
+/// iOS asks the user before an app reads what another app copied, so call
+/// it for a paste the user asked for. macOS and iOS only; `None` elsewhere.
+#[must_use]
+pub fn paste_image() -> Option<Image> {
+    if let Some(image) = crate::field::replay::read_paste_image() {
+        return image;
+    }
+    let image = platform::image();
+    crate::field::paste_image(image.as_ref());
+    image
+}
+
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod platform {
+    use gui_display::pasteboard;
+
+    pub(super) fn set_text(text: String) -> super::Wrote {
+        if pasteboard::set_text(&text) {
+            Ok(())
+        } else {
+            Err("the pasteboard refused the text".to_owned())
+        }
+    }
+
+    pub(super) fn text() -> Option<String> {
+        pasteboard::text()
+    }
+
+    pub(super) fn image() -> Option<super::Image> {
+        pasteboard::image().map(|(bytes, mime)| super::Image { bytes, mime })
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+mod platform {
+    pub(super) fn set_text(text: String) -> super::Wrote {
+        arboard::Clipboard::new()
+            .and_then(|mut c| c.set_text(text))
+            .map_err(|e| e.to_string())
+    }
+
+    pub(super) fn text() -> Option<String> {
+        arboard::Clipboard::new().and_then(|mut c| c.get_text()).ok()
+    }
+
+    /// Not read here yet: arboard reads images only through the `image`
+    /// crate, a weight no app on these systems has asked for.
+    pub(super) fn image() -> Option<super::Image> {
+        None
+    }
 }

@@ -273,12 +273,32 @@ struct Trace {
     digest: Option<(u64, u64)>,
     incidents: VecDeque<(u64, u64, usize)>,
     action: usize,
-    paste: VecDeque<Option<String>>,
+    /// Clipboard reads, text and image in one order, as recorded.
+    clipboard: VecDeque<Clip>,
     reads: usize,
+    /// A read asked for the other kind than the recording's read at its
+    /// place: which, as said.
+    misread: Option<String>,
     timings: Vec<Duration>,
     #[cfg(test)]
     digests: Vec<(u64, u64)>,
     work: Work,
+}
+
+/// One recorded clipboard read: what it gave, `None` when the clipboard held
+/// none of its kind or the log kept only the length.
+enum Clip {
+    Text(Option<String>),
+    Image(Option<crate::clipboard::Image>),
+}
+
+impl Clip {
+    fn kind(&self) -> &'static str {
+        match self {
+            Clip::Text(_) => "text",
+            Clip::Image(_) => "image",
+        }
+    }
 }
 
 crate::engine::engine_local! {
@@ -319,7 +339,27 @@ pub(crate) fn active() -> bool {
     TRACE.try_initialized(|trace| trace.borrow().is_some()).unwrap_or(false)
 }
 
+/// The next recorded clipboard text read, while a replay runs: `Some` of
+/// what the recording read (`None` within when it read none).
 pub(crate) fn read_paste() -> Option<Option<String>> {
+    read_clipboard("text", |clip| match clip {
+        Clip::Text(text) => Ok(text),
+        other => Err(other),
+    })
+}
+
+/// The next recorded clipboard image read, as [`read_paste`].
+pub(crate) fn read_paste_image() -> Option<Option<crate::clipboard::Image>> {
+    read_clipboard("image", |clip| match clip {
+        Clip::Image(image) => Ok(image),
+        other => Err(other),
+    })
+}
+
+/// The next recorded clipboard read, of `kind`, while a replay runs. A
+/// read of the other kind than the recording's at its place takes that
+/// place and gives nothing, and the replay diverges.
+fn read_clipboard<T>(kind: &'static str, take: impl FnOnce(Clip) -> Result<Option<T>, Clip>) -> Option<Option<T>> {
     TRACE
         .try_initialized(|slot| {
             let mut trace = slot.try_borrow_mut().ok()?;
@@ -328,7 +368,22 @@ pub(crate) fn read_paste() -> Option<Option<String>> {
                 return Some(None);
             }
             trace.reads = trace.reads.saturating_add(1);
-            Some(trace.paste.pop_front().flatten())
+            let Some(clip) = trace.clipboard.pop_front() else {
+                return Some(None);
+            };
+            match take(clip) {
+                Ok(value) => Some(value),
+                Err(recorded) => {
+                    let read = trace.reads;
+                    trace.misread.get_or_insert_with(|| {
+                        format!(
+                            "clipboard read {read} asked for {kind}, the recording read {}",
+                            recorded.kind()
+                        )
+                    });
+                    Some(None)
+                }
+            }
         })
         .flatten()
 }
@@ -399,7 +454,7 @@ impl Driver {
                             words.next(),
                             Some("turn" | "grant" | "mail" | "mail-ended" | "hover" | "diverted" | "restored")
                         ) => {}
-                    Some("paste") => {}
+                    Some("paste" | "paste-image") => {}
                     _ => last_action = number,
                 }
                 records.push(number);
@@ -585,6 +640,11 @@ impl Driver {
     }
 
     fn finish(&self, trace: &Trace) -> Replayed {
+        // A read of the other kind than the recording's: whatever followed
+        // it did not replay the recording.
+        if let Some(why) = &trace.misread {
+            return self.diverged(trace, why.clone());
+        }
         if let Some(result) = &self.result {
             return result.clone();
         }
@@ -833,8 +893,23 @@ fn prepare(log: &InputLog) -> Result<(Trace, bool), String> {
                 return Err("clipboard length exceeds the field log cap".to_owned());
             }
             trace
-                .paste
-                .push_back(text.clone().or_else(|| len.map(|len| "x".repeat(len))));
+                .clipboard
+                .push_back(Clip::Text(text.clone().or_else(|| len.map(|len| "x".repeat(len)))));
+        }
+        if let Event::Told(Told::PasteImage(image)) = &event.event {
+            clipboard_bytes = clipboard_bytes.saturating_add(image.as_ref().map_or(0, |i| i.len));
+            if clipboard_bytes > super::CAP {
+                return Err("clipboard length exceeds the field log cap".to_owned());
+            }
+            // A MIME type the clipboard can give, else none: a log names
+            // only the two `Image` carries.
+            trace.clipboard.push_back(Clip::Image(image.as_ref().and_then(|i| {
+                let mime = ["image/png", "image/jpeg"].into_iter().find(|m| *m == i.mime)?;
+                Some(crate::clipboard::Image {
+                    bytes: i.bytes.clone()?,
+                    mime,
+                })
+            })));
         }
     }
     Ok((trace, env_differs))
@@ -1270,6 +1345,25 @@ mod tests {
             },
         );
         assert_eq!(playback.outcome, Replayed::Clean);
+    }
+
+    /// Clipboard reads replay in their recorded order, text and image as
+    /// one: reading the image a recording read after its text diverges.
+    #[test]
+    fn clipboard_reads_out_of_recorded_order_diverge() {
+        TRACE.with_borrow_mut(|t| {
+            *t = Some(Trace {
+                clipboard: [Clip::Text(Some("a".to_owned())), Clip::Image(None)].into(),
+                ..Trace::default()
+            });
+        });
+        assert_eq!(read_paste_image(), Some(None));
+        assert_eq!(read_paste(), Some(None));
+        let misread = TRACE.with_borrow_mut(|t| t.take().and_then(|t| t.misread));
+        assert_eq!(
+            misread.as_deref(),
+            Some("clipboard read 1 asked for image, the recording read text")
+        );
     }
 
     /// A replay's clock and seed reach the replay's own threads (its UI

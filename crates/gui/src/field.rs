@@ -1205,6 +1205,21 @@ pub(crate) fn paste(text: Option<&str>) {
     });
 }
 
+/// A clipboard image read ([`crate::clipboard::paste_image`]) as the field
+/// log keeps it.
+pub(crate) fn paste_image(image: Option<&crate::clipboard::Image>) {
+    with_live(|live| {
+        if let Some(sender) = &live.sender {
+            let told = image.map(|i| crate::compositor::input_log::PastedImage {
+                mime: i.mime.to_owned(),
+                len: i.bytes.len(),
+                bytes: Some(i.bytes.clone()),
+            });
+            sender.send(Instant::now(), Line::Event(Event::Told(Told::PasteImage(told))));
+        }
+    });
+}
+
 pub(crate) fn begin_frame() {
     with_live(|live| {
         live.frame = live.frame.saturating_add(1);
