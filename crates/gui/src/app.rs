@@ -971,6 +971,17 @@ impl Pipeline {
                 self.input_state.set_modifiers(m);
                 Outcome::default()
             }
+            Input::FilesHovered(on) => {
+                crate::environment::set_files_hovering(on);
+                Outcome {
+                    redraw: true,
+                    ..Outcome::default()
+                }
+            }
+            Input::FileDropped { x, y, path } => {
+                crate::environment::set_files_hovering(false);
+                f.with_current(|| self.input_state.drop_files(f, x, y, vec![path]))
+            }
         };
         while let Some(action) = out.label_click.take() {
             out.redraw |= self.refresh();
@@ -2163,7 +2174,7 @@ fn input_kind(input: &Input) -> crate::profile::InputKind {
         Input::Key(_) | Input::KeyUp(_) | Input::Modifiers(_) => InputKind::Key,
         Input::Touch(_) => InputKind::Touch,
         Input::Ime(_) => InputKind::Text,
-        Input::Blur | Input::Act(_) => InputKind::Other,
+        Input::Blur | Input::Act(_) | Input::FilesHovered(_) | Input::FileDropped { .. } => InputKind::Other,
     }
 }
 

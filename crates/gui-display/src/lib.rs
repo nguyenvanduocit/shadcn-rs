@@ -55,7 +55,9 @@ pub use counts::thread_instructions;
 #[cfg(all(target_os = "macos", feature = "testing"))]
 pub use macos::may_post_hid_events;
 #[cfg(target_os = "macos")]
-pub use macos::{DragCounts, WindowDrag, drag_counts, drag_window, own_title_bar_drags, title_bar_double_click};
+pub use macos::{
+    DragCounts, WindowDrag, drag_counts, drag_window, own_title_bar_drags, pointer_in_window, title_bar_double_click,
+};
 #[cfg(all(target_os = "macos", feature = "testing"))]
 pub use macos::{
     LayerGeometry, ResizePointer, ResizeWindow, layer_geometry, poll_mouse_resize_check, set_frame,

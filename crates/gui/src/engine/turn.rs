@@ -317,6 +317,8 @@ sites! {
     WindowKey,
     /// A secondary click.
     SecondaryClick,
+    /// Files the platform dropped on a node ([`crate::Div::on_drop_files`]).
+    DropFiles,
     /// The pointer came over a node or left it.
     Hover,
     /// The pointer moved over a node.
@@ -406,6 +408,7 @@ impl Site {
             | Self::KeyUp
             | Self::WindowKey
             | Self::SecondaryClick
+            | Self::DropFiles
             | Self::Hover
             | Self::PointerMove
             | Self::Wheel

@@ -65,6 +65,8 @@ pub struct Handlers {
     /// focus is ([`Div::on_window_key`]).
     pub(crate) window_key: Option<KeyHandler>,
     pub(crate) secondary_click: Option<Handler<ClickEvent>>,
+    /// Files the platform dropped on it ([`Div::on_drop_files`]).
+    pub(crate) drop_files: Option<Handler<crate::events::FileDrop>>,
     pub(crate) hover: Option<Rc<dyn Fn(crate::events::HoverEvent)>>,
     /// Told each move of the pointer over the node, where it is.
     pub(crate) pointer: Option<Handler<crate::events::PointerEvent>>,
@@ -2935,6 +2937,18 @@ impl<K> Node<K> {
     pub fn on_secondary_click(mut self, f: impl Fn(&ClickEvent) + 'static) -> Self {
         let f = self.owned(Site::SecondaryClick, f);
         self.common.handlers.secondary_click = Some(then(self.common.handlers.secondary_click.take(), f));
+        self
+    }
+
+    /// Called with the files another app dropped on this node (a file
+    /// dragged in from the Finder), as the web's `drop` event with its
+    /// `dataTransfer.files`; bubbles to the nearest node that takes them.
+    /// While files are dragged over the window, [`crate::environment::files_hovering`]
+    /// holds: the platform tells no place until the drop.
+    #[must_use]
+    pub fn on_drop_files(mut self, f: impl Fn(&crate::events::FileDrop) + 'static) -> Self {
+        let f = self.owned(Site::DropFiles, f);
+        self.common.handlers.drop_files = Some(then(self.common.handlers.drop_files.take(), f));
         self
     }
 

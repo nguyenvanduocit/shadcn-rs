@@ -97,6 +97,7 @@ Act (each draws the next frame and prints its report)
   instances                  mounted instances and their structure sources
   click SEL                  press and release at the node's centre
   rclick SEL                 the secondary button
+  drop SEL PATH...           drop files on the node, as from another app (the Finder)
   hover SEL | leave          move the pointer onto a node, or out of the window
   reveal SEL                 scroll the node's scroll containers until it is in view
                              (click, rclick, hover and drag do this first, as a browser
@@ -574,6 +575,25 @@ fn execute_one(target: &mut dyn Target, log: &FrameLog, words: &[String]) -> Res
                 })
             };
             Ok(Done::Acted(format!("{about}\n{}", handled(&out))))
+        }
+        "drop" => {
+            let sel = arg(0, "a node (SEL)")?;
+            let paths = args
+                .get(1..)
+                .filter(|p| !p.is_empty())
+                .ok_or("drop: needs a file's path")?;
+            let (x, y, about) = aim!(sel);
+            target.send(Input::PointerMoved { x, y });
+            target.send(Input::FilesHovered(true));
+            let mut out = Vec::new();
+            for path in paths {
+                out.push(handled(&target.send(Input::FileDropped {
+                    x,
+                    y,
+                    path: path.into(),
+                })));
+            }
+            Ok(Done::Acted(format!("{about}\n{}", out.join("\n"))))
         }
         "hover" => {
             let sel = arg(0, "a node (SEL)")?;
@@ -1364,6 +1384,7 @@ fn behaviour(frame: &Frame, i: usize) -> String {
         (h.click.is_some(), "click"),
         (h.mouse_down.is_some(), "press"),
         (h.secondary_click.is_some(), "rclick"),
+        (h.drop_files.is_some(), "drop"),
         (h.drag.is_some(), "drag"),
         (h.hover.is_some(), "hover"),
         (h.key_down.is_some(), "keys"),

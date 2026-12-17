@@ -2907,6 +2907,27 @@ impl InputState {
         }
     }
 
+    /// Files dropped at `(x, y)`: to the nearest `on_drop_files` of the
+    /// chain of the node under it.
+    pub fn drop_files(&mut self, frame: &Frame, x: f32, y: f32, paths: Vec<std::path::PathBuf>) -> Outcome {
+        self.take_in(frame);
+        self.pointer = Some((x, y));
+        let (h, ..) = self.locate(frame, x, y);
+        let mut out = Outcome::redraw();
+        let Some(h) = h else { return out };
+        let target = Reach::Gesture.target(frame, h, |b| b.handlers.drop_files.is_some());
+        if let Some(i) = target
+            && let Some(f) = frame.behaviour(i).and_then(|b| b.handlers.drop_files.clone())
+        {
+            f(&crate::events::FileDrop {
+                paths,
+                window_position: (x, y),
+            });
+            out = Outcome::by(format!("drop ({x:.0},{y:.0}) -> {}", label(frame, i)));
+        }
+        out
+    }
+
     /// Run the nearest `on_secondary_click` of node `h`'s chain, a press at
     /// `(x, y)` on screen.
     fn secondary_at(&self, frame: &Frame, h: Option<usize>, x: f32, y: f32) -> Outcome {

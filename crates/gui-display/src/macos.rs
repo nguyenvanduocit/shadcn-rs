@@ -1656,6 +1656,22 @@ fn is_the_press(left_down: bool, to: Option<u64>, window: u64, at: (f64, f64), p
     left_down && to == Some(window) && (at.0 - point.0).abs() <= 1.0 && (at.1 - point.1).abs() <= 1.0
 }
 
+/// Where the pointer is in the window whose address winit's `WindowId` is
+/// (`window`), in its content from the top left (winit's logical pixels),
+/// read off the window server now: AppKit tells a file dragged in from
+/// another app without the pointer's moves (winit sends no `CursorMoved`
+/// while it drags), so its drop is placed here. `None` off the main
+/// thread, or when no window has that address.
+#[must_use]
+pub fn pointer_in_window(window: u64) -> Option<(f64, f64)> {
+    let mtm = MainThreadMarker::new()?;
+    let ns_window = window_named(window, mtm)?.load()?;
+    let at = ns_window.mouseLocationOutsideOfEventStream();
+    let view = ns_window.contentView()?;
+    let p = view.convertPoint_fromView(at, None);
+    Some((p.x, p.y))
+}
+
 /// Do what a double click on the title bar of the window whose address
 /// winit's `WindowId` is (`window`) does, per the user's setting
 /// (`AppleActionOnDoubleClick`, read now, as mygo and Zed read it):

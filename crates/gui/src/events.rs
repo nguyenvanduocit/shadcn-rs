@@ -69,6 +69,17 @@ pub struct ClickEvent {
     pub modifiers: Modifiers,
 }
 
+/// Files another app dropped on a node ([`crate::Div::on_drop_files`]).
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct FileDrop {
+    /// The files' paths. macOS tells each file of a drop on its own, so a
+    /// drop of several calls the handler once for each.
+    pub paths: Vec<std::path::PathBuf>,
+    /// Where it was dropped, in window coordinates.
+    pub window_position: (f32, f32),
+}
+
 /// The pointer moving over a node.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]

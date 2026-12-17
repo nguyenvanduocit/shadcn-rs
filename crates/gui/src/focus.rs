@@ -541,6 +541,7 @@ pub(crate) struct WindowSignals {
     pub(crate) window_buttons: Owned<Option<crate::Bounds>>,
     pub(crate) safe_area: Owned<Option<crate::Edges<f32>>>,
     pub(crate) keyboard: Owned<f32>,
+    pub(crate) files: Owned<bool>,
 }
 
 impl WindowSignals {
@@ -553,6 +554,7 @@ impl WindowSignals {
             window_buttons: Owned::labeled("window buttons", None),
             safe_area: Owned::labeled("safe area", None),
             keyboard: Owned::labeled("keyboard inset", 0.0),
+            files: Owned::labeled("files hovering", false),
         }
     }
 
@@ -564,6 +566,7 @@ impl WindowSignals {
         self.window_buttons.dispose_quietly();
         self.safe_area.dispose_quietly();
         self.keyboard.dispose_quietly();
+        self.files.dispose_quietly();
     }
 }
 

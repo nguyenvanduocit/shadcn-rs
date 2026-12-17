@@ -105,6 +105,31 @@ pub(crate) fn put_keyboard_inset(t: &Turn, points: f32) {
     commit(t, |c| s.keyboard.put(points, c));
 }
 
+/// Files another app drags are over the current window (tracked), from
+/// when they come over it until they are dropped or taken away: a drop
+/// target can show it takes them ([`crate::Div::on_drop_files`]). The
+/// platform tells no place while they are dragged, only at the drop.
+#[must_use]
+pub fn files_hovering() -> bool {
+    crate::focus::window_signals().files.get()
+}
+
+/// Files are (or are no longer) dragged over the current window: part of
+/// the turn under way, or a turn of its own.
+pub(crate) fn set_files_hovering(on: bool) {
+    in_turn(|t| put_files_hovering(t, on));
+}
+
+/// Files are (or are no longer) dragged over the current window, in the
+/// turn `t`.
+fn put_files_hovering(t: &Turn, on: bool) {
+    // Under a closed window's code after its close, no window (D083).
+    let Some(s) = crate::focus::window_signals_to_write() else {
+        return;
+    };
+    commit(t, |c| s.files.put(on, c));
+}
+
 /// Whether motion is reduced (tracked).
 #[must_use]
 pub fn reduced_motion() -> bool {

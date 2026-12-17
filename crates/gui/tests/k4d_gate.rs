@@ -85,6 +85,7 @@ const fn kind(site: Site) -> &'static str {
         Site::KeyUp => "key_up",
         Site::WindowKey => "window_key",
         Site::SecondaryClick => "secondary_click",
+        Site::DropFiles => "drop_files",
         Site::Hover => "hover",
         Site::PointerMove => "pointer_move",
         Site::Wheel => "wheel",
@@ -225,6 +226,7 @@ fn portal(cx: &Cx, members: &Members<u32>, scroll: &ScrollHandle, list: &ListSta
         .height(80.0)
         .member(members, 1)
         .on_secondary_click(|_| log("secondary_click"))
+        .on_drop_files(|_| log("drop_files"))
         .on_key_down(|_| {
             log("key_down");
             false
@@ -401,6 +403,11 @@ fn inputs(s: &mut Scenario) {
             button: gui::PointerButton::Secondary,
         },
         Input::MouseUp { x: 110.0, y: 50.0 },
+        Input::FileDropped {
+            x: 110.0,
+            y: 50.0,
+            path: "/tmp/dropped".into(),
+        },
         // Pressed on B, released over A: A's release.
         Input::MouseDown { x: 110.0, y: 50.0 },
         Input::PointerMoved { x: 60.0, y: 100.0 },

@@ -180,6 +180,12 @@ pub enum Event {
         /// Vertical position in logical window pixels.
         y: f32,
     },
+    /// A file another app drags came over the window.
+    FileHovered(std::path::PathBuf),
+    /// The files dragged over the window were taken away.
+    FileHoverEnded,
+    /// A file another app dragged was dropped, where the pointer is.
+    FileDropped(std::path::PathBuf),
     /// An assistive technology asked a node to act.
     Act(accesskit::ActionRequest),
     /// The platform told the UI of its window ([`Told`]).
@@ -852,6 +858,9 @@ fn event_line(at: f64, event: &Event) -> String {
         Event::Commit(t) => {
             s.push_str(&format!("commit {}", quote(t)));
         }
+        Event::FileHovered(p) => s.push_str(&format!("file-hover {}", quote(&p.to_string_lossy()))),
+        Event::FileHoverEnded => s.push_str("file-hover-end"),
+        Event::FileDropped(p) => s.push_str(&format!("file-drop {}", quote(&p.to_string_lossy()))),
         Event::Touch { id, pen, phase, x, y } => {
             let what = if *pen { "pen" } else { "finger" };
             let phase = match phase {
@@ -1273,6 +1282,9 @@ fn parse_event(rest: &str) -> Result<Event, String> {
             )),
         }),
         ["commit", text] => Event::Commit((*text).to_owned()),
+        ["file-hover", path] => Event::FileHovered((*path).into()),
+        ["file-hover-end"] => Event::FileHoverEnded,
+        ["file-drop", path] => Event::FileDropped((*path).into()),
         ["act", rest @ ..] => parse_act(rest)?,
         _ => return Err("unknown event".to_owned()),
     })
@@ -1845,6 +1857,9 @@ pub fn from_winit(event: winit::event::WindowEvent, scale: f32) -> Option<Event>
         },
         // Another input source was chosen mid-composition: what it held is gone.
         WindowEvent::Ime(Ime::Disabled) => Event::Preedit(Preedit::default()),
+        WindowEvent::HoveredFile(path) => Event::FileHovered(path),
+        WindowEvent::HoveredFileCancelled => Event::FileHoverEnded,
+        WindowEvent::DroppedFile(path) => Event::FileDropped(path),
         _ => return None,
     })
 }
@@ -1958,6 +1973,9 @@ impl Router {
             }),
             Event::Preedit(p) => Input::Ime(ImeEvent::Preedit(p)),
             Event::Commit(t) => Input::Ime(ImeEvent::Commit(t)),
+            Event::FileHovered(_) => Input::FilesHovered(true),
+            Event::FileHoverEnded => Input::FilesHovered(false),
+            Event::FileDropped(path) => Input::FileDropped { x, y, path },
             Event::Act(r) => Input::Act(r),
             Event::Told(t) => return Routed::Told(t),
             Event::Touch { id, pen, phase, x, y } => Input::Touch(TouchEvent {
@@ -2075,6 +2093,7 @@ fn redact(event: &mut Event) {
             p.text = mask(&p.text);
         }
         Event::Commit(s) => *s = mask(s),
+        Event::FileHovered(p) | Event::FileDropped(p) => *p = mask(&p.to_string_lossy()).into(),
         Event::Act(r) => match &mut r.data {
             Some(accesskit::ActionData::Value(s)) => *s = mask(s).into(),
             Some(accesskit::ActionData::NumericValue(v)) => *v = 0.0,

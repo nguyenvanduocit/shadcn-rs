@@ -129,6 +129,8 @@ enum Step {
     Down(f32, f32),
     Up(f32, f32),
     Secondary(f32, f32),
+    /// A file dropped from another app.
+    Drop(f32, f32),
     Key(NamedKey),
     KeyUp(NamedKey),
     Repeat(NamedKey),
@@ -179,6 +181,7 @@ const SCRIPT: &[Step] = &[
     Step::Up(30., 30.),
     Step::Secondary(110., 10.),
     Step::Up(110., 10.),
+    Step::Drop(110., 10.),
     // Pressed on B, released over A: A's release.
     Step::Down(110., 10.),
     Step::Move(60., 60.),
@@ -294,6 +297,7 @@ fn fixture(p: Parts, members: Members<u32>) -> Scenario {
                     callback.call(1);
                 })
                 .on_secondary_click(move |_| call("B", "secondary_click", ""))
+                .on_drop_files(move |d| call("B", "drop_files", format!("{:?}", d.paths)))
                 .on_key_down(move |k| {
                     call("B", "key_down", format!("{:?}", k.key));
                     false
@@ -589,6 +593,15 @@ fn apply(s: &mut Scenario, path: Path, step: Step, cx: &Ctx) {
                 button: gui::PointerButton::Secondary,
             },
         ),
+        Step::Drop(x, y) => send(
+            s,
+            path,
+            Input::FileDropped {
+                x,
+                y,
+                path: "/tmp/dropped".into(),
+            },
+        ),
         Step::Key(k) => send(s, path, Input::Key(key(k))),
         Step::KeyUp(k) => send(s, path, Input::KeyUp(key(k))),
         Step::Repeat(k) => {
@@ -699,6 +712,7 @@ fn devtools(session: &mut gui::devtools::Session, step: Step, cx: &Ctx) {
         Step::Down(x, y) => Some(format!("down {}", at(x, y))),
         Step::Up(x, y) => Some(format!("up {}", at(x, y))),
         Step::Secondary(x, y) => Some(format!("rclick {}", at(x, y))),
+        Step::Drop(x, y) => Some(format!("drop {} /tmp/dropped", at(x, y))),
         Step::Key(k) => Some(format!("press {}", named(k))),
         Step::Leave => Some("leave".to_owned()),
         Step::Wheel(x, y, dy) => Some(format!("wheel {dy} {}", at(x, y))),
@@ -851,6 +865,7 @@ const KINDS: &[&str] = &[
     "click",
     "release",
     "secondary_click",
+    "drop_files",
     "drag",
     "key_down",
     "key_up",
@@ -956,6 +971,7 @@ const fn case(site: Site) -> &'static str {
         Site::KeyUp => "key_up",
         Site::WindowKey => "window_key",
         Site::SecondaryClick => "secondary_click",
+        Site::DropFiles => "drop_files",
         Site::Hover => "hover",
         Site::PointerMove => "pointer_move",
         Site::Wheel => "wheel",

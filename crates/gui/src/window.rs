@@ -134,6 +134,19 @@ pub enum Input {
     Act(accesskit::ActionRequest),
     /// Replace the set of held keyboard modifiers.
     Modifiers(Modifiers),
+    /// Files another app drags came over the window (`true`), or left it
+    /// or were dropped (`false`).
+    FilesHovered(bool),
+    /// A file another app dragged was dropped at this position: to the
+    /// nearest [`crate::Div::on_drop_files`] under it.
+    FileDropped {
+        /// Horizontal position from the left edge in logical pixels.
+        x: f32,
+        /// Vertical position from the top edge in logical pixels.
+        y: f32,
+        /// The file's path.
+        path: std::path::PathBuf,
+    },
 }
 
 impl Input {
@@ -3249,6 +3262,16 @@ impl ApplicationHandler<UserEvent> for Platform {
                     WindowEvent::KeyboardInput { device_id, event, .. } => Some((*device_id, event.physical_key)),
                     _ => None,
                 };
+                // AppKit tells a file dragged in without the pointer's moves:
+                // the drop lands where the window server has the pointer now.
+                #[cfg(target_os = "macos")]
+                if matches!(event, WindowEvent::DroppedFile(_))
+                    && let Some(s) = &self.state
+                    && let Some((x, y)) = gui_display::pointer_in_window(u64::from(s.window.id()))
+                {
+                    use crate::convert::f64_to_f32;
+                    self.forward(input_log::Event::Moved(f64_to_f32(x), f64_to_f32(y)), Instant::now());
+                }
                 if let Some(mut input) = input_log::from_winit(event, scale) {
                     if let Some(physical) = physical {
                         self.key_pairs.pair(physical, &mut input);

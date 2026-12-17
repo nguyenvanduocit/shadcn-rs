@@ -171,7 +171,7 @@ pub use element::{
 };
 pub use element::{MarkKey, MarkMeaning, TextMark};
 pub use events::{
-    CaptureGroup, ClickEvent, DragEvent, DragPhase, ImeEvent, Key, KeyEvent, Modifiers, NamedKey, PointerEvent,
+    CaptureGroup, ClickEvent, DragEvent, DragPhase, FileDrop, ImeEvent, Key, KeyEvent, Modifiers, NamedKey, PointerEvent,
     PointerId, TouchEvent, TouchPhase, WheelEvent,
 };
 pub use figure::{Cap, Dash, Draw, Figure, FillRule, Join, Path, PathBuilder, PathStyle, Stroke};

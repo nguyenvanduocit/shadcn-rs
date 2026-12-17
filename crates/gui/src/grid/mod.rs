@@ -453,6 +453,15 @@ pub struct Grid {
     on_scroll: Handler<GridScroll>,
 }
 
+/// The width and height of one cell of a grid in `family` at `size`, in
+/// logical pixels: what a box of a given size fits before it is laid out
+/// (a terminal scaling another's size into its box).
+#[must_use]
+pub fn cell_size(family: FontFamily, size: f32) -> (f32, f32) {
+    let cell = cell_metrics(family, size);
+    (cell.width, cell.height)
+}
+
 /// A grid showing `model`: as many rows as it has, each a row of cells,
 /// from the top left of the box it is given. It takes focus (Tab, a
 /// press); give it its size from its parent (a `fill` slot).
