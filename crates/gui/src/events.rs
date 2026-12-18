@@ -193,6 +193,9 @@ pub struct DragEvent {
     /// switch, slider, combobox or label), not on the node itself: a
     /// drawer's swipe leaves such a press to it when it is a mouse's.
     pub on_control: bool,
+    /// The count of the press that began the drag in its run of clicks
+    /// ([`ClickEvent::count`]): 2 for the second press of a double click.
+    pub count: u32,
 }
 
 /// Nodes a pointer captures together ([`crate::Div::capture_group`]): the

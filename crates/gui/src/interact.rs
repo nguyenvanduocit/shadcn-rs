@@ -2326,6 +2326,7 @@ impl InputState {
                     pointer: id,
                     kind,
                     on_control,
+                    count: self.clicks_of(id),
                 };
                 if claiming(|| f(&ev))
                     && let Some(p) = self.pointers.get_mut(k)
@@ -2560,6 +2561,12 @@ impl InputState {
         Ok(at.map(|(_, id)| id))
     }
 
+    /// The count of pointer `id`'s press in its run of clicks; 1 once it is
+    /// gone.
+    fn clicks_of(&self, id: PointerId) -> u32 {
+        self.pointers.iter().find(|p| p.id == id).map_or(1, |p| p.clicks)
+    }
+
     /// The mouse's primary button went down at `(x, y)`.
     pub fn mouse_down(&mut self, frame: &Frame, text: &mut TextSystem, x: f32, y: f32) -> Outcome {
         self.take_in(frame);
@@ -2681,6 +2688,7 @@ impl InputState {
                 pointer: id,
                 kind,
                 on_control,
+                count: self.clicks_of(id),
             };
             let claimed = claiming(|| (grip.handler)(&ev));
             let seen = self.shown(frame).local(i, (x, y));
@@ -2732,6 +2740,7 @@ impl InputState {
                 pointer: p.id,
                 kind: p.kind,
                 on_control: p.on_control,
+                count: p.clicks,
             };
             p.claimed |= claiming(|| (grip.handler)(&ev));
         }
@@ -3515,6 +3524,7 @@ impl InputState {
             pointer,
             kind,
             on_control,
+            count: self.clicks_of(pointer),
         });
         Outcome::by(format!("drag cancel -> {}", grip.label(frame)))
     }
@@ -3639,6 +3649,7 @@ impl InputState {
                         pointer: id,
                         kind,
                         on_control,
+                        count: self.clicks_of(id),
                     };
                     let claimed = claiming(|| (grip.handler)(&ev));
                     if let Some(p) = self.pointers.iter_mut().find(|p| p.id == id) {
@@ -3685,6 +3696,7 @@ impl InputState {
                 pointer: id,
                 kind,
                 on_control,
+                count: self.clicks_of(id),
             };
             let claimed = claiming(|| f(&ev));
             if let Some(p) = self.pointers.iter_mut().find(|p| p.id == id) {
@@ -3731,6 +3743,7 @@ impl InputState {
                     pointer: p.id,
                     kind: p.kind,
                     on_control: p.on_control,
+                    count: p.clicks,
                 });
             }
             Outcome::redraw()
@@ -3853,6 +3866,7 @@ impl InputState {
             pointer: id,
             kind,
             on_control,
+            count: self.clicks_of(id),
         };
         let claimed = claiming(|| (grip.handler)(&ev));
         if let Some(p) = self.pointers.get_mut(k) {

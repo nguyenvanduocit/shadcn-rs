@@ -828,6 +828,9 @@ struct State {
     handle_boxes: WorldRefCell<Map<usize, gui::Placed>>,
     /// The handles mounted, for F6 and the pointer.
     handles: Collection<usize>,
+    /// What a double click on each handle runs, by the panel it follows:
+    /// taken where the pointer reaches the handle, as a drag is.
+    double_clicks: WorldRefCell<Map<usize, gui::Callback<()>>>,
     /// Each collapsed panel's size before it collapsed.
     before_collapse: WorldRefCell<Map<usize, f64>>,
     /// What each panel was last told of its size, in its unit.
@@ -975,6 +978,7 @@ impl Splitter {
                 direction: direction.into(),
                 handle_boxes: WorldRefCell::new("a splitter's handle boxes", Map::default()),
                 handles: Collection::new(),
+                double_clicks: WorldRefCell::new("a splitter's handle double clicks", Map::default()),
                 before_collapse: WorldRefCell::new("a splitter's sizes before a collapse", Map::default()),
                 told: WorldRefCell::new("a splitter's sizes told", Map::default()),
                 init_size: WorldCell::new("a splitter's length when laid out afresh", None),
@@ -1047,6 +1051,12 @@ impl Splitter {
         let f: LayoutCallback = f.into();
         self.state.with_untracked(|s| s.on_layout).hold(f);
         self
+    }
+
+    /// Run `f` on a double click of handle `index`, anywhere the pointer
+    /// reaches it to drag ([`MARGIN_FINE`], [`MARGIN_COARSE`]).
+    pub fn on_double_click(self, index: usize, f: gui::Callback<()>) {
+        self.state.with_untracked(|s| s.double_clicks.with_mut(|m| m.insert(index, f)));
     }
 
     /// The caller's options now (tracked through what its closure reads).
@@ -1689,6 +1699,11 @@ impl Splitter {
                     // are a fallback there, not a point of this group).
                     if let Some(at) = self.local(e) {
                         self.start_drag(at, *handle);
+                    }
+                    if e.count == 2
+                        && let Some(f) = self.state.with_untracked(|s| s.double_clicks.with(|d| d.get(handle).cloned()))
+                    {
+                        f.call(());
                     }
                 } else {
                     m.start(e, *handle);

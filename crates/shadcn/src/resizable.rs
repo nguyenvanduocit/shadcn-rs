@@ -63,7 +63,8 @@ impl PanelEvents {
 #[derive(Clone, Default)]
 #[non_exhaustive]
 pub struct HandleEvents {
-    /// Runs on a double click of the handle (its second click in a run).
+    /// Runs on a double click of the handle (its second press in a run),
+    /// anywhere the pointer reaches it to drag.
     pub on_double_click: Option<Callback<()>>,
 }
 
@@ -177,6 +178,9 @@ impl<'s> ResizableCx<'s> {
         events: HandleEvents,
     ) -> ResizablePart<'s> {
         let splitter = self.splitter;
+        if let Some(f) = events.on_double_click {
+            splitter.on_double_click(index, f);
+        }
         let disabled = Prop(disabled.into_value());
         let availability = move || Availability::from_disabled(disabled.get());
         let cursor = {
@@ -226,13 +230,6 @@ impl<'s> ResizableCx<'s> {
                     ]
                     .into()
                 })
-            })
-            .on_click(move |e| {
-                if e.count == 2
-                    && let Some(f) = &events.on_double_click
-                {
-                    f.call(());
-                }
             })
             .child(grab)
             .child(gui::component::show(
