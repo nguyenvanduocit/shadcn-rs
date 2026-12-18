@@ -765,6 +765,7 @@ fn handlers_given_to_one_node_add_up_by_their_rules() {
             window_position: (0.0, 0.0),
             bounds: crate::geometry::Bounds::default(),
             modifiers: Modifiers::default(),
+            count: 1,
         });
     }
     let key = |named| KeyEvent {

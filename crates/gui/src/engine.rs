@@ -4215,6 +4215,7 @@ mod tests {
             window_position: (0.0, 0.0),
             bounds: crate::geometry::Bounds::default(),
             modifiers: crate::events::Modifiers::default(),
+            count: 1,
         };
         let reason = crate::DismissReason::Escape;
         {

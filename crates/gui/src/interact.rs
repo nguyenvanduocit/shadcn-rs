@@ -967,6 +967,8 @@ struct Pointer {
     /// gesture identity ([`crate::compositor::WheelStep::gesture`]), an
     /// identity alone, never an order.
     press: u64,
+    /// Its press's count in a run of clicks ([`ClickEvent::count`]).
+    clicks: u32,
 }
 
 /// Where presses take their numbers ([`Pointer::press`]): an identity, so
@@ -995,6 +997,7 @@ impl Pointer {
             long: false,
             latch: crate::compositor::WheelGesture::default(),
             press: crate::engine::unique_id(&PRESSES),
+            clicks: 1,
         }
     }
 
@@ -1189,6 +1192,8 @@ pub struct InputState {
     layers: Stack,
     /// The open focus scopes.
     focus: FocusManager,
+    /// The mouse's run of clicks so far ([`ClickEvent::count`]).
+    click_run: Option<crate::gesture::ClickRun>,
 }
 
 /// Nodes of a frame a flag was written on, by index, and the frame they
@@ -2571,8 +2576,16 @@ impl InputState {
             h,
             self.outside_at(x, y, PointerKind::Mouse, PointerButton::Primary),
         );
-        self.pointers
-            .push(Pointer::new(PointerId::Mouse, PointerKind::Mouse, (x, y)));
+        let now = crate::clock::current_nanos();
+        let count = crate::gesture::click_count(self.click_run, (x, y), now);
+        self.click_run = Some(crate::gesture::ClickRun {
+            at: now,
+            point: (x, y),
+            count,
+        });
+        let mut pointer = Pointer::new(PointerId::Mouse, PointerKind::Mouse, (x, y));
+        pointer.clicks = count;
+        self.pointers.push(pointer);
         ended
             .merge(self.press_primary(frame, text, PointerId::Mouse, x, y))
             .merge(outside)
@@ -2639,12 +2652,14 @@ impl InputState {
             && let Some(f) = frame.behaviour(i).and_then(|b| b.handlers.mouse_down.clone())
         {
             let ((fx, fy), bounds) = self.shown(frame).event(i, (x, y));
+            let count = self.pointers.iter().find(|p| p.id == id).map_or(1, |p| p.clicks);
             f(&ClickEvent {
                 x: fx,
                 y: fy,
                 window_position: (x, y),
                 bounds,
                 modifiers: self.modifiers,
+                count,
             });
             out = out.merge(Outcome::by(format!("mouse down -> {}", label(frame, i))));
         }
@@ -2738,20 +2753,22 @@ impl InputState {
                     && self.forwards_label(frame, i, b, down, h)
             })
         {
-            out = self.activate_click(frame, i, (x, y), forward);
+            out = self.activate_click(frame, i, (x, y), forward, p.clicks);
         }
         out.merge(self.release_at(frame, h, x, y, pressed_at))
     }
 
-    fn activate_click(&self, frame: &Frame, i: usize, point: (f32, f32), forward: bool) -> Outcome {
-        let mut out = self.click_at(frame, i, point).map_or_else(Outcome::redraw, Outcome::by);
+    fn activate_click(&self, frame: &Frame, i: usize, point: (f32, f32), forward: bool, count: u32) -> Outcome {
+        let mut out = self.click_at(frame, i, point, count).map_or_else(Outcome::redraw, Outcome::by);
         if forward {
             out.label_click = ClickNode::at(frame, i).map(LabelAction::Clicked);
         }
         out
     }
 
-    fn click_at(&self, frame: &Frame, i: usize, point: (f32, f32)) -> Option<String> {
+    /// Run the click handler of node `i` for a click at `point` on screen,
+    /// the `count`th of its run ([`ClickEvent::count`]).
+    fn click_at(&self, frame: &Frame, i: usize, point: (f32, f32), count: u32) -> Option<String> {
         let f = frame.behaviour(i)?.handlers.click.as_ref()?;
         let ((x, y), bounds) = self.shown(frame).event(i, point);
         f(&ClickEvent {
@@ -2760,6 +2777,7 @@ impl InputState {
             window_position: point,
             bounds,
             modifiers: self.modifiers,
+            count,
         });
         Some(format!("click ({x:.0},{y:.0}) -> {}", label(frame, i)))
     }
@@ -2781,6 +2799,7 @@ impl InputState {
                         i,
                         (bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0),
                         true,
+                        1,
                     );
                 }
                 Outcome::default()
@@ -2847,7 +2866,7 @@ impl InputState {
         if let Some((target, _)) = click_target(frame, i, i, |label, b| self.forwards_label(frame, label, b, i, i)) {
             let shown = self.shown(frame);
             let b = shown.rect_on_screen(i, shown.bounds(i));
-            return self.click_at(frame, target, (b.x + b.width / 2.0, b.y + b.height / 2.0));
+            return self.click_at(frame, target, (b.x + b.width / 2.0, b.y + b.height / 2.0), 1);
         }
         focused.then(|| format!("label focus -> {}", label(frame, i)))
     }
@@ -2869,6 +2888,7 @@ impl InputState {
                 window_position,
                 bounds,
                 modifiers: self.modifiers,
+                count: 1,
             });
             return Outcome::by(format!("release ({x:.0},{y:.0}) -> {}", label(frame, i)));
         }
@@ -2952,6 +2972,7 @@ impl InputState {
                 window_position,
                 bounds,
                 modifiers: self.modifiers,
+                count: 1,
             });
             out = Outcome::by(format!("secondary click ({x:.0},{y:.0}) -> {}", label(frame, i)));
         }
@@ -3888,6 +3909,7 @@ impl InputState {
                         window_position: (x, y),
                         bounds,
                         modifiers: self.modifiers,
+                        count: 1,
                     });
                     Outcome::by(format!("long press ({fx:.0},{fy:.0}) -> {}", label(frame, i)))
                 }
@@ -4378,6 +4400,7 @@ impl InputState {
             window_position: (screen.x + screen.width / 2.0, screen.y + screen.height / 2.0),
             bounds: b,
             modifiers,
+            count: 0,
         });
         true
     }

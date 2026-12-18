@@ -59,6 +59,18 @@ impl PanelEvents {
     );
 }
 
+/// What a handle's user does with it besides dragging and its keys.
+#[derive(Clone, Default)]
+#[non_exhaustive]
+pub struct HandleEvents {
+    /// Runs on a double click of the handle (its second click in a run).
+    pub on_double_click: Option<Callback<()>>,
+}
+
+impl HandleEvents {
+    setters!(on_double_click: Option<Callback<()>>,);
+}
+
 /// A group with one layout model. Its panels and handles belong to this group alone.
 pub fn resizable_panel_group<M>(
     layout: impl Into<Bind<Vec<f64>>>,
@@ -154,6 +166,16 @@ impl<'s> ResizableCx<'s> {
         grip: impl IntoValue<bool, G>,
         disabled: impl IntoValue<bool, D>,
     ) -> ResizablePart<'s> {
+        self.handle_with(index, grip, disabled, HandleEvents::default())
+    }
+    /// Creates an indexed handle with the callbacks of what is done with it.
+    pub fn handle_with<G, D>(
+        &self,
+        index: usize,
+        grip: impl IntoValue<bool, G>,
+        disabled: impl IntoValue<bool, D>,
+        events: HandleEvents,
+    ) -> ResizablePart<'s> {
         let splitter = self.splitter;
         let disabled = Prop(disabled.into_value());
         let availability = move || Availability::from_disabled(disabled.get());
@@ -204,6 +226,13 @@ impl<'s> ResizableCx<'s> {
                     ]
                     .into()
                 })
+            })
+            .on_click(move |e| {
+                if e.count == 2
+                    && let Some(f) = &events.on_double_click
+                {
+                    f.call(());
+                }
             })
             .child(grab)
             .child(gui::component::show(

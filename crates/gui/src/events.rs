@@ -67,6 +67,11 @@ pub struct ClickEvent {
     pub bounds: Bounds,
     /// Modifier keys held when the event arrived.
     pub modifiers: Modifiers,
+    /// The press's place in a run of presses of one button close in time
+    /// and place: 1 for a single click, 2 for a double click, 3 for a
+    /// triple (the web's `MouseEvent.detail`). 0 for an activation with no
+    /// pointer press: a key, or assistive technology.
+    pub count: u32,
 }
 
 /// Files another app dropped on a node ([`crate::Div::on_drop_files`]).

@@ -32,6 +32,43 @@ pub const LONG_PRESS: Duration = Duration::from_millis(700);
 /// held touch or pen press (`NumberField/utils.ts:83-93`).
 pub const SLOP: f32 = 10.0;
 
+/// How soon a press follows the last to count as its next click (a double
+/// click), the default of macOS and Windows.
+pub const MULTI_CLICK: Duration = Duration::from_millis(500);
+
+/// How far a press may land from the last and still count as its next
+/// click, in logical pixels (Windows' `SM_CXDOUBLECLK`).
+pub const MULTI_CLICK_RADIUS: f32 = 4.0;
+
+/// The count of a press at `point` and `now` (nanoseconds) after `last`,
+/// the run's previous press: one more when close enough in time and place,
+/// else 1 ([`crate::events::ClickEvent::count`]).
+#[must_use]
+pub fn click_count(last: Option<ClickRun>, point: (f32, f32), now: u64) -> u32 {
+    let interval = u64::try_from(MULTI_CLICK.as_nanos()).unwrap_or(u64::MAX);
+    match last {
+        Some(run)
+            if now.saturating_sub(run.at) <= interval
+                && (point.0 - run.point.0).hypot(point.1 - run.point.1) <= MULTI_CLICK_RADIUS =>
+        {
+            run.count.saturating_add(1)
+        }
+        _ => 1,
+    }
+}
+
+/// A run of clicks so far: its last press's time (nanoseconds), place and
+/// count.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ClickRun {
+    /// When the last press went down, in clock nanoseconds.
+    pub at: u64,
+    /// Where it went down, on screen.
+    pub point: (f32, f32),
+    /// Its count.
+    pub count: u32,
+}
+
 /// Moves this small are not moves (`shared/useBodyScrollLock.ts:114`).
 pub const NOISE: f32 = 0.01;
 
