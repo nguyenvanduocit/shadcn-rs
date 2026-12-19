@@ -15,6 +15,7 @@ fn now() -> Moment {
     crate::clock::current_time()
 }
 
+use crate::compositor::Presented;
 use crate::element::InputType;
 use crate::events::{ImeEvent, Key, TouchPhase};
 use crate::geometry::NodeId;
@@ -246,24 +247,25 @@ impl Watch {
 
     /// What `input` says the user did, against the frame on screen. Called in a turn of its window, whose focus it
     /// reads.
-    pub(crate) fn read(&mut self, frame: &Frame, input: &Input) -> Vec<InputSeen> {
+    pub(crate) fn read(&mut self, frame: &Frame, shown: &Presented, input: &Input) -> Vec<InputSeen> {
+        let screen = Screen { frame, shown };
         let now = now();
         let mut told = Vec::new();
         match input {
-            Input::PointerMoved { x, y } => self.moved(frame, None, (*x, *y), now, &mut told),
+            Input::PointerMoved { x, y } => self.moved(screen, None, (*x, *y), now, &mut told),
             Input::PointerLeft => self.left(now, &mut told),
             Input::Blur => {
                 self.left(now, &mut told);
                 told.extend(self.press.take().map(|p| p.seen));
             }
-            Input::MouseDown { x, y } => self.pressed(frame, None, (*x, *y), now, &mut told),
-            Input::MouseUp { x, y } => self.released(frame, None, (*x, *y), now, &mut told),
+            Input::MouseDown { x, y } => self.pressed(screen, None, (*x, *y), now, &mut told),
+            Input::MouseUp { x, y } => self.released(screen, None, (*x, *y), now, &mut told),
             Input::Touch(touch) => {
                 let (finger, at) = (Some(touch.id), (touch.x, touch.y));
                 match touch.phase {
-                    TouchPhase::Started => self.pressed(frame, finger, at, now, &mut told),
-                    TouchPhase::Moved => self.moved(frame, finger, at, now, &mut told),
-                    TouchPhase::Ended => self.released(frame, finger, at, now, &mut told),
+                    TouchPhase::Started => self.pressed(screen, finger, at, now, &mut told),
+                    TouchPhase::Moved => self.moved(screen, finger, at, now, &mut told),
+                    TouchPhase::Ended => self.released(screen, finger, at, now, &mut told),
                     TouchPhase::Cancelled => told.extend(self.press.take_if(|p| p.finger == finger).map(|p| p.seen)),
                 }
             }
@@ -275,7 +277,8 @@ impl Watch {
                     _ => "other",
                 };
                 self.left(now, &mut told);
-                let mut seen = landed(frame, InputKind::SecondaryClick, (*x, *y));
+                let at = (*x, *y);
+                let mut seen = landed(frame, screen.hit(at), InputKind::SecondaryClick, at);
                 seen.key = Some(name.to_owned());
                 told.push(seen);
             }
@@ -310,7 +313,14 @@ impl Watch {
         }
     }
 
-    fn moved(&mut self, frame: &Frame, finger: Option<u64>, at: (f32, f32), now: Moment, told: &mut Vec<InputSeen>) {
+    fn moved(
+        &mut self,
+        screen: Screen<'_>,
+        finger: Option<u64>,
+        at: (f32, f32),
+        now: Moment,
+        told: &mut Vec<InputSeen>,
+    ) {
         if let Some(press) = &mut self.press {
             if press.finger == finger {
                 press.at = at;
@@ -321,8 +331,8 @@ impl Watch {
         if finger.is_some() {
             return;
         }
-        let hit = crate::interact::hit_presented(frame, None, at.0, at.1);
-        let node = hit.and_then(|i| frame.node(i)).map(|n| n.id);
+        let hit = screen.hit(at);
+        let node = hit.and_then(|i| screen.frame.node(i)).map(|n| n.id);
         if self.resting.as_ref().map(|r| r.node) == node {
             return;
         }
@@ -330,11 +340,18 @@ impl Watch {
         self.resting = node.map(|node| Resting {
             node,
             since: now,
-            seen: landed(frame, InputKind::Hover, at),
+            seen: landed(screen.frame, hit, InputKind::Hover, at),
         });
     }
 
-    fn pressed(&mut self, frame: &Frame, finger: Option<u64>, at: (f32, f32), now: Moment, told: &mut Vec<InputSeen>) {
+    fn pressed(
+        &mut self,
+        screen: Screen<'_>,
+        finger: Option<u64>,
+        at: (f32, f32),
+        now: Moment,
+        told: &mut Vec<InputSeen>,
+    ) {
         self.left(now, told);
         // A second finger leaves the first to its own release.
         if self.press.is_some() {
@@ -345,18 +362,25 @@ impl Watch {
             since: now,
             at,
             dragged: false,
-            seen: landed(frame, InputKind::Click, at),
+            seen: landed(screen.frame, screen.hit(at), InputKind::Click, at),
         });
     }
 
-    fn released(&mut self, frame: &Frame, finger: Option<u64>, at: (f32, f32), now: Moment, told: &mut Vec<InputSeen>) {
-        self.moved(frame, finger, at, now, told);
+    fn released(
+        &mut self,
+        screen: Screen<'_>,
+        finger: Option<u64>,
+        at: (f32, f32),
+        now: Moment,
+        told: &mut Vec<InputSeen>,
+    ) {
+        self.moved(screen, finger, at, now, told);
         let Some(press) = self.press.take_if(|p| p.finger == finger) else {
             return;
         };
         let mut seen = press.seen;
         if press.dragged {
-            let end = landed(frame, InputKind::Drag, at);
+            let end = landed(screen.frame, screen.hit(at), InputKind::Drag, at);
             seen.kind = InputKind::Drag;
             seen.to = Some(at);
             seen.to_path = end.path;
@@ -429,9 +453,22 @@ fn label(frame: &Frame, i: usize) -> Option<String> {
         .filter(|label| !label.is_empty())
 }
 
+/// Observe the same presentation as dispatch. Picking from layout alone would
+/// paint the entire window again for every pointer move, even between frames.
+#[derive(Clone, Copy)]
+struct Screen<'a> {
+    frame: &'a Frame,
+    shown: &'a Presented,
+}
+
+impl Screen<'_> {
+    fn hit(self, at: (f32, f32)) -> Option<usize> {
+        crate::interact::hit_presented(self.frame, Some(self.shown), at.0, at.1)
+    }
+}
+
 /// A `kind` of pointer input at `at`, with what is there.
-fn landed(frame: &Frame, kind: InputKind, at: (f32, f32)) -> InputSeen {
-    let hit = crate::interact::hit_presented(frame, None, at.0, at.1);
+fn landed(frame: &Frame, hit: Option<usize>, kind: InputKind, at: (f32, f32)) -> InputSeen {
     InputSeen {
         at: Some(at),
         path: hit.map(|i| path(frame, i)).unwrap_or_default(),
@@ -472,6 +509,29 @@ mod tests {
         (Watch::new(Some(observer)), told)
     }
 
+    #[test]
+    fn observer_picks_only_what_the_input_frame_showed() {
+        use crate::prelude::*;
+        let mut s = crate::app::Scenario::measuring(
+            || crate::div().named("session").size(80.0).into_element(),
+            100,
+            100,
+            1.0,
+        )
+        .expect("scenario");
+        s.frame("session").expect("frame");
+        let (mut w, _) = watching();
+        let blank = super::Presented::default();
+        let shown = s.presented();
+        for (screen, expected) in [(&blank, false), (shown.as_ref(), true)] {
+            w.read(s.last(), screen, &Input::PointerMoved { x: 10.0, y: 10.0 });
+            assert_eq!(w.resting.is_some(), expected);
+            w.read(s.last(), screen, &Input::MouseDown { x: 10.0, y: 10.0 });
+            let clicks = w.read(s.last(), screen, &Input::MouseUp { x: 10.0, y: 10.0 });
+            assert_eq!(clicks[0].path.contains(&"session"), expected);
+        }
+    }
+
     /// Report each completed scroll and measure drag length on the engine clock.
     #[test]
     fn scrolls_and_drags_are_timed_by_the_engine_clock() {
@@ -490,10 +550,11 @@ mod tests {
             .filter(|s| s.kind == InputKind::Scroll)
             .count();
         assert_eq!(scrolls, 3, "one scroll per completed gesture");
-        let seen = w.read(&frame, &Input::MouseDown { x: 0.0, y: 0.0 });
+        let shown = super::Presented::default();
+        let seen = w.read(&frame, &shown, &Input::MouseDown { x: 0.0, y: 0.0 });
         assert!(seen.is_empty());
         crate::clock::script(Duration::from_millis(1200));
-        let seen = w.read(&frame, &Input::MouseUp { x: 40.0, y: 0.0 });
+        let seen = w.read(&frame, &shown, &Input::MouseUp { x: 40.0, y: 0.0 });
         assert_eq!(seen.len(), 1);
         assert_eq!(seen[0].kind, InputKind::Drag);
         assert_eq!(

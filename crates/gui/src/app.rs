@@ -2615,7 +2615,10 @@ impl WindowHandler for Live {
             let watch = &mut self.watch;
             let seen = self
                 .pipeline
-                .turn(|p| watch.read(p.frame(), &input))
+                .turn(|p| {
+                    let shown = p.on_screen(presented);
+                    watch.read(p.frame(), &shown, &input)
+                })
                 .unwrap_or_default();
             self.watch.tell_all(seen);
         }
