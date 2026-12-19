@@ -792,7 +792,8 @@ impl Worker {
             Message::Feed(feed) => {
                 let decoration = encode::json_len(&self.decorate(Map::new()));
                 let windows = Windows::new(Arc::clone(&self.counters), decoration);
-                self.collector = Some(Collector::new(feed, windows));
+                let trace = crate::trace::Writer::open(&self.config.directory, &self.session, self.config.app.name);
+                self.collector = Some(Collector::new(feed, windows, trace));
                 false
             }
             Message::Stop | Message::Answered => false,

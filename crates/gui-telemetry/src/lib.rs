@@ -38,6 +38,7 @@ mod incidents;
 mod measure;
 mod rum;
 mod spool;
+pub mod trace;
 #[cfg(test)]
 mod testkit;
 mod volume;

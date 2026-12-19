@@ -61,6 +61,10 @@ objc2-core-foundation = { version = "0.3", default-features = false, features = 
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGDirectDisplay"] }
 objc2-core-video = { version = "0.3", default-features = false, features = ["std", "CVBase", "CVDisplayLink", "CVHostTime", "CVReturn", "objc2-core-graphics"] }
 objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "CALayer", "CAMetalLayer", "CATransaction", "objc2-core-foundation"] }
+# When a frame reached the screen (D488): the drawable of a wgpu surface texture
+# (SurfaceTexture::as_hal, D487) and Metal's presented handler on it.
+wgpu = "31"
+objc2-metal = { version = "0.3", default-features = false, features = ["std", "MTLDrawable", "block2", "objc2-core-foundation"] }
 
 # X11: RandR through the toolkit's own connection (adopted through XCB, which
 # x11rb loads at run time as winit does; Xlib's display gives its XCB

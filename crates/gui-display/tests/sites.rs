@@ -9,7 +9,7 @@
 /// declarations (extern blocks, impls, functions) it may hold. Each of them
 /// is lifted by one `#[expect(unsafe_code, …)]` on its own function or
 /// extern block, so the count of those is the sum.
-const SITES: [(&str, &str, usize, usize); 13] = [
+const SITES: [(&str, &str, usize, usize); 14] = [
     ("lib.rs", include_str!("../src/lib.rs"), 0, 0),
     ("app.rs", include_str!("../src/app.rs"), 0, 0),
     // Site 21: the thread_selfcounts declaration.
@@ -27,6 +27,8 @@ const SITES: [(&str, &str, usize, usize); 13] = [
     ("pasteboard.rs", include_str!("../src/pasteboard.rs"), 1, 0),
     // Site 36: iOS's URL opening, called with an empty options dictionary and no completion handler.
     ("open.rs", include_str!("../src/open.rs"), 1, 0),
+    // Sites 37 and 38: a surface texture's Metal drawable, and its presented handler (D488).
+    ("presented.rs", include_str!("../src/presented.rs"), 2, 0),
     // Sites 1–9 and 12–19, the ColorSync declaration, the Mach clock declaration (20), the two application
     // activity notification names (22, 23), the reopen handler's registration (25), the title-bar strip's
     // `mouseDownCanMoveWindow` added to winit's view class (26), the title bar a window button sits in (27) and the

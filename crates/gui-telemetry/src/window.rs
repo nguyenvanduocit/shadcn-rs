@@ -1138,6 +1138,8 @@ fn choose(
 /// The worker's side of the engine's record pool: the feed it waits on and the windows it folds the blocks into.
 pub(crate) struct Collector {
     feed: Feed,
+    /// The local frame trace (D489), when on.
+    trace: Option<crate::trace::Writer>,
     windows: Windows,
     frames: Frames,
     /// The feed belongs to one OS window. Its identity comes from the first valid UI block.
@@ -1155,10 +1157,11 @@ impl Collector {
         self.windows.take_names()
     }
 
-    pub(crate) fn new(feed: Feed, windows: Windows) -> Self {
+    pub(crate) fn new(feed: Feed, windows: Windows, trace: Option<crate::trace::Writer>) -> Self {
         Self {
             feed,
             windows,
+            trace,
             frames: Frames::default(),
             identified: false,
             presents_dropped_seen: 0,
@@ -1192,7 +1195,11 @@ impl Collector {
         let windows = &mut self.windows;
         let frames = &mut self.frames;
         let mut observed = Vec::new();
+        let trace = &mut self.trace;
         self.feed.drain(|block, handled| {
+            if let Some(t) = trace.as_mut() {
+                t.frame(block);
+            }
             if let Some(head) = Head::read(block) {
                 self.identified = true;
                 windows.window = head.window;
@@ -1208,7 +1215,12 @@ impl Collector {
         // dates it (D1). RUM takes the anchors before it dates the frames.
         let mut walls = Vec::new();
         self.feed.names(|delta| match delta {
-            NameDelta::Wall { from_ns, epoch_ms } => walls.push((from_ns, epoch_ms)),
+            NameDelta::Wall { from_ns, epoch_ms } => {
+                if let Some(t) = trace.as_mut() {
+                    t.wall(from_ns, epoch_ms);
+                }
+                walls.push((from_ns, epoch_ms));
+            }
             delta => windows.name(delta),
         });
         if let Some(rum) = rum.as_deref_mut() {
@@ -1220,6 +1232,9 @@ impl Collector {
             }
         }
         self.feed.presents(|header, shows| {
+            if let Some(t) = trace.as_mut() {
+                t.present(header, shows.interval_ns);
+            }
             if let Some(present) = Present::read(header, shows) {
                 let present = frames.present(present, shows);
                 if let Some(rum) = rum.as_deref_mut() {
@@ -1230,6 +1245,9 @@ impl Collector {
                 windows.presents_dropped = windows.presents_dropped.saturating_add(1);
             }
         });
+        if let Some(t) = trace.as_mut() {
+            t.flush();
+        }
         let mut slow_gestures = Vec::new();
         frames.gestures(&mut self.feed, &mut slow_gestures);
         let lost = self.feed.presents_dropped();

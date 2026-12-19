@@ -193,11 +193,9 @@ const fn texture(binding: u32, dimension: wgpu::TextureViewDimension) -> Slot {
 
 /// What the adapter must have (the renderer refuses one that lacks it, and
 /// the tests validate the shaders with exactly these): compute and indirect
-/// dispatch for the path passes and chunks, and half-float packing in `f32`
-/// (`unpack2x16float`, which colours are stored with).
-pub(super) const REQUIRED_DOWNLEVEL: wgpu::DownlevelFlags = wgpu::DownlevelFlags::COMPUTE_SHADERS
-    .union(wgpu::DownlevelFlags::INDIRECT_EXECUTION)
-    .union(wgpu::DownlevelFlags::SHADER_F16_IN_F32);
+/// dispatch for the path passes and chunks.
+pub(super) const REQUIRED_DOWNLEVEL: wgpu::DownlevelFlags =
+    wgpu::DownlevelFlags::COMPUTE_SHADERS.union(wgpu::DownlevelFlags::INDIRECT_EXECUTION);
 
 /// The features the device is made with, apart from the optional timestamps.
 pub(crate) fn required_features(dual_source: bool) -> wgpu::Features {

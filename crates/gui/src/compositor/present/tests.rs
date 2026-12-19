@@ -228,6 +228,7 @@ fn draw(commit: u64, answers: Option<u64>, target: u64, outcome: Outcome, gpu_ta
         interval_ns: 16 * MS,
         outcome,
         gpu_tag,
+        presented_tag: None,
     }
 }
 
@@ -667,6 +668,7 @@ fn run(seed: u64, broken: bool, infer_first_count: bool) -> Result<(), String> {
                     interval_ns: 16 * MS,
                     outcome,
                     gpu_tag,
+                    presented_tag: None,
                 };
                 l.drawn(d, &mut send);
                 if let Some(t) = gpu_tag {

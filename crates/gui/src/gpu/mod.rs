@@ -229,6 +229,14 @@ struct Window {
     occluded: bool,
     /// Frames presented since the renderer was made.
     presents: u64,
+    /// Metal's reports of when each frame reached the screen (D488).
+    #[cfg(target_os = "macos")]
+    presented: Option<(
+        gui_display::presented::PresentedSink,
+        gui_display::presented::PresentedFeed,
+    )>,
+    /// The last present's tag, when its presented time will be reported.
+    presented_tag: Option<u64>,
 }
 
 /// Where a window's frames go.
@@ -416,6 +424,7 @@ impl Window {
                         format: self.config.format,
                         usage: self.config.usage,
                         view_formats: &[],
+                        texture_binding_view_dimension: None,
                     }))),
                 }
             }
@@ -515,6 +524,7 @@ impl Window {
         }
         self.stale = false;
         self.presents = self.presents.saturating_add(1);
+        self.presented_tag = None;
         match frame {
             Frame::Os {
                 texture: t,
@@ -523,6 +533,12 @@ impl Window {
             } => {
                 #[cfg(target_os = "macos")]
                 {
+                    let tag = self.presents;
+                    self.presented_tag = self
+                        .presented
+                        .as_ref()
+                        .is_some_and(|(sink, _)| gui_display::presented::on_presented(&t, tag, sink))
+                        .then_some(tag);
                     let t = if let Some((sync, request)) = waiting {
                         let mut drawn = Some(crate::compositor::resize::Drawn::Metal(t, queue.clone()));
                         if sync.publish(request, &mut drawn) {
@@ -1114,6 +1130,9 @@ impl GpuRenderer {
             stale: true,
             occluded: false,
             presents: 0,
+            #[cfg(target_os = "macos")]
+            presented: Some(gui_display::presented::presented_channel()),
+            presented_tag: None,
         };
         window.configure(&renderer.device);
         renderer.window = Some(window);
@@ -1149,6 +1168,9 @@ impl GpuRenderer {
             stale: true,
             occluded: false,
             presents: 0,
+            #[cfg(target_os = "macos")]
+            presented: None,
+            presented_tag: None,
         };
         window.configure(&renderer.device);
         renderer.window = Some(window);
@@ -1585,6 +1607,7 @@ impl GpuRenderer {
             format: wgpu::TextureFormat::R8Unorm,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let gamma_view = gamma_texture.create_view(&wgpu::TextureViewDescriptor::default());
         let side = options.atlas_side.clamp(64, limits.max_texture_dimension_2d);
@@ -1743,6 +1766,23 @@ impl GpuRenderer {
         self.window.as_ref().map_or(0, |w| w.presents)
     }
 
+    /// The last present's tag, when the OS will report when it reached the
+    /// screen ([`Self::take_presented`], D488).
+    pub(crate) fn presented_tag(&self) -> Option<u64> {
+        self.window.as_ref().and_then(|w| w.presented_tag)
+    }
+
+    /// Hand each report of a frame reaching the screen since the last call to
+    /// `f`: its tag and when, `None` when it was never shown.
+    pub(crate) fn take_presented(&self, f: &mut dyn FnMut(u64, Option<std::time::Instant>)) {
+        #[cfg(target_os = "macos")]
+        if let Some((_, feed)) = self.window.as_ref().and_then(|w| w.presented.as_ref()) {
+            feed.take(f);
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = f;
+    }
+
     /// The number of the frame drawn next (or being drawn): what its GPU
     /// time comes back tagged with (ADR-0051 §4.3).
     pub(crate) fn frame_number(&self) -> u64 {
@@ -1858,6 +1898,7 @@ impl GpuRenderer {
                 | wgpu::TextureUsages::TEXTURE_BINDING
                 | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         let blit = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -2275,6 +2316,7 @@ impl GpuRenderer {
             format: self.format,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         })
     }
 }
@@ -2497,6 +2539,7 @@ fn texture(
             | wgpu::TextureUsages::COPY_SRC
             | wgpu::TextureUsages::RENDER_ATTACHMENT,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     if let Some(data) = data {
         queue.write_texture(

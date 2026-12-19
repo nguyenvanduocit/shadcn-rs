@@ -288,6 +288,8 @@ running app, as the live check does not create a window.
 | 26 | `add_method` | `class_addMethod` of `mouseDownCanMoveWindow` on winit's `WinitView` class | the class is a registered one `objc_getClass` returned, which the runtime may change under its lock; the implementation is an `extern "C-unwind"` function of the receiver and selector returning `BOOL`, the signature the static type string states for the architecture (`B@:` on Apple silicon, `c@:` on Intel); it catches every unwind and only reads the view and its window on the main thread, where AppKit asks |
 | 27 | `window_buttons_bar` | `superview` of a window's close button: the title-bar view AppKit pins to the window's top edge, which the buttons' top is measured against (a resize gives the window its new frame before it moves that bar) | called on the main thread under a `MainThreadMarker`, on a button of a window the caller holds retained; the window's attached view hierarchy keeps the superview alive through the getter until objc2 retains it; no superview gives `None` |
 | 28 | `on_main_queue` | `addOperationWithBlock:` on `NSOperationQueue.mainQueue`: the title-bar double-click action runs after winit's event handler returns, so AppKit's zoom animation sends its resize steps to an idle handler instead of winit's queue | the block must be sendable: the helper takes only a `Fn() + Send + Sync + 'static` closure, which holds the window's address and looks the window up on the main thread when it runs, so the queue may copy, run and release it on any thread |
+| 37 | `metal_drawable` (`presented.rs`) | wgpu's `SurfaceTexture::as_hal::<Metal>` (D487), to retain the drawable an acquired frame will be presented with (D488) | wgpu's contract: the hal surface texture is not destroyed, presented or discarded through it; the guard is dropped before the function returns, so no snatch lock is held when the caller presents; the drawable is only retained |
+| 38 | `add_presented_handler` (`presented.rs`) | `addPresentedHandler:` on that drawable, before it is presented | Metal copies the block and may call it on any thread after the call returns; the block holds only a weak reference to the drawable and a channel sender, reads `presentedTime` and `try_send`s, so it never blocks and touches nothing thread-bound |
 | – | declaration | `unsafe extern "C"` for the one ColorSync function no binding crate in the tree has | its C signature from `ColorSyncDevice.h` |
 
 Everything else goes through objc2's generated bindings, which check each message's signature.
@@ -399,9 +401,9 @@ Everything else goes through objc2's generated bindings, which check each messag
 
 Said plainly; none of these is built.
 
-- **No `Presented` time exists yet.** The variant is there and `gui` handles it; nothing produces it. On macOS it
-  needs the drawable's presented handler, so `gui` owning the present path or wgpu exposing it. On Wayland it is
-  `wp_presentation`.
+- **`Presented` times reach the present records, not the vsync.** On macOS a frame's present record takes Metal's
+  presented time (sites 37 and 38, D488), through wgpu's `SurfaceTexture::as_hal` (D487); the `Presented` stamp the
+  vsync fits its phase to is still produced by nothing. On Wayland it is `wp_presentation`.
 - **Wayland has no backend.** `connect` returns `Unsupported`; `gui` keeps winit's rate and its frame-callback
   fitting. Reading outputs needs winit's `wl_display` (a foreign-display site in this crate), and presentation
   feedback needs its surface.

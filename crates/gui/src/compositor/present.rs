@@ -152,6 +152,8 @@ pub(crate) struct Draw {
     pub(crate) outcome: Outcome,
     /// Its GPU timing tag, when its passes were timed.
     pub(crate) gpu_tag: Option<u64>,
+    /// Its presented tag, when the OS reports when it reached the screen (D488).
+    pub(crate) presented_tag: Option<u64>,
 }
 
 /// One scroll gesture as one unit (ADR-0051 §7, a RUM scroll action).
@@ -213,6 +215,9 @@ struct Pending {
     wait_shown: bool,
     /// Its GPU time still to come, under this tag.
     gpu_tag: Option<u64>,
+    /// When it reached the screen still to come from the OS, under this tag:
+    /// shown-by is that time, not the next acquire or a prediction (D488).
+    presented_tag: Option<u64>,
     /// When its oldest input came, if it shows one first.
     oldest_ns: Option<u64>,
     /// The display's interval when drawn.
@@ -230,7 +235,7 @@ impl Pending {
     }
 
     fn resolved(&self) -> bool {
-        !self.wait_shown && self.gpu_tag.is_none()
+        !self.wait_shown && self.gpu_tag.is_none() && self.presented_tag.is_none()
     }
 }
 
@@ -565,6 +570,7 @@ impl Ledger {
             rec,
             wait_shown: d.outcome == Outcome::Presented,
             gpu_tag: d.gpu_tag,
+            presented_tag: d.presented_tag.filter(|_| d.outcome == Outcome::Presented),
             oldest_ns: (shows.count > 0).then_some(shows.oldest_ns),
             interval_ns: d.interval_ns,
             ended: None,
@@ -582,6 +588,7 @@ impl Ledger {
             // oldest goes as it is (class 13), counted.
             if let Some(mut old) = self.pending.get(self.head).copied().filter(|p| !p.resolved()) {
                 self.forced = self.forced.saturating_add(1);
+                old.presented_tag = None;
                 if old.wait_shown {
                     old.rec.flags |= PresentRecord::ESTIMATED;
                     let t = old.rec.target_ns;
@@ -663,7 +670,7 @@ impl Ledger {
             let Some(mut p) = self.pending.get(at).copied() else {
                 continue;
             };
-            if !p.wait_shown {
+            if !p.wait_shown || p.presented_tag.is_some() {
                 continue;
             }
             let t = match predict {
@@ -694,6 +701,47 @@ impl Ledger {
             }
         }
         self.emit(out);
+    }
+
+    /// The OS reported when frame `tag` reached the screen: shown-by is
+    /// `at_ns`; `None` when it never was (shown-by 0, its inputs go on).
+    pub(crate) fn presented(&mut self, tag: u64, at_ns: Option<u64>, out: &mut dyn FnMut(&Delivery<'_>)) {
+        for i in 0..self.len {
+            let at = ring(self.head, i);
+            let Some(mut p) = self.pending.get(at).copied().filter(|p| p.presented_tag == Some(tag)) else {
+                continue;
+            };
+            p.presented_tag = None;
+            match at_ns {
+                Some(t) => {
+                    let submitted = p.rec.submitted_ns;
+                    self.show(&mut p, t.max(submitted));
+                }
+                None => {
+                    p.wait_shown = false;
+                    self.carried.merge(std::mem::take(&mut p.shows), &mut self.members);
+                    p.rec.set_inputs(0);
+                }
+            }
+            if let Some(slot) = self.pending.get_mut(at) {
+                *slot = p;
+            }
+        }
+        self.end_gesture_if_shown();
+        self.emit(out);
+    }
+
+    /// No more reports of reaching the screen will come for what waits: its
+    /// shown-by falls back to the next acquire or the vsync's prediction.
+    pub(crate) fn presented_gone(&mut self) {
+        for p in &mut self.pending {
+            p.presented_tag = None;
+        }
+    }
+
+    /// Whether a record waits for the OS to report it reached the screen.
+    pub(crate) fn awaits_presented(&self) -> bool {
+        self.iter_pending().any(|p| p.presented_tag.is_some())
     }
 
     /// Finish telemetry at window close after shown feedback has settled. A

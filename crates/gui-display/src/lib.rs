@@ -39,6 +39,8 @@ mod macos;
 mod open;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub mod pasteboard;
+#[cfg(target_os = "macos")]
+pub mod presented;
 mod scroll;
 mod ticks;
 #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]

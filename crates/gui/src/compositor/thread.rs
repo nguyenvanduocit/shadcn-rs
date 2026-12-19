@@ -798,8 +798,25 @@ impl RenderThread {
         }
     }
 
+    /// Join the OS's reports of frames reaching the screen since the last
+    /// call to their records (D488).
+    fn take_presented(&mut self) {
+        let mut came = [None; 4];
+        let mut n = 0usize;
+        self.gpu.take_presented(&mut |tag, when| {
+            if let Some(slot) = came.get_mut(n) {
+                *slot = Some((tag, when.map(clock::nanos)));
+                n = n.saturating_add(1);
+            }
+        });
+        for (tag, at) in came.into_iter().flatten() {
+            self.with_ledger(&mut |l, out| l.presented(tag, at, out));
+        }
+    }
+
     /// Join the GPU times read back since the last call to their records.
     fn take_gpu_times(&mut self) {
+        self.take_presented();
         let mut came = [None; 2];
         let mut n = 0usize;
         self.gpu.take_gpu_times(&mut |tag, d| {
@@ -813,37 +830,45 @@ impl RenderThread {
         }
     }
 
+    /// What waits for shown-by and no OS report is shown by the vblank the
+    /// vsync predicts after its submit, flagged estimated.
+    fn idle_ledger(&mut self) {
+        let vsync = &self.timing.vsync;
+        let predict = |submitted: u64, target: u64| {
+            let next = clock::nanos(vsync.next_after(clock::instant_of(submitted)));
+            next.max(target)
+        };
+        let sink = &mut self.presents;
+        let mut out = |r: &super::present::Delivery<'_>| {
+            if let Some(s) = sink.as_mut() {
+                s.send(r);
+            }
+        };
+        self.ledger.idle(&predict, &mut out);
+        if let Some(g) = self.ledger.take_gesture() {
+            (self.to_ui)(FromRender::Gesture(g));
+        }
+    }
+
     /// The thread is about to sleep with nothing to draw: what waits for
     /// shown-by is shown by the vblank the vsync predicts after its submit,
     /// and GPU times still out are looked for a while (the resolve a next
     /// frame would record is submitted here). How long to sleep at most
     /// meanwhile, `None` when nothing is out.
     fn settle_presents(&mut self, now: Instant) -> Option<Instant> {
-        {
-            let vsync = &self.timing.vsync;
-            let predict = |submitted: u64, target: u64| {
-                let next = clock::nanos(vsync.next_after(clock::instant_of(submitted)));
-                next.max(target)
-            };
-            let sink = &mut self.presents;
-            let mut out = |r: &super::present::Delivery<'_>| {
-                if let Some(s) = sink.as_mut() {
-                    s.send(r);
-                }
-            };
-            self.ledger.idle(&predict, &mut out);
-            if let Some(g) = self.ledger.take_gesture() {
-                (self.to_ui)(FromRender::Gesture(g));
-            }
-        }
-        if !self.ledger.awaits_gpu() {
+        self.idle_ledger();
+        if !self.ledger.awaits_gpu() && !self.ledger.awaits_presented() {
             self.gpu_tail = None;
             return None;
         }
         let tail = *self.gpu_tail.get_or_insert(now.checked_add(GPU_TAIL).unwrap_or(now));
         let out = !self.gpu.lost() && self.gpu.settle_gpu_times();
         self.take_gpu_times();
-        if !out || now >= tail {
+        if now >= tail || (!out && !self.ledger.awaits_presented()) {
+            if self.ledger.awaits_presented() {
+                self.ledger.presented_gone();
+                self.idle_ledger();
+            }
             self.with_ledger(&mut |l, out| l.gpu_gone(out));
             self.gpu_tail = None;
             return None;
@@ -2267,6 +2292,7 @@ impl RenderThread {
             interval_ns: u64::try_from(self.timing.vsync.interval().as_nanos()).unwrap_or(u64::MAX),
             outcome: Outcome::Offscreen,
             gpu_tag: self.gpu.timed(gpu_frame).then_some(gpu_frame),
+            presented_tag: None,
         };
         self.with_ledger(&mut |l, out| l.drawn(draw, out));
         self.take_gpu_times();
@@ -2600,6 +2626,7 @@ impl RenderThread {
                 Outcome::Same
             },
             gpu_tag: self.gpu.timed(gpu_frame).then_some(gpu_frame),
+            presented_tag: self.gpu.presented_tag(),
         };
         self.with_ledger(&mut |l, out| l.drawn(draw, out));
         self.take_gpu_times();
