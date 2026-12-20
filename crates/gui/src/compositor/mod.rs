@@ -2298,7 +2298,7 @@ impl Compositor {
             self.latch.touch(w.time);
             self.scrolls.stop_gesture(w.time);
             if self.scrolls.holds_glides()
-                && let Some(instance) = self.route(w.point, w.delta, w.seen).and_then(|r| r.under)
+                && let Some(instance) = self.route(w.point, w.delta, false, w.seen).and_then(|r| r.under)
                 && let Some((_, node)) = self.scene.compositing.scroller(instance)
             {
                 let shown = self.scroll_stamp(instance, w.seen);
@@ -2421,6 +2421,7 @@ impl Compositor {
     fn latched(&mut self, w: WheelInput) -> Option<(Latched, latch::Went)> {
         let compositing = &self.scene.compositing;
         let step = w.step();
+        let pull = w.precise && w.phase == WheelPhase::Began && w.delta.0.abs() > w.delta.1.abs();
         // Routed in the frame it was stamped with only when it begins a
         // gesture (or a notched wheel's pointer moved): the rest of a
         // gesture follows its latch, whatever a commit since put under it.
@@ -2434,7 +2435,7 @@ impl Compositor {
             .latch
             .held(&step, || {
                 routed
-                    .get_or_insert_with(|| self.route(w.point, w.delta, w.seen))
+                    .get_or_insert_with(|| self.route(w.point, w.delta, pull, w.seen))
                     .as_ref()
                     .map(|r| r.under)
             })
@@ -2449,7 +2450,7 @@ impl Compositor {
         let (to, under) = match held.filter(|to| !matches!(to, Latched::Empty)) {
             Some(to) => (Some(to), None),
             None => routed
-                .unwrap_or_else(|| self.route(w.point, w.delta, w.seen))
+                .unwrap_or_else(|| self.route(w.point, w.delta, pull, w.seen))
                 .map_or((None, None), |r| (r.to, r.under)),
         };
         let to = to.unwrap_or(Latched::Empty);
@@ -2558,8 +2559,12 @@ impl Compositor {
     /// the frame numbered `seen`: walking up from the box under it as the
     /// UI's routing does, a wheel handler (the UI's, with the box), or the
     /// innermost container that can still scroll that way; with the
-    /// innermost container under it, whatever it does.
-    fn route(&self, at: (f32, f32), delta: (f32, f32), seen: Seen) -> Option<Routed> {
+    /// innermost container under it, whatever it does. A trackpad gesture
+    /// beginning sideways (`pull`) that nothing under it can scroll that
+    /// way goes to the UI, whose edge drag may take it as a back swipe
+    /// ([`crate::Div::edge_drag`]); the UI scrolls it otherwise, by these
+    /// same rules.
+    fn route(&self, at: (f32, f32), delta: (f32, f32), pull: bool, seen: Seen) -> Option<Routed> {
         let c = self.tables(seen)?;
         // The box under it by the one hit rule a click lands by
         // ([`crate::clip::hit_in`]), through that one frame's tables,
@@ -2572,6 +2577,14 @@ impl Compositor {
             .map(|n| n.instance);
         let routed = |to: Option<Latched>| Some(Routed { to, under });
         if hit.wheel {
+            return routed(Some(Latched::Ui(Some(hit.target))));
+        }
+        // Sideways alone: a fraction of a pixel of vertical motion would
+        // otherwise give the gesture to a list that scrolls down.
+        if pull
+            && !std::iter::successors(hit.scroller.and_then(at_index), |n| n.parent.and_then(at_index))
+                .any(|n| self.can_scroll(n, (delta.0, 0.0), &c))
+        {
             return routed(Some(Latched::Ui(Some(hit.target))));
         }
         let mut s = hit.scroller;

@@ -878,6 +878,17 @@ struct Grip<E> {
 /// Where a node's handler of a gesture's kind is.
 type Pick<E> = fn(&Behaviour) -> Option<&crate::element::Handler<E>>;
 
+/// A trackpad gesture dragging an edge-drag node ([`crate::Div::edge_drag`]).
+struct WheelDrag {
+    /// The compositor's identity of the gesture ([`crate::compositor::WheelStep::gesture`]).
+    gesture: Option<u64>,
+    grip: Grip<DragEvent>,
+    /// Where the fingers have carried the pointer, window pixels.
+    at: (f32, f32),
+    /// The fingers lifted: the drag ended, and the momentum after drags nothing.
+    lifted: bool,
+}
+
 fn drag_of(b: &Behaviour) -> Option<&crate::element::Handler<DragEvent>> {
     b.handlers.drag.as_ref()
 }
@@ -1184,6 +1195,8 @@ pub struct InputState {
     /// That gesture's motion as the UI routed it (its recent events, its
     /// lift), handed with its latch ([`Self::hand_gesture`]).
     scroll_motion: crate::compositor::GestureMotion,
+    /// The trackpad gesture an edge drag follows ([`Self::wheel_drag_step`]).
+    wheel_drag: Option<WheelDrag>,
     /// When a drag selecting in a text field held past its edge last
     /// scrolled it ([`Self::autoscroll`]).
     autoscrolled: Option<std::time::Duration>,
@@ -3063,7 +3076,108 @@ impl InputState {
         let Some(h) = h else {
             return Outcome::default();
         };
+        if let Some(out) = self.wheel_drag_step(frame, h, step, (dx, dy)) {
+            return out;
+        }
         self.scroll_from(frame, h, step, dx, dy, PointerId::Mouse)
+    }
+
+    /// A trackpad gesture as an edge drag ([`crate::Div::edge_drag`]), as a
+    /// browser takes a two-finger swipe past a page's start as its back
+    /// swipe: its first move, sideways away from the node's edge (a pull
+    /// toward the start for a left edge, `dx < 0`; with macOS's natural
+    /// scrolling, the fingers moving right) over content that cannot
+    /// scroll that way, drags the nearest edge-drag node from `h` up. The
+    /// pointer follows the fingers (by the content's motion: `-dx`,
+    /// `-dy`), each move is the drag's, the lift (`Ended`, `Cancelled`)
+    /// its end, and the momentum after it goes nowhere. The compositor
+    /// hands such a gesture to the UI (its `route`). `None`: the step is
+    /// not one, and scrolls.
+    fn wheel_drag_step(
+        &mut self,
+        frame: &Frame,
+        h: usize,
+        step: crate::compositor::WheelStep,
+        (dx, dy): (f32, f32),
+    ) -> Option<Outcome> {
+        use crate::compositor::WheelPhase as W;
+        if let Some(mut d) = self.wheel_drag.take() {
+            if d.gesture == step.gesture {
+                if d.lifted {
+                    // Its momentum: nothing, to its end.
+                    if step.phase != W::MomentumEnded {
+                        self.wheel_drag = Some(d);
+                    }
+                    return Some(Outcome::default());
+                }
+                let lifts = matches!(
+                    step.phase,
+                    W::Ended | W::Cancelled | W::MomentumBegan | W::Momentum | W::MomentumEnded
+                );
+                d.at = (d.at.0 - dx, d.at.1 - dy);
+                let phase = if lifts { DragPhase::End } else { DragPhase::Move };
+                let out = self.fire_wheel_drag(frame, &mut d, phase);
+                d.lifted = lifts;
+                if !(lifts && step.phase == W::MomentumEnded) {
+                    self.wheel_drag = Some(d);
+                }
+                return Some(out);
+            }
+            if !d.lifted {
+                // Its lift never came: another gesture began.
+                self.fire_wheel_drag(frame, &mut d, DragPhase::Cancel);
+            }
+        }
+        if !(step.precise && step.phase == W::Began && dx.abs() > dy.abs()) {
+            return None;
+        }
+        let i = Reach::Gesture.target(frame, h, |b| b.handlers.drag.is_some() && b.handlers.edge_drag.is_some())?;
+        let away = match frame.behaviour(i)?.handlers.edge_drag? {
+            crate::Side::Left => dx < 0.0,
+            crate::Side::Right => dx > 0.0,
+            crate::Side::Top | crate::Side::Bottom => false,
+        };
+        let scrolls = frame
+            .ancestors(h)
+            .take_while(|&a| a != i)
+            .any(|a| can_scroll_toward(frame, a, (dx, 0.0)));
+        if !away || scrolls || self.captured(frame, i, PointerId::Mouse) {
+            return None;
+        }
+        let grip = Grip::of(frame, &self.shown(frame), i, drag_of)?;
+        let mut d = WheelDrag {
+            gesture: step.gesture,
+            grip,
+            at: step.point,
+            lifted: false,
+        };
+        let mut out = self.fire_wheel_drag(frame, &mut d, DragPhase::Start);
+        d.at = (d.at.0 - dx, d.at.1 - dy);
+        out = out.merge(self.fire_wheel_drag(frame, &mut d, DragPhase::Move));
+        self.wheel_drag = Some(d);
+        Some(out)
+    }
+
+    /// Tells `d`'s node its drag is at `phase`, the pointer where `d` has it.
+    fn fire_wheel_drag(&self, frame: &Frame, d: &mut WheelDrag, phase: DragPhase) -> Outcome {
+        let shown = self.shown(frame);
+        let Some(i) = d.grip.live(frame, &shown, drag_of) else {
+            return Outcome::default();
+        };
+        let (x, y) = shown.to_node(i, d.at);
+        let ev = DragEvent {
+            x,
+            y,
+            window_position: d.at,
+            bounds: d.grip.shown_box,
+            phase,
+            pointer: PointerId::Mouse,
+            kind: PointerKind::Mouse,
+            on_control: false,
+            count: 1,
+        };
+        claiming(|| (d.grip.handler)(&ev));
+        Outcome::redraw()
     }
 
     /// The wheel gesture the compositor latched to a container goes on
