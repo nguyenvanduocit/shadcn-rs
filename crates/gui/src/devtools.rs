@@ -104,6 +104,8 @@ Act (each draws the next frame and prints its report)
                              automation tool does)
   drag SEL SEL               press on one, move to the other, release
   down SEL | up SEL          press or release alone (a drag over frames: down, hover…, up)
+  touch down|move|up SEL     one finger: down on, moved to, or lifted at the node (a swipe
+                             over frames: touch down, touch move…, touch up)
   wheel DY [SEL]             scroll by DY pixels (positive scrolls down), over SEL if given
   type TEXT                  type TEXT into the focused node, key by key
   press KEYS...              keys such as enter, esc, tab, shift+tab, down, cmd+k, ctrl+a, space
@@ -643,6 +645,18 @@ fn execute_one(target: &mut dyn Target, log: &FrameLog, words: &[String]) -> Res
             target.send(Input::PointerMoved { x: x1, y: y1 });
             let out = target.send(Input::MouseUp { x: x1, y: y1 });
             Ok(Done::Acted(format!("from {from}\nto {to}\n{}", handled(&out))))
+        }
+        "touch" => {
+            let phase = match arg(0, "down|move|up SEL")? {
+                "down" => crate::events::TouchPhase::Started,
+                "move" => crate::events::TouchPhase::Moved,
+                "up" => crate::events::TouchPhase::Ended,
+                other => return Err(format!("touch {other}: expected down, move or up")),
+            };
+            let (x, y, at) = aim!(arg(1, "down|move|up SEL")?);
+            let finger = crate::events::TouchEvent { id: 1, kind: crate::layer::PointerKind::Touch, phase, x, y };
+            let out = target.send(Input::Touch(finger));
+            Ok(Done::Acted(format!("{at}\n{}", handled(&out))))
         }
         "wheel" | "scroll" => {
             let dy = num(arg(0, "DY")?)?;

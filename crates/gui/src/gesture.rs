@@ -32,6 +32,13 @@ pub const LONG_PRESS: Duration = Duration::from_millis(700);
 /// held touch or pen press (`NumberField/utils.ts:83-93`).
 pub const SLOP: f32 = 10.0;
 
+/// How far from a node's edge a finger may go down to start its edge drag
+/// ([`crate::Div::edge_drag`]), in logical pixels: wider than UIKit's
+/// back swipe (about 20) for a phone in a case, narrower than paseo's
+/// drawer edge (`MOBILE_PANEL_OPEN_EDGE_WIDTH`, 32) so a leading button's
+/// tap keeps most of its width.
+pub const EDGE: f32 = 24.0;
+
 /// How soon a press follows the last to count as its next click (a double
 /// click), the default of macOS and Windows.
 pub const MULTI_CLICK: Duration = Duration::from_millis(500);

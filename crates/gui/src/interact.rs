@@ -412,6 +412,31 @@ fn drags_after_long_press(frame: &Frame, i: usize) -> bool {
     frame.behaviour(i).is_some_and(|b| b.handlers.drag_after_long_press)
 }
 
+/// Whether `b` drags from any press: it has a drag that is not an edge
+/// drag ([`crate::Div::edge_drag`]), which only a finger at its edge
+/// starts ([`edge_drag_at`]).
+fn drags_anywhere(b: &Behaviour) -> bool {
+    b.handlers.drag.is_some() && b.handlers.edge_drag.is_none()
+}
+
+/// The nearest node from `h` up whose edge drag a finger that went down at
+/// `start` and has moved by `moved` starts: down within
+/// [`crate::gesture::EDGE`] of that node's edge, and moved away from it more
+/// than along it.
+fn edge_drag_at(frame: &Frame, shown: &Shown, h: usize, start: (f32, f32), moved: (f32, f32)) -> Option<usize> {
+    let i = Reach::Gesture.target(frame, h, |b| b.handlers.drag.is_some() && b.handlers.edge_drag.is_some())?;
+    let side = frame.behaviour(i)?.handlers.edge_drag?;
+    let b = shown.bounds(i);
+    let edge = crate::gesture::EDGE;
+    let (from, inward, across) = match side {
+        crate::Side::Left => (start.0 - b.x, moved.0, moved.1),
+        crate::Side::Right => (b.x + b.width - start.0, -moved.0, moved.1),
+        crate::Side::Top => (start.1 - b.y, moved.1, moved.0),
+        crate::Side::Bottom => (b.y + b.height - start.1, -moved.1, moved.0),
+    };
+    ((0.0..=edge).contains(&from) && inward > across.abs()).then_some(i)
+}
+
 fn on_control(frame: &Frame, chain: impl Iterator<Item = usize>, ancestor: usize) -> bool {
     chain
         .take_while(|&i| i != ancestor)
@@ -2674,7 +2699,7 @@ impl InputState {
             });
             out = out.merge(Outcome::by(format!("mouse down -> {}", label(frame, i))));
         }
-        if let Some(i) = gesture(|b| b.handlers.drag.is_some())
+        if let Some(i) = gesture(drags_anywhere)
             && !self.captured(frame, i, id)
             && let Some(grip) = Grip::of(frame, &self.shown(frame), i, drag_of)
         {
@@ -3628,7 +3653,7 @@ impl InputState {
             p.pressing = false;
             self.write_pressed(frame);
             let drags = hit
-                .and_then(|h| Reach::Gesture.target(frame, h, |b| b.handlers.drag.is_some()))
+                .and_then(|h| Reach::Gesture.target(frame, h, drags_anywhere))
                 .filter(|&d| kind != PointerKind::Touch || !drags_after_long_press(frame, d));
             // A scroll container inside the dragged node that can still
             // scroll the way the finger goes takes the pan first (a list
@@ -3642,6 +3667,12 @@ impl InputState {
                         .any(|i| can_scroll_toward(frame, i, pan))
                 })
             });
+            // A finger from a node's edge away from it drags that node's
+            // edge drag ahead of everything inside.
+            let edge = (kind == PointerKind::Touch)
+                .then(|| hit.and_then(|h| edge_drag_at(frame, &self.shown(frame), h, start, (x - start.0, y - start.1))))
+                .flatten();
+            let drags = edge.or(drags);
             // Captured by another pointer: it drags nothing there.
             let free = drags.filter(|&d| !self.captured(frame, d, id));
             if drags.is_some() && free.is_none() {
@@ -3925,7 +3956,7 @@ impl InputState {
             // that drag, where it was held, in place of the long press.
             if kind == PointerKind::Touch
                 && let Some(h) = h
-                && let Some(d) = Reach::Gesture.target(frame, h, |b| b.handlers.drag.is_some())
+                && let Some(d) = Reach::Gesture.target(frame, h, drags_anywhere)
                 && drags_after_long_press(frame, d)
             {
                 out = out.merge(self.start_held_drag(frame, k, h, d, (x, y), id, kind));

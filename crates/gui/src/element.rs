@@ -105,6 +105,8 @@ pub struct Handlers {
     /// A finger drags it only once held into a long press; its quicker
     /// pans scroll ([`Div::drag_after_long_press`]).
     pub(crate) drag_after_long_press: bool,
+    /// Its drag starts only from a finger at this edge ([`Div::edge_drag`]).
+    pub(crate) edge_drag: Option<Side>,
     /// The component instance whose render made it: its handlers run
     /// there, and a node another instance makes at its path is another
     /// node (a drag, a press, a click it held does not pass to it).
@@ -2890,6 +2892,22 @@ impl<K> Node<K> {
     #[must_use]
     pub fn drag_after_long_press(mut self) -> Self {
         self.common.handlers.drag_after_long_press = true;
+        self
+    }
+
+    /// Its drag ([`Self::on_drag`]) starts only from a finger that goes
+    /// down within [`crate::gesture::EDGE`] of its `side` edge and pans
+    /// away from that edge more than along it; such a pan drags it ahead
+    /// of the nodes inside, their drags and their scrolling, as iOS's
+    /// screen-edge pan (`UIScreenEdgePanGestureRecognizer`) takes the
+    /// back swipe from a scroll view or a text selection under it. Any
+    /// other press goes on as if it had no drag: a tap still lands on what
+    /// is under the finger, a pan along the edge still scrolls, and a
+    /// mouse or a pen never drags it. A navigation page that swipes back
+    /// from its leading edge.
+    #[must_use]
+    pub fn edge_drag(mut self, side: Side) -> Self {
+        self.common.handlers.edge_drag = Some(side);
         self
     }
 
