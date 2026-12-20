@@ -190,8 +190,21 @@ Built in `crates/gui/src/layout/` (`mod.rs` the reconciler and the frame, `engin
   jobs the same way. Results are bit-identical across 1 and N threads and reversed job order (tested on a
   1 600-node tree and on seeded random trees).
 - **Text in the pool.** Each pool thread has its own `TextSystem`, made when the pool starts; they share one
-  `fontique` collection and source cache, so a font file is read once. A pool thread forgets what it shaped at the
-  end of each pass: the tree's caches keep the answers.
+  `fontique` collection and source cache, so a font file is read once. *Amended (D491, cove T-031, 2026-12-19):*
+  at the end of each pass that handed the pool jobs, each pool thread hands what it shaped to the `TextSystem` of
+  the window whose pass it was (`leaf::end_pass`, `text/handover.rs`), and keeps none past the pass. Paint draws
+  with that system, so it finds each piece by its hash and draws it as layout measured it (its lines, cuts and
+  truncation prefix with it) instead of shaping it again: before, paint shaped again 82 pieces the pool had shaped for
+  a pooled mount of 40 rows (`text/handover.rs` test), and a mount of 40 rows of 1.5 KB command lines painted in
+  about 0.7 s where a serial layout's paint took about 0.2 s (debug build). A piece moves whole and needs no
+  translation: its hash is a fixed hasher over its text and key, every system shapes from the one collection,
+  and it names no interned face or coordinate set (those ids are given when a piece is drawn, by the system
+  drawing it). One the window's system holds already stays. A cold frame takes none (`engine::is_cold`), and the
+  pool lays out no cold frame, so no piece crosses between a check and the live scene. What the window's system
+  adopts it lets go as it lets go its own: after two frames unused and unpinned. The pool is the process's: a piece another
+  thread's pass shaped meanwhile may go along, and is let go the same way. A pass that failed hands its
+  pieces over too: a piece depends only on its text and style. *Revisit* if a pass's pool shapes text its window
+  never paints in volume (an offscreen measure), so that the handover costs more memory than the reshaping saves.
 - **Virtual list.** Rows are the children of a scroll container whose offset is local to the rows built, not
   separate roots: the list's size comes from its parent, so it is a boundary anyway, and the keyed diff runs over the
   window only. The window is decided at render from the anchor and the viewport last laid out (so rows may be

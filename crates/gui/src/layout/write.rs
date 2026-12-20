@@ -270,7 +270,7 @@ impl LayoutTree {
         });
         *Rc::make_mut(&mut self.frame) = frame;
         if let Err(failed) = laid {
-            self.recover(motion);
+            self.recover(motion, text);
             failed.go_on();
         }
         #[cfg(debug_assertions)]
@@ -344,7 +344,7 @@ impl LayoutTree {
     /// After a pass that panicked: what it released left the tree, as
     /// `motion` is told; every node retained stays, repaired; what the pass
     /// was doing (marks, fields, lists, the frame) starts over.
-    fn recover(&mut self, motion: &mut Motion) {
+    fn recover(&mut self, motion: &mut Motion, text: &mut TextSystem) {
         let released = std::mem::take(&mut self.released);
         motion.left(&released, &|_| false);
         self.repair();
@@ -371,7 +371,7 @@ impl LayoutTree {
         self.structure = true;
         self.size = (-1.0, -1.0);
         self.layer_ids.clear();
-        leaf::end_pass();
+        leaf::end_pass(text);
     }
 
     #[expect(
@@ -873,7 +873,7 @@ impl LayoutTree {
             // Every member has joined: lists watched see them whole.
             crate::reactive::untracked(|| self.lists.end_pass());
         }
-        leaf::end_pass();
+        leaf::end_pass(text);
         motion.left(&self.released, &|id| self.by_id.contains_key(&id));
         self.released.clear();
         let _changes = frame.slot_changes.since(&mut self.span_anchor_read);

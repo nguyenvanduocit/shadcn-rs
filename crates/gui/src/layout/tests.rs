@@ -2281,7 +2281,9 @@ fn each_pass_clears_the_pool_after_its_own_jobs() {
         });
         let shaped = leaf::idle_footprint();
         // A pass on another thread that handed the pool nothing ends.
-        std::thread::spawn(leaf::end_pass).join().expect("a pass ends");
+        std::thread::spawn(|| leaf::end_pass(&mut TextSystem::new()))
+            .join()
+            .expect("a pass ends");
         let kept = leaf::idle_footprint();
         // A pass that handed it jobs clears after them.
         let mut tree = LayoutTree::with_schedule(Schedule {

@@ -462,22 +462,28 @@ fn measured(width: f32, height: f32, lines: TextMetrics) -> Measured {
     }
 }
 
-/// End a layout pass: the pool threads forget what they shaped (the
-/// layout tree keeps the answers it gave), so it is not held twice, nor
-/// past the pass while the pool idles. Each pass that handed the pool jobs
-/// clears after them itself, whatever another thread's pass (the pool is
-/// shared) did meanwhile: no flag passes share decides it. A pass that
-/// handed it none (one that changed only what paints) touches nothing.
-pub(crate) fn end_pass() {
+/// End a layout pass that `text` paints: the pool threads hand what they
+/// shaped to it (D491), so paint draws each piece as layout measured it
+/// and shapes none again, and the pool holds none past the pass while it
+/// idles. Each pass that handed the pool jobs clears after them itself,
+/// whatever another thread's pass (the pool is shared) did meanwhile: no
+/// flag passes share decides it. A pass that handed it none (one that
+/// changed only what paints) touches nothing. A pass that failed hands
+/// them over too: a piece is what its text and style shape, whatever the
+/// pass that asked for it did.
+pub(crate) fn end_pass(text: &mut TextSystem) {
     if super::engine::take_dispatched()
         && let Some(workers) = WARM.get()
     {
         for worker in workers {
             let mut idle = worker.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             idle.generation = idle.generation.wrapping_add(1);
-            let retired = idle.text.as_deref_mut().map(TextSystem::forget_shaped);
+            let handed = idle.text.as_deref_mut().map(TextSystem::hand_over);
             drop(idle);
-            drop(retired);
+            if let Some((shaped, retired)) = handed {
+                text.adopt(shaped);
+                drop(retired);
+            }
         }
     }
 }
@@ -485,10 +491,27 @@ pub(crate) fn end_pass() {
 #[cfg(test)]
 #[test]
 fn dispatched_cache_cleanup_allocates_nothing_on_the_ui_thread() {
-    let mut chunks = [(); 4];
-    super::engine::plan_parallel(&mut chunks, |_| {});
-    let ((), allocations) = crate::heap::allocations(end_pass);
-    assert_eq!(allocations, 0, "the pool owns the cleanup storage");
+    // The pool is the process's: a test running beside this one may leave
+    // its threads pieces this pass then adopts, which is the one thing the
+    // UI thread allocates for (D491). An attempt that adopted some is tried
+    // again.
+    let attempt = || {
+        let mut chunks = [(); 4];
+        super::engine::plan_parallel(&mut chunks, |_| {});
+        let mut text = TextSystem::new();
+        let ((), allocations) = crate::heap::allocations(|| end_pass(&mut text));
+        (text.footprint(), allocations)
+    };
+    let tries: Vec<_> = (0..8).map(|_| attempt()).collect();
+    assert!(
+        tries
+            .iter()
+            .any(|&(adopted, allocations)| adopted == 0 && allocations == 0)
+            && tries
+                .iter()
+                .all(|&(adopted, allocations)| adopted > 0 || allocations == 0),
+        "the pool owns the cleanup storage; (adopted, allocations): {tries:?}"
+    );
 }
 
 /// Pieces of text the pool threads' idle text systems hold shaped.
