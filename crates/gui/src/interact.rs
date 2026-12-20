@@ -927,6 +927,9 @@ struct Pointer {
     /// once that node has gone ([`Self::hit`] is then `None`): a contact's
     /// tap lifting on what is left above it clicks there.
     down: Option<std::rc::Rc<[NodeId]>>,
+    /// A finger can land on empty space because a modal blocks the tree
+    /// below. Only that same modal may receive the resulting outside tap.
+    outside_modal: Option<NodeId>,
     /// Its hit and the nodes above it show pressed (`:active`).
     pressing: bool,
     /// Where it went down, and where it was last, on screen.
@@ -982,6 +985,7 @@ impl Pointer {
             kind,
             hit: None,
             down: None,
+            outside_modal: None,
             pressing: false,
             start: at,
             last: at,
@@ -2768,7 +2772,9 @@ impl InputState {
     }
 
     fn activate_click(&self, frame: &Frame, i: usize, point: (f32, f32), forward: bool, count: u32) -> Outcome {
-        let mut out = self.click_at(frame, i, point, count).map_or_else(Outcome::redraw, Outcome::by);
+        let mut out = self
+            .click_at(frame, i, point, count)
+            .map_or_else(Outcome::redraw, Outcome::by);
         if forward {
             out.label_click = ClickNode::at(frame, i).map(LabelAction::Clicked);
         }
@@ -3529,6 +3535,11 @@ impl InputState {
         Outcome::by(format!("drag cancel -> {}", grip.label(frame)))
     }
 
+    fn modal_id(&self, frame: &Frame) -> Option<NodeId> {
+        let entry = self.layers.entries.get(self.layers.modal?)?;
+        Some(frame.node(entry.node)?.id)
+    }
+
     /// A contact went down: a pointer of its own, pressing what is under
     /// it, its raw phases captured by the nearest `on_touch` there.
     fn contact_down(&mut self, frame: &Frame, ev: &TouchEvent) -> Outcome {
@@ -3580,6 +3591,9 @@ impl InputState {
         p.hit = h.and_then(|h| Held::of(frame, h));
         p.down = p.hit.as_ref().map(|h| std::rc::Rc::clone(&h.above));
         p.pressing = true;
+        if h.is_none() && ev.kind == PointerKind::Touch {
+            p.outside_modal = self.modal_id(frame);
+        }
         p.raw = raw;
         p.gesture = Some(gesture);
         self.pointers.push(p);
@@ -3756,7 +3770,7 @@ impl InputState {
                 _ => Outcome::redraw(),
             }
         } else if let Some(Gesture::Tap { x, y }) = gesture {
-            self.tap(frame, text, ev, (x, y), (p.down.as_ref(), p.hit.as_ref()))
+            self.tap(frame, text, ev, (x, y), &p)
         } else {
             Outcome::redraw()
         };
@@ -3783,10 +3797,17 @@ impl InputState {
         text: &mut TextSystem,
         ev: &TouchEvent,
         (x, y): (f32, f32),
-        (down, held): (Option<&std::rc::Rc<[NodeId]>>, Option<&Held>),
+        contact: &Pointer,
     ) -> Outcome {
+        let (down, held) = (contact.down.as_ref(), contact.hit.as_ref());
         let gone = held.is_none();
         let (h, ..) = self.locate(frame, x, y);
+        // No target to press or click. A tap in the blocked area still
+        // requests dismissal, unless a different modal took its place.
+        if h.is_none() && contact.outside_modal.is_some() && contact.outside_modal == self.modal_id(frame) {
+            let press = self.outside_at(x, y, ev.kind, PointerButton::Primary);
+            return Outcome::redraw().merge(self.dismiss_outside(frame, None, press));
+        }
         let on_its_own = h
             .and_then(|h| frame.node(h))
             .is_some_and(|n| down.is_some_and(|d| covers(n.id, d, gone)));
@@ -4710,8 +4731,7 @@ impl InputState {
     fn escape(&mut self, frame: &Frame) -> Option<Outcome> {
         let focused = self.state.focused.and_then(|id| focus::node_of(frame, id));
         let e = self.layers.live().find(|e| {
-            e.spec.policy.escape
-                && (e.layer != 0 || focused.is_some_and(|h| self.layers.in_scope(frame, e, h)))
+            e.spec.policy.escape && (e.layer != 0 || focused.is_some_and(|h| self.layers.in_scope(frame, e, h)))
         })?;
         let (spec, node) = (std::rc::Rc::clone(&e.spec), e.node);
         let answer = spec.ask(&DismissReason::Escape).unwrap_or(Dismiss::Veto);

@@ -1078,6 +1078,37 @@ fn touch(s: &mut Scenario, phase: gui::TouchPhase, at: (f32, f32)) {
 }
 
 #[test]
+fn a_tap_outside_the_open_select_closes_it_without_choosing_or_clicking_through() {
+    use gui::TouchPhase::{Ended, Moved, Started};
+
+    let value = Signal::new(None);
+    let open = Signal::new(false);
+    let clicks = Rc::new(Cell::new(0_u32));
+    let mut s = select_beside(value, open, Rc::clone(&clicks));
+    let trigger = spot(&s, "trigger", 0);
+    touch(&mut s, Started, trigger);
+    touch(&mut s, Ended, trigger);
+    assert!(open.get_untracked());
+
+    let below = spot(&s, "below", 0);
+    let moved = (below.0, below.1 - 40.0);
+    touch(&mut s, Started, below);
+    touch(&mut s, Moved, moved);
+    touch(&mut s, Ended, moved);
+    assert!(open.get_untracked(), "a pan does not dismiss");
+
+    touch(&mut s, Started, below);
+    assert!(open.get_untracked());
+    touch(&mut s, Ended, below);
+    assert!(!open.get_untracked(), "a tap outside closes the list");
+    assert_eq!(value.get_untracked(), None);
+    assert_eq!(clicks.get(), 0);
+    touch(&mut s, Started, below);
+    touch(&mut s, Ended, below);
+    assert_eq!(clicks.get(), 1);
+}
+
+#[test]
 fn a_press_outside_the_open_select_closes_it_reaching_nothing_below() {
     let value = Signal::new(None);
     let open = Signal::new(false);
