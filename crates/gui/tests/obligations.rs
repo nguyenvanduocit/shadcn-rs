@@ -1,14 +1,16 @@
 //! The lint for engine `Drop`s (ADR-0035, D2: "a plain `impl Drop` does no
 //! engine work"). It reads the sources of `gui`, `primitives` and `shadcn`
-//! and lists every `impl Drop for X` outside their unit tests, each with
-//! its class and reason:
+//! (the files a library build compiles, `common/sources.rs`) and lists
+//! every `impl Drop for X` outside their `mod tests`, each with its class
+//! and reason:
 //!
 //! - **Guard**: a stack-scoped RAII value of engine code: not `Clone`, not
 //!   behind a shared pointer, so no value a check holds can reach it.
 //! - **Plumbing**: memory, OS or other-thread work only, the reason naming
 //!   it. Its drop does no engine work (it disposes no reactive node, writes
 //!   no engine state, queues nothing live).
-//! - **Test**: compiled only under `#[cfg(test)]`.
+//! - **Test**: compiled only under `#[cfg(test)]`: itself, or inside a
+//!   unit test or a `#[cfg(test)]` helper.
 //!
 //! A value whose end does engine work is an `engine::Ending`, held in an
 //! `engine::Ends`, which runs that end in the world that made the value
@@ -25,11 +27,8 @@
 #![expect(
     clippy::arithmetic_side_effects,
     clippy::indexing_slicing,
-    clippy::expect_used,
-    reason = "a test reading source text: offsets within the text it scans, and a tree that cannot be read is a failed test"
+    reason = "a test reading source text: offsets within the text it scans"
 )]
-
-use std::path::{Path, PathBuf};
 
 /// How a `Drop` impl stands (see the module's docs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,9 +63,9 @@ const ENTRIES: &[Entry] = &[
     ),
     e(
         "crates/gui/src/field/replay.rs",
-        "OriginGuard",
-        Guard,
-        "clears the published process origin when its serialized replay exits",
+        "Ended",
+        Plumbing,
+        "ends a replay's membership through its shared atomic flag (memory only)",
     ),
     e(
         "crates/gui/src/field.rs",
@@ -313,6 +312,255 @@ const ENTRIES: &[Entry] = &[
         Plumbing,
         "a headless window: tells its UI and render threads to quit (other threads)",
     ),
+    // app.rs (scroll)
+    e(
+        "crates/gui/src/app.rs",
+        "ScrollBatch",
+        Guard,
+        "gives a list step's pending scroll handles back to the window if the step unwinds; stack-scoped",
+    ),
+    // chunk/runtime.rs
+    e(
+        "crates/gui/src/chunk/runtime.rs",
+        "Runtime",
+        Plumbing,
+        "the GPU chunk runtime: drops its kinds and slots in key order (D280), each under `Gather`, which only catches a panic and raises it once all have dropped (memory and GPU resources only)",
+    ),
+    e(
+        "crates/gui/src/chunk/runtime.rs",
+        "State",
+        Test,
+        "records the teardown order of a chunk state (a unit test's)",
+    ),
+    // clock.rs
+    e(
+        "crates/gui/src/clock.rs",
+        "Turn",
+        Guard,
+        "puts back the time the turn sampled as it returns or unwinds; stack-scoped",
+    ),
+    // component
+    e(
+        "crates/gui/src/component/control.rs",
+        "LeavingIndex",
+        Plumbing,
+        "drops the caller's keys in an order the engine owns (D280), each under `Gather`, which only catches a key's panic and raises it once all have dropped (memory only)",
+    ),
+    e(
+        "crates/gui/src/component/control.rs",
+        "Key",
+        Test,
+        "records the order the leaving index clones and drops its keys (a unit test's)",
+    ),
+    e(
+        "crates/gui/src/component.rs",
+        "ContextValues",
+        Plumbing,
+        "drops a scope's context values in `TypeId` order (D280), each under `Gather`, which only catches a value's panic and raises it once all have dropped (memory only)",
+    ),
+    // compositor
+    e(
+        "crates/gui/src/compositor/present.rs",
+        "PresentSink",
+        Plumbing,
+        "the render thread's side of a present channel: marks it closed in a shared atomic and wakes the reader (other thread)",
+    ),
+    e(
+        "crates/gui/src/compositor/thread.rs",
+        "RenderThread",
+        Plumbing,
+        "the render thread's own state: declines a pending resize rendezvous so the main thread stops waiting (other thread)",
+    ),
+    // engine.rs (fork map)
+    e(
+        "crates/gui/src/engine.rs",
+        "ForkMap",
+        Plumbing,
+        "drops its values in key order (D280), each under `Gather`, which only catches a value's panic and raises it once all have dropped (memory only)",
+    ),
+    // gpu
+    e(
+        "crates/gui/src/gpu/mod.rs",
+        "Window",
+        Plumbing,
+        "lets a surface texture not presented go before its surface (GPU resources only)",
+    ),
+    // holder.rs (memo table)
+    e(
+        "crates/gui/src/holder.rs",
+        "Layered",
+        Plumbing,
+        "drops the caller's keys in an order the engine owns (D280), each under `Gather`, which only catches a key's panic and raises it once all have dropped (memory only)",
+    ),
+    // layout
+    e(
+        "crates/gui/src/layout/engine/attr.rs",
+        "Finish",
+        Guard,
+        "ends a layout or paint's op recording as it returns or unwinds; stack-scoped",
+    ),
+    e(
+        "crates/gui/src/layout/engine/attr.rs",
+        "Placing",
+        Guard,
+        "puts back the site, cause and shape key a placement entered with; stack-scoped",
+    ),
+    e(
+        "crates/gui/src/layout/engine/attr.rs",
+        "Open",
+        Guard,
+        "records an op as it returns or unwinds, with the site and cause it entered with put back; stack-scoped",
+    ),
+    e(
+        "crates/gui/src/layout/engine/trace.rs",
+        "Scope",
+        Guard,
+        "puts back the layout question trace's observer; stack-scoped",
+    ),
+    e(
+        "crates/gui/src/layout/frame.rs",
+        "Restore",
+        Guard,
+        "puts back the current frame (and, in unit tests, the walk count) as the call returns or unwinds; stack-scoped",
+    ),
+    e(
+        "crates/gui/src/layout/patch.rs",
+        "BrokenLeafChanged",
+        Guard,
+        "puts back the leaf-changed check a test broke (`testing` builds); held by the test that broke it",
+    ),
+    e(
+        "crates/gui/src/layout/write.rs",
+        "Restore",
+        Test,
+        "puts back the publication allocation counts (a unit test helper's)",
+    ),
+    // observe.rs
+    e(
+        "crates/gui/src/observe.rs",
+        "Routing",
+        Guard,
+        "puts back the input being routed as its dispatch returns or unwinds; stack-scoped",
+    ),
+    // profile
+    e(
+        "crates/gui/src/profile/pool.rs",
+        "Out",
+        Plumbing,
+        "the UI side of a profile pool: drops the render thread's present sink, marks the pool closed in shared atomics and wakes the consumer (other thread)",
+    ),
+    e(
+        "crates/gui/src/profile/pool.rs",
+        "Feed",
+        Plumbing,
+        "the consumer's side of a profile pool: marks it gone in a shared atomic (other thread)",
+    ),
+    e(
+        "crates/gui/src/profile/pool.rs",
+        "Lent",
+        Guard,
+        "gives a block a reader holds back to the pool's free queue as it returns or unwinds; borrows the queue",
+    ),
+    e(
+        "crates/gui/src/profile/span.rs",
+        "Span",
+        Guard,
+        "charges an open op to its key as it returns or unwinds; borrows the profiler",
+    ),
+    e(
+        "crates/gui/src/profile/wire.rs",
+        "Within",
+        Guard,
+        "puts back the site and cause and charges the op as it returns or unwinds; stack-scoped (a field of a run's guard)",
+    ),
+    e(
+        "crates/gui/src/profile/wire.rs",
+        "Routing",
+        Guard,
+        "puts back the input routed before as the routing returns or unwinds; stack-scoped",
+    ),
+    e(
+        "crates/gui/src/profile/wire.rs",
+        "Suspended",
+        Guard,
+        "puts back the input `no_input` suspended; stack-scoped",
+    ),
+    e(
+        "crates/gui/src/profile/wire.rs",
+        "Delivery",
+        Guard,
+        "ends a timer or mail delivery's op and input time as it returns or unwinds; stack-scoped",
+    ),
+    // reactive (runtime guards)
+    e(
+        "crates/gui/src/reactive/computed.rs",
+        "FollowOnPanic",
+        Guard,
+        "tracks a computed whose read unwinds, so its reader recomputes it; stack-scoped",
+    ),
+    e(
+        "crates/gui/src/reactive/runtime.rs",
+        "RunBatch",
+        Guard,
+        "ends a run's batch, flushing what it queued once the outermost returns; stack-scoped",
+    ),
+    e(
+        "crates/gui/src/reactive/runtime.rs",
+        "CheckGuard",
+        Guard,
+        "fails the nodes a check left pending as it unwinds; stack-scoped",
+    ),
+    e(
+        "crates/gui/src/reactive/runtime.rs",
+        "Command",
+        Guard,
+        "ends a scroll command's untracked run (and, in debug builds, reports one that subscribed its caller); stack-scoped",
+    ),
+    e(
+        "crates/gui/src/reactive/runtime.rs",
+        "LayoutFeedback",
+        Guard,
+        "puts back an outer frame's layout feedback pass; stack-scoped",
+    ),
+    e(
+        "crates/gui/src/reactive/selector.rs",
+        "Flags",
+        Plumbing,
+        "drops a selector's keys in its flags' key order (D280), each under `Gather`, which only catches a key's panic and raises it once all have dropped (memory only)",
+    ),
+    e(
+        "crates/gui/src/reactive/selector.rs",
+        "Mended",
+        Test,
+        "puts the right `set` back after a test broke it (a unit test helper's)",
+    ),
+    // testing.rs
+    e(
+        "crates/gui/src/testing.rs",
+        "Restore",
+        Guard,
+        "puts back the hash seed `with_hash_seed` replaced; stack-scoped",
+    ),
+    // text/ranges.rs
+    e(
+        "crates/gui/src/text/ranges.rs",
+        "RestoreBuild",
+        Guard,
+        "puts back the text references being built; stack-scoped",
+    ),
+    e(
+        "crates/gui/src/text/ranges.rs",
+        "RestoreRef",
+        Guard,
+        "puts back the text reference being laid out; stack-scoped",
+    ),
+    // window.rs (resize)
+    e(
+        "crates/gui/src/window.rs",
+        "ResizeScript",
+        Plumbing,
+        "the in-process display of resize checks (`testing` builds): clears its sync and joins its threads (other threads)",
+    ),
     // primitives
     e(
         "crates/primitives/src/tooltip.rs",
@@ -320,59 +568,51 @@ const ENTRIES: &[Entry] = &[
         Test,
         "records the closers dropped; the close callbacks are their live tooltip's (ADR-0034, S7)",
     ),
+    e(
+        "crates/primitives/src/select.rs",
+        "IndexedOptions",
+        Plumbing,
+        "drops the select's option keys in position order (D280; memory only)",
+    ),
+    e(
+        "crates/primitives/src/select.rs",
+        "Key",
+        Test,
+        "records the order the select drops its option keys (a unit test's)",
+    ),
+    e(
+        "crates/primitives/src/tabs.rs",
+        "TabBounds",
+        Plumbing,
+        "drops the tabs' keys in reverse issue order (D280; memory only)",
+    ),
+    e(
+        "crates/primitives/src/tabs.rs",
+        "Key",
+        Test,
+        "records the order the tab bounds drop their keys (a unit test's)",
+    ),
+    e(
+        "crates/primitives/src/tree.rs",
+        "TreeIndex",
+        Plumbing,
+        "drops the tree's keys and values in reverse insertion order (D280; memory only)",
+    ),
+    e(
+        "crates/primitives/src/tree.rs",
+        "Key",
+        Test,
+        "records the order the tree drops its keys (unit tests')",
+    ),
 ];
 
-/// Files that are test modules of their own, not read.
-const TEST_FILES: &[&str] = &[
-    "crates/gui/src/component/presence/k4d.rs",
-    "crates/gui/src/engine/r14.rs",
-    "crates/gui/src/engine/verify.rs",
-    "crates/gui/src/engine/disposal_cost.rs",
-];
+#[path = "common/sources.rs"]
+mod sources;
 
-/// The workspace root.
-fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .ancestors()
-        .nth(2)
-        .expect("the workspace root")
-        .to_path_buf()
-}
-
-/// Every `.rs` file under `dir`, in a stable order.
-fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    let mut entries: Vec<PathBuf> = entries.filter_map(|e| e.ok().map(|e| e.path())).collect();
-    entries.sort();
-    for p in entries {
-        if p.is_dir() {
-            sources(&p, out);
-        } else if p.extension().is_some_and(|e| e == "rs") {
-            out.push(p);
-        }
-    }
-}
-
-/// The libraries' files, as (path from the root, text).
+/// The libraries' files, as (path from the workspace root, text): those
+/// only a test build compiles aside (`common/sources.rs`).
 fn workspace() -> Vec<(String, String)> {
-    let root = root();
-    let mut files = Vec::new();
-    for krate in ["gui", "primitives", "shadcn"] {
-        let mut found = Vec::new();
-        sources(&root.join("crates").join(krate).join("src"), &mut found);
-        for p in found {
-            let rel = p
-                .strip_prefix(&root)
-                .expect("under the root")
-                .to_string_lossy()
-                .replace('\\', "/");
-            let text = std::fs::read_to_string(&p).expect("a source file");
-            files.push((rel, text));
-        }
-    }
-    files
+    sources::texts()
 }
 
 /// `src` without its comments and with each string literal's text
@@ -512,9 +752,39 @@ const ENGINE_WORK: &[&str] = &[
     "reactive::",
 ];
 
-/// The engine work in a drop body, if any.
+/// The engine work in a drop body, if any. `engine::Gather` is none: it
+/// only catches the panic of each value a drop lets go, and raises the
+/// first once all have gone (D280's ordered drops).
 fn engine_work(body: &str) -> Option<&'static str> {
+    let body = body.replace("engine::Gather", "Gather");
     ENGINE_WORK.iter().copied().find(|w| body.contains(w))
+}
+
+/// Whether the `impl` at `at` in `code` is compiled only in a test build:
+/// under `#[cfg(test)]` itself, or inside a top-level item (a unit test, a
+/// test helper) that is `#[cfg(test)]` or `#[test]`.
+fn under_test(code: &str, at: usize) -> bool {
+    if code[..at].trim_end().ends_with("#[cfg(test)]") {
+        return true;
+    }
+    let mut depth = 0_usize;
+    let mut item = 0;
+    for (i, ch) in code[..at].char_indices() {
+        match ch {
+            '{' => depth += 1,
+            '}' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    item = i + 1;
+                }
+            }
+            ';' if depth == 0 => item = i + 1,
+            _ => {}
+        }
+    }
+    let head = &code[item..at];
+    let attrs = &head[..head.find('{').unwrap_or(head.len())];
+    attrs.contains("#[cfg(test)]") || attrs.contains("#[test]")
 }
 
 /// Whether the struct or enum `ty` declared in `code` is `Clone`: derived,
@@ -585,11 +855,7 @@ fn shared(code: &str, ty: &str) -> bool {
 /// line of the failure message.
 fn audit(files: &[(String, String)], listed: &[Entry]) -> Vec<String> {
     let mut problems = Vec::new();
-    let libs: Vec<(&str, String)> = files
-        .iter()
-        .filter(|(p, _)| !p.ends_with("/tests.rs") && !TEST_FILES.contains(&p.as_str()))
-        .map(|(p, s)| (p.as_str(), library(s)))
-        .collect();
+    let libs: Vec<(&str, String)> = files.iter().map(|(p, s)| (p.as_str(), library(s))).collect();
     let all: String = libs.iter().map(|(_, c)| c.as_str()).collect::<Vec<_>>().join("\n");
     let mut found: Vec<(&str, String, usize)> = Vec::new();
     for (path, c) in &libs {
@@ -654,7 +920,7 @@ fn audit(files: &[(String, String)], listed: &[Entry]) -> Vec<String> {
                 }
             }
             Test => {
-                let all_test = here.iter().all(|&at| c[..at].trim_end().ends_with("#[cfg(test)]"));
+                let all_test = here.iter().all(|&at| under_test(c, at));
                 if !all_test {
                     problems.push(format!(
                         "{}: `impl Drop for {}` is listed Test but is not under `#[cfg(test)]`",
@@ -680,11 +946,7 @@ const WHOLE_DRAINS: &[(&str, &str, &str)] = &[(
 
 /// The audited states whose `Parts` hand the value on whole, each with why
 /// none of it is an app value (S9).
-const WHOLE_PARTS: &[(&str, &str, &str)] = &[(
-    "crates/gui/src/interact.rs",
-    "NodeIndex",
-    "the engine's own index of a frame's nodes: keys and positions, no app value",
-)];
+const WHOLE_PARTS: &[(&str, &str, &str)] = &[];
 
 /// What is wrong with the audited states' `Parts` in `files` (review r17,
 /// decision 4, the coordinator's list-hook gap): each `engine::Parts` impl
@@ -696,7 +958,7 @@ const WHOLE_PARTS: &[(&str, &str, &str)] = &[(
 fn audited_parts(files: &[(String, String)], whole: &[(&str, &str, &str)]) -> Vec<String> {
     let mut problems = Vec::new();
     for (path, src) in files {
-        if path.ends_with("/src/engine.rs") || path.ends_with("/tests.rs") || TEST_FILES.contains(&path.as_str()) {
+        if path.ends_with("/src/engine.rs") {
             continue;
         }
         let c = library(src);
@@ -828,9 +1090,6 @@ const LIVE_QUEUE: &[&str] = &["/engine/release.rs", "/engine/ends.rs"];
 fn live_paths(files: &[(String, String)], whole: &[(&str, &str, &str)]) -> Vec<String> {
     let mut problems = Vec::new();
     for (path, src) in files {
-        if path.ends_with("/tests.rs") || TEST_FILES.contains(&path.as_str()) {
-            continue;
-        }
         let c = library(src);
         if !LIVE_QUEUE.iter().any(|q| path.ends_with(q)) && c.contains("when_live(") {
             problems.push(format!(
@@ -1129,6 +1388,36 @@ const UNCOUNTED_LENDS: &[(&str, &str, &str)] = &[
         "build",
         "a snapshot's rows: immutable, shared, built off the UI thread",
     ),
+    (
+        "crates/gui/src/sum_tree.rs",
+        "find_from",
+        "a plain value's summaries: no world state",
+    ),
+    (
+        "crates/gui/src/app.rs",
+        "frame_granted",
+        "a test harness's own `&mut self` (`testing` only), handed back to the caller that holds it: no world state is lent",
+    ),
+    (
+        "crates/gui/src/layout/engine/trace.rs",
+        "question_pass",
+        "a diagnostic pass over the caller's own `&mut self` node, handed back to it: no world state is lent",
+    ),
+    (
+        "crates/gui/src/profile/pool.rs",
+        "drain",
+        "a filled profile block's bytes, taken off the pool's channel and owned by the reader: no world state",
+    ),
+    (
+        "crates/gui/src/profile/pool.rs",
+        "gestures",
+        "a completed gesture record off the pool's channel, owned by the reader: no world state",
+    ),
+    (
+        "crates/gui/src/profile/pool.rs",
+        "presents",
+        "a present record's bytes off the pool's channel, owned by the reader: no world state",
+    ),
 ];
 
 /// A `pub fn` of a world-state file that returns a reference, with why it
@@ -1149,6 +1438,9 @@ const LENT_RETURNS: &[(&str, &str, &str)] = &[
 /// What hands the closure to a counted lend, in a body.
 const COUNTED: &[&str] = &[
     "lend(",
+    // `lend`'s own count, taken inline where the reader is called directly
+    // (GUI-MONO 2a, D269: `Signal::with`, `Computed::with`).
+    "UserCode::enter()",
     ".with(",
     ".with_untracked(",
     ".with_mut(",
@@ -1414,7 +1706,8 @@ const REGISTRARS: &[(&str, &str)] = &[
     ("crates/gui/src/reactive/effect.rs", "on_cleanup"),
     ("crates/gui/src/clipboard.rs", "answered"),
     ("crates/gui/src/engine.rs", "own"),
-    ("crates/gui/src/focus.rs", "set_focus"),
+    // `set_focus`'s and a restored focus's one write.
+    ("crates/gui/src/focus.rs", "write_focus"),
     ("crates/gui/src/focus.rs", "window_focus_mut"),
 ];
 

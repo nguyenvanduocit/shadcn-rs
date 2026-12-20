@@ -2497,12 +2497,16 @@ mod asks {
     #[test]
     fn a_flex_row_measures_a_text_leaf_once_for_its_base_size_and_its_minimum() {
         // [asked, ran] as [min, max, definite, placement], then measures.
+        // A min-content ask is answered by the intrinsic pair its node
+        // computed for the max-content one (b622107f, ADR-0055 s1); keys
+        // that hold only what a run read (e1d9451f, ad35e6ef) answer more
+        // asks from the cache. The measures are those of before.
         let want: [(&str, [u64; 4], [u64; 4], u64); 5] = [
-            ("text row", [8, 8, 0, 9], [8, 8, 0, 9], 16),
-            ("nested flex", [116, 132, 0, 37], [32, 68, 0, 37], 32),
-            ("card grid", [54, 30, 0, 19], [18, 6, 0, 19], 12),
-            ("list window", [132, 24, 0, 49], [96, 0, 0, 49], 48),
-            ("wrapping row", [4, 4, 0, 5], [4, 4, 0, 5], 8),
+            ("text row", [8, 8, 0, 9], [0, 8, 0, 9], 16),
+            ("nested flex", [68, 116, 0, 37], [0, 68, 0, 37], 32),
+            ("card grid", [30, 24, 0, 19], [6, 12, 0, 19], 12),
+            ("list window", [132, 24, 0, 49], [60, 0, 0, 49], 48),
+            ("wrapping row", [4, 4, 0, 5], [0, 4, 0, 5], 8),
         ];
         for ((name, el), (n, asked, ran, measures)) in trees().into_iter().zip(want) {
             let (s, _) = laid(&el);
@@ -2516,15 +2520,16 @@ mod asks {
     }
 
     /// The boxes of every tree, to the bit, as they were before a leaf
-    /// measured its minimum with its base size.
+    /// measured its minimum with its base size. The text trees' hashes are
+    /// of the words `WORDS` holds since 3197f43e (cased and composed ones).
     #[test]
     fn the_boxes_are_the_same_to_the_bit() {
         let want: [(&str, u64); 5] = [
-            ("text row", 17_048_616_598_677_835_447),
-            ("nested flex", 7_265_697_887_972_996_053),
+            ("text row", 12_178_209_559_402_507_118),
+            ("nested flex", 3_210_391_873_167_272_645),
             ("card grid", 16_836_433_504_534_575_509),
             ("list window", 13_040_370_934_046_842_613),
-            ("wrapping row", 7_065_004_713_279_509_305),
+            ("wrapping row", 629_044_563_023_086_632),
         ];
         let got = trees().map(|(name, el)| {
             let (_, rects) = laid(&el);
@@ -2899,10 +2904,10 @@ fn a_keyed_move_keeps_each_node_and_what_is_below_it_its_id() {
     let f = lay(&mut tree, &keyed_boxes([2, 0, 1]), &mut motion, &mut ts);
     let after = (ids_named(f, OUTER), ids_named(f, INNER));
     assert_eq!(after, before, "the same nodes");
-    assert!(
-        f.index_of(before.0[2]) < f.index_of(before.0[0]),
-        "moved: c is first now"
-    );
+    // In paint order: `index_of` is a node's stable slot (FRAME-SLOT,
+    // 18ec413a), which a move keeps.
+    let order = |id| f.walk().position(|n| n.id == id).expect("shown");
+    assert!(order(before.0[2]) < order(before.0[0]), "moved: c is first now");
     assert_eq!(
         after.0.map(crate::access::id_of),
         before.0.map(crate::access::id_of),

@@ -1629,8 +1629,10 @@ fn list_anchor_referee_catches_over_deferring_widening() {
         crate::layout::OverFault::DefersRebuild,
         |fault| {
             let (s, list) = over_fault_scenario(fault, OpeningRows::Short);
-            let bounds = list.state.scroll().unwrap().layout().unwrap().bounds;
-            assert_eq!(bounds.y, 10.0, "owned Over top on frame 0");
+            // A layout frame 0 left unpublished (its last permitted pass
+            // publishes nothing, D432) is a top it did not reach either.
+            let top = list.state.scroll().unwrap().layout().map(|l| l.bounds.y);
+            assert_eq!(top, Some(10.0), "owned Over top on frame 0");
             assert_aligned(&s, list.part);
         },
         "owned Over top on frame 0",
@@ -1842,10 +1844,12 @@ fn list_anchor_tall_row_beyond_the_short_run_aligns_on_frame_zero() {
 
 #[test]
 fn list_anchor_enough_room_after_a_very_tall_row_preserves_the_trigger_centre() {
-    let height = |k| if k == 8_999 { 33_554_432.0 } else { 24.0 };
+    // Past 2^24 px, where an f32 offset steps by 2 px, and with the rows
+    // around it inside the layout domain's 2^25 px (D462).
+    let height = |k| if k == 8_999 { 33_000_000.0 } else { 24.0 };
     let (s, state, _, _) = aligned_list_at(10_000, 9_000, height, false, None, (139.0, 1.0));
     assert_eq!(state.anchor(), frame_anchor(&s, 10_000, height));
-    assert!(state.scroll().unwrap().offset().1 >= 33_554_432.0);
+    assert!(state.scroll().unwrap().offset().1 >= 33_000_000.0);
 }
 
 #[test]

@@ -951,7 +951,7 @@ fn resolve<T: CoreStyle>(style: &T, input: &super::In<'_>, calc: fn(*const (), f
         (
             input.resolve(style.size(), calc).maybe_add(adjust),
             input
-                .resolve(style.min_size().map(taffy::Dimension::from), calc)
+                .resolve_min(style.min_size(), calc)
                 .maybe_add(adjust),
             input
                 .resolve(style.max_size().map(taffy::Dimension::from), calc)
@@ -1322,7 +1322,7 @@ fn gather<S: NodeStyle, L: Measure>(children: &[Node<S, L>], x: bool, f: &Frame,
             width: inner_w,
             height: f.h.less(f.pb.height).known(),
         };
-        let own_min = s.min_size().maybe_resolve(inner, calc).maybe_add(adjust);
+        let own_min = super::calc::min_size(s.min_size(), inner, calc).maybe_add(adjust);
         let own_max = s.max_size().maybe_resolve(inner, calc).maybe_add(adjust);
         let (min_main, min_cross) = wh(x, own_min.width, own_min.height);
         let (max_main, max_cross) = wh(x, own_max.width, own_max.height);

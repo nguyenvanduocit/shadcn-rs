@@ -375,8 +375,13 @@ impl Sink {
     /// Write this thread's frames into the pool from now on: the thread
     /// that draws them (the UI thread) attaches it. What the interners
     /// hold so far is sent first. Taken once: a later attach of a clone,
-    /// or on another thread, does nothing.
+    /// or on another thread, does nothing. In a check it does nothing:
+    /// taking the `Out` there would empty the live sink into the check's
+    /// throwaway profile state.
     pub fn attach(self) {
+        if crate::engine::forking() {
+            return;
+        }
         let out = self.0.lock().ok().and_then(|mut o| o.take());
         if let Some(mut out) = out {
             // The render thread of the window this thread draws writes its

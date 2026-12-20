@@ -1,0 +1,7 @@
+<!-- A column item sized by a width keyword wraps its content within its own max-width: its text breaks at 150 px, and the item does not shrink below that content in an overflowing column. Chrome gives the same boxes for `width: max-content` (flex_columns seed 40); gui elements have no max-content length, so the fixture uses fit-content. -->
+<div style="display: flex; flex-direction: column; width: 400px; height: 60px">
+  <div style="display: flex; flex-direction: column; width: fit-content; min-width: 40px; max-width: 150px; max-height: 80px; flex-grow: 1; flex-shrink: 3; margin-bottom: 4px">
+    <p style="height: 25px; max-height: 80px; margin: 3px 2px 4px 3px; padding: 4px; flex-basis: 10%; flex-grow: 1">Words that wrap at this width</p>
+  </div>
+  <div style="height: 200px; flex-shrink: 0"></div>
+</div>

@@ -11,6 +11,11 @@
 //! - Such a row is then laid out at that width as a known one, as it is
 //!   when one of its items reads its width (a percentage): the item's
 //!   height is measured at the width it gets.
+//! - A single-line column asked its size whose items read its width is
+//!   sized at its width the same way, within its own min and max width
+//!   (`chrome_layout/flex_column_percent`).
+//! - A column item's `width: max-content` wraps its content within its
+//!   `max-width` (`chrome_layout/flex_column_keyword_limit`).
 //!
 //! - Overflowing stretched wrap-reverse lines go to flex-start. The four Chrome
 //!   row/column and LTR/RTL cases are in `chrome_layout/engine/scroll_inflow`.
@@ -430,7 +435,7 @@ fn flex_limit<T: LayoutFlexboxContainer>(
 
 /// Lay flex node `id` out as Taffy does, with a single-line row whose width
 /// is not known sized and laid out as Chrome does (the module's comment).
-pub fn flexbox<T: LayoutFlexboxContainer>(
+pub fn flexbox<T: LayoutFlexboxContainer + CacheTree>(
     tree: &mut T,
     id: NodeId,
     inputs: LayoutInput,
@@ -442,7 +447,211 @@ pub fn flexbox<T: LayoutFlexboxContainer>(
 }
 
 /// [`flexbox`], with an indicator for the control-tree comparison.
-fn flexbox_counted<T: LayoutFlexboxContainer>(
+fn flexbox_counted<T: LayoutFlexboxContainer + CacheTree>(
+    tree: &mut T,
+    id: NodeId,
+    inputs: LayoutInput,
+    style: fn(&T, NodeId) -> &Style,
+    style_mut: fn(&mut T, NodeId) -> &mut Style,
+    layout: fn(&T, NodeId) -> &Layout,
+) -> (LayoutOutput, bool) {
+    // Chrome never resolves a percentage against a negative content box:
+    // a box whose padding, border and scrollbar gutter take more than its
+    // width has 0 inside, and its items' percentages of that width resolve
+    // against 0 (chrome_layout/percent_of_negative_content_box: the items'
+    // 5% margins are 0 in a row whose content box Taffy makes -6 px).
+    // Taffy resolves them against the negative width, so each item's plain
+    // percentages of the width are written as 0 px for the dispatch.
+    if !negative_content_width(style(tree, id), inputs) {
+        return flexbox_dispatched(tree, id, inputs, style, style_mut, layout);
+    }
+    let kids: Vec<NodeId> = tree.child_ids(id).collect();
+    let kept: Vec<Style> = kids.iter().map(|&k| style(tree, k).clone()).collect();
+    for &k in &kids {
+        zero_width_percentages(style_mut(tree, k));
+        tree.cache_clear(k);
+    }
+    let (output, _) = flexbox_dispatched(tree, id, inputs, style, style_mut, layout);
+    for (&k, s) in kids.iter().zip(kept) {
+        *style_mut(tree, k) = s;
+        tree.cache_clear(k);
+    }
+    (output, true)
+}
+
+/// Whether `s`'s content box is narrower than 0 under `inputs`: its width
+/// known, else its own size style as Taffy's flexbox sizes it
+/// (`clamped_style_size`, floored at its padding and border).
+fn negative_content_width(s: &Style, inputs: LayoutInput) -> bool {
+    use taffy::ResolveOrZero;
+    let parent = inputs.parent_size.width;
+    let pb = (s.padding.resolve_or_zero(parent, |_, _| 0.) + s.border.resolve_or_zero(parent, |_, _| 0.))
+        .horizontal_axis_sum();
+    let styled = (inputs.sizing_mode == SizingMode::InherentSize)
+        .then(|| s.size.width.maybe_resolve(parent, |_, _| 0.))
+        .flatten()
+        .map(|w| if s.box_sizing == BoxSizing::ContentBox { w + pb } else { w }.max(pb));
+    let gutter = if s.overflow.y == taffy::Overflow::Scroll { s.scrollbar_width } else { 0. };
+    inputs.known_dimensions.width.or(styled).is_some_and(|w| w - pb - gutter < 0.)
+}
+
+/// `s`'s plain percentages of its parent's width resolved against 0:
+/// margins, padding and border (all four sides, as Taffy resolves them),
+/// the horizontal insets and the width and its limits.
+fn zero_width_percentages(s: &mut Style) {
+    fn pct(raw: CompactLength) -> bool {
+        raw.tag() == CompactLength::PERCENT_TAG
+    }
+    fn lp(x: &mut LengthPercentage) {
+        if pct(x.into_raw()) {
+            *x = LengthPercentage::length(0.);
+        }
+    }
+    fn lpa(x: &mut LengthPercentageAuto) {
+        if pct(x.into_raw()) {
+            *x = LengthPercentageAuto::length(0.);
+        }
+    }
+    for x in [&mut s.margin.left, &mut s.margin.right, &mut s.margin.top, &mut s.margin.bottom] {
+        lpa(x);
+    }
+    for x in [&mut s.padding.left, &mut s.padding.right, &mut s.padding.top, &mut s.padding.bottom] {
+        lp(x);
+    }
+    for x in [&mut s.border.left, &mut s.border.right, &mut s.border.top, &mut s.border.bottom] {
+        lp(x);
+    }
+    lpa(&mut s.inset.left);
+    lpa(&mut s.inset.right);
+    lpa(&mut s.min_size.width);
+    lpa(&mut s.max_size.width);
+    if pct(s.size.width.into_raw()) {
+        s.size.width = Dimension::length(0.);
+    }
+}
+
+/// Whether an in-flow item of `id` reads its container's width: a
+/// percentage in its width, its limits, its horizontal insets, its
+/// margins, padding or border, or its flex basis (the engine's
+/// `row::items_read_width`).
+fn items_read_width<T: LayoutFlexboxContainer>(tree: &T, id: NodeId, style: fn(&T, NodeId) -> &Style) -> bool {
+    tree.child_ids(id).any(|n| {
+        let c = style(tree, n);
+        let pct = |x: CompactLength| x.uses_percentage();
+        !c.position.is_out_of_flow()
+            && c.display != Display::None
+            && (pct(c.size.width.into_raw())
+                || pct(c.min_size.width.into_raw())
+                || pct(c.max_size.width.into_raw())
+                || pct(c.inset.left.into_raw())
+                || pct(c.inset.right.into_raw())
+                || [c.margin.left, c.margin.right, c.margin.top, c.margin.bottom]
+                    .iter()
+                    .any(|m| pct(m.into_raw()))
+                || [c.padding.left, c.padding.right, c.padding.top, c.padding.bottom]
+                    .iter()
+                    .chain([c.border.left, c.border.right, c.border.top, c.border.bottom].iter())
+                    .any(|m| pct(m.into_raw()))
+                || pct(c.flex_basis.into_raw()))
+    })
+}
+
+/// `width` held to `s`'s own minimum and maximum width, `box-sizing`
+/// adjusted, in any sizing mode.
+fn own_width_limits(s: &Style, inputs: LayoutInput, width: f32) -> f32 {
+    use taffy::{MaybeMath, ResolveOrZero};
+    let parent = inputs.parent_size.width;
+    let adjust = if s.box_sizing == BoxSizing::ContentBox {
+        (s.padding.resolve_or_zero(parent, |_, _| 0.) + s.border.resolve_or_zero(parent, |_, _| 0.))
+            .horizontal_axis_sum()
+    } else {
+        0.
+    };
+    let min = s.min_size.width.maybe_resolve(parent, |_, _| 0.).maybe_add(adjust);
+    let max = s.max_size.width.maybe_resolve(parent, |_, _| 0.).maybe_add(adjust);
+    width.maybe_clamp(min, max)
+}
+
+/// [`flexbox_counted`] under Taffy's own percentage bases.
+fn flexbox_dispatched<T: LayoutFlexboxContainer>(
+    tree: &mut T,
+    id: NodeId,
+    inputs: LayoutInput,
+    style: fn(&T, NodeId) -> &Style,
+    style_mut: fn(&mut T, NodeId) -> &mut Style,
+    layout: fn(&T, NodeId) -> &Layout,
+) -> (LayoutOutput, bool) {
+    // A column item's `width: max-content` is bounded by its `max-width`
+    // before its height is measured: Chrome wraps its content there
+    // (chrome_layout/flex_column_keyword_limit, the same boxes as
+    // max-content). Taffy measures at max-content and clamps the width
+    // after. Where the max-content width exceeds `max-width: M`, the used
+    // width is M: the item is laid out at `width: M`.
+    let column = matches!(
+        style(tree, id).flex_direction,
+        FlexDirection::Column | FlexDirection::ColumnReverse
+    );
+    let mut bounded = Vec::new();
+    if column {
+        let kids: Vec<NodeId> = tree.child_ids(id).collect();
+        for n in kids {
+            let bound = {
+                let c = style(tree, n);
+                let px = |l: CompactLength| (l.tag() == CompactLength::LENGTH_TAG).then(|| l.value());
+                let edges = [c.padding.left, c.padding.right, c.border.left, c.border.right].map(|e| px(e.into_raw()));
+                match (px(c.max_size.width.into_raw()), edges) {
+                    (Some(max), [Some(pl), Some(pr), Some(bl), Some(br)])
+                        if !c.position.is_out_of_flow()
+                            && c.display != Display::None
+                            && c.size.width.into_raw().tag() == CompactLength::MAX_CONTENT_TAG =>
+                    {
+                        let limit = if c.box_sizing == taffy::BoxSizing::ContentBox {
+                            max + pl + pr + bl + br
+                        } else {
+                            max
+                        };
+                        Some((max, limit, c.size.width))
+                    }
+                    _ => None,
+                }
+            };
+            let Some((max, limit, width)) = bound else {
+                continue;
+            };
+            let natural = tree
+                .compute_child_layout(
+                    n,
+                    LayoutInput {
+                        run_mode: RunMode::ComputeSize,
+                        axis: RequestedAxis::Horizontal,
+                        sizing_mode: SizingMode::ContentSize,
+                        known_dimensions: Size::NONE,
+                        parent_size: Size::NONE,
+                        available_space: Size::MAX_CONTENT,
+                        known_dimensions_are_definite: Size { width: true, height: true },
+                        ..LayoutInput::HIDDEN
+                    },
+                )
+                .size
+                .width;
+            if natural <= limit {
+                continue;
+            }
+            style_mut(tree, n).size.width = Dimension::length(max);
+            bounded.push((n, width));
+        }
+    }
+    let (out, adjusted) = flexbox_limited(tree, id, inputs, style, style_mut, layout);
+    let rewritten = !bounded.is_empty();
+    for (n, width) in bounded {
+        style_mut(tree, n).size.width = width;
+    }
+    (out, adjusted || rewritten)
+}
+
+/// [`flexbox_dispatched`] once an item's width keyword is held to its
+/// maximum.
+fn flexbox_limited<T: LayoutFlexboxContainer>(
     tree: &mut T,
     id: NodeId,
     inputs: LayoutInput,
@@ -463,11 +672,32 @@ fn flexbox_counted<T: LayoutFlexboxContainer>(
                 .width
                 .maybe_resolve(inputs.parent_size.width, |_, _| 0.)
                 .is_some());
+    // So is a single-line column asked its size whose items read its width
+    // (a percentage): Chrome lays it out at its inline size, so a
+    // `max-width: 100%` item resolves against the column's width
+    // (chrome_layout/flex_column_percent), held to the column's own
+    // minimum and maximum width, which a content-size question leaves to
+    // its parent.
+    let column = !row
+        && s.flex_wrap == FlexWrap::NoWrap
+        && inputs.run_mode == RunMode::ComputeSize
+        && s.aspect_ratio.is_none()
+        && !(inputs.sizing_mode == SizingMode::InherentSize
+            && s.size
+                .width
+                .maybe_resolve(inputs.parent_size.width, |_, _| 0.)
+                .is_some())
+        && items_read_width(tree, id, style);
     if inputs.known_dimensions.width.is_none()
         && tree.child_count(id) > 0
-        && (probe || fit || !matches!(inputs.available_space.width, AvailableSpace::Definite(_)))
+        && (probe || fit || column || !matches!(inputs.available_space.width, AvailableSpace::Definite(_)))
     {
         let width = flex_limit(tree, id, inputs, style, style_mut);
+        let width = if column && !probe {
+            own_width_limits(style(tree, id), inputs, width)
+        } else {
+            width
+        };
         if probe {
             return (LayoutOutput::from_outer_size(Size { width, height: 0. }), true);
         }

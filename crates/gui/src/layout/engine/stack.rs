@@ -146,6 +146,18 @@ struct Constants {
 }
 
 /// `a + b` as Taffy's `Rect` adds, side by side.
+impl Constants {
+    /// The content box its items' percentages resolve against, its width
+    /// never negative: a width below the padding, border and gutter leaves
+    /// 0 inside (Chrome 145, `chrome_layout/percent_of_negative_content_box`).
+    fn percent_basis(&self) -> Size<Option<f32>> {
+        Size {
+            width: self.node_inner_size.width.map(|x| x.max(0.0)),
+            ..self.node_inner_size
+        }
+    }
+}
+
 fn rect_add(a: Rect<f32>, b: Rect<f32>) -> Rect<f32> {
     Rect {
         left: a.left + b.left,
@@ -287,7 +299,7 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(
             Size::ZERO
         };
         let min_size = inputs
-            .resolve(style.min_size().map(taffy::Dimension::from), calc)
+            .resolve_min(style.min_size(), calc)
             .maybe_add(box_sizing_adjustment);
         let max_size = inputs
             .resolve(style.max_size().map(taffy::Dimension::from), calc)
@@ -389,7 +401,7 @@ fn constants<S: NodeStyle>(
     let gap = style.gap().resolve_or_zero(node_inner_size.or(Size::zero()), calc);
     Constants {
         min_size: inputs
-            .resolve(style.min_size().map(taffy::Dimension::from), calc)
+            .resolve_min(style.min_size(), calc)
             .maybe_add(box_sizing_adjustment),
         max_size: inputs
             .resolve(style.max_size().map(taffy::Dimension::from), calc)
@@ -453,15 +465,15 @@ fn item_style<S: NodeStyle>(
         return None;
     }
     let percent = if c.known_main_size_is_definite {
-        c.node_inner_size
+        c.percent_basis()
     } else {
         Size {
-            width: c.node_inner_size.width,
+            width: c.percent_basis().width,
             height: None,
         }
     };
-    let padding = style.padding().resolve_or_zero(c.node_inner_size.width, calc);
-    let border = style.border().resolve_or_zero(c.node_inner_size.width, calc);
+    let padding = style.padding().resolve_or_zero(c.percent_basis().width, calc);
+    let border = style.border().resolve_or_zero(c.percent_basis().width, calc);
     let box_sizing_adjustment = if style.box_sizing() == BoxSizing::ContentBox {
         rect_add(padding, border).sum_axes()
     } else {
@@ -473,10 +485,10 @@ fn item_style<S: NodeStyle>(
         .maybe_add(box_sizing_adjustment);
     let inset = if style.position() == Position::Relative {
         let i = style.inset();
-        let top = i.top.maybe_resolve(c.node_inner_size.height, calc);
-        let bottom = i.bottom.maybe_resolve(c.node_inner_size.height, calc);
-        let left = i.left.maybe_resolve(c.node_inner_size.width, calc);
-        let right = i.right.maybe_resolve(c.node_inner_size.width, calc);
+        let top = i.top.maybe_resolve(c.percent_basis().height, calc);
+        let bottom = i.bottom.maybe_resolve(c.percent_basis().height, calc);
+        let left = i.left.maybe_resolve(c.percent_basis().width, calc);
+        let right = i.right.maybe_resolve(c.percent_basis().width, calc);
         Size {
             width: left.or(right.map(|p| -p)).unwrap_or(0.0),
             height: top.or(bottom.map(|p| -p)).unwrap_or(0.0),
@@ -486,7 +498,7 @@ fn item_style<S: NodeStyle>(
     };
     // The flex basis: definite, or measured (case E of the spec).
     let percent_main = if c.known_main_size_is_definite {
-        c.node_inner_size.height
+        c.percent_basis().height
     } else {
         None
     };
@@ -500,13 +512,11 @@ fn item_style<S: NodeStyle>(
     };
     Some(Item {
         generation: None,
-        margin: margin_style.resolve_or_zero(c.node_inner_size.width, calc),
+        margin: margin_style.resolve_or_zero(c.percent_basis().width, calc),
         padding,
         border,
         height: size.height,
-        min: style
-            .min_size()
-            .maybe_resolve(percent, calc)
+        min: super::calc::min_size(style.min_size(), percent, calc)
             .maybe_add(box_sizing_adjustment),
         max: style
             .max_size()
@@ -580,7 +590,7 @@ fn ask<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, i: usize, input: Lay
 fn base_probes(item: &Item, c: &Constants, available: Size<AvailableSpace>) -> [Option<LayoutInput>; 2] {
     let cross = cross_space(c, available, item);
     let parent = Size {
-        width: c.node_inner_size.width,
+        width: c.percent_basis().width,
         height: None,
     };
     let known = Size {
@@ -631,7 +641,7 @@ fn final_plan(item: &Item, f: &Flex, c: &Constants, serial: Option<u32>) -> (Lay
             width: true,
             height: c.has_definite_main_size || item.basis_is_definite,
         },
-        parent_size: c.node_inner_size,
+        parent_size: c.percent_basis(),
         available_space: size_sub(c.container_size, item.margin.sum_axes())
             .map(|s| AvailableSpace::Definite(s.max(0.0))),
         vertical_margins_are_collapsible: Line::FALSE,

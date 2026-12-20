@@ -11,6 +11,9 @@
 //!   it (`<name>.chrome`), as `chrome_layout.rs` does for boxes. The page
 //!   resets what a browser gives a table of its own (`border-spacing: 0` and
 //!   `vertical-align: top` on each fixture; padding 0 by the page's reset).
+//!   A box may differ on purpose ([`BETTER`]: the boxes, and why), as in
+//!   `chrome_layout.rs`; a listed fixture must still differ in exactly
+//!   those boxes.
 //! - **The cove referee** (#1174), which reads the laid-out boxes and
 //!   nothing of the distribution: in every row, each cell's text fits its
 //!   cell (no cell paints into its neighbour), the columns of the header and
@@ -20,7 +23,6 @@
 
 #![expect(
     clippy::arithmetic_side_effects,
-    clippy::as_conversions,
     clippy::expect_used,
     clippy::indexing_slicing,
     clippy::panic,
@@ -41,6 +43,32 @@ const HEIGHT: f32 = 600.0;
 /// One LayoutUnit and a little, as `chrome_layout.rs`.
 const TOLERANCE: f32 = 1.0 / 64.0 + 0.001;
 const SCROLL_TOLERANCE: f32 = 1.0;
+
+/// Text advances: gui's are the font's own, Chrome's are CoreText's
+/// (`chrome_layout.rs` BETTER, `text_single_line`).
+const ADVANCES: &str = "gui's advances are Inter's own (hmtx and HVAR at opsz 16, wght 400): `Name` is 2821/64 px, \
+     44.078 px; Chrome on macOS shapes with the advances Skia reads through CoreText and gives it 44.094 px \
+     (chrome_layout.rs BETTER, text_single_line), so a column as wide as its text is 1/64 px narrower in gui";
+/// Column widths: gui shares width out in `f32`, Blink in LayoutUnits.
+const DISTRIBUTION: &str = "gui shares the table's width out to the columns in f32 (table/columns.rs, \"Lengths are \
+     logical px in f32\"); Blink shares it in LayoutUnits with MulDiv and gives the remainder to the last column, \
+     so each of Chrome's columns is up to 1/64 px off the exact share and the offsets add up along the row; the \
+     columns' text widths differ as well, for the reason given in ADVANCES";
+
+/// Boxes where gui differs from Chrome on purpose: the fixture, the boxes
+/// (indexes in document order, as a failure prints them), and why gui's
+/// are right. The rest of the fixture must match, and a listed fixture that
+/// matches Chrome again fails the test until it is taken off.
+const BETTER: &[(&str, &[usize], &str)] = &[
+    ("auto_width", &[2, 3, 4, 9], ADVANCES),
+    ("colspan", &[6, 7, 8, 9, 10, 11, 13, 14, 15, 16], DISTRIBUTION),
+    ("narrow_wraps", &[7, 8, 14, 15], DISTRIBUTION),
+    (
+        "shared_columns",
+        &[7, 8, 9, 10, 17, 18, 19, 20, 26, 27, 28, 29, 35, 36, 37, 38, 41, 42, 43, 44],
+        DISTRIBUTION,
+    ),
+];
 
 // ── Building a fixture ───────────────────────────────────────────────────────
 
@@ -245,13 +273,16 @@ fn fixture(name: &str, ts: &mut TextSystem) -> Vec<Placed> {
     laid_out(build(doc.root_element()), ts)
 }
 
-fn compare(name: &str, ts: &mut TextSystem) -> String {
+/// The boxes of fixture `name` that differ from Chrome (indexes in document
+/// order) and the differences printed, or `Ok` when every box matches.
+fn compare(name: &str, ts: &mut TextSystem) -> Result<(), (Vec<usize>, String)> {
     let ours = fixture(name, ts);
     let theirs = chrome(&dir().join(format!("{name}.chrome")));
     if ours.len() != theirs.len() {
-        return format!("{name}: {} boxes, Chrome has {}\n", ours.len(), theirs.len());
+        return Err((Vec::new(), format!("{name}: {} boxes, Chrome has {}\n", ours.len(), theirs.len())));
     }
     let mut out = String::new();
+    let mut differ = Vec::new();
     for (i, (a, b)) in ours.iter().zip(&theirs).enumerate() {
         assert!(
             a.depth == b.depth && a.tag == b.tag,
@@ -262,6 +293,7 @@ fn compare(name: &str, ts: &mut TextSystem) -> String {
             b.depth
         );
         if a.rect.iter().zip(&b.rect).any(|(x, y)| (x - y).abs() > TOLERANCE) {
+            differ.push(i);
             writeln!(out, "{name}: box {i} ({}{}): gui {:?}, Chrome {:?}", "  ".repeat(a.depth), a.tag, a.rect, b.rect)
                 .expect("a String takes text");
         }
@@ -269,10 +301,13 @@ fn compare(name: &str, ts: &mut TextSystem) -> String {
             && a.scroll
                 .is_none_or(|g| g.iter().zip(&c).any(|(x, y)| (x - y).abs() > SCROLL_TOLERANCE))
         {
+            if differ.last() != Some(&i) {
+                differ.push(i);
+            }
             writeln!(out, "{name}: box {i}: gui scrolls {:?}, Chrome {c:?}", a.scroll).expect("a String takes text");
         }
     }
-    out
+    if out.is_empty() { Ok(()) } else { Err((differ, out)) }
 }
 
 #[test]
@@ -280,7 +315,26 @@ fn table_layout_matches_chrome() {
     let mut ts = TextSystem::new();
     let names = fixtures();
     assert!(names.len() >= 6, "the fixtures are there: {names:?}");
-    let failures: String = names.iter().map(|name| compare(name, &mut ts)).collect();
+    for listed in BETTER.iter().map(|b| b.0) {
+        assert!(names.iter().any(|n| n == listed), "no fixture {listed}");
+    }
+    let mut failures = String::new();
+    for name in &names {
+        let on_purpose = BETTER.iter().find(|b| b.0 == name);
+        match (compare(name, &mut ts), on_purpose) {
+            (Ok(()), None) => {}
+            (Ok(()), Some(_)) => {
+                writeln!(failures, "{name} now matches Chrome: take it off BETTER").expect("a String takes text");
+            }
+            (Err((differ, _)), Some((_, boxes, why))) if differ == *boxes => {
+                eprintln!("{name}: boxes {boxes:?} differ on purpose: {why}");
+            }
+            (Err((_, diff)), listed) => {
+                let listed = listed.map_or(String::new(), |b| format!(" (listed in BETTER: boxes {:?})", b.1));
+                writeln!(failures, "{name} differs from Chrome{listed}:\n{diff}").expect("a String takes text");
+            }
+        }
+    }
     assert!(failures.is_empty(), "{failures}");
 }
 

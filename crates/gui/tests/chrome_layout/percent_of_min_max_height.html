@@ -1,0 +1,12 @@
+<!-- A height that comes only from min-height and max-height is not definite (CSS Sizing 3 §5.1): a child's percentage of it does not resolve, so a min-height of calc(25% + 120px) is 120px, as under a height its content sets. A height its style specifies is definite, and the same percentage resolves against it. -->
+<div style="width: 400px">
+  <div style="width: 200px; min-height: 120px; max-height: 120px">
+    <div style="min-height: calc(25% + 120px); width: 10px"></div>
+  </div>
+  <div style="width: 200px; height: 120px">
+    <div style="min-height: calc(25% + 120px); width: 10px"></div>
+  </div>
+  <div style="width: 200px">
+    <div style="min-height: calc(25% + 120px); width: 10px"></div>
+  </div>
+</div>

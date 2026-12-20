@@ -1,0 +1,10 @@
+# Chrome's boxes for imposed_below_limits.html, written by crates/shadcn/verdict/layout.mjs: border boxes
+# (x y width height, logical px) in document order, indented by depth; Chrome 145,
+# a 800x600 window at 1x, gui's Inter.
+div 0 0 0 34
+  div 0 0 40 10
+    div 44 0 7 10
+  div 0 10 4 14
+    div 42 12 7 10
+  div 0 24 40 10
+    div 44 24 7 10

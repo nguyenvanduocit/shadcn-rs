@@ -1,0 +1,7 @@
+# Chrome's boxes for flex_column_keyword_limit.html, written by crates/shadcn/verdict/layout.mjs: border boxes
+# (x y width height, logical px) in document order, indented by depth; Chrome 145,
+# a 800x600 window at 1x, gui's Inter.
+div 0 0 400 60
+  div 0 0 150 63
+    p 3 3 145 56
+  div 0 67 400 200

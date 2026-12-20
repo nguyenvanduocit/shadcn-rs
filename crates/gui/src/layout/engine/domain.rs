@@ -325,15 +325,24 @@ fn repair_question(mut p: taffy::LayoutInput) -> taffy::LayoutInput {
 
 // ── M2: the answer ───────────────────────────────────────────────────────────
 
+/// Whether a margin set holds no NaN. Taffy keeps its parts private, and
+/// NaN is the one value unequal to itself: the set is equal to itself
+/// exactly when neither part is NaN.
+#[inline(always)]
+#[expect(clippy::eq_op, reason = "the self-comparison is the NaN test: Taffy exposes no part to test")]
+fn holds_no_nan(set: taffy::CollapsibleMarginSet) -> bool {
+    set == set
+}
+
 /// A margin set inside the domain on both sides: collapsing it with a
 /// margin just past `E` changes it (the referee's own test), and it holds
-/// no NaN (equal to itself).
+/// no NaN.
 #[inline(always)]
 fn margins_inside(set: taffy::CollapsibleMarginSet) -> bool {
     use taffy::CollapsibleMarginSet as M;
     set == M::ZERO || {
         let past = EXTENT.next_up();
-        set == set && set.collapse_with_margin(past) != set && set.collapse_with_margin(-past) != set
+        holds_no_nan(set) && set.collapse_with_margin(past) != set && set.collapse_with_margin(-past) != set
     }
 }
 
@@ -353,7 +362,7 @@ fn repair_margins(set: taffy::CollapsibleMarginSet) -> taffy::CollapsibleMarginS
     let pos = set.collapse_with_margin(f32::NEG_INFINITY);
     let neg = set.collapse_with_margin(f32::INFINITY);
     let part = |only: M, sign: f32| -> f32 {
-        if only != only {
+        if !holds_no_nan(only) {
             return admit(f32::NAN, Site::Sealed);
         }
         let reaches = |x: f32| only.collapse_with_margin(sign * x) == only;

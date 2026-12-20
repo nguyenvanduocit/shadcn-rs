@@ -198,6 +198,27 @@ impl<'a> In<'a> {
 
     /// Resolve lengths lazily. Only a percentage term requests its
     /// containing block, including when that basis is indefinite.
+    /// The box's minimum size against its parent ([`super::calc::min_size`]).
+    pub(super) fn resolve_min(
+        self,
+        min: Size<taffy::LengthPercentageAuto>,
+        calc: fn(*const (), f32) -> f32,
+    ) -> Size<Option<f32>> {
+        let basis = Size {
+            width: if min.width.into_raw().uses_percentage() {
+                self.parent_width()
+            } else {
+                None
+            },
+            height: if min.height.into_raw().uses_percentage() {
+                self.parent_height()
+            } else {
+                None
+            },
+        };
+        super::calc::min_size(min, basis, calc)
+    }
+
     pub(super) fn resolve(self, size: Size<taffy::Dimension>, calc: fn(*const (), f32) -> f32) -> Size<Option<f32>> {
         use taffy::MaybeResolve as _;
         Size {
@@ -224,6 +245,21 @@ impl<'a> In<'a> {
         Size {
             width: self.parent_width(),
             height: self.parent_height(),
+        }
+    }
+
+    /// The parent's size as a box's own size, minimum and maximum resolve
+    /// against it: its height only when one of their heights is a
+    /// percentage, so an answer that no percentage reached is not keyed on
+    /// the parent's height (a block measured under a column before and
+    /// after the column's height is known answers once: seed 1000219).
+    pub(super) fn parent_of(self, style: &impl taffy::CoreStyle) -> Size<Option<f32>> {
+        let percent = style.size().height.into_raw().uses_percentage()
+            || style.min_size().height.into_raw().uses_percentage()
+            || style.max_size().height.into_raw().uses_percentage();
+        Size {
+            width: self.parent_width(),
+            height: if percent { self.parent_height() } else { None },
         }
     }
     pub(super) fn available(self) -> Size<AvailableSpace> {

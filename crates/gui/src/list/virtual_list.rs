@@ -953,25 +953,22 @@ struct Aligned {
     prepared: Window,
 }
 
-fn prepared_window(s: &State) -> Window {
-    s.alignment
-        .map(|a| a.prepared)
-        .or_else(|| {
-            // The rows an opening measured stay mounted until a new scroll
-            // takes over, as pins where the row budget cuts them (D457 2).
-            s.aligned.filter(|a| a.rev == Some(s.requests)).map(|a| {
-                if a.prepared.first < a.prepared.last {
-                    Window {
-                        first: a.prepared.first.min(a.window.first),
-                        last: a.prepared.last.max(a.window.last),
-                        ..a.prepared
-                    }
-                } else {
-                    a.window
-                }
-            })
-        })
-        .unwrap_or_default()
+/// The rows an opening holds: the window prepared before it, and, once it
+/// is aligned, the window it measured. Two ranges, never their hull: a
+/// dormant window far from the row opened holds its own rows, not every
+/// row between.
+fn prepared_rows(s: &State) -> [std::ops::Range<u64>; 2] {
+    let rows = |w: Window| w.first..w.last;
+    if let Some(a) = s.alignment {
+        // The rows an extension asked for past a side's cap (D457 2).
+        let extension = a.extension.map_or(0..0, |(w, _)| rows(w));
+        return [rows(a.prepared), extension];
+    }
+    // The rows an opening measured stay mounted until a new scroll takes
+    // over, as pins where the row budget cuts them (D457 2).
+    s.aligned
+        .filter(|a| a.rev == Some(s.requests))
+        .map_or_else(Default::default, |a| [rows(a.prepared), rows(a.window)])
 }
 
 /// The row holding focus now, found among the rows built while they are
@@ -1105,6 +1102,49 @@ impl Plan {
     fn segments(&self) -> Segments<'_> {
         Segments::of(self.window, &self.gaps)
     }
+
+    /// The pins after the window that continue it row by row: an
+    /// opening's rows past the side's cap, held while it is in flight
+    /// (D457 2). They are laid in the window's column, so the scroll range
+    /// reaches them.
+    fn continuing(&self) -> usize {
+        continuing_pins(self.window.last, self.pins.get(self.pins_before..).unwrap_or_default())
+    }
+
+    /// What an opening measures: the window's children (its rows built and
+    /// its gaps' spacers) and the pins that continue it row by row on
+    /// either side (D457 2): above it in the room the window's top leaves,
+    /// below it laid in its column ([`Self::continuing`]). The children,
+    /// and the rows they cover.
+    fn held(&self) -> (std::ops::Range<usize>, std::ops::Range<u64>) {
+        let w = self.window;
+        let before = self.pins.get(..self.pins_before).unwrap_or_default();
+        let up = before
+            .iter()
+            .rev()
+            .zip(1_u64..)
+            .take_while(|((row, _), k)| w.first.checked_sub(*k) == Some(*row))
+            .count();
+        let down = self.continuing();
+        let end = self
+            .pins_before
+            .saturating_add(self.keys.len())
+            .saturating_add(self.gaps.len())
+            .saturating_add(down);
+        let count = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
+        let rows = w.first.saturating_sub(count(up))..w.last.saturating_add(count(down));
+        (self.pins_before.saturating_sub(up)..end, rows)
+    }
+}
+
+/// How many of `after`, the pins after a window ending at `last`, continue
+/// it row by row.
+fn continuing_pins(last: u64, after: &[(u64, ElementKey)]) -> usize {
+    after
+        .iter()
+        .zip(0_u64..)
+        .take_while(|((row, _), k)| last.checked_add(*k) == Some(*row))
+        .count()
 }
 
 // A logged value (ADR-0034 S7, audited): `&State` changes nothing.
@@ -1757,12 +1797,14 @@ fn wants_end_for(s: &State, ext: &ExtentTree) -> bool {
 /// Release the placed offset and the prepared rows. The measured room
 /// still determines the open layer's geometry.
 fn end_alignment(s: &mut State) -> bool {
-    let prepared = prepared_window(s);
+    let prepared = prepared_rows(s);
     s.alignment = None;
     if let Some(aligned) = &mut s.aligned {
         aligned.rev = None;
     }
-    prepared.first < prepared.last && (prepared.first < s.window.first || prepared.last > s.window.last)
+    prepared
+        .iter()
+        .any(|r| r.start < r.end && (r.start < s.window.first || r.end > s.window.last))
 }
 
 /// The reader's scroll its handle took in, `added` pixels down, laid on the
@@ -2377,7 +2419,7 @@ fn pin_rows(
     around: u64,
     w: Segments<'_>,
     rows: u64,
-    prepared: Window,
+    prepared: [std::ops::Range<u64>; 2],
 ) -> Vec<u64> {
     let neighbours = focus
         .into_iter()
@@ -2388,7 +2430,7 @@ fn pin_rows(
         .chain(active.filter(|&r| r < rows))
         // Keep outgoing prepared keys mounted outside the rows built, in a
         // gap too (D457 2): an opening holds its rows until it settles.
-        .chain(prepared.first..prepared.last.min(rows))
+        .chain(prepared.into_iter().flat_map(|r| r.start..r.end.min(rows)))
         .filter(|&r| !w.contains(r))
         .collect();
     pins.sort_unstable();
@@ -2982,6 +3024,15 @@ impl ListState {
         }
     }
 
+    /// `row`'s height in the working tree, 0 past the end (tests): an edit
+    /// made without another layout pass shows here, while [`Self::row_height`]
+    /// still describes the last publication.
+    #[cfg(test)]
+    pub(crate) fn live_height(&self, row: u64) -> f32 {
+        let height = self.peek(|s| s.extents.height(row)).flatten().unwrap_or(0);
+        crate::convert::f64_to_f32(pixels(u64::from(height)))
+    }
+
     /// Whether a loan of the heights is live.
     #[cfg(test)]
     pub(crate) fn is_lent(&self) -> bool {
@@ -3488,7 +3539,7 @@ impl ListState {
         let Some((active, from_signal)) = self.active_read() else {
             return (None, Vec::new(), Signalled::default());
         };
-        let (around, prepared) = self.read(|s| (s.pins.around(), prepared_window(s))).unwrap_or_default();
+        let (around, prepared) = self.read(|s| (s.pins.around(), prepared_rows(s))).unwrap_or_default();
         let mut pins = pin_rows(focus.map(|(r, _)| r), active, around, w, rows, prepared);
         // In valid data only the first row can need a heading above the
         // window. A failed read leaves that answer unknown, so use the
@@ -4422,7 +4473,7 @@ impl ListState {
                 Rc::clone(&s.built),
                 s.version,
                 s.planned_at,
-                prepared_window(s),
+                prepared_rows(s),
             )
         }) else {
             return;
@@ -4547,10 +4598,14 @@ impl ListState {
         let focus = self.noted_focus(segments, &keys).or(focus_row);
         let (focus, pins, read) = self.pins_for(focus, segments, rows, source, key);
         let pins_before = pins.iter().take_while(|(r, _)| *r < window.first).count();
+        // The rows below the column: past the window and the pins laid in it.
+        let laid = window.last.saturating_add(
+            u64::try_from(continuing_pins(window.last, pins.get(pins_before..).unwrap_or_default())).unwrap_or(u64::MAX),
+        );
         let tail = ext
             .as_ref()
-            .filter(|_| window.last < rows)
-            .map_or(0, |ext| total.saturating_sub(ext.offset_of(window.last)));
+            .filter(|_| laid < rows)
+            .map_or(0, |ext| total.saturating_sub(ext.offset_of(laid)));
         let head = ext.as_ref().map_or(0, |ext| ext.offset_of(window.first));
         let (head, tail, end_space) = held
             .as_ref()
@@ -4859,7 +4914,7 @@ impl ScrollOwner for ListState {
             {
                 return None;
             }
-            let end = plan.pins_before.saturating_add(plan.keys.len());
+            let (children, held) = plan.held();
             let half = (f64::from(part.height) / 2.0).min(available / 2.0);
             let overlay = |inset: f32, room_in_row: f64| {
                 let inset = f64::from(inset).min(available);
@@ -4867,17 +4922,17 @@ impl ScrollOwner for ListState {
                 (inset > 0.0 && need > 0.0).then_some((need, available + inset))
             };
             let (above, up, add_up) = scan_alignment_side(
-                (plan.pins_before..part.child).rev().map_while(height),
+                (children.start..part.child).rev().map_while(height),
                 needs.0,
                 overlay(top, f64::from(part.in_row)),
-                w.first,
+                held.start,
                 rebuilds,
             );
             let (below, down, add_down) = scan_alignment_side(
-                (part.child.saturating_add(1)..end).map_while(height),
+                (part.child.saturating_add(1)..children.end).map_while(height),
                 needs.1,
                 overlay(bottom, f64::from(part.row_height) - f64::from(part.in_row)),
-                plan.rows.saturating_sub(w.last),
+                plan.rows.saturating_sub(held.end),
                 rebuilds,
             );
             Some(Fill {
@@ -4907,7 +4962,12 @@ impl ScrollOwner for ListState {
                     return None;
                 }
                 let local = crate::convert::f64_to_f32(part.scroll_at(y).0);
+                // The rows it measured, pinned ones past a side's cap
+                // included, stay held until a new scroll takes over.
+                let (_, held) = plan.held();
                 let window = Window {
+                    first: held.start,
+                    last: held.end,
                     local: local - list_pixels(plan.window.top),
                     ..plan.window
                 };
@@ -4945,11 +5005,12 @@ impl ScrollOwner for ListState {
                     return None;
                 }
                 let w = plan.window;
+                let (_, held) = plan.held();
                 s.alignment = Some(Alignment {
                     extension: Some((
                         Window {
-                            first: w.first.saturating_sub(more.0),
-                            last: w.last.saturating_add(more.1).min(plan.rows),
+                            first: held.start.saturating_sub(more.0),
+                            last: held.end.saturating_add(more.1).min(plan.rows),
                             ..w
                         },
                         width,
@@ -5732,7 +5793,7 @@ mod tests {
         let up = s.queue(crate::window::Input::MouseUp { x: 150.0, y: 20.0 });
         s.handle(down);
         s.handle(up);
-        assert_eq!(state.len(), 1_000_003, "spliced");
+        assert_eq!(state.peek(|s| s.extents.len()).unwrap(), 1_000_003, "spliced");
         s.settle().unwrap();
         s.settle().unwrap();
         assert_eq!(state.view_top(), 80.0, "the wheel kept");
@@ -6321,27 +6382,20 @@ mod tests {
         let far = ROWS - 10;
         let (h, extent, mean) = (state.row_height(3), state.extent(), state.row_height(far));
         state.adjust_row_height(3, 32.0);
-        assert_eq!(live_height(state, 3), h + 32.0);
+        assert_eq!(state.live_height(3), h + 32.0);
         // A measured height moved, so did the mean the rows not built take.
-        assert!(live_height(state, far) > mean);
+        assert!(state.live_height(far) > mean);
         state.adjust_row_height(3, -32.0);
-        assert_eq!(live_height(state, 3), h);
+        assert_eq!(state.live_height(3), h);
         assert_eq!(
             state.peek(|s| pixels(s.extents.extent())).unwrap(),
             extent,
             "back where it was, the mean too"
         );
         // A row not measured keeps its estimate.
-        let estimate = live_height(state, far);
+        let estimate = state.live_height(far);
         state.adjust_row_height(far, 32.0);
-        assert_eq!(live_height(state, far), estimate);
-    }
-
-    // Height-tree tests issue edits without another presentation. Inspect the
-    // working tree here. The public row_height still describes the last frame.
-    fn live_height(state: ListState, row: u64) -> f32 {
-        let h = state.peek(|s| s.extents.height(row)).flatten().unwrap();
-        crate::convert::f64_to_f32(pixels(u64::from(h)))
+        assert_eq!(state.live_height(far), estimate);
     }
 
     /// Rows measured once and laid out again at another height: the
@@ -6459,8 +6513,8 @@ mod tests {
         let seen = crate::sum_tree::visits() - before;
         assert!(replaced.is_ok(), "put in place, the old heights handed back");
         assert!(seen < 2_000, "{seen} entries looked at");
-        assert_eq!(live_height(state, n - 1 - 4), 30.0, "measured since the loan");
-        assert_eq!(live_height(state, n - 1 - 5), 21.0);
+        assert_eq!(state.live_height(n - 1 - 4), 30.0, "measured since the loan");
+        assert_eq!(state.live_height(n - 1 - 5), 21.0);
     }
 
     /// Three rows measured A 10, B 20, C 30; one of them sorted into C, B
@@ -6486,7 +6540,7 @@ mod tests {
         state.splice(0, 1, 0);
         lent.reorder(2, to);
         assert!(state.reorder_with(lent, 2, to).is_err(), "refused");
-        assert_eq!((live_height(state, 0), live_height(state, 1)), (20.0, 30.0), "B, C");
+        assert_eq!((state.live_height(0), state.live_height(1)), (20.0, 30.0), "B, C");
     }
 
     /// Loan A, a row measured 20 then 30, loan B, then A comes back: A is
@@ -6503,9 +6557,9 @@ mod tests {
         let b = state.lend_heights();
         a.reorder(10, Some);
         assert!(state.reorder_with(a, 10, Some).is_err(), "A is void");
-        assert_eq!(live_height(state, 0), 30.0);
+        assert_eq!(state.live_height(0), 30.0);
         assert!(state.reorder_with(b, 10, Some).is_ok(), "B is live");
-        assert_eq!(live_height(state, 0), 30.0, "noted for B, kept");
+        assert_eq!(state.live_height(0), 30.0, "noted for B, kept");
     }
 
     /// The caller's mapping runs with no list borrowed (Codex, F1 review
@@ -6528,9 +6582,9 @@ mod tests {
         state.adjust_row_height(2, 10.0);
         lent.reorder(10, reverse);
         assert!(state.reorder_with(lent, 10, reverse).is_ok());
-        assert_eq!(live_height(state, 7), 30.0, "the row measured since, mapped");
+        assert_eq!(state.live_height(7), 30.0, "the row measured since, mapped");
         state.reorder(10, reverse);
-        assert_eq!(live_height(state, 2), 30.0, "and back");
+        assert_eq!(state.live_height(2), 30.0, "and back");
         assert!(made.borrow().iter().all(|l| l.is_alive()));
         for l in made.take() {
             l.dispose();
@@ -6581,7 +6635,7 @@ mod tests {
         let mut newer = newer.take().expect("lent within");
         newer.reorder(10, Some);
         assert!(state.reorder_with(newer, 10, Some).is_ok(), "the newer loan stands");
-        assert_eq!(live_height(state, 3), 35.0);
+        assert_eq!(state.live_height(3), 35.0);
     }
 
     /// Loan A's mapping lends B and measures row 3 again, 35 to 40 px
@@ -6609,7 +6663,7 @@ mod tests {
         let mut b = newer.take().expect("lent within");
         b.reorder(10, Some);
         assert!(state.reorder_with(b, 10, Some).is_ok(), "B stands");
-        assert_eq!(live_height(state, 3), 40.0, "measured for B, kept");
+        assert_eq!(state.live_height(3), 40.0, "measured for B, kept");
     }
 
     /// A splice while the anchor is mapped refuses the reorder, and the
@@ -6668,7 +6722,7 @@ mod tests {
         lent.reorder(10, Some);
         assert!(state.reorder_with(lent, 10, wobble).is_err());
         assert!(!state.is_lent());
-        let h = live_height(state, 0);
+        let h = state.live_height(0);
         assert!(h == 30.0 || h == 31.0 || h == 32.0, "{h}");
     }
 
@@ -6694,8 +6748,8 @@ mod tests {
         state.adjust_row_height(2, 5.0);
         lent.reorder(10, |p| Some(9 - p));
         assert!(state.reorder_with(lent, 10, reverse).is_ok());
-        assert_eq!(live_height(state, 7), 35.0, "measured since the loan");
-        assert_eq!(live_height(state, 8), 40.0, "measured by the mapping");
+        assert_eq!(state.live_height(7), 35.0, "measured since the loan");
+        assert_eq!(state.live_height(8), 40.0, "measured by the mapping");
     }
 
     /// Codex 5 (F1 review 4): a mapping that scrolls the list to row 7
@@ -6886,7 +6940,7 @@ mod tests {
             state.adjust_row_height(0, 1.0);
         });
         assert!(bytes < 64 * 1024, "{bytes} bytes for one write of one list");
-        assert_eq!(live_height(state, 0), 21.0, "put back");
+        assert_eq!(state.live_height(0), 21.0, "put back");
     }
 
     /// The rows noted since a loan fill their allocation, then a fork notes

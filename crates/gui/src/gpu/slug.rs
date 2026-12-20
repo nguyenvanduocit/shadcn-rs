@@ -293,7 +293,11 @@ pub(crate) fn encode(contours: &[Vec<[[f32; 2]; 3]>]) -> Option<(Vec<[i32; 4]>, 
     }
     let mut index = header + band_headers;
     for a in 0..2 {
-        let k = 1 - a;
+        // A band is split along one coordinate and its ray runs along the
+        // other: a horizontal band (axis 0, split along y) casts its ray
+        // along x (coordinate 0), so its lists and split are in x, as the
+        // shader's break and split read them.
+        let k = a;
         for (b, list) in lists[a].iter().enumerate() {
             let mut desc = list.clone();
             desc.sort_by(|x, y| infos[*y].max[k].total_cmp(&infos[*x].max[k]));
@@ -633,7 +637,13 @@ mod tests {
         assert!(nh >= 1 && nv >= 1);
         // Every horizontal band holds the two vertical sides only.
         for b in 0..usize::try_from(nh).unwrap_or(0) {
-            assert_eq!(buf[2 + b][0], 2, "band {b}");
+            let [count, desc, asc, split] = buf[2 + b];
+            assert_eq!(count, 2, "band {b}");
+            // Its ray runs along x: the lists are sorted and split by x.
+            let first_x = |list: i32| buf[usize::try_from(buf[usize::try_from(list).unwrap_or(0)][0]).unwrap_or(0)][0];
+            assert_eq!(first_x(desc), 160, "band {b} descends from the right side");
+            assert_eq!(first_x(asc), 0, "band {b} ascends from the left side");
+            assert!(0 < split && split < 160, "band {b} splits between the sides: {split}");
         }
         let full = usize::try_from(full).unwrap_or(0);
         let first = usize::try_from(buf[full][0]).unwrap_or(0);

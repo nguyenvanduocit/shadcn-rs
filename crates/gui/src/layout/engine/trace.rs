@@ -225,6 +225,13 @@ impl Trace {
         if !cfg!(debug_assertions) && self.events.is_none() {
             return enter(None);
         }
+        self.open()
+    }
+
+    /// A pass in every build: what a diagnostic parent asks in it is one
+    /// pass ([`Node::question_pass`]), as the engine's own pass is, so an
+    /// answer it keeps for the pass is kept in release too.
+    pub(super) fn open(&mut self) -> Scope {
         let epoch = self.root_epoch.get_or_insert_with(Default::default);
         let id = super::next_run();
         epoch.store(id, Ordering::Relaxed);
@@ -440,7 +447,7 @@ impl<S: NodeStyle, L> Node<S, L> {
     /// Run a diagnostic parent in one pass. Its child requests use the
     /// ordinary engine entry and cache, including worker dispatch.
     pub fn question_pass(&mut self, parent: &mut dyn FnMut(&mut Self)) {
-        let _scope = self.trace.begin();
+        let _scope = self.trace.open();
         parent(self);
     }
 

@@ -186,6 +186,15 @@ impl Identity {
         self.reads = reads;
         self
     }
+    /// The same question at any width: its known and available width and
+    /// the tags that describe them (known, definite, kind) dropped.
+    #[cfg(all(debug_assertions, any(test, feature = "testing")))]
+    fn without_width(mut self) -> Self {
+        self.key.known[0] = 0;
+        self.key.space[0] = 0;
+        self.tags &= !0x0f00;
+        self
+    }
     #[inline]
     pub(super) fn matches(self, request: Self) -> bool {
         self.masked(self.reads) == request.masked(self.reads)
@@ -817,8 +826,10 @@ impl Passes {
                 // B carries the producing run's projection, including both
                 // collapse modes and any containing block it consulted.
                 // In synthetic traces the caller can suppress height.
+                // Where cells are not split by width (a strict node's
+                // rule, D095), neither are its proposals.
                 proposal: (k.axis == 3).then(|| {
-                    let id = k.identity;
+                    let id = if widths { k.identity } else { k.identity.without_width() };
                     if heights {
                         id
                     } else {
@@ -1267,6 +1278,12 @@ impl NodeCache {
         self.hand = 0;
     }
 
+    /// Every measure its leaf answered that it keeps, for a referee.
+    #[cfg(any(test, feature = "testing"))]
+    pub(super) fn kept_measures(&self) -> impl Iterator<Item = Measured> + '_ {
+        self.measures.iter().flatten().map(|&(_, m)| m)
+    }
+
     /// What its leaf measured at `width` since the last clear.
     pub fn measured(&self, width: AvailableSpace, exact: bool) -> Option<Measured> {
         let key = width_key(width, exact);
@@ -1312,6 +1329,9 @@ impl NodeCache {
         self.grid = self.last_grid;
     }
 
+    /// Forgets every answer: the node's style or content changed. Sizes
+    /// asked before are kept aside for one pass (`previous_sizes`), and a
+    /// new generation starts.
     pub fn clear(&mut self) {
         self.intrinsic.clear();
         if self.sizes.len() > MEASURE_SLOTS {
@@ -1787,6 +1807,24 @@ mod tests {
         }
     }
 
+    /// Keep the answer to a size probe at `width` as a batched child's run
+    /// keeps it: no baseline demanded (`compute`'s `Request::new(input,
+    /// false)`), which is the demand [`NodeCache::has`] asks with (D445).
+    fn probe(c: &mut NodeCache, width: f32, v: f32) {
+        c.store_for(
+            &super::super::domain::Asked::admit(measure(width, None)),
+            &super::super::domain::Sealed::seal(out(v)),
+            false,
+            NONE,
+            false,
+        );
+    }
+
+    /// A parent's lookup of that probe, marking it used.
+    fn ask(c: &mut NodeCache, width: f32) -> bool {
+        c.lookup(&measure(width, None), false, false).is_some()
+    }
+
     #[test]
     fn keys_overflow_lasts_until_trim() {
         let mut c = NodeCache::default();
@@ -1797,7 +1835,7 @@ mod tests {
             let start = f32::from(resize) * 20.;
             for offset in 0..20_u16 {
                 let w = start + f32::from(offset);
-                c.put(&measure(w, None), &out(w), false, NONE);
+                probe(&mut c, w, w);
             }
             c.begin_pass(pass);
             for offset in 0..20_u16 {
@@ -1812,17 +1850,12 @@ mod tests {
     fn more_probes_than_slots_keep_the_ones_used_since() {
         let mut c = NodeCache::default();
         for i in 0..MEASURE_SLOTS {
-            c.put(
-                &measure(f32::from(u16::try_from(i).unwrap()), None),
-                &out(1.0),
-                false,
-                NONE,
-            );
+            probe(&mut c, f32::from(u16::try_from(i).unwrap()), 1.0);
         }
-        assert!(c.get(&measure(3.0, None)).is_some());
-        c.put(&measure(100.0, None), &out(2.0), false, NONE);
-        c.put(&measure(101.0, None), &out(2.0), false, NONE);
-        assert!(c.get(&measure(100.0, None)).is_some());
+        assert!(ask(&mut c, 3.0));
+        probe(&mut c, 100.0, 2.0);
+        probe(&mut c, 101.0, 2.0);
+        assert!(ask(&mut c, 100.0));
         assert_eq!(c.sizes.len(), MEASURE_SLOTS + 2);
         c.begin_pass(1);
         assert_eq!(c.sizes.len(), MEASURE_SLOTS);

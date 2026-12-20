@@ -100,6 +100,7 @@ impl Grid {
     }
 
     /// The width of every column and the spacing between them.
+    #[cfg(test)]
     pub(crate) fn width(&self) -> f32 {
         self.width
     }
@@ -251,7 +252,7 @@ fn between(columns: &[columns::Column], spacing: f32) -> f32 {
 /// undistributable space does, so a percentage column scales them alike.
 pub(in super::super) fn intrinsic<S: NodeStyle, L: Measure>(
     cx: &mut IntrinsicCx<'_, S, L>,
-    style: &(impl CoreStyle + FlexboxContainerStyle),
+    style: &impl FlexboxContainerStyle,
 ) -> Widths {
     let calc = S::calc;
     let pb = (style.padding().resolve_or_zero(None, calc) + style.border().resolve_or_zero(None, calc))

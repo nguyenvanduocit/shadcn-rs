@@ -9,7 +9,8 @@
 //! live registry).
 //!
 //! By type, parsed with `syn` over every library file of the three crates
-//! (`#[cfg(test)]` items and `tests.rs` files aside). A hit is a field (of a
+//! (`#[cfg(test)]` items, and the files of modules declared under one,
+//! aside). A hit is a field (of a
 //! struct, or of an enum's variant, named or by index) whose type holds a
 //! `Cell`, `RefCell`, `OnceCell`, `UnsafeCell`, `Mutex`, `RwLock`,
 //! `OnceLock`, `LazyCell`, `LazyLock` or an atomic, at any depth (`Rc<..>`,
@@ -63,6 +64,14 @@ const FIELDS: &[(&str, &str, ForkPolicyReason, &str)] = &[
     ("gui:icon.rs", "SvgIcon.drawing", ForkPolicyReason::Immutable, "a `OnceLock`: the icon's paths, read from its `static` SVG once"),
     ("gui:canvas/mod.rs", "PathBody.levels", ForkPolicyReason::Immutable, "the path simplified per level: a pure function of the path and the level, the last few kept"),
     ("gui:clip.rs", "HitIndex.placed", ForkPolicyReason::Immutable, "the spaces placed for the frames hit last: a pure function of the index and the frame's key"),
+    ("gui:field.rs", "Owner.kind", ForkPolicyReason::Immutable, "a recorded owner's kind: 0 until first read, then `profile::site::kind_of` of its own `what`, a pure function of the owner"),
+    ("gui:layout/frame.rs", "Frame.publication_order", ForkPolicyReason::Immutable, "the frame's entries in paint order, rebuilt from its slots whenever its slot log moved: a pure function of the frame"),
+    ("gui:text/case.rs", "DisplayText.source_graphemes", ForkPolicyReason::Immutable, "a `OnceLock`: the grapheme checkpoints of the source the case cache keys this value by (`TextCases::get`)"),
+    ("gui:text/mod.rs", "Shaped.graphemes", ForkPolicyReason::Immutable, "a `OnceLock`: the grapheme checkpoints of the shaped piece's own text"),
+    ("shadcn:card.rs", "CardFooters.direct", ForkPolicyReason::Immutable, "set by `footer` while `card`'s parts build the card, never after; its frame binding only reads it"),
+    ("shadcn:card.rs", "CardFooters.sections", ForkPolicyReason::Immutable, "a `OnceCell`: the card's section footer registry, made while `card`'s parts build it"),
+    ("shadcn:card.rs", "FooterOwner::Section.0", ForkPolicyReason::Immutable, "a borrow of one `section` call's stack flag, set by the parts built inside it and read as it returns"),
+    ("shadcn:card.rs", "SectionScope.needs_footer_owner", ForkPolicyReason::Immutable, "a borrow of one `section` call's stack flag, set by the parts built inside it and read as it returns"),
     // One thread's plumbing, or the pipeline's own: no check runs on it or reaches it.
     ("gui:access/announcement.rs", "Withdrawal.queue", ForkPolicyReason::Plumbing, "weak live speech queue; Ends routes withdrawal to the creating world"),
     ("gui:app.rs", "Pipeline.speech", ForkPolicyReason::Plumbing, "the pipeline's access delivery state; forked code cannot publish, consume its wake or clear the live queue"),
@@ -77,7 +86,6 @@ const FIELDS: &[(&str, &str, ForkPolicyReason, &str)] = &[
     ("gui:compositor/mod.rs", "Compositor.first", ForkPolicyReason::Plumbing, "the compositor thread's frame for input before the first present, made once a commit"),
     ("gui:compositor/mod.rs", "OnScreen.timeline", ForkPolicyReason::Plumbing, "frames on screen: written by the compositor thread, read by the threads that stamp input"),
     ("gui:compositor/mod.rs", "OnScreen.told", ForkPolicyReason::Plumbing, "whether the UI thread was told of frames: the compositor thread's"),
-    ("gui:compositor/thread.rs", "Forwarding.0", ForkPolicyReason::Plumbing, "the input route, under one lock for the platform and compositor threads"),
     ("gui:compositor/thread.rs", "RenderThread.log", ForkPolicyReason::Plumbing, "the render thread's frame statistics"),
     ("gui:devtools.rs", "Attached.again", ForkPolicyReason::Plumbing, "the pipeline's own devtools: commands run again after a present, on the UI thread outside any check"),
     ("gui:devtools.rs", "Attached.inbox", ForkPolicyReason::Plumbing, "the pipeline's own devtools: requests from its socket thread, taken by the pipeline outside any check"),
@@ -116,6 +124,86 @@ const FIELDS: &[(&str, &str, ForkPolicyReason, &str)] = &[
     ("gui:window.rs", "Threads.forwarded", ForkPolicyReason::Plumbing, "`InputLatencies`: what input waited on the render thread, recorded there"),
     ("gui:window.rs", "Threads.latency", ForkPolicyReason::Plumbing, "`InputLatencies`: the UI thread's message loop records each input as it takes it, between turns, outside any check"),
     ("gui:window.rs", "Threads.priorities", ForkPolicyReason::Plumbing, "each window thread's scheduling, set by that thread as it starts"),
+    ("gui:component/control.rs", "Rows.retired", ForkPolicyReason::Plumbing, "the live profile's retired rows, shared with `FIELD`'s detectors: a check's cold copy of the instance (`Instance::cold_copy`, `Rows::clone`) starts with none, so it fills its own"),
+    ("gui:compositor/present.rs", "InputIds.0", ForkPolicyReason::Plumbing, "the render thread's input sequence, shared with the platform's input route (`Forwarding.ids`)"),
+    ("gui:compositor/present.rs", "PresentCounts.closed", ForkPolicyReason::Plumbing, "a present channel's counts, shared by the render thread that sends and the consumer thread that drains"),
+    ("gui:compositor/present.rs", "PresentCounts.dropped", ForkPolicyReason::Plumbing, "a present channel's counts, shared by the render thread that sends and the consumer thread that drains"),
+    ("gui:compositor/present.rs", "PresentCounts.gpu_lost", ForkPolicyReason::Plumbing, "a present channel's counts, shared by the render thread that sends and the consumer thread that drains"),
+    ("gui:compositor/present.rs", "PresentCounts.members", ForkPolicyReason::Plumbing, "a present channel's counts, shared by the render thread that sends and the consumer thread that drains"),
+    ("gui:compositor/present.rs", "PresentCounts.pending", ForkPolicyReason::Plumbing, "a present channel's counts, shared by the render thread that sends and the consumer thread that drains"),
+    ("gui:compositor/resize.rs", "Sync.inner", ForkPolicyReason::Plumbing, "the live-resize rendezvous between the platform and render threads (ADR-0049)"),
+    ("gui:compositor/resize.rs", "Sync.status", ForkPolicyReason::Plumbing, "the live-resize rendezvous between the platform and render threads (ADR-0049)"),
+    ("gui:compositor/thread.rs", "Forwarding.route", ForkPolicyReason::Plumbing, "the input route, under one lock for the platform and compositor threads"),
+    ("gui:devtools.rs", "Local.to_ui", ForkPolicyReason::Plumbing, "the pipeline's own devtools inbox, set by `connect` as the window starts, outside any check; `ask` only clones it, and `Sender::send` returns in a fork"),
+    ("gui:devtools.rs", "Ticket.0", ForkPolicyReason::Plumbing, "a devtools request's settlement, shared by its socket thread and the pipeline, which takes requests outside any check"),
+    ("gui:field/replay.rs", "Origins.ended", ForkPolicyReason::Plumbing, "the replay's end, set only by `Ended` as `execute` returns (the driver, outside any check); its threads only read it"),
+    ("gui:grid/row.rs", "RowPicture.glyphs", ForkPolicyReason::Plumbing, "the paint's scratch: `Painter` shapes a drawing then draws it in one step (paint.rs, `Content::Drawn`), so what one painter leaves no other draw reads"),
+    ("gui:layout/engine/attr.rs", "Attr.below", ForkPolicyReason::Plumbing, "a thread's layout op recording, held only in the `[Fresh]` piece `FIELD` (profile/wire.rs): a check gets an empty one of its own, dropped with it, and a cold frame lays out on its own thread only"),
+    ("gui:layout/engine/attr.rs", "Attr.cause", ForkPolicyReason::Plumbing, "a thread's layout op recording, held only in the `[Fresh]` piece `FIELD` (profile/wire.rs): a check gets an empty one of its own, dropped with it, and a cold frame lays out on its own thread only"),
+    ("gui:layout/engine/attr.rs", "Attr.clock", ForkPolicyReason::Plumbing, "a thread's layout op recording, held only in the `[Fresh]` piece `FIELD` (profile/wire.rs): a check gets an empty one of its own, dropped with it, and a cold frame lays out on its own thread only"),
+    ("gui:layout/engine/attr.rs", "Attr.epoch", ForkPolicyReason::Plumbing, "a thread's layout op recording, held only in the `[Fresh]` piece `FIELD` (profile/wire.rs): a check gets an empty one of its own, dropped with it, and a cold frame lays out on its own thread only"),
+    ("gui:layout/engine/attr.rs", "Attr.flags", ForkPolicyReason::Plumbing, "a thread's layout op recording, held only in the `[Fresh]` piece `FIELD` (profile/wire.rs): a check gets an empty one of its own, dropped with it, and a cold frame lays out on its own thread only"),
+    ("gui:layout/engine/attr.rs", "Attr.home", ForkPolicyReason::Plumbing, "a thread's layout op recording, held only in the `[Fresh]` piece `FIELD` (profile/wire.rs): a check gets an empty one of its own, dropped with it, and a cold frame lays out on its own thread only"),
+    ("gui:layout/engine/attr.rs", "Attr.on", ForkPolicyReason::Plumbing, "a thread's layout op recording, held only in the `[Fresh]` piece `FIELD` (profile/wire.rs): a check gets an empty one of its own, dropped with it, and a cold frame lays out on its own thread only"),
+    ("gui:layout/engine/attr.rs", "Attr.pass", ForkPolicyReason::Plumbing, "a thread's layout op recording, held only in the `[Fresh]` piece `FIELD` (profile/wire.rs): a check gets an empty one of its own, dropped with it, and a cold frame lays out on its own thread only"),
+    ("gui:layout/engine/attr.rs", "Attr.phase", ForkPolicyReason::Plumbing, "a thread's layout op recording, held only in the `[Fresh]` piece `FIELD` (profile/wire.rs): a check gets an empty one of its own, dropped with it, and a cold frame lays out on its own thread only"),
+    ("gui:layout/engine/attr.rs", "Attr.ran", ForkPolicyReason::Plumbing, "a thread's layout op recording, held only in the `[Fresh]` piece `FIELD` (profile/wire.rs): a check gets an empty one of its own, dropped with it, and a cold frame lays out on its own thread only"),
+    ("gui:layout/engine/attr.rs", "Attr.shape_key", ForkPolicyReason::Plumbing, "a thread's layout op recording, held only in the `[Fresh]` piece `FIELD` (profile/wire.rs): a check gets an empty one of its own, dropped with it, and a cold frame lays out on its own thread only"),
+    ("gui:layout/engine/attr.rs", "Attr.site", ForkPolicyReason::Plumbing, "a thread's layout op recording, held only in the `[Fresh]` piece `FIELD` (profile/wire.rs): a check gets an empty one of its own, dropped with it, and a cold frame lays out on its own thread only"),
+    ("gui:layout/engine/reads.rs", "In.reads", ForkPolicyReason::Plumbing, "a borrow of one layout run's read recorder, a stack local of `run_own` or a probe: a check's run makes its own, and no `In` outlives its run"),
+    ("gui:layout/engine/trace.rs", "Pass.epoch", ForkPolicyReason::Plumbing, "the testing feature's layout trace: a tree's root makes its pass epoch in `Trace::begin`, its one writer, and a check lays out a tree of its own (`layout_carrying`)"),
+    ("gui:layout/engine/trace.rs", "Trace.epoch", ForkPolicyReason::Plumbing, "the testing feature's layout trace: a tree's root makes its pass epoch in `Trace::begin`, its one writer, and a check lays out a tree of its own (`layout_carrying`)"),
+    ("gui:layout/engine/trace.rs", "Trace.root_epoch", ForkPolicyReason::Plumbing, "the testing feature's layout trace: a tree's root makes its pass epoch in `Trace::begin`, its one writer, and a check lays out a tree of its own (`layout_carrying`)"),
+    ("gui:layout/frame.rs", "Charged.recorded_in", ForkPolicyReason::Plumbing, "the paint that first recorded a frame node, written only by `Painter::record`; a check paints only the frame it lays out cold (`Painter::cold`) and reads the live one alone (`inspect::cold_diff`)"),
+    ("gui:layout/leaf.rs", "WorkerSlot.0", ForkPolicyReason::Plumbing, "a layout pool thread's idle text system, in its own `[Fresh]` IDLE; the UI thread reaches them (`WARM`) only in `end_pass` after a pass that dispatched, which a cold frame never does"),
+    ("gui:mailbox.rs", "Bell.end_taken", ForkPolicyReason::Plumbing, "UI end observation: `let_go` returns in a fork before it reaches a bell in Fresh BELLS"),
+    ("gui:profile/pool.rs", "Shared.closed", ForkPolicyReason::Plumbing, "the record pool's counts, shared by the UI side's `Out` and the consumer thread; an `Out` is held only by the live `FIELD` (a check's is fresh, with none)"),
+    ("gui:profile/pool.rs", "Shared.dropped", ForkPolicyReason::Plumbing, "the record pool's counts, shared by the UI side's `Out` and the consumer thread; an `Out` is held only by the live `FIELD` (a check's is fresh, with none)"),
+    ("gui:profile/pool.rs", "Shared.feed_gone", ForkPolicyReason::Plumbing, "the record pool's counts, shared by the UI side's `Out` and the consumer thread; an `Out` is held only by the live `FIELD` (a check's is fresh, with none)"),
+    ("gui:profile/pool.rs", "Shared.pending", ForkPolicyReason::Plumbing, "the record pool's counts, shared by the UI side's `Out` and the consumer thread; an `Out` is held only by the live `FIELD` (a check's is fresh, with none)"),
+    ("gui:profile/pool.rs", "Shared.ui_lock_tries", ForkPolicyReason::Plumbing, "the record pool's counts, shared by the UI side's `Out` and the consumer thread; an `Out` is held only by the live `FIELD` (a check's is fresh, with none)"),
+    ("gui:profile/pool.rs", "Shared.waiter", ForkPolicyReason::Plumbing, "the record pool's counts, shared by the UI side's `Out` and the consumer thread; an `Out` is held only by the live `FIELD` (a check's is fresh, with none)"),
+    ("gui:profile/pool.rs", "Shared.wakes", ForkPolicyReason::Plumbing, "the record pool's counts, shared by the UI side's `Out` and the consumer thread; an `Out` is held only by the live `FIELD` (a check's is fresh, with none)"),
+    ("gui:profile/pool.rs", "Shared.woken", ForkPolicyReason::Plumbing, "the record pool's counts, shared by the UI side's `Out` and the consumer thread; an `Out` is held only by the live `FIELD` (a check's is fresh, with none)"),
+    ("gui:profile/pool.rs", "Sink.0", ForkPolicyReason::Plumbing, "the UI side of a pool, taken once by the live UI thread's attach; `Sink::attach` refuses forks, so a check never takes the `Out`"),
+    ("gui:profile/span.rs", "Profiler.busy", ForkPolicyReason::Plumbing, "the UI thread's span profiler, held only in the `[Fresh]` piece `FIELD` (profile/wire.rs): a check gets an empty one of its own, dropped with it, and a cold frame lays out on its own thread only"),
+    ("gui:profile/span.rs", "Profiler.epochs", ForkPolicyReason::Plumbing, "the UI thread's span profiler, held only in the `[Fresh]` piece `FIELD` (profile/wire.rs): a check gets an empty one of its own, dropped with it, and a cold frame lays out on its own thread only"),
+    ("gui:profile/span.rs", "Profiler.now", ForkPolicyReason::Plumbing, "the UI thread's span profiler, held only in the `[Fresh]` piece `FIELD` (profile/wire.rs): a check gets an empty one of its own, dropped with it, and a cold frame lays out on its own thread only"),
+    ("gui:profile/span.rs", "Profiler.scripted", ForkPolicyReason::Plumbing, "the UI thread's span profiler, held only in the `[Fresh]` piece `FIELD` (profile/wire.rs): a check gets an empty one of its own, dropped with it, and a cold frame lays out on its own thread only"),
+    ("gui:profile/span.rs", "Profiler.shared", ForkPolicyReason::Plumbing, "the UI thread's span profiler, held only in the `[Fresh]` piece `FIELD` (profile/wire.rs): a check gets an empty one of its own, dropped with it, and a cold frame lays out on its own thread only"),
+    ("gui:profile/span.rs", "Profiler.stack", ForkPolicyReason::Plumbing, "the UI thread's span profiler, held only in the `[Fresh]` piece `FIELD` (profile/wire.rs): a check gets an empty one of its own, dropped with it, and a cold frame lays out on its own thread only"),
+    ("gui:profile/span.rs", "Profiler.tally", ForkPolicyReason::Plumbing, "the UI thread's span profiler, held only in the `[Fresh]` piece `FIELD` (profile/wire.rs): a check gets an empty one of its own, dropped with it, and a cold frame lays out on its own thread only"),
+    ("gui:profile/span.rs", "Profiler.timed", ForkPolicyReason::Plumbing, "the UI thread's span profiler, held only in the `[Fresh]` piece `FIELD` (profile/wire.rs): a check gets an empty one of its own, dropped with it, and a cold frame lays out on its own thread only"),
+    ("gui:profile/span.rs", "Profiler.touches", ForkPolicyReason::Plumbing, "the UI thread's span profiler, held only in the `[Fresh]` piece `FIELD` (profile/wire.rs): a check gets an empty one of its own, dropped with it, and a cold frame lays out on its own thread only"),
+    ("gui:profile/wire.rs", "Field.acc", ForkPolicyReason::Plumbing, "the thread's profile, held only in the `[Fresh]` piece `FIELD` (profile/wire.rs): a check gets an empty one of its own, dropped with it, and a cold frame lays out on its own thread only"),
+    ("gui:profile/wire.rs", "Field.binding", ForkPolicyReason::Plumbing, "the thread's profile, held only in the `[Fresh]` piece `FIELD` (profile/wire.rs): a check gets an empty one of its own, dropped with it, and a cold frame lays out on its own thread only"),
+    ("gui:profile/wire.rs", "Field.cause", ForkPolicyReason::Plumbing, "the thread's profile, held only in the `[Fresh]` piece `FIELD` (profile/wire.rs): a check gets an empty one of its own, dropped with it, and a cold frame lays out on its own thread only"),
+    ("gui:profile/wire.rs", "Field.claims", ForkPolicyReason::Plumbing, "the thread's profile, held only in the `[Fresh]` piece `FIELD` (profile/wire.rs): a check gets an empty one of its own, dropped with it, and a cold frame lays out on its own thread only"),
+    ("gui:profile/wire.rs", "Field.crossed", ForkPolicyReason::Plumbing, "the thread's profile, held only in the `[Fresh]` piece `FIELD` (profile/wire.rs): a check gets an empty one of its own, dropped with it, and a cold frame lays out on its own thread only"),
+    ("gui:profile/wire.rs", "Field.detectors", ForkPolicyReason::Plumbing, "the thread's profile, held only in the `[Fresh]` piece `FIELD` (profile/wire.rs): a check gets an empty one of its own, dropped with it, and a cold frame lays out on its own thread only"),
+    ("gui:profile/wire.rs", "Field.handler", ForkPolicyReason::Plumbing, "the thread's profile, held only in the `[Fresh]` piece `FIELD` (profile/wire.rs): a check gets an empty one of its own, dropped with it, and a cold frame lays out on its own thread only"),
+    ("gui:profile/wire.rs", "Field.input", ForkPolicyReason::Plumbing, "the thread's profile, held only in the `[Fresh]` piece `FIELD` (profile/wire.rs): a check gets an empty one of its own, dropped with it, and a cold frame lays out on its own thread only"),
+    ("gui:profile/wire.rs", "Field.last_body", ForkPolicyReason::Plumbing, "the thread's profile, held only in the `[Fresh]` piece `FIELD` (profile/wire.rs): a check gets an empty one of its own, dropped with it, and a cold frame lays out on its own thread only"),
+    ("gui:profile/wire.rs", "Field.mark", ForkPolicyReason::Plumbing, "the thread's profile, held only in the `[Fresh]` piece `FIELD` (profile/wire.rs): a check gets an empty one of its own, dropped with it, and a cold frame lays out on its own thread only"),
+    ("gui:profile/wire.rs", "Field.names", ForkPolicyReason::Plumbing, "the thread's profile, held only in the `[Fresh]` piece `FIELD` (profile/wire.rs): a check gets an empty one of its own, dropped with it, and a cold frame lays out on its own thread only"),
+    ("gui:profile/wire.rs", "Field.number", ForkPolicyReason::Plumbing, "the thread's profile, held only in the `[Fresh]` piece `FIELD` (profile/wire.rs): a check gets an empty one of its own, dropped with it, and a cold frame lays out on its own thread only"),
+    ("gui:profile/wire.rs", "Field.on", ForkPolicyReason::Plumbing, "the thread's profile, held only in the `[Fresh]` piece `FIELD` (profile/wire.rs): a check gets an empty one of its own, dropped with it, and a cold frame lays out on its own thread only"),
+    ("gui:profile/wire.rs", "Field.out", ForkPolicyReason::Plumbing, "the thread's profile, held only in the `[Fresh]` piece `FIELD` (profile/wire.rs): a check gets an empty one of its own, dropped with it, and a cold frame lays out on its own thread only"),
+    ("gui:profile/wire.rs", "Field.page", ForkPolicyReason::Plumbing, "the thread's profile, held only in the `[Fresh]` piece `FIELD` (profile/wire.rs): a check gets an empty one of its own, dropped with it, and a cold frame lays out on its own thread only"),
+    ("gui:profile/wire.rs", "Field.pages", ForkPolicyReason::Plumbing, "the thread's profile, held only in the `[Fresh]` piece `FIELD` (profile/wire.rs): a check gets an empty one of its own, dropped with it, and a cold frame lays out on its own thread only"),
+    ("gui:profile/wire.rs", "Field.pages_now", ForkPolicyReason::Plumbing, "the thread's profile, held only in the `[Fresh]` piece `FIELD` (profile/wire.rs): a check gets an empty one of its own, dropped with it, and a cold frame lays out on its own thread only"),
+    ("gui:profile/wire.rs", "Field.pages_outside", ForkPolicyReason::Plumbing, "the thread's profile, held only in the `[Fresh]` piece `FIELD` (profile/wire.rs): a check gets an empty one of its own, dropped with it, and a cold frame lays out on its own thread only"),
+    ("gui:profile/wire.rs", "Field.parked", ForkPolicyReason::Plumbing, "the thread's profile, held only in the `[Fresh]` piece `FIELD` (profile/wire.rs): a check gets an empty one of its own, dropped with it, and a cold frame lays out on its own thread only"),
+    ("gui:profile/wire.rs", "Field.recording", ForkPolicyReason::Plumbing, "the thread's profile, held only in the `[Fresh]` piece `FIELD` (profile/wire.rs): a check gets an empty one of its own, dropped with it, and a cold frame lays out on its own thread only"),
+    ("gui:profile/wire.rs", "Field.row_flags", ForkPolicyReason::Plumbing, "the thread's profile, held only in the `[Fresh]` piece `FIELD` (profile/wire.rs): a check gets an empty one of its own, dropped with it, and a cold frame lays out on its own thread only"),
+    ("gui:profile/wire.rs", "Field.scratch", ForkPolicyReason::Plumbing, "the thread's profile, held only in the `[Fresh]` piece `FIELD` (profile/wire.rs): a check gets an empty one of its own, dropped with it, and a cold frame lays out on its own thread only"),
+    ("gui:profile/wire.rs", "Field.seq", ForkPolicyReason::Plumbing, "the thread's profile, held only in the `[Fresh]` piece `FIELD` (profile/wire.rs): a check gets an empty one of its own, dropped with it, and a cold frame lays out on its own thread only"),
+    ("gui:profile/wire.rs", "Field.site", ForkPolicyReason::Plumbing, "the thread's profile, held only in the `[Fresh]` piece `FIELD` (profile/wire.rs): a check gets an empty one of its own, dropped with it, and a cold frame lays out on its own thread only"),
+    ("gui:profile/wire.rs", "Field.sites", ForkPolicyReason::Plumbing, "the thread's profile, held only in the `[Fresh]` piece `FIELD` (profile/wire.rs): a check gets an empty one of its own, dropped with it, and a cold frame lays out on its own thread only"),
+    ("gui:profile/wire.rs", "Field.turn_on", ForkPolicyReason::Plumbing, "the thread's profile, held only in the `[Fresh]` piece `FIELD` (profile/wire.rs): a check gets an empty one of its own, dropped with it, and a cold frame lays out on its own thread only"),
+    ("gui:profile/wire.rs", "Field.unframed", ForkPolicyReason::Plumbing, "the thread's profile, held only in the `[Fresh]` piece `FIELD` (profile/wire.rs): a check gets an empty one of its own, dropped with it, and a cold frame lays out on its own thread only"),
+    ("gui:profile/wire.rs", "Field.window", ForkPolicyReason::Plumbing, "the thread's profile, held only in the `[Fresh]` piece `FIELD` (profile/wire.rs): a check gets an empty one of its own, dropped with it, and a cold frame lays out on its own thread only"),
+    ("gui:testing.rs", "VirtualDisplay.0", ForkPolicyReason::Plumbing, "the testing feature's scripted display, written by the render thread's presents and the scripted platform (`VirtualWindow`), threads no check runs on"),
     // The world switch itself.
     ("gui:engine.rs", "At::Cell.0", ForkPolicyReason::Mechanism, "a registry piece's live cell, reached only through the switch"),
     ("gui:engine.rs", "At::Shadow.0", ForkPolicyReason::Mechanism, "a registry piece's fork copy, reached only through the switch"),
@@ -133,14 +221,6 @@ const FIELDS: &[(&str, &str, ForkPolicyReason, &str)] = &[
     // A `[Shared]` piece's bookkeeping.
     ("gui:style.rs", "Chains.dead", ForkPolicyReason::Shared, "`CHAINS`, the interned decoration chains: links let go since the last sweep, which a fork never runs"),
     ("gui:style.rs", "Link.dead", ForkPolicyReason::Shared, "`CHAINS`, the interned decoration chains: a link's drop counts toward the table's next sweep"),
-];
-
-/// Files that are test modules of their own (declared under
-/// `#[cfg(test)]` by their parent), not read.
-const TEST_FILES: &[&str] = &[
-    "gui:engine/r14.rs",
-    "gui:engine/verify.rs",
-    "gui:engine/disposal_cost.rs",
 ];
 
 /// Whether `id` names a cell type.
@@ -393,9 +473,6 @@ fn hits(files: &[(String, syn::File)]) -> BTreeSet<(String, String)> {
     }
     let mut all = BTreeSet::new();
     for (name, file) in files {
-        if TEST_FILES.contains(&name.as_str()) {
-            continue;
-        }
         let mut h = Hits {
             aliases: &aliases,
             file: name,

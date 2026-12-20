@@ -38,7 +38,7 @@ pub mod cache;
 mod cache_precision_tests;
 pub mod calc;
 mod domain;
-pub(crate) use domain::{EXTENT, lay_length, plain_percent, style_length, style_weight};
+pub(crate) use domain::{EXTENT, plain_percent, style_length, style_weight};
 #[cfg(any(test, feature = "testing"))]
 pub use domain::{Site as ExtentSite, set_unguarded_site};
 mod flex;
@@ -1252,7 +1252,9 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
             hoisted: Vec::new(),
             foreign: Vec::new(),
             input: None,
-            parent_use: ParentUse::Other,
+            // No parent has asked it anything yet (a parent clear sets the
+            // same): its first fixed placement can make it a boundary.
+            parent_use: ParentUse::Unasked,
             relayout: false,
             pending: false,
             dirty_slots: Default::default(),
@@ -1316,8 +1318,12 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
     /// Translate a CSS proposal into the node's layout protocol before
     /// lookup. Typed containers receive resolved limits (D091). Each
     /// entry records which fields of that proposal its algorithm used.
+    /// The proposal is admitted first (M1, D462): the projection reads a
+    /// NaN or a length beyond `E` as the run will, not as its own clamps
+    /// would.
     #[inline(always)]
-    fn asked(&self, mut input: LayoutInput) -> LayoutInput {
+    fn asked(&self, input: LayoutInput) -> LayoutInput {
+        let mut input = domain::Asked::admit(input).input();
         #[cfg(any(test, feature = "testing"))]
         if self.trace.variant == TraceVariant::DropWidth && input.run_mode == RunMode::ComputeSize {
             input.known_dimensions.width = Some(1.0);
@@ -1327,7 +1333,7 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
             && self.style.width_ignores_content()
             && self.style.display() != Display::None
         {
-            input.known_dimensions.width = Some(ratio::width_without_content(&self.style.view(), &input, S::calc));
+            input.known_dimensions.width = Some(ratio::width_without_content(&self.style, &input));
             input.known_dimensions_are_definite.width = true;
         }
         if self.typed.is_some() && !self.children.is_empty() && self.style.display() != Display::None {
@@ -1406,6 +1412,14 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
     #[must_use]
     pub fn layout(&self) -> &Layout {
         &self.layout
+    }
+
+    /// The measures of its leaf the engine keeps and a parent reads without
+    /// asking again (ADR-0055 §7 R-a: each entered through
+    /// `domain::measured`).
+    #[cfg(any(test, feature = "testing"))]
+    pub fn kept_measures(&self) -> impl Iterator<Item = Measured> + '_ {
+        self.cache.kept_measures()
     }
 
     fn leaf_overflow_at(&self, layout: &Layout) -> taffy::Rect<f32> {
@@ -3084,6 +3098,11 @@ impl<S: NodeStyle, L: Measure> View<'_, S, L> {
                     &out,
                 );
                 c.in_flow = false;
+                // A placement a batch installed (or a pass before kept) is
+                // used as one this turn ran: what the parent read of it is
+                // recorded alike, so a parallel schedule keeps the same
+                // relayout boundaries as a sequential one (seed 1000170).
+                record_placement(c);
                 self.stats.calls = self.stats.calls.saturating_add(1);
                 self.adopt(i, &mut out);
                 return out;
@@ -3376,6 +3395,8 @@ impl<S: NodeStyle, L: Measure> View<'_, S, L> {
     /// enters a cache (ADR-0055 §7: an admitted key, a sealed answer).
     fn store(&mut self, id: NodeId, asked: domain::Asked, sealed: &domain::Sealed) {
         if let Some(n) = self.node.resolve_mut(u64::from(id)) {
+            // Read by the test-only trace variants alone.
+            #[cfg(any(test, feature = "testing"))]
             let input = asked.input();
             #[cfg(any(test, feature = "testing"))]
             if n.trace.variant == TraceVariant::Evict && input.run_mode == RunMode::ComputeSize {

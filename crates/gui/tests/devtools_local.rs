@@ -1,9 +1,6 @@
 //! The app's own handle on its window's devtools ([`gui::devtools::Local`]):
 //! with no socket, each line runs on the window and answers on its own receiver, whatever order they finish in.
 
-#![expect(clippy::expect_used, reason = "a window that cannot start is a failed test")]
-#![expect(clippy::arithmetic_side_effects, reason = "durations of seconds, set by the test")]
-
 use std::thread;
 use std::time::{Duration, Instant};
 

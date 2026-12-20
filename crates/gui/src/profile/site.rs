@@ -640,6 +640,12 @@ impl NameId {
 /// The most names a session interns.
 pub(crate) const MAX_NAMES: usize = 16_384;
 
+/// The names a session's table holds before it grows: the engine's own
+/// and an app's first screens', so mounting a row with a new signal site
+/// in a frame does not grow it (D384), and one more window signal does not
+/// move where it grows. About 10 KiB.
+pub(crate) const NAMES_SIZED: usize = 256;
+
 /// The session's signal names (§3.2, §4.4).
 #[derive(Debug, Default)]
 pub(crate) struct Names {
@@ -649,6 +655,15 @@ pub(crate) struct Names {
 }
 
 impl Names {
+    /// A session's table, sized for [`NAMES_SIZED`] names.
+    pub(crate) fn sized() -> Self {
+        Self {
+            names: Vec::with_capacity(NAMES_SIZED),
+            index: Map::with_capacity_and_hasher(NAMES_SIZED, crate::hash::Fixed::default()),
+            folded: 0,
+        }
+    }
+
     /// The id of `name`; past [`MAX_NAMES`], [`NameId::OTHER`] (counted).
     pub(crate) fn intern(&mut self, name: Name) -> NameId {
         if let Some(&id) = self.index.get(&name) {

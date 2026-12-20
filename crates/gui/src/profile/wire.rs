@@ -385,7 +385,7 @@ impl Field {
             number: Cell::new(0),
             parked: RefCell::new(Vec::new()),
             sites: RefCell::new(Sites::new()),
-            names: RefCell::new(Names::default()),
+            names: RefCell::new(Names::sized()),
             pages: RefCell::new(Pages::default()),
             row_flags: Cell::new(0),
             site: Cell::new(Site::ROOT),

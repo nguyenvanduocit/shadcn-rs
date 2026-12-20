@@ -1445,11 +1445,13 @@ fn scroll_space_overflow_changes_and_remount_drop_old_transforms() -> Result<(),
                         .size(96.0)
                         .track_scroll(if row.key() == 1 { &handle } else { &replacement })
                         .flex_direction(FlexDirection::Column)
+                        // Visible, not hidden: a tracked hidden box stays a
+                        // scroller that code can scroll (D409, e3f8bfea).
                         .overflow_y(move || {
                             if overflow.get() {
                                 Overflow::Scroll
                             } else {
-                                Overflow::Hidden
+                                Overflow::Visible
                             }
                         })
                         .child(
@@ -1473,7 +1475,7 @@ fn scroll_space_overflow_changes_and_remount_drop_old_transforms() -> Result<(),
     let shown = s.presented();
     let old = shown.scrollers.first().expect("scroller");
     assert_eq!(shown.properties.transform(old.content).scroll, (0.0, -40.0));
-    s.act("hide overflow", || overflow.set(false));
+    s.act("drop overflow", || overflow.set(false));
     s.settle()?;
     assert!(s.presented().scrollers.is_empty());
     assert_eq!(s.presented().properties.transform(old.content).scroll, (0.0, 0.0));

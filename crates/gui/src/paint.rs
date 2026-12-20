@@ -169,14 +169,10 @@ pub struct Painter {
     hit_rect: Vec<Option<HitBox>>,
     /// Shown modal regions in the recorded hit table, in frame order.
     modal_regions: Vec<usize>,
-    /// Per frame node, the cursor it shows as the last tables had it
-    /// ([`crate::compositor::Hit::cursor`]): its own, or its nearest
-    /// ancestor's with one.
-    cursor_of: Vec<Option<crate::style::Cursor>>,
-    /// Per frame node, what a press on it does to the window as the last
-    /// tables had it ([`crate::compositor::Hit::window`]): its own, or
-    /// its parent's, resolved as `cursor_of` is.
-    window_of: Vec<WindowPart>,
+    /// Per frame node, what the pointer over it inherits as the last
+    /// tables had it ([`Pointer`]). One table for both, as they resolve
+    /// alike: a table each grows apart when the frame grows (D384).
+    pointer_of: Vec<Pointer>,
     /// Per frame node, the text its box shows input
     /// ([`crate::compositor::ShownText`]), and the last tables' while new
     /// ones are made: one kept while it shows the same.
@@ -290,6 +286,16 @@ struct TablesWork {
     drawings: Vec<(NodeKey, crate::compositor::ShownDrawing)>,
 }
 
+/// What the pointer over a node inherits from its parent unless the node
+/// sets its own: the cursor it shows ([`crate::compositor::Hit::cursor`],
+/// [`Painter::cursor_at`]) and what a press on it does to the window
+/// ([`crate::compositor::Hit::window`], [`Painter::window_at`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Pointer {
+    cursor: Option<crate::style::Cursor>,
+    window: WindowPart,
+}
+
 /// What one node puts in the compositor's tables ([`Painter::entry`]).
 struct Entry {
     /// Whether the window-sized barrier of the modal floor comes before it
@@ -308,6 +314,15 @@ struct Entry {
     recipient: Option<RecipientGeometry>,
     text: Option<Arc<ShownText>>,
     moving: Option<(MovingNode, Option<GridChange>)>,
+}
+
+impl Entry {
+    const fn pointer(&self) -> Pointer {
+        Pointer {
+            cursor: self.cursor,
+            window: self.window,
+        }
+    }
 }
 
 /// A scroll container's entry, its instance not yet given: its identity
@@ -2228,8 +2243,10 @@ impl Painter {
             != crate::layer::shown_policy(frame, i).is_some_and(|l| l.is_modal())
             || takes.then(|| hit_box(node)) != self.hit_rect.get(i).copied().flatten()
             || !takes && self.recipient_changed(frame, i, node)
-            || self.cursor_at(frame, i, node) != self.cursor_of.get(i).copied().flatten()
-            || self.window_at(frame, i, node) != self.window_of.get(i).copied().unwrap_or_default()
+            || Pointer {
+                cursor: self.cursor_at(frame, i, node),
+                window: self.window_at(frame, i, node),
+            } != self.pointer_of.get(i).copied().unwrap_or_default()
     }
 
     // The rewrite already compares placed transform IDs, and text_changed
@@ -2250,7 +2267,7 @@ impl Painter {
         frame
             .behaviour(i)
             .and_then(|b| b.cursor)
-            .or_else(|| node.parent.and_then(|q| self.cursor_of.get(q).copied().flatten()))
+            .or_else(|| node.parent.and_then(|q| self.pointer_of.get(q)?.cursor))
     }
 
     /// What a press on node `i` does to the window (WINDOW-DRAG, D464):
@@ -2271,7 +2288,8 @@ impl Painter {
             Some(b) if b.window_drag => WindowPart::Drag,
             _ => node
                 .parent
-                .and_then(|q| self.window_of.get(q).copied())
+                .and_then(|q| self.pointer_of.get(q))
+                .map(|p| p.window)
                 .unwrap_or_default(),
         }
     }
@@ -2385,8 +2403,7 @@ impl Painter {
             let own = work.scroller_of.get(i).copied().flatten();
             let was = self.shown_text.get(i).cloned().flatten();
             let entry = self.entry(frame, i, node, scale, floor, work, &c.scrollers, own, was);
-            let inherits_alike = self.cursor_of.get(i) == Some(&entry.cursor)
-                && self.window_of.get(i) == Some(&entry.window)
+            let inherits_alike = self.pointer_of.get(i) == Some(&entry.pointer())
                 && work.instance_of.get(i) == Some(&entry.instance)
                 && work.wheel_below.get(i) == Some(&entry.routes_wheel)
                 && work.scroller_of.get(i) == Some(&entry.within);
@@ -2621,8 +2638,7 @@ impl Painter {
         std::mem::swap(&mut self.scroll_instances, &mut self.scroll_spare);
         self.scroll_instances.clear();
         self.hit_rect.clear();
-        self.cursor_of.clear();
-        self.window_of.clear();
+        self.pointer_of.clear();
         std::mem::swap(&mut self.shown_text, &mut self.shown_text_was);
         self.shown_text.clear();
         self.texts.clear();
@@ -2639,8 +2655,7 @@ impl Painter {
         // to it (the shown text's buffer is the other of a pair that swaps,
         // and may come back smaller than the nodes).
         let n = frame.capacity_used();
-        self.cursor_of.resize(n, None);
-        self.window_of.resize(n, WindowPart::App);
+        self.pointer_of.resize(n, Pointer::default());
         self.hit_rect.resize(n, None);
         self.shown_text.resize(n, None);
         instance_of.resize(n, None);
@@ -2858,11 +2873,8 @@ impl Painter {
                 window: WindowPart::App,
             });
         }
-        if let Some(at) = self.cursor_of.get_mut(i) {
-            *at = entry.cursor;
-        }
-        if let Some(at) = self.window_of.get_mut(i) {
-            *at = entry.window;
+        if let Some(at) = self.pointer_of.get_mut(i) {
+            *at = entry.pointer();
         }
         if let Some(at) = instance_of.get_mut(i) {
             *at = entry.instance;

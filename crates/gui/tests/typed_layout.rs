@@ -162,6 +162,37 @@ impl Measure for Leaf {
             _ => MeasureReads::TEXT,
         }
     }
+    /// A text's max-content and min-content answers from one measure, as
+    /// gui's text leaf shares them (`layout/leaf.rs` `measure_pair`): the
+    /// intrinsic pair asks both together since b622107f, and a leaf measure
+    /// is one paragraph laid out. Other asks, and other leaves, measure
+    /// twice.
+    fn measure_pair(
+        &self,
+        cx: &mut Count,
+        known: Size<Option<f32>>,
+        max: Size<AvailableSpace>,
+        min: Size<AvailableSpace>,
+    ) -> ([Measured; 2], u64) {
+        match self {
+            Self::Text(s)
+                if known.width.is_none()
+                    && max.width == AvailableSpace::MaxContent
+                    && min.width == AvailableSpace::MinContent =>
+            {
+                cx.0 += 1;
+                (
+                    [
+                        text_size(s, AvailableSpace::MaxContent).into(),
+                        text_size(s, AvailableSpace::MinContent).into(),
+                    ],
+                    1,
+                )
+            }
+            _ => ([self.measure(cx, known, max), self.measure(cx, known, min)], 2),
+        }
+    }
+
     fn measure(&self, cx: &mut Count, known: Size<Option<f32>>, available: Size<AvailableSpace>) -> Measured {
         cx.0 += 1;
         match self {
@@ -1677,7 +1708,10 @@ fn css_inside_css_above_a_typed_subtree_stays_at_four() {
 }
 
 /// E2: a CSS parent's min-content probe of a typed subtree runs once a
-/// pass and its answer is kept: asked again, it is a cache hit.
+/// pass and its answer is kept: asked again, it is a cache hit. Since
+/// b622107f (ADR-0055 §1) the probe is a read of the node's intrinsic pair,
+/// one `W(U x U)` question that answers min-content and max-content
+/// together, so no separate min-content run is recorded.
 #[test]
 fn a_min_content_probe_runs_once_and_is_kept() {
     let mut n = auto_grid(vec![flex_row(vec![flex_column(vec![typed_part()])])]);
@@ -1686,7 +1720,9 @@ fn a_min_content_probe_runs_once_and_is_kept() {
         let root = &n.children[0].children[0].children[0];
         assert!(root.typed.is_some());
         let p = root.passes();
-        assert_eq!(p.min_content, 1, "{p:?}");
+        assert_eq!(p.min_content, 0, "{p:?}");
+        let pairs = p.questions().matches("W(U x U)").count();
+        assert_eq!(pairs, 1, "one intrinsic pair: {}", p.questions());
         assert!(!p.repeated(), "{p:?}");
     }
     let faults = check_passes(&n);
@@ -2551,7 +2587,7 @@ fn model_overlay(c: &Desc, anchor: Anchor, w: f32, h: f32) -> ((f32, f32), Lim, 
 
 /// An offset of a length: its px and its fraction of the length.
 fn off(o: Offset, len: f32) -> f32 {
-    o.px + o.fraction * len
+    o.px.get() + o.fraction.get() * len
 }
 
 struct Rng(u64);
@@ -2615,8 +2651,8 @@ fn slot(r: &mut Rng, stack: bool) -> Item {
     let bounded = !stack && slot != Slot::Spacer && !matches!(slot, Slot::Overlay(_));
     Item {
         slot,
-        min: if bounded { r.maybe(&[5.0, 30.0, 70.0]) } else { None },
-        max: if bounded { r.maybe(&[20.0, 50.0, 120.0]) } else { None },
+        min: if bounded { r.maybe(&[5.0, 30.0, 70.0]).map(Px::new) } else { None },
+        max: if bounded { r.maybe(&[20.0, 50.0, 120.0]).map(Px::new) } else { None },
         align: if r.below(3) == 0 {
             Some(r.pick(&[Align::Start, Align::Center, Align::End, Align::Stretch]))
         } else {
@@ -3688,8 +3724,8 @@ fn slot_faults(n: &N, d: &Desc, out: &mut Vec<String>) {
                     cd.maxh.map_or(v, |m| v.min(m))
                 }
             };
-            let slot_lo = i.min.unwrap_or(0.0);
-            let slot_hi = i.max.unwrap_or(f32::INFINITY).max(slot_lo);
+            let slot_lo = i.min.map_or(0.0, Px::get);
+            let slot_hi = i.max.map_or(f32::INFINITY, Px::get).max(slot_lo);
             let lo = own(slot_lo).max(pb);
             let hi = own(slot_hi).max(lo);
             if s < lo - 0.01 || s > hi + 0.01 {
@@ -5268,13 +5304,18 @@ fn two_widths_clamped_to_one_max_are_one_question() {
         width: AvailableSpace::Definite(w),
         height: AvailableSpace::MaxContent,
     };
+    // A node's counters hold one pass (issue 1087, 6a899f9c): laid out
+    // once in the first, not at all in the second.
     n.compute_root(at(300.0), &mut Count::default(), SEQUENTIAL);
     let first = boxes(&n);
+    if cfg!(debug_assertions) {
+        assert_eq!(n.passes().layouts, 1, "{:?}", n.passes());
+    }
     let stats = n.compute_root(at(400.0), &mut Count::default(), SEQUENTIAL);
     assert_eq!(boxes(&n), first);
     assert_eq!(stats.misses, 0, "asked again at most 400: {stats:?}");
     if cfg!(debug_assertions) {
-        assert_eq!(n.passes().layouts, 1, "{:?}", n.passes());
+        assert_eq!(n.passes().layouts, 0, "{:?}", n.passes());
     }
     // And under a CSS row that measures it at two widths its max clamps
     // to one.
@@ -5288,13 +5329,24 @@ fn two_widths_clamped_to_one_max_are_one_question() {
         vec![make()],
     );
     css.recount();
+    // One measure (at most 100) and one layout over both passes: in the
+    // first pass, as the counters hold one pass (issue 1087). Beside it the
+    // column asks the item's intrinsic pair once, `W(U x U)` (b622107f,
+    // ADR-0055 §1: a width-alone question is a read of the pair).
     css.compute_root(at(300.0), &mut Count::default(), SEQUENTIAL);
+    assert!(check_passes(&css).is_empty(), "{:?}", check_passes(&css));
+    if cfg!(debug_assertions) {
+        let p = css.children[0].passes();
+        assert_eq!(p.questions(), "[B(<=100 x U) -> 100, W(U x U) -> 0]");
+        assert_eq!(p.measures(), 2, "{}", p.questions());
+        assert_eq!(p.layouts, 1, "{p:?}");
+    }
     css.compute_root(at(400.0), &mut Count::default(), SEQUENTIAL);
     assert!(check_passes(&css).is_empty(), "{:?}", check_passes(&css));
     if cfg!(debug_assertions) {
         let p = css.children[0].passes();
-        assert_eq!(p.measures(), 1, "{}", p.questions());
-        assert_eq!(p.layouts, 1, "{p:?}");
+        assert_eq!(p.measures(), 0, "{}", p.questions());
+        assert_eq!(p.layouts, 0, "{p:?}");
     }
 }
 
@@ -8597,13 +8649,16 @@ fn unkept_shapes() -> Vec<Shape> {
                     .collect(),
             )
         }),
-        ("typed column > empty blocks beside typed rows", |n| {
-            N::column(Style::default(), |c| {
-                for i in 0..n {
-                    c.hug(label_row(i));
-                    c.hug(block(Display::Block, (0.0, 0.0), Vec::new()));
-                }
-            })
+        // A typed column asked its empty blocks `W(U x U)` as a size
+        // question; since b622107f (ADR-0055 §1) that is a read of the
+        // block's intrinsic pair, kept apart from size answers, so the
+        // empty block's batched size question is a CSS column's.
+        ("css column > empty blocks beside typed rows", |n| {
+            flex_column(
+                (0..n)
+                    .flat_map(|i| [label_row(i), block(Display::Block, (0.0, 0.0), Vec::new())])
+                    .collect(),
+            )
         }),
     ]
 }
@@ -8665,6 +8720,11 @@ fn a_size_answer_with_margins_is_run_once() {
             twice(c, at, out);
             at.pop();
         }
+    }
+    // The runs a node made are counted in debug builds only (release keeps
+    // `Passes` empty, `LAYOUTS_COUNTED`): there is nothing to see in release.
+    if !LAYOUTS_COUNTED {
+        return;
     }
     let repeats = |mut n: N, space: Size<AvailableSpace>, s: Schedule| {
         n.recount();

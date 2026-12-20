@@ -50,6 +50,9 @@ pub(super) fn terms(d: &Desc) -> (&'static str, (usize, usize)) {
             Some(Kind::Row) => ("row", (1, 1)),
             Some(Kind::Column) => ("column", (1, 1)),
             Some(Kind::Stack) => ("stack", (0, 0)),
+            // The generators make no table: its terms are not derived, so
+            // one reaching here is held to no extra work and reported.
+            Some(Kind::Table | Kind::TableRows | Kind::TableRow) => ("table", (0, 0)),
             None => ("inline", (1, 1)),
         };
     }

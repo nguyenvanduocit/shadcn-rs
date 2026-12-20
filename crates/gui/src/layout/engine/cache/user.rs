@@ -326,8 +326,10 @@ mod tests {
 
     #[test]
     fn stamp_footprint() {
-        // NodeCache was 368 bytes with the test-only fields before K2.
-        assert!(size_of::<NodeCache>() <= 376, "{}", size_of::<NodeCache>());
+        // NodeCache was 368 bytes with the test-only fields before K2, at
+        // most 376 after it, and 408 (+32) since a node holds its table
+        // grids (D468 A1, 1a9b45bb: `grid`, `last_grid`, the `grids` Vec).
+        assert!(size_of::<NodeCache>() <= 408, "{}", size_of::<NodeCache>());
     }
 
     #[inline(never)]

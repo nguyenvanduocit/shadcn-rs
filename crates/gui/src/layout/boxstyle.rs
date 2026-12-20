@@ -746,12 +746,14 @@ mod tests {
     #[test]
     fn tracks_weights_and_ratios_enter_bounded() {
         use crate::style::Track;
-        let mut s = BoxStyle::default();
-        s.grid_template_columns = [Track::Px(1e30), Track::Fr(f32::INFINITY), Track::Auto].into_iter().collect();
-        s.grid_auto_rows = [Track::Fr(-2.0), Track::Px(f32::NAN)].into_iter().collect();
-        s.flex_grow = f32::NAN;
-        s.flex_shrink = 6e25;
-        let s = s.settled();
+        let s = BoxStyle {
+            grid_template_columns: [Track::Px(1e30), Track::Fr(f32::INFINITY), Track::Auto].into_iter().collect(),
+            grid_auto_rows: [Track::Fr(-2.0), Track::Px(f32::NAN)].into_iter().collect(),
+            flex_grow: f32::NAN,
+            flex_shrink: 6e25,
+            ..BoxStyle::default()
+        }
+        .settled();
         assert_eq!(&s.grid_template_columns[..], &[Track::Px(E), Track::Fr(E), Track::Auto]);
         assert_eq!(&s.grid_auto_rows[..], &[Track::Fr(0.0), Track::Px(0.0)]);
         assert_eq!((s.flex_grow, s.flex_shrink), (0.0, E));

@@ -199,8 +199,20 @@ struct Constants {
 
 impl Constants {
     fn percentage_size(&self) -> Size<Option<f32>> {
+        let inner = self.percent_basis();
         Size {
-            height: self.initial_height.or(self.node_inner_size.height),
+            height: self.initial_height.or(inner.height),
+            ..inner
+        }
+    }
+
+    /// The content box a child's percentage resolves against, its width
+    /// never negative: a width below the padding, border and gutter leaves
+    /// 0 inside (Chrome 145, `chrome_layout/imposed_below_limits`,
+    /// `chrome_layout/percent_of_negative_content_box`).
+    fn percent_basis(&self) -> Size<Option<f32>> {
+        Size {
+            width: self.node_inner_size.width.map(|x| x.max(0.0)),
             ..self.node_inner_size
         }
     }
@@ -323,7 +335,7 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, input
             } else {
                 0.0
             };
-            let min = inputs.resolve(style.min_size().map(Dimension::from), calc).width.maybe_add(adjust);
+            let min = inputs.resolve_min(style.min_size(), calc).width.maybe_add(adjust);
             let max = inputs.resolve(style.max_size().map(Dimension::from), calc).width.maybe_add(adjust);
             width.maybe_clamp(min, max)
         } else {
@@ -473,7 +485,7 @@ fn preliminary<S: NodeStyle, L: Measure>(
         "width-only request reached preliminary layout"
     );
     let known_dimensions = inputs.known();
-    let parent_size = inputs.parent();
+    let parent_size = inputs.parent_of(&view.node.style.view());
     let run_mode = inputs.run_mode();
 
     let mut constants = constants::<S>(
@@ -515,7 +527,7 @@ fn preliminary<S: NodeStyle, L: Measure>(
         content = Some(row_content(&constants, &lines, &items));
     }
 
-    handle_align_content_stretch(&mut lines, known_dimensions, &constants);
+    let stretched = handle_align_content_stretch(&mut lines, known_dimensions, &constants);
     determine_used_cross_size(view, &lines, &mut items, &constants);
 
     // 9.5. Main-Axis Alignment
@@ -529,7 +541,7 @@ fn preliminary<S: NodeStyle, L: Measure>(
         return (LayoutOutput::from_outer_size(constants.container_size), content);
     }
 
-    align_flex_lines_per_align_content(&mut lines, &constants, total_line_cross_size);
+    align_flex_lines_per_align_content(&mut lines, &constants, total_line_cross_size, stretched);
     if run_mode == RunMode::ComputeSize {
         let mut out = LayoutOutput::from_outer_size(constants.container_size);
         if let Some(item) = baseline_item(&lines, &items, &constants) {
@@ -773,7 +785,7 @@ fn constants<S: NodeStyle>(
     let size_style = style.size();
 
     let (min, max) = transferred_min_max(
-        style.min_size().maybe_resolve(parent_size, calc),
+        super::calc::min_size(style.min_size(), parent_size, calc),
         style.max_size().maybe_resolve(parent_size, calc),
         preferred.filter(|_| known_dimensions.height.is_none()),
         size_style,
@@ -861,13 +873,13 @@ fn generate_anonymous_flex_items<S: NodeStyle, L: Measure>(
         let preferred = of(&child_style);
         let padding = child_style
             .padding()
-            .resolve_or_zero(constants.node_inner_size.width, calc);
+            .resolve_or_zero(constants.percent_basis().width, calc);
         let border = child_style
             .border()
-            .resolve_or_zero(constants.node_inner_size.width, calc);
+            .resolve_or_zero(constants.percent_basis().width, calc);
         let box_sizing = flex_item::adjustment(child_style.box_sizing(), padding, border);
         let size_style = child_style.size();
-        let raw_min = child_style.min_size().maybe_resolve(percent_resolution_size, calc);
+        let raw_min = super::calc::min_size(child_style.min_size(), percent_resolution_size, calc);
         let raw_max = child_style.max_size().maybe_resolve(percent_resolution_size, calc);
         // Flex main sizes ignore transferred limits. Flex stretch is explicit,
         // including normal alignment (D433 L2).
@@ -889,7 +901,7 @@ fn generate_anonymous_flex_items<S: NodeStyle, L: Measure>(
             preferred,
             box_sizing,
             relative_inset: if child_style.position() == Position::Relative {
-                let inset = zip_size(child_style.inset(), constants.node_inner_size, |p, s| {
+                let inset = zip_size(child_style.inset(), constants.percent_basis(), |p, s| {
                     p.maybe_resolve(s, calc)
                 });
                 resolve_relative_inset(inset, constants)
@@ -898,7 +910,7 @@ fn generate_anonymous_flex_items<S: NodeStyle, L: Measure>(
             },
             margin: child_style
                 .margin()
-                .resolve_or_zero(constants.node_inner_size.width, calc),
+                .resolve_or_zero(constants.percent_basis().width, calc),
             margin_is_auto: child_style.margin().map(LengthPercentageAuto::is_auto),
             padding,
             border,
@@ -1050,7 +1062,14 @@ fn base_probes<S: NodeStyle, L: Measure>(
         .item_limit(constants, cross_axis_parent_size, cross_sum(child.margin, dir))
         .clamp_by(child_min_cross, child_max_cross)
         .or_keyword(child_min_cross, child_max_cross);
-    let cross_axis_available_space = child.cross_limit(dir, cross, available_space.input, cross_axis_parent_size, calc);
+    // The item's own width keyword sets the space, which its maximum still
+    // bounds: `width: max-content; max-width: 150px` wraps at 150, as
+    // Chrome lays it out (flex_columns seed 40). Its minimum is no space:
+    // a min-content keyword above it keeps its own width.
+    let cross_axis_available_space = child
+        .cross_limit(dir, cross, available_space.input, cross_axis_parent_size, calc)
+        .clamp_by(None, child_max_cross)
+        .or_keyword(None, child_max_cross);
     let mut child_cross_size_is_definite = child.size.cross(dir).is_some();
     let child_known_dimensions = {
         let mut ckd = child.size.with_main(dir, None);
@@ -2119,7 +2138,14 @@ fn calculate_cross_size(lines: &mut [FlexLine], items: &[Item], node_size: Size<
 }
 
 /// Taffy's `handle_align_content_stretch`.
-fn handle_align_content_stretch(lines: &mut [FlexLine], node_size: Size<Option<f32>>, constants: &Constants) {
+///
+/// The cross size it stretched the lines and gaps to, when it did: their
+/// exact sum, which the float sum of the grown lines only approximates.
+fn handle_align_content_stretch(
+    lines: &mut [FlexLine],
+    node_size: Size<Option<f32>>,
+    constants: &Constants,
+) -> Option<f32> {
     let dir = constants.dir;
     if constants.align_content == AlignContent::STRETCH {
         let cross_axis_padding_border = cross_sum(constants.content_box_inset, dir);
@@ -2140,8 +2166,10 @@ fn handle_align_content_stretch(lines: &mut [FlexLine], node_size: Size<Option<f
             for line in lines.iter_mut() {
                 line.cross_size += addition;
             }
+            return Some(container_min_inner_cross);
         }
     }
+    None
 }
 
 /// Taffy's `determine_used_cross_size`.
@@ -2373,16 +2401,25 @@ fn determine_container_cross_size(lines: &[FlexLine], node_size: Size<Option<f32
 }
 
 /// Taffy's `align_flex_lines_per_align_content`.
-fn align_flex_lines_per_align_content(lines: &mut [FlexLine], constants: &Constants, total_cross_size: f32) {
+fn align_flex_lines_per_align_content(
+    lines: &mut [FlexLine],
+    constants: &Constants,
+    total_cross_size: f32,
+    stretched: Option<f32>,
+) {
     let num_lines = lines.len();
     let gap = constants.gap.cross(constants.dir);
     let total_cross_axis_gap = sum_axis_gaps(gap, num_lines);
     let free_space = constants.inner_container_size.cross(constants.dir) - total_cross_size - total_cross_axis_gap;
     // CSS Align §5.1. Stretch falls back to flex-start on overflow, including
     // the reversed cross start. Only the space-distribution fallbacks gain implicit safety.
+    // Stretched lines overflow by what their stretch target exceeds the
+    // container by, not by the rounding error their float sum leaves
+    // (flex_wrap seed 309: -1.5e-5 below a container they fill).
+    let overflow = stretched.map_or(free_space, |target| constants.inner_container_size.cross(constants.dir) - target);
     let align_content_mode = if constants.is_scroll_container
         && constants.is_wrap_reverse
-        && free_space < 0.
+        && overflow < 0.
         && constants.align_content == AlignContent::STRETCH
     {
         AlignContentKeyword::FlexStart

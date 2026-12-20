@@ -290,6 +290,9 @@ const MACOS_CALLS: &[(&str, (u32, u32))] = &[
     // and the double click on the title bar (NSApplication, NSEvent,
     // NSWindow, NSUserDefaults).
     ("currentEvent", (10, 0)),
+    // The pointer during a file drag from another app, where winit gives
+    // none (on_drop_files, 4731ccdc; NSWindow).
+    ("mouseLocationOutsideOfEventStream", (10, 0)),
     ("clickCount", (10, 0)),
     ("isMovable", (10, 6)),
     ("styleMask", (10, 0)),

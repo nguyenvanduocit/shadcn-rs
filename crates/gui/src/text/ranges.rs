@@ -256,11 +256,11 @@ impl TextRef {
     }
 
     pub(crate) fn mount(self, id: NodeId, site: &'static Location<'static>) -> TextMount {
-        TextMount {
+        TextMount(crate::engine::Ends::new(Mounted {
             reference: self,
             id,
             site,
-        }
+        }))
     }
 }
 
@@ -285,14 +285,27 @@ impl Attached {
     }
 }
 
-/// Held by the live node so the reference cannot query a removed node.
-pub(crate) struct TextMount {
+/// Held by the live node so the reference cannot query a removed node. Its
+/// end releases the published geometry in the world that mounted it
+/// ([`crate::engine::Ends`], ADR-0035 D1): a layout node dropped inside a
+/// check writes no live signal.
+pub(crate) struct TextMount(crate::engine::Ends<Mounted>);
+
+impl std::ops::Deref for TextMount {
+    type Target = Mounted;
+    fn deref(&self) -> &Mounted {
+        &self.0
+    }
+}
+
+/// A [`TextMount`]'s reference and the node it is mounted on.
+pub(crate) struct Mounted {
     pub(crate) reference: TextRef,
     id: NodeId,
     site: &'static Location<'static>,
 }
 
-impl TextMount {
+impl Mounted {
     pub(crate) fn publish(&self, input: Option<(TextField, Shown, RangeValue)>, geometry: Rc<RangeGeometry>) {
         let signal = self.reference.geometry;
         if !signal.is_alive() {
@@ -327,8 +340,8 @@ impl TextMount {
     }
 }
 
-impl Drop for TextMount {
-    fn drop(&mut self) {
+impl crate::engine::Ending for Mounted {
+    fn end(self) {
         self.unpublish();
     }
 }

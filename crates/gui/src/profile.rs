@@ -193,7 +193,7 @@ pub fn page_clear() {
 /// the token claims nothing.
 pub fn auto_page() -> AutoPage {
     AutoPage {
-        claim: wire::claim_page(),
+        claim: crate::engine::Ends::new(Claim(wire::claim_page())),
         _thread: std::marker::PhantomData,
     }
 }
@@ -216,7 +216,9 @@ pub struct PageSite(Site);
 #[must_use = "the claim is released when the token drops: hold it for the scope's life"]
 pub struct AutoPage {
     /// The window and the claim's id; `None` when it claimed nothing.
-    claim: Option<(u64, u32)>,
+    /// Released in the world that claimed it (ADR-0035 D1): a token dropped
+    /// inside a check does not end a live claim.
+    claim: crate::engine::Ends<Claim>,
     /// Kept on the thread that claimed: the claim is that thread's.
     _thread: std::marker::PhantomData<std::rc::Rc<()>>,
 }
@@ -224,29 +226,34 @@ pub struct AutoPage {
 impl AutoPage {
     /// Label the claim with a static name (a route name).
     pub fn name(&self, name: &'static str) {
-        if let Some((window, id)) = self.claim {
+        if let Some((window, id)) = self.claim.0 {
             wire::label_page(window, id, Some(site::PageName::Named(name)));
         }
     }
 
     /// Label the claim with a component site ([`page_site`]).
     pub fn site(&self, at: PageSite) {
-        if let Some((window, id)) = self.claim {
+        if let Some((window, id)) = self.claim.0 {
             wire::label_page(window, id, Some(site::PageName::Site(at.0)));
         }
     }
 
     /// Clear the label: while the claim wins, the window has no page.
     pub fn clear(&self) {
-        if let Some((window, id)) = self.claim {
+        if let Some((window, id)) = self.claim.0 {
             wire::label_page(window, id, None);
         }
     }
 }
 
-impl Drop for AutoPage {
-    fn drop(&mut self) {
-        if let Some((window, id)) = self.claim.take() {
+/// An [`AutoPage`]'s claim: the window and the claim's id, `None` when it
+/// claimed nothing.
+#[derive(Debug)]
+struct Claim(Option<(u64, u32)>);
+
+impl crate::engine::Ending for Claim {
+    fn end(self) {
+        if let Some((window, id)) = self.0 {
             wire::release_page(window, id);
         }
     }

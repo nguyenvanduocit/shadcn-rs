@@ -4040,7 +4040,9 @@ mod tests {
         within: Duration,
         mut done: impl FnMut(&mut RenderThread) -> bool,
     ) -> bool {
-        let until = Instant::now() + within;
+        let Some(until) = Instant::now().checked_add(within) else {
+            return false;
+        };
         while Instant::now() < until {
             tx.send(ToRender::Wake).ok();
             assert!(thread.step());

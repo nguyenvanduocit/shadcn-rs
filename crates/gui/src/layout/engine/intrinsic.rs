@@ -456,9 +456,12 @@ pub(super) fn resolve<S: NodeStyle, L: Measure>(
         // Block flow in an open viewport already asks its children for their
         // contributions. Requiring an exact parent first adds a traversal
         // for the same result (#1128). A styled root keyword is resolved
-        // before this adapter.
-        || input.run_mode == RunMode::PerformLayout
-            && input.available_space.width == AvailableSpace::MaxContent
+        // before this adapter. A size question at MaxContent stays one as
+        // its layout does, so the size answers as that layout: asked at the
+        // pair's width a typed line shares its fills by weight there (seed
+        // 1168: 56 measured, 36 laid out) and a leaf with a ratio sizes its
+        // height from that width (seed 3000078: 20 measured, 7 laid out).
+        || input.available_space.width == AvailableSpace::MaxContent
             && (node.typed.is_some() || (node.leaf.is_some()
                 || node.root_space.is_some() && node.style.display() == Display::Block && !node.floats
                     && !node.children.iter().any(|c| c.style.reads_parent().width))
@@ -518,7 +521,7 @@ impl BoxWidths {
         let preferred = ratio::of(&style);
         let (min, max) = if inherent || preferred.is_some() {
             ratio::transferred_min_max(
-                style.min_size().maybe_resolve(parent, S::calc),
+                super::calc::min_size(style.min_size(), parent, S::calc),
                 style.max_size().maybe_resolve(parent, S::calc),
                 preferred,
                 style.size(),
@@ -537,7 +540,7 @@ impl BoxWidths {
             .filter(|_| size.width.is_none() && height.is_some())
             .and_then(|r| {
                 let limits = (
-                    style.min_size().maybe_resolve(parent, S::calc).maybe_add(adjust),
+                    super::calc::min_size(style.min_size(), parent, S::calc).maybe_add(adjust),
                     style.max_size().maybe_resolve(parent, S::calc).maybe_add(adjust),
                 );
                 ratio::Transfer::find(
@@ -553,7 +556,7 @@ impl BoxWidths {
         let fixed = size.width.or_else(|| {
             node.style
                 .width_ignores_content()
-                .then(|| ratio::width_without_content(&style, &input, S::calc))
+                .then(|| ratio::width_without_content(&node.style, &input))
         });
         let scrollbar = |overflow| {
             if overflow == Overflow::Scroll && node.typed.is_none() {
@@ -562,7 +565,11 @@ impl BoxWidths {
                 0.0
             }
         };
-        let block = height.map(|h| (h - pb.height - scrollbar(style.overflow().x)).max(0.0));
+        // The block size the pair is asked at: a question derived from the
+        // style, admitted as the input above is (D462 `Asked`).
+        let block = height.map(|h| {
+            super::domain::admit((h - pb.height - scrollbar(style.overflow().x)).max(0.0), super::domain::Site::Asked)
+        });
         Self {
             transfer,
             floor: pb.width,

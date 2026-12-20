@@ -908,9 +908,32 @@ fn virtual_rows_with_a_semantic_component_root_are_announced_once() {
         branch.set(flipped);
         s.settle().expect("frame");
         let tree = full(&mut s);
-        let rows: Vec<_> = tree.nodes.iter().filter(|(_, node)| node.role() == Role::Row).collect();
+        // In tree order: `TreeUpdate::nodes` has no order of its own (it
+        // follows frame slots, which a rebuilt row takes in any order).
+        fn rows_under(nodes: &Map<NodeId, Node>, id: NodeId, out: &mut Vec<Node>) {
+            let Some(node) = nodes.get(&id) else { return };
+            if node.role() == Role::Row {
+                out.push(node.clone());
+            }
+            for &child in node.children() {
+                rows_under(nodes, child, out);
+            }
+        }
+        let nodes = by_id(&tree);
+        let (table, _) = tree
+            .nodes
+            .iter()
+            .find(|(_, n)| n.role() == Role::Table)
+            .expect("the table");
+        let mut rows = Vec::new();
+        rows_under(&nodes, *table, &mut rows);
         assert!(!rows.is_empty());
-        for (i, (_, row)) in rows.iter().enumerate() {
+        assert_eq!(
+            rows.len(),
+            tree.nodes.iter().filter(|(_, n)| n.role() == Role::Row).count(),
+            "every row is in the table"
+        );
+        for (i, row) in rows.iter().enumerate() {
             assert_eq!(row.row_index(), Some(i), "one row per item");
             assert_eq!(row.size_of_set(), usize::try_from(ROWS).ok());
         }
@@ -1068,7 +1091,8 @@ fn generated_explicit_non_item_roles_are_decorative() {
         } else {
             decors[rng.index(decors.len())]
         };
-        let mut s = grouped_list(false, decor, items[rng.index(items.len())]);
+        let item = items[rng.index(items.len())];
+        let mut s = grouped_list(false, decor, item);
         assert_eq!(s.last().row_role_faults().count(), 0, "{decor:?}, seed {seed}");
         let u = full(&mut s);
         assert!(
@@ -1076,7 +1100,16 @@ fn generated_explicit_non_item_roles_are_decorative() {
                 .iter()
                 .any(|(_, n)| n.role() == decor && n.position_in_set().is_none())
         );
-        assert_eq!(u.nodes.iter().filter(|(_, n)| n.size_of_set() == Some(3)).count(), 3);
+        // The set's size is on its listbox (D278) and on each of its 3 items.
+        let sized: Vec<Role> = u
+            .nodes
+            .iter()
+            .filter(|(_, n)| n.size_of_set() == Some(3))
+            .map(|(_, n)| n.role())
+            .collect();
+        assert_eq!(sized.len(), 4, "{sized:?}");
+        assert_eq!(sized.iter().filter(|r| **r == Role::ListBox).count(), 1, "{sized:?}");
+        assert_eq!(sized.iter().filter(|r| **r == item).count(), 3, "{sized:?}");
     }
 }
 

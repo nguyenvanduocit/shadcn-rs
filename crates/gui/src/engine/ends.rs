@@ -81,6 +81,12 @@ impl<T: Ending> DerefMut for Ends<T> {
     }
 }
 
+impl<T: Ending + std::fmt::Debug> std::fmt::Debug for Ends<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.value.fmt(f)
+    }
+}
+
 impl<T: Ending + Default> Default for Ends<T> {
     fn default() -> Self {
         Self::new(T::default())

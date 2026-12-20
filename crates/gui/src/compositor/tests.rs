@@ -5932,6 +5932,11 @@ fn a_click_after_a_wheel_handed_to_the_ui_is_handled_after_it() {
         }
     }
     assert_eq!(handled, ["wheel", "click", "click"], "in the platform's order");
+    // The click's jump is a request: a handle's offset is what the next
+    // layout publishes (ADR-0054 s2.6, D428), here on a renderer made
+    // afresh that takes the UI's full commit.
+    s.pipeline_mut().recommit();
+    s.frame("after the click").expect("a frame");
     assert_eq!(h.offset(), (0.0, 0.0), "at Top");
 }
 
@@ -6297,14 +6302,15 @@ fn steps_finer_than_a_pixel_add_up_exactly() {
     assert_eq!(shown_at(&mut s, 1_024_000_000), 1.0);
 }
 
-/// Codex r13 4: deep in a long list (36,000,000 px, where an f32 steps by
-/// 4 px), forty 1 px steps move it 40 px whether a frame falls between
-/// them or not (failed: 36,000,000 with a frame each, 36,000,040 without).
+/// Codex r13 4: deep in a long list (33,000,000 px, where an f32 steps by
+/// 2 px; its content is the layout domain's 2^25 px, D462), forty 1 px
+/// steps move it 40 px whether a frame falls between them or not (an f32
+/// offset rounds each 1 px step back to where it was).
 #[test]
 fn deep_in_a_long_list_every_step_moves_it_whatever_the_frames() {
     let ms = |n: u64| n * 1_000_000;
     let run = |frames: bool| {
-        let mut s = a_list_at(36_000_000.0, 40_000_000.0);
+        let mut s = a_list_at(33_000_000.0, 33_554_432.0);
         for i in 0..40_u64 {
             let t = ms(16) * i;
             pad_at(
@@ -6320,8 +6326,8 @@ fn deep_in_a_long_list_every_step_moves_it_whatever_the_frames() {
         s.compositor().settle_gesture(ms(640));
         shown_at(&mut s, ms(640))
     };
-    assert_eq!(run(true), 36_000_040.0);
-    assert_eq!(run(false), 36_000_040.0);
+    assert_eq!(run(true), 33_000_040.0);
+    assert_eq!(run(false), 33_000_040.0);
 }
 
 /// ADR-0033 (round 14, Codex 2; the architect's D002): a plain scroll

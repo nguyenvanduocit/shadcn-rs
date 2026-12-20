@@ -69,20 +69,15 @@ fn build(d: &Desc) -> Ours {
     n
 }
 
-fn build_references(d: &Desc, oracle: &mut Oracle<Text>, raw: &mut TaffyTree<Text>) -> (NodeId, NodeId) {
-    let (children, raw_children): (Vec<_>, Vec<_>) =
-        d.children.iter().map(|c| build_references(c, oracle, raw)).unzip();
+fn build_oracle(d: &Desc, oracle: &mut Oracle<Text>) -> NodeId {
+    let children: Vec<_> = d.children.iter().map(|c| build_oracle(c, oracle)).collect();
     let o = oracle
         .new_with_children(d.style.clone(), &children)
         .expect("oracle node");
-    let t = raw
-        .new_with_children(d.style.clone(), &raw_children)
-        .expect("Taffy node");
     if let Some(text) = &d.text {
         oracle.set_node_context(o, Some(text.clone())).expect("oracle text");
-        raw.set_node_context(t, Some(text.clone())).expect("Taffy text");
     }
-    (o, t)
+    o
 }
 
 fn measure(input: LayoutInput, _: NodeId, text: Option<&mut Text>, style: &Style) -> LayoutOutput {
@@ -181,24 +176,20 @@ fn fixture(edited: bool) -> Desc {
     }
 }
 
-fn check_taffy(n: &Ours, oracle: &Oracle<Text>, o: NodeId, raw: &TaffyTree<Text>, t: NodeId) {
-    let expected = raw.layout(t).expect("raw Taffy output");
+/// The live layout against the oracle: Taffy with Chrome's shrink-to-fit
+/// at an intrinsic limit (`tests/common/oracle.rs`, b622107f), which this
+/// fixture's min-content root is.
+fn check_oracle(n: &Ours, oracle: &Oracle<Text>, o: NodeId) {
+    let expected = oracle.layout(o).expect("oracle output");
     assert!(
         same(n.layout(), expected),
-        "live {:?}, raw Taffy {expected:?}",
+        "live {:?}, oracle {expected:?}",
         n.layout()
     );
-    let reference = oracle.layout(o).expect("oracle output");
-    assert!(
-        same(reference, expected),
-        "oracle {reference:?}, raw Taffy {expected:?}"
-    );
     let children = oracle.children(o).expect("oracle children");
-    let raw_children = raw.children(t).expect("Taffy children");
     assert_eq!(n.children.len(), children.len());
-    assert_eq!(children.len(), raw_children.len());
-    for ((child, o), t) in n.children.iter().zip(children).zip(raw_children) {
-        check_taffy(child, oracle, o, raw, t);
+    for (child, o) in n.children.iter().zip(children) {
+        check_oracle(child, oracle, o);
     }
 }
 
@@ -249,7 +240,10 @@ fn a_still_absolute_percentage_edit_preserves_in_flow_siblings() {
     let edited = &after.children[1].style;
     for indexed in [false, true] {
         let mut live = cold_layout(&before, space, Schedule::default());
-        assert_eq!(live.children[0].layout().size.width, 60.0);
+        // The 60 px column shrinks to its min-content, 43 (its padding and
+        // border 12, its leaf's padding 10 and "xxx" 21), as Chrome
+        // shrinks a row at an intrinsic limit (the oracle, b622107f).
+        assert_eq!(live.children[0].layout().size.width, 43.0);
         let mut desc = before.clone();
         // Change only the absolute leaf. Isolate width first, then replay
         // the full edit and exercise independent inset and flex-basis reads.
@@ -279,18 +273,14 @@ fn a_still_absolute_percentage_edit_preserves_in_flow_siblings() {
             desc.children[1].style = style;
             change(&mut live, &[1], &desc, true, indexed);
             live.compute_root(space, &mut (), Schedule::default());
-            assert_eq!(live.children[0].layout().size.width, 60.0, "seed 212 in-flow sibling");
+            assert_eq!(live.children[0].layout().size.width, 43.0, "seed 212 in-flow sibling");
             assert_eq!(flow_difference(&baseline, &live, Some(&[1]), "root"), None);
             let mut oracle = Oracle::new();
-            let mut raw = TaffyTree::new();
-            raw.disable_rounding();
-            let (o, t) = build_references(&desc, &mut oracle, &mut raw);
+            let o = build_oracle(&desc, &mut oracle);
             oracle
                 .compute_layout_with_measure(o, space, measure)
                 .expect("oracle layout");
-            raw.compute_layout_with_measure(t, space, measure)
-                .expect("raw Taffy layout");
-            check_taffy(&live, &oracle, o, &raw, t);
+            check_oracle(&live, &oracle, o);
             let abs = live.children[1].layout();
             let cb_width = live.layout().size.width;
             if desc.children[1].style.size.width == Dimension::percent(0.5) {

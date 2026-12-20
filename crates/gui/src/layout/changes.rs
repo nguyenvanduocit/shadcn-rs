@@ -173,10 +173,13 @@ mod slot_journal {
                 self.log.drain(..cut);
                 self.dropped = self.dropped.saturating_add(cut);
             }
-            if self.log.capacity() < limit {
-                // Leave room for a small edit at the current frame size.
+            // Leave room for the next pass to retire every live slot (a
+            // hidden subtree) and make a small edit besides, so hiding
+            // allocates alike at every size (D046 §3).
+            let room = limit.saturating_add(live);
+            if self.log.capacity() < room {
                 self.log
-                    .reserve_exact(limit.saturating_add(64).saturating_sub(self.log.len()));
+                    .reserve_exact(room.saturating_add(64).saturating_sub(self.log.len()));
             }
         }
     }

@@ -253,13 +253,16 @@ pub(super) fn initial_block_size(input: &super::In<'_>, ratio: Option<Transfer>)
 }
 
 /// Contained intrinsic width, in border-box coordinates. Only the width
-/// contributed by children is zero. Resolve preferred sizes and transfers
+/// contributed by children is zero (a grid keeps its empty columns). Resolve preferred sizes and transfers
 /// before making that width known to the box's algorithm.
-pub(super) fn width_without_content(
-    style: &StyleView<impl CoreStyle>,
-    input: &LayoutInput,
-    calc: fn(*const (), f32) -> f32,
-) -> f32 {
+pub(super) fn width_without_content<S: super::NodeStyle>(node: &S, input: &LayoutInput) -> f32 {
+    let (style, calc) = (node.view(), S::calc);
+    // A grid's explicit columns and their gaps stay without its items.
+    let empty = if node.display() == taffy::Display::Grid {
+        super::grid::empty_columns(&style, input.available_space.width == AvailableSpace::MinContent, calc)
+    } else {
+        0.
+    };
     let parent = input.parent_size;
     let padding = style.padding().resolve_or_zero(parent.width, calc);
     let border = style.border().resolve_or_zero(parent.width, calc);
@@ -273,13 +276,13 @@ pub(super) fn width_without_content(
     let (preferred, min, max) = if input.sizing_mode == SizingMode::InherentSize {
         (
             size_style.maybe_resolve(parent, calc),
-            style.min_size().maybe_resolve(parent, calc),
+            super::calc::min_size(style.min_size(), parent, calc),
             style.max_size().maybe_resolve(parent, calc),
         )
     } else {
         (Size::NONE, Size::NONE, Size::NONE)
     };
-    let ratio = of(style);
+    let ratio = of(&style);
     let width = preferred.width.maybe_add(adjustment.width).or_else(|| {
         let height = input
             .known_dimensions
@@ -296,7 +299,7 @@ pub(super) fn width_without_content(
     });
     let (min, max) = transferred_min_max(min, max, ratio, size_style);
     width
-        .unwrap_or(pb.width)
+        .unwrap_or(pb.width + empty)
         .maybe_clamp(
             min.width.maybe_add(adjustment.width),
             max.width.maybe_add(adjustment.width),
@@ -333,7 +336,7 @@ pub(super) fn root_input<S: super::NodeStyle, L: super::Measure>(node: &super::N
             0.0
         };
         let (min, max) = transferred_min_max(
-            style.min_size().maybe_resolve(parent, calc),
+            super::calc::min_size(style.min_size(), parent, calc),
             style.max_size().maybe_resolve(parent, calc),
             Some(r),
             size,
@@ -355,7 +358,7 @@ pub(super) fn geometry<S: super::NodeStyle, L: super::Measure>(
 ) -> (Dimensions, Option<Transfer>) {
     let style = view.node.style.view();
     let calc = S::calc;
-    let parent = input.parent();
+    let parent = input.parent_of(&style);
     let padding = style.padding().resolve_or_zero(parent.width, calc);
     let border = style.border().resolve_or_zero(parent.width, calc);
     let floor = rect_add(padding, border).sum_axes();
@@ -365,7 +368,7 @@ pub(super) fn geometry<S: super::NodeStyle, L: super::Measure>(
         Size::ZERO
     };
     let size = style.size();
-    let raw_min = style.min_size().maybe_resolve(parent, calc);
+    let raw_min = super::calc::min_size(style.min_size(), parent, calc);
     let raw_max = style.max_size().maybe_resolve(parent, calc);
     let preferred = of(&style);
     let (min, max) = transferred_min_max(raw_min, raw_max, preferred, size);
@@ -577,7 +580,7 @@ pub(super) fn positioned<T: CoreStyle>(
         && style.size().height.maybe_resolve(parent.height, calc).is_none()
     {
         let (min, max) = transferred_min_max(
-            style.min_size().maybe_resolve(parent, calc),
+            super::calc::min_size(style.min_size(), parent, calc),
             style.max_size().maybe_resolve(parent, calc),
             Some(r),
             style.size(),

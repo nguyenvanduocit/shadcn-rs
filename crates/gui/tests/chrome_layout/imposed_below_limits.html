@@ -1,0 +1,12 @@
+<!-- A box stretched to a width below its min-width or its border lays its children out at the width it answers: a child's percentage margin resolves against the clamped content box, never a negative one. -->
+<div style="width: 0px">
+  <div style="display: flex; flex-direction: column; min-width: 40px">
+    <div style="margin-left: calc(100% + 4px); width: 7px; height: 10px"></div>
+  </div>
+  <div style="display: flex; flex-direction: column; border-width: 2px">
+    <div style="margin-left: calc(100% + 40px); width: 7px; height: 10px"></div>
+  </div>
+  <div style="display: grid; min-width: 40px">
+    <div style="margin-left: calc(100% + 4px); width: 7px; height: 10px"></div>
+  </div>
+</div>

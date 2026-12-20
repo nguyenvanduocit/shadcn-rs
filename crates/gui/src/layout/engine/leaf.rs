@@ -121,7 +121,7 @@ pub(super) fn compute_recording(
         leaf_limits(
             style,
             preferred.filter(|_| set == Size::NONE),
-            inputs.resolve(style.min_size().map(taffy::Dimension::from), calc),
+            inputs.resolve_min(style.min_size(), calc),
             inputs.resolve(style.max_size().map(taffy::Dimension::from), calc),
             box_sizing_adjustment,
         )

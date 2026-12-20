@@ -474,7 +474,7 @@ fn percentage_height_needs_no_eager_baseline() {
 
 #[test]
 fn seed_41_keeps_the_leaf_boundary_outside_the_gate() {
-    check(seed_block(41));
+    on_ui_stack(|| check(seed_block(41)));
 }
 
 #[test]
@@ -716,6 +716,10 @@ fn seed_68_one_step_is_not_accumulation() {
 
 #[test]
 fn ordered_pairs() {
+    on_ui_stack(ordered_pairs_here);
+}
+
+fn ordered_pairs_here() {
     let mut failed = Vec::new();
     for a in LEVELS {
         for b in LEVELS {
@@ -727,7 +731,7 @@ fn ordered_pairs() {
 
 #[test]
 fn seeded_blocks() {
-    check(generator_seeds(300).flat_map(seed_block).collect());
+    on_ui_stack(|| check(generator_seeds(300).flat_map(seed_block).collect()));
 }
 
 fn seed_block(seed: u64) -> Vec<String> {
@@ -846,6 +850,13 @@ impl Lengths {
                 self.margins(set);
             }
         }
+        // A leaf's answer as the engine keeps it, which a parent's
+        // intrinsic sizing reads without asking the leaf again.
+        for m in n.kept_measures() {
+            for x in [m.size.width, m.size.height].into_iter().chain(m.baselines.first).chain(m.baselines.last) {
+                self.length(x);
+            }
+        }
         let l = n.layout();
         for x in [
             l.location.x,
@@ -948,6 +959,24 @@ const EXTENT_REPEATS: usize = 10;
 /// the same bits. The referee owns its literal E.
 #[test]
 fn lengths_stay_in_the_layout_extent() {
+    on_ui_stack(lengths_stay_in_the_layout_extent_here);
+}
+
+/// `f` on a thread with the stack layout runs on in the app
+/// ([`gui::layout::STACK`], the UI thread's and the workers'): these trees are
+/// as deep as the engine allows, past a test thread's default stack.
+fn on_ui_stack(f: fn()) {
+    let ran = std::thread::Builder::new()
+        .stack_size(gui::layout::STACK)
+        .spawn(f)
+        .expect("a thread with the UI stack")
+        .join();
+    if let Err(panic) = ran {
+        std::panic::resume_unwind(panic);
+    }
+}
+
+fn lengths_stay_in_the_layout_extent_here() {
     let mut failed = Vec::new();
     for (name, block) in extent_cases() {
         let layers: Vec<Layer> = block.iter().copied().cycle().take(PERIOD * EXTENT_REPEATS).collect();

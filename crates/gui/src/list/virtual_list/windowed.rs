@@ -189,9 +189,18 @@ impl ListState {
                 })
             }
         }));
-        out.extend(after.iter().map(pin));
+        // The pins continuing the window are laid in its column, in the
+        // scroll range (an opening's rows past the side's cap, D457 2); the
+        // others stay out of it.
+        let continuing = plan.continuing();
+        out.extend(after.iter().enumerate().map(|(i, &(row, key))| Slot::Row {
+            row,
+            key,
+            pinned: i >= continuing,
+        }));
+        let laid = w.last.saturating_add(u64::try_from(continuing).unwrap_or(u64::MAX));
         let end_space = plan.end_space.height();
-        if w.last >= plan.rows && end_space > 0.0 {
+        if laid >= plan.rows && end_space > 0.0 {
             out.push(Slot::End {
                 height: end_space.to_bits(),
             });

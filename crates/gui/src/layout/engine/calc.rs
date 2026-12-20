@@ -56,6 +56,28 @@ pub fn handle(index: usize) -> *const () {
     std::ptr::without_provenance(index.saturating_add(1).checked_shl(3).unwrap_or(8))
 }
 
+/// A box's minimum size, resolved against `basis`. A `calc()` whose
+/// percentage has no definite basis keeps its length, the percentage
+/// counting as 0: Chrome 145 gives `min-height: calc(25% + 120px)` 120px
+/// under a height its content or its limits set
+/// (`chrome_layout/percent_of_min_max_height`). A plain percentage there
+/// stays unresolved.
+pub(crate) fn min_size(
+    min: taffy::Size<taffy::LengthPercentageAuto>,
+    basis: taffy::Size<Option<f32>>,
+    calc: fn(*const (), f32) -> f32,
+) -> taffy::Size<Option<f32>> {
+    use taffy::MaybeResolve as _;
+    let one = |m: taffy::LengthPercentageAuto, b: Option<f32>| {
+        m.maybe_resolve(b, calc)
+            .or_else(|| if m.into_raw().is_plain_calc() { m.maybe_resolve(Some(0.0), calc) } else { None })
+    };
+    taffy::Size {
+        width: one(min.width, basis.width),
+        height: one(min.height, basis.height),
+    }
+}
+
 /// `handle`'s value against `basis`, saturated (ADR-0055 §7): a fraction
 /// over 1 or an added length can leave the domain from a basis inside it.
 #[must_use]

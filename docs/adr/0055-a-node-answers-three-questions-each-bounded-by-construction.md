@@ -284,7 +284,9 @@ idea, `geom.rs:836-840`). Flutter puts its boundary at the same place, the singl
   - (d) the content: the `Sum` sites of block, flex and typed. Row, stack, own grid and inline get theirs;
   - (e) min and max, bounded by (b).
 
-  If the fixed-point referee finds an escape, the remedy is one re-layout at the sealed size, never another list.
+  If the fixed-point referee finds an escape, the remedy is a missing source in this list, found from Chrome.
+  A re-layout at the sealed size is no remedy: it treats a size that is known but not definite as definite
+  (CSS Sizing 3 §5.1), and broke 5 Chrome fixtures when tried (D490).
 - **Entry clamps (off the layout path).**
   - `BoxStyle::settled` clamps every absolute length, including grid `Track::Px` in `grid_template_*` and
     `grid_auto_rows`. Writes after `settled()` go through the same clamp.
@@ -311,16 +313,20 @@ idea, `geom.rs:836-840`). Flutter puts its boundary at the same place, the singl
       user-layout answer.
     - Margins are also drawn negative, auto and as percentages.
     - The values sit at depth 1–4 under every container kind, and are spliced into the depth chains.
-    - In release and in debug, every question, answer and published field is finite and within the referee's own
-      literal `E`.
+    - In release and in debug, every question, answer, published field and kept leaf measure is finite and within
+      the referee's own literal `E`.
     - The debug output equals the release output bitwise. Cold equals live, the schedule changes nothing, and each
       node is laid out once.
   - **(R-b) Sufficiency.** A build in which only the membrane, the fixed-point sources and the entries are active
-    passes R-a. Each of those, made the identity, turns R-a or R-d red.
+    passes R-a. Each of those, made the identity, turns R-a or R-d red, or adds escapes to a probe that asks
+    each node at its published size on both axes. The trees are drawn again under the broken piece, so an entry
+    that admits at construction (`Lay`) is broken where the draw makes its values.
   - **(R-c) Coverage.** The generator destructures each input type exhaustively, so a new field fails to compile
     until it is drawn.
-  - **(R-d) Fixed point.** A cold layout of each node's subtree at known = its published size reproduces its
-    children's placements bitwise.
+  - **(R-d) Fixed point.** A cold layout of each node's subtree reproduces its children's placements bitwise,
+    asked as the live run asked it: known on the axes the parent fixed, unknown on the others, with the live
+    run's definiteness. An axis the node sized itself is not asked again at that size (D490). A height that is
+    known but not definite (one from content, or from min = max) is a separate project.
 - **Budget.** performance-dx-lead owns it (D461 is under review for this mechanism). The r1 per-field rates give
   ×1.0055 to ×1.010 over the guards-off tree as an upper bound.
 
@@ -424,7 +430,7 @@ Order: **L2F-FIX → IMA-TRACE → L2F-BASELINE → IMA-INTRINSIC → IMA-KEYS �
    - IMA-COVER cannot place a kind pair in any in-domain chain;
    - (D462) R-b's membrane-only build finds an out-of-domain crossing: a fourth channel exists, and it gets a
      newtype, never a producer guard;
-   - (D462) R-d finds a fixed-point escape: move to the single re-layout at the sealed size;
+   - (D462) R-d finds a fixed-point escape: find the own-size source the list misses, measured in Chrome (D490);
    - (D462) a NaN or ∞ appears inside a run under entry-bounded scalars: find the division and decide whether it is
      a spec case or a missing entry bound;
    - (D462) the membrane's measured cost exceeds performance-dx-lead's ruling;

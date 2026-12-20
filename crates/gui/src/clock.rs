@@ -482,8 +482,14 @@ crate::engine::engine_local! {
 /// script; when the last goes, a thread that ran live before the first runs
 /// live again (timers keep the delay they have left), and one a script
 /// drove already ([`scripted`], a replay included) keeps it.
+/// Its end runs in the world that took it (ADR-0035 D1).
 #[must_use]
-pub(crate) struct ScriptHold(());
+pub(crate) struct ScriptHold {
+    _held: crate::engine::Ends<Held>,
+}
+
+/// A [`ScriptHold`]'s place among the thread's holds.
+struct Held;
 
 /// Drive the clock by a script from `at` on a fixed day ([`script_fresh`])
 /// for as long as the hold lives.
@@ -503,11 +509,13 @@ pub(crate) fn script_held(at: Duration) -> ScriptHold {
         holds.set((count.saturating_add(1), live));
     });
     script_fresh(at);
-    ScriptHold(())
+    ScriptHold {
+        _held: crate::engine::Ends::new(Held),
+    }
 }
 
-impl Drop for ScriptHold {
-    fn drop(&mut self) {
+impl crate::engine::Ending for Held {
+    fn end(self) {
         let ended = HOLDS.with(|holds| {
             let (count, live) = holds.get();
             let count = count.saturating_sub(1);

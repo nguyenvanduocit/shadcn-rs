@@ -431,7 +431,7 @@ struct Constants {
 fn constants<S: NodeStyle>(style: &super::ratio::StyleView<S::Ref<'_>>, inputs: &super::In<'_>) -> Constants {
     let calc = S::calc;
     let known_dimensions = inputs.known();
-    let parent_size = inputs.parent();
+    let parent_size = inputs.parent_of(style);
     let padding = style.padding().resolve_or_zero(parent_size.width, calc);
     let border = style.border().resolve_or_zero(parent_size.width, calc);
     let padding_border = rect_add(padding, border);
@@ -441,9 +441,7 @@ fn constants<S: NodeStyle>(style: &super::ratio::StyleView<S::Ref<'_>>, inputs: 
     } else {
         Size::ZERO
     };
-    let min_size = style
-        .min_size()
-        .maybe_resolve(parent_size, calc)
+    let min_size = super::calc::min_size(style.min_size(), parent_size, calc)
         .maybe_add(box_sizing_adjustment);
     let max_size = style
         .max_size()
@@ -1970,6 +1968,49 @@ fn row_repetitions<S: NodeStyle>(grid: &super::ratio::StyleView<S::Ref<'_>>, inp
     usize::try_from(crate::convert::f32_to_u32(copies))
         .unwrap_or(MAX_TRACKS)
         .saturating_add(1)
+}
+
+/// The width of a grid's columns with no items in them, at an indefinite
+/// width: its explicit tracks at their fixed breadths (the minimum ones at
+/// `min_content`, else the larger of the two), an `auto-fill` repetition
+/// once and an `auto-fit` one collapsed, and the gaps between the tracks
+/// (CSS Grid §7.2.3, §11; Blink sizes a size-contained grid's explicit
+/// tracks without its items). What [`super::ratio::width_without_content`]
+/// adds for a grid, so a marked grid answers as its emptied twin (D261).
+pub(super) fn empty_columns<G: GridContainerStyle>(
+    grid: &G,
+    min_content: bool,
+    calc: fn(*const (), f32) -> f32,
+) -> f32 {
+    use taffy::{GenericGridTemplateComponent as Part, GenericRepetition, RepetitionCount, TrackSizingFunction};
+    let track = |t: TrackSizingFunction| {
+        let min = t.min.definite_value(None, calc).unwrap_or(0.);
+        if min_content {
+            min
+        } else {
+            t.max.definite_value(None, calc).map_or(min, |max| max.max(min))
+        }
+    };
+    let (mut width, mut count) = (0., 0_usize);
+    for part in grid.grid_template_columns().into_iter().flatten() {
+        match part {
+            Part::Single(t) => {
+                count = count.saturating_add(1);
+                width += track(t);
+            }
+            Part::Repeat(r) => {
+                let copies = match r.count() {
+                    RepetitionCount::Count(n) => usize::from(n),
+                    RepetitionCount::AutoFill => 1,
+                    RepetitionCount::AutoFit => 0,
+                };
+                count = count.saturating_add(r.tracks().len().saturating_mul(copies));
+                width += r.tracks().map(track).sum::<f32>() * usize_to_f32(copies);
+            }
+        }
+    }
+    let gap = grid.gap().width.resolve_or_zero(None, calc);
+    width + usize_to_f32(count.min(MAX_TRACKS).saturating_sub(1)) * gap
 }
 
 /// Dry cell proposals in Taffy's in-flow order, paired with the placement

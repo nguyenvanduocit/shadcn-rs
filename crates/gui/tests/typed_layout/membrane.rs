@@ -20,13 +20,16 @@
 //!   match that names every field and variant with no `..` or `_` arm, so a
 //!   new field does not compile until it is drawn.
 //! - **R-d, fixed point.** A cold layout of a node's subtree, asked its own
-//!   final question at known = its published size, places its children at
-//!   the same bits (a container lays its children out in the size it
-//!   answers).
+//!   final question as the live run asked it (known on the axes its parent
+//!   fixed, unknown on the others), places its children at the same bits.
+//!   An axis the node sized itself is not asked again at that size: Chrome
+//!   resolves a height percentage only against a definite height, so a size
+//!   a box found is not one it can be asked at (D490).
 //! - **R-b, sufficiency and necessity.** The build these run on has only
 //!   the membrane, the fixed-point sources and the entries (D462 (5)
 //!   deleted every other guard); each of them made the identity turns R-a
-//!   or R-d red ([`each_membrane_piece_is_needed`]).
+//!   or R-d red, or adds escapes to the `Ask::AtSize` probe
+//!   ([`each_membrane_piece_is_needed`]).
 
 use super::*;
 use gui::layout::boxstyle::BoxStyle;
@@ -193,15 +196,16 @@ impl Draw {
         (0..n).map(|_| self.track()).collect()
     }
 
-    /// An app's style, every layout field drawn (R-c: a new field of
-    /// `gui::style::Style` does not compile until it is named here).
+    /// An app's style, every public layout field drawn. `gui::style::Style`
+    /// is `#[non_exhaustive]`, so the pattern ends in `..`: a new public field
+    /// is no longer a compile error here (R-c), and the crate-private
+    /// `table` is set only through a table's own API.
     fn style(&mut self, kind: K) -> gs::Style {
         let mut s = gs::Style::default();
         let gs::Style {
             display,
             inline,
             position,
-            sticky: _,
             inset,
             width,
             height,
@@ -232,32 +236,12 @@ impl Draw {
             grid_rows,
             grid_auto_rows,
             grid_auto_flow,
-            grid_column: _,
-            grid_row: _,
             overflow_x,
             overflow_y,
-            // Paint, input and motion: no layout reads them (`sticky` is
-            // a scroll offset, `grid_column`/`grid_row` line numbers).
-            background: _,
-            border_color: _,
-            border_style: _,
-            shape: _,
-            shadows: _,
-            ring: _,
-            decoration: _,
-            hit_slop: _,
-            opacity: _,
-            cursor: _,
-            transform: _,
-            invisible: _,
-            effects: _,
-            motion: _,
-            scrollbar_hidden: _,
-            stroke_width: _,
-            placeholder_color: _,
-            selection_color: _,
             direction,
-            content: _,
+            // Paint, input and motion fields, `sticky` (a scroll offset) and
+            // `grid_column`/`grid_row` (line numbers): no layout reads them.
+            ..
         } = &mut s;
         *display = match kind {
             K::Grid | K::FrGrid | K::FixedGrid => gs::Display::Grid,
@@ -322,7 +306,10 @@ impl Draw {
         *grid_columns = match kind {
             K::FrGrid => [gs::Track::Fr(self.num(&[1.])), gs::Track::Fr(self.num(&[2.]))].into(),
             K::FixedGrid => [gs::Track::Px(self.num(&[120.])), gs::Track::Fr(self.num(&[1.]))].into(),
-            K::Grid => self.tracks(1 + self.r.below(2)),
+            K::Grid => {
+                let n = 1 + self.r.below(2);
+                self.tracks(n)
+            }
             _ => gs::Tracks::default(),
         };
         *grid_rows = if kind == K::Grid && self.r.below(2) == 0 {
@@ -601,6 +588,10 @@ fn judge<S: NodeStyle>(make: &dyn Fn() -> Node<S, Leaf>, space: Size<AvailableSp
     let live = first.unwrap_or_default();
     let mut cold = make();
     cold.recount();
+    // Within the one rebuild a node asked the same raw size question
+    // again answers it as it did, its subtree unchanged: without that
+    // the rebuild grows exponentially with depth (as `depth.rs`'s).
+    cold.replay_chain();
     uncached(&mut cold);
     cold.compute_root(space, &mut Count::default(), SEQUENTIAL);
     let mut boxes = Vec::new();
@@ -769,12 +760,12 @@ fn raw_style(d: &mut Draw, kind: K) -> Style {
         height: dim(d),
     };
     *min_size = Size {
-        width: dim(d),
-        height: dim(d),
+        width: lpa(d),
+        height: lpa(d),
     };
     *max_size = Size {
-        width: dim(d),
-        height: dim(d),
+        width: lpa(d),
+        height: lpa(d),
     };
     if kind == K::Ratio || d.r.below(6) == 0 {
         *aspect_ratio = Some(d.num(&[0.5, 2.]));
@@ -899,23 +890,26 @@ fn hostile_values_spliced_into_the_depth_chains_stay_in_the_extent() {
 // ── R-d: the fixed point ─────────────────────────────────────────────────────
 
 /// R-d at every container of `live`: its subtree, rebuilt from `h` and laid
-/// out alone and uncached at its own final question with known = its
-/// published size, places its children at the same bits.
-fn fixed_point(live: &B, h: &H, path: &mut Vec<usize>, out: &mut Vec<String>) {
+/// out alone and uncached at the final question the live run asked it,
+/// places its children at the same bits.
+fn fixed_point(live: &B, h: &H, ask: Ask, path: &mut Vec<usize>, out: &mut Vec<String>) {
     let final_question = live.questions().iter().find(|q| q.kind() == QuestionKind::Layout);
     if let Some(q) = final_question
         && !live.children.is_empty()
         && live.style.display != taffy::Display::None
     {
         let size = live.layout().size;
+        // The question the live run asked: known on the axes its parent
+        // fixed, unknown on those it sized itself, whose size is
+        // indefinite (D490).
         let mut input = q.raw;
-        // An axis its parent did not fix was sized by its own run: asked
-        // again at that size, it is known but not definite.
-        input.known_dimensions_are_definite = Size {
-            width: input.known_dimensions.width.is_some() && input.known_dimensions_are_definite.width,
-            height: input.known_dimensions.height.is_some() && input.known_dimensions_are_definite.height,
-        };
-        input.known_dimensions = size.map(Some);
+        if ask == Ask::AtSize {
+            input.known_dimensions_are_definite = Size {
+                width: input.known_dimensions.width.is_some() && input.known_dimensions_are_definite.width,
+                height: input.known_dimensions.height.is_some() && input.known_dimensions_are_definite.height,
+            };
+            input.known_dimensions = size.map(Some);
+        }
         let mut alone = grow(h);
         alone.recount();
         uncached(&mut alone);
@@ -936,12 +930,24 @@ fn fixed_point(live: &B, h: &H, path: &mut Vec<usize>, out: &mut Vec<String>) {
     }
     for (i, (c, ch)) in live.children.iter().zip(&h.children).enumerate() {
         path.push(i);
-        fixed_point(c, ch, path, out);
+        fixed_point(c, ch, ask, path, out);
         path.pop();
     }
 }
 
-fn fixed_point_faults(trees: &[(u64, H)]) -> Vec<String> {
+/// The question R-d asks a subtree laid out alone.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Ask {
+    /// The final question the live run asked it (R-d).
+    Asked,
+    /// Known = its published size on both axes, definite only where its
+    /// parent fixed it: a probe for R-b alone. Indefinite sizes make some
+    /// answers differ by design (D490), so R-b counts the escapes a piece
+    /// adds over the build with every piece, never asks for none.
+    AtSize,
+}
+
+fn fixed_point_faults(trees: &[(u64, H)], ask: Ask) -> Vec<String> {
     let mut failed = Vec::new();
     for (seed, h) in trees {
         for space in &SPACES[..3] {
@@ -950,7 +956,7 @@ fn fixed_point_faults(trees: &[(u64, H)]) -> Vec<String> {
             tree.trace_questions();
             tree.compute_root(*space, &mut Count::default(), SEQUENTIAL);
             let mut faults = Vec::new();
-            fixed_point(&tree, h, &mut Vec::new(), &mut faults);
+            fixed_point(&tree, h, ask, &mut Vec::new(), &mut faults);
             failed.extend(faults.into_iter().map(|f| format!("seed {seed} {space:?}: {f}")));
         }
     }
@@ -974,12 +980,18 @@ fn nested(style: &gs::Style, depth: usize) -> H {
     (0..depth).fold(box_of(style.clone(), Vec::new()), |inner, _| box_of(style.clone(), vec![inner]))
 }
 
+/// `base` as `f` changes it: `gs::Style` is `#[non_exhaustive]`, so a test
+/// builds one from another instead of with a struct expression.
+fn restyle(mut base: gs::Style, f: impl FnOnce(&mut gs::Style)) -> gs::Style {
+    f(&mut base);
+    base
+}
+
 fn sized(width: gs::Length, height: gs::Length) -> gs::Style {
-    gs::Style {
-        width,
-        height,
-        ..gs::Style::default()
-    }
+    restyle(gs::Style::default(), |s| {
+        s.width = width;
+        s.height = height;
+    })
 }
 
 /// The constructions with which the IMA-EXTENT r1 reviewers escaped the
@@ -996,50 +1008,39 @@ fn review_escapes() -> Vec<(&'static str, H)> {
         bottom: Fraction(0.),
         left: Fraction(p),
     };
-    let flex = |direction| gs::Style {
-        display: gs::Display::Flex,
-        flex_direction: direction,
-        ..gs::Style::default()
+    let flex = |direction| {
+        restyle(gs::Style::default(), |s| {
+            s.display = gs::Display::Flex;
+            s.flex_direction = direction;
+        })
     };
     let margins = |top, right, bottom, left| gs::Edges { top, right, bottom, left };
     // Claude I-1: a child's question is inner − margins.
-    let block_pct = gs::Style {
-        margin: pct(-1.),
-        ..gs::Style::default()
-    };
-    let block_px = gs::Style {
-        margin: margins(L(0.), L(-e), L(0.), L(-e)),
-        ..gs::Style::default()
-    };
-    let column_pct = gs::Style {
-        margin: pct(-1.),
-        ..flex(gs::FlexDirection::Column)
-    };
+    let block_pct = restyle(gs::Style::default(), |s| s.margin = pct(-1.));
+    let block_px = restyle(gs::Style::default(), |s| s.margin = margins(L(0.), L(-e), L(0.), L(-e)));
+    let column_pct = restyle(flex(gs::FlexDirection::Column), |s| s.margin = pct(-1.));
     let under = |width, inner: H| box_of(sized(width, Auto), vec![inner]);
     // Claude I-2: own-grid `Track::Px` past E.
-    let grid = gs::Style {
-        display: gs::Display::Grid,
-        grid_columns: [gs::Track::Px(1e30), gs::Track::Px(10.)].into_iter().collect(),
-        ..gs::Style::default()
-    };
+    let grid = restyle(gs::Style::default(), |s| {
+        s.display = gs::Display::Grid;
+        s.grid_columns = [gs::Track::Px(1e30), gs::Track::Px(10.)].into_iter().collect();
+    });
     let blocks = || vec![box_of(sized(Auto, L(10.)), Vec::new()), box_of(sized(Auto, L(10.)), Vec::new())];
     // Codex F1: auto margins, line_cross + margins.
     let auto_after = |style: gs::Style, m: gs::Edges<gs::Length>| {
-        box_of(style, vec![box_of(gs::Style { margin: m, ..sized(L(0.), L(0.)) }, Vec::new())])
+        box_of(style, vec![box_of(restyle(sized(L(0.), L(0.)), |s| s.margin = m), Vec::new())])
     };
-    let wide = |style: gs::Style| gs::Style {
-        width: L(e),
-        height: L(e),
-        ..style
+    let wide = |style: gs::Style| {
+        restyle(style, |s| {
+            s.width = L(e);
+            s.height = L(e);
+        })
     };
     let stretch_line = box_of(
         flex(gs::FlexDirection::Row),
         vec![
             box_of(
-                gs::Style {
-                    margin: margins(L(e), L(0.), L(e), L(0.)),
-                    ..sized(L(10.), L(e))
-                },
+                restyle(sized(L(10.), L(e)), |s| s.margin = margins(L(e), L(0.), L(e), L(0.))),
                 Vec::new(),
             ),
             box_of(gs::Style::default(), Vec::new()),
@@ -1117,8 +1118,8 @@ fn the_review_escapes_stay_in_the_extent() {
 /// length (its runs read admitted operands, D462 (4)).
 fn extent_faults(trees: &[(u64, H)]) -> Vec<String> {
     let mut failed = Vec::new();
-    let escapes: Vec<(u64, H)> = review_escapes().into_iter().map(|(_, h)| (0, h)).collect();
-    for (seed, h) in trees.iter().chain(&escapes) {
+    let reviewed: Vec<(u64, H)> = review_escapes().into_iter().map(|(_, h)| (0, h)).collect();
+    for (seed, h) in trees.iter().chain(&reviewed) {
         for space in SPACES {
             let mut tree = grow(h);
             tree.recount();
@@ -1126,7 +1127,12 @@ fn extent_faults(trees: &[(u64, H)]) -> Vec<String> {
             tree.compute_root(space, &mut Count::default(), SEQUENTIAL);
             let mut seen = Lengths::default();
             seen.tree(&tree);
-            if !seen.bounded() || seen.raw_nonfinite > 0 {
+            // A raw proposal a run sent (`Lengths::raw_nonfinite`): the
+            // root's own question is the space this test passes, SPACES'
+            // ∞ and NaN among them, which no run sent.
+            let mut root = Lengths::default();
+            root.node(&tree);
+            if !seen.bounded() || seen.raw_nonfinite > root.raw_nonfinite {
                 failed.push(format!("seed {seed} {space:?}: {seen:?}"));
             }
         }
@@ -1148,10 +1154,19 @@ fn extent_faults(trees: &[(u64, H)]) -> Vec<String> {
 /// slot's `Px` and `Fraction`.
 #[test]
 fn each_membrane_piece_is_needed() {
+    on_ui_stack(each_membrane_piece_is_needed_here);
+}
+
+fn each_membrane_piece_is_needed_here() {
     use gui::layout::engine::{ExtentSite, set_unguarded_site};
     let (trees, _) = hostile_trees();
     let held = extent_faults(&trees);
     assert!(held.is_empty(), "R-a red with every piece: {:?}", &held[..held.len().min(5)]);
+    // A piece is needed when turning it off makes R-a or R-d red, so both
+    // are green with every piece: an R-d already red names no piece.
+    let fixed = fixed_point_faults(&trees, Ask::Asked);
+    assert!(fixed.is_empty(), "R-d red with every piece: {:?}", &fixed[..fixed.len().min(5)]);
+    let at_size: std::collections::BTreeSet<String> = fixed_point_faults(&trees, Ask::AtSize).into_iter().collect();
     let mut missed = Vec::new();
     for site in [
         ExtentSite::Asked,
@@ -1165,11 +1180,29 @@ fn each_membrane_piece_is_needed() {
         ExtentSite::Measure,
     ] {
         let old = set_unguarded_site(Some(site));
+        // Drawn again under the broken piece: `Lay` admits a slot's `Px`
+        // and `Fraction` where the draw makes them.
+        let (trees, _) = hostile_trees();
         let a = extent_faults(&trees);
-        let d = if a.is_empty() { fixed_point_faults(&trees) } else { Vec::new() };
+        let d = if a.is_empty() { fixed_point_faults(&trees, Ask::Asked) } else { Vec::new() };
+        // Escapes at the published size that the build with every piece
+        // does not have.
+        let added = if a.is_empty() && d.is_empty() {
+            fixed_point_faults(&trees, Ask::AtSize)
+                .into_iter()
+                .filter(|f| !at_size.contains(f))
+                .count()
+        } else {
+            0
+        };
         set_unguarded_site(old);
-        println!("{site:?}: R-a {} R-d {} {:?}", a.len(), d.len(), a.first().or(d.first()));
-        if a.is_empty() && d.is_empty() {
+        println!(
+            "{site:?}: R-a {} R-d {} at size +{added} {:?}",
+            a.len(),
+            d.len(),
+            a.first().or(d.first())
+        );
+        if a.is_empty() && d.is_empty() && added == 0 {
             missed.push(site);
         }
     }
@@ -1181,7 +1214,7 @@ fn each_membrane_piece_is_needed() {
 #[test]
 fn a_container_lays_its_children_out_in_the_size_it_answers() {
     let (trees, _) = hostile_trees();
-    let failed = fixed_point_faults(&trees);
+    let failed = fixed_point_faults(&trees, Ask::Asked);
     assert!(
         failed.is_empty(),
         "{} faults, first 20:\n{}",

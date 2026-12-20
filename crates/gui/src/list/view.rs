@@ -1449,7 +1449,7 @@ mod tests {
             list.reorder_with(newer, 3, |p| Some(2 - p)).is_ok(),
             "and is taken back"
         );
-        assert_eq!(list.row_height(2), 40.0, "with the row measured for it");
+        assert_eq!(list.live_height(2), 40.0, "with the row measured for it");
         gate.open();
         c.dispose();
     }

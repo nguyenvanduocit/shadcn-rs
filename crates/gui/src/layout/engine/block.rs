@@ -314,8 +314,23 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(
         }
     }
 
+    // A height that comes only from min-height = max-height is not
+    // definite (CSS Sizing 3 §5.1): a child's percentage does not resolve
+    // against it (Chrome 145, `chrome_layout/percent_of_min_max_height`).
+    let limits_only = ratio.is_none()
+        && inputs.known_height().is_none()
+        && styled.height.is_some()
+        && view.node.style.view().size().height.is_auto();
+    let sized = if limits_only {
+        inputs.sized(styled).with_definite(Size {
+            width: inputs.definite().width,
+            height: false,
+        })
+    } else {
+        inputs.sized(styled)
+    };
     let mut output = match ratio {
-        None => in_context(view, inputs.sized(styled), establishes_new_bfc, block_ctx, Ask::LAYOUT).0,
+        None => in_context(view, sized, establishes_new_bfc, block_ctx, Ask::LAYOUT).0,
         Some(ratio) => {
             // Only the last run joins the parent's formatting context: the
             // runs before it must place no float there.
@@ -390,7 +405,7 @@ fn compute_inner<S: NodeStyle, L: Measure>(
 ) -> (LayoutOutput, Option<f32>) {
     let content = ask.content;
     let known_dimensions = inputs.known();
-    let parent_size = inputs.parent();
+    let parent_size = inputs.parent_of(&view.node.style.view());
     let available_width = inputs.width();
     let run_mode = inputs.run_mode();
     let vertical_margins_are_collapsible = inputs.margins();
@@ -441,7 +456,7 @@ fn compute_inner<S: NodeStyle, L: Measure>(
         .maybe_resolve(parent_size, calc)
         .maybe_add(box_sizing_adjustment);
     let (min, max) = transferred_min_max(
-        style.min_size().maybe_resolve(parent_size, calc),
+        super::calc::min_size(style.min_size(), parent_size, calc),
         style.max_size().maybe_resolve(parent_size, calc),
         preferred.filter(|_| known_dimensions.height.is_none()),
         size_style,
@@ -851,7 +866,7 @@ fn generate_item_list<S: NodeStyle, L: Measure>(
                 .maybe_resolve(node_inner_size, calc)
                 .maybe_add(box_sizing_adjustment);
             let (min, max) = transferred_min_max(
-                child_style.min_size().maybe_resolve(node_inner_size, calc),
+                super::calc::min_size(child_style.min_size(), node_inner_size, calc),
                 child_style.max_size().maybe_resolve(node_inner_size, calc),
                 preferred,
                 size_style,
@@ -1322,7 +1337,11 @@ fn perform_final_layout_on_in_flow_children<S: NodeStyle, L: Measure>(
                         .maybe_clamp(item.min_size.width, item.max_size.width),
                 )
             };
-            Size { width, height }.maybe_clamp(item.min_size, item.max_size)
+            // A border box is never smaller than its padding and border
+            // (Chrome 145, `chrome_layout/percent_of_negative_content_box`).
+            Size { width, height }
+                .maybe_clamp(item.min_size, item.max_size)
+                .maybe_max(item.padding_border_sum.map(Some))
         };
 
         let inputs = LayoutInput {

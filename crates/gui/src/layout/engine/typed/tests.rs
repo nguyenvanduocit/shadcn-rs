@@ -221,7 +221,9 @@ fn dimension<T: taffy::prelude::FromLength + taffy::prelude::FromPercent + taffy
     r: &mut Rng,
 ) -> T {
     match r.below(4) {
-        0 => length(r.pick(&VALUES)),
+        // A style's lengths are admitted when it is built (D462 (4),
+        // `BoxStyle::settled`): its NaN is 0, as the engine reads it.
+        0 => length(super::super::style_length(r.pick(&VALUES))),
         1 => percent(0.5),
         _ => auto(),
     }

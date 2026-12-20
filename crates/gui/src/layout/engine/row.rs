@@ -202,6 +202,18 @@ struct Constants {
     inner_container_size: Size<f32>,
 }
 
+impl Constants {
+    /// The content box its items' percentages resolve against, its width
+    /// never negative: a width below the padding, border and gutter leaves
+    /// 0 inside (Chrome 145, `chrome_layout/percent_of_negative_content_box`).
+    fn percent_basis(&self) -> Size<Option<f32>> {
+        Size {
+            width: self.node_inner_size.width.map(|x| x.max(0.0)),
+            ..self.node_inner_size
+        }
+    }
+}
+
 fn size_add(a: Size<f32>, b: Size<f32>) -> Size<f32> {
     Size {
         width: a.width + b.width,
@@ -341,7 +353,7 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(
             Size::ZERO
         };
         let min_size = inputs
-            .resolve(style.min_size().map(taffy::Dimension::from), calc)
+            .resolve_min(style.min_size(), calc)
             .maybe_add(box_sizing_adjustment);
         let max_size = inputs
             .resolve(style.max_size().map(taffy::Dimension::from), calc)
@@ -486,7 +498,7 @@ fn constants<S: NodeStyle>(
         reverse: style.flex_direction() == FlexDirection::RowReverse,
         rtl,
         min_size: inputs
-            .resolve(style.min_size().map(taffy::Dimension::from), calc)
+            .resolve_min(style.min_size(), calc)
             .maybe_add(box_sizing_adjustment),
         max_size: inputs
             .resolve(style.max_size().map(taffy::Dimension::from), calc)
@@ -513,12 +525,13 @@ fn constants<S: NodeStyle>(
 /// child is one this takes (nothing is asked of any child).
 fn generate<S: NodeStyle, L: Measure>(view: &View<'_, S, L>, c: &Constants, items: &mut Vec<Item>) -> bool {
     let calc = S::calc;
+    let basis = c.percent_basis();
     let percent = if c.known_main_size_is_definite {
-        c.node_inner_size
+        basis
     } else {
         Size {
             width: None,
-            height: c.node_inner_size.height,
+            height: basis.height,
         }
     };
     for (index, child) in view.node.children.iter().enumerate() {
@@ -549,16 +562,16 @@ fn generate<S: NodeStyle, L: Measure>(view: &View<'_, S, L>, c: &Constants, item
         if align_self.keyword == AlignItemsKeyword::Baseline {
             return false;
         }
-        let padding = style.padding().resolve_or_zero(c.node_inner_size.width, calc);
-        let border = style.border().resolve_or_zero(c.node_inner_size.width, calc);
+        let padding = style.padding().resolve_or_zero(basis.width, calc);
+        let border = style.border().resolve_or_zero(basis.width, calc);
         let box_sizing_adjustment = flex_item::adjustment(style.box_sizing(), padding, border);
         let size = size_style.maybe_resolve(percent, calc).maybe_add(box_sizing_adjustment);
         let relative_inset = if style.position() == Position::Relative {
             let i = style.inset();
-            let left = i.left.maybe_resolve(c.node_inner_size.width, calc);
-            let right = i.right.maybe_resolve(c.node_inner_size.width, calc);
-            let top = i.top.maybe_resolve(c.node_inner_size.height, calc);
-            let bottom = i.bottom.maybe_resolve(c.node_inner_size.height, calc);
+            let left = i.left.maybe_resolve(basis.width, calc);
+            let right = i.right.maybe_resolve(basis.width, calc);
+            let top = i.top.maybe_resolve(basis.height, calc);
+            let bottom = i.bottom.maybe_resolve(basis.height, calc);
             let main = if c.rtl {
                 right.or(left.map(|p| -p)).unwrap_or(0.0)
             } else {
@@ -580,7 +593,7 @@ fn generate<S: NodeStyle, L: Measure>(view: &View<'_, S, L>, c: &Constants, item
             max_size: max_style.maybe_resolve(percent, calc).maybe_add(box_sizing_adjustment),
             max_cross_style: max_style
                 .height
-                .maybe_resolve(c.node_inner_size.height, calc)
+                .maybe_resolve(basis.height, calc)
                 .maybe_add(box_sizing_adjustment.height),
             align_self,
             overflow: style.overflow(),
@@ -591,7 +604,7 @@ fn generate<S: NodeStyle, L: Measure>(view: &View<'_, S, L>, c: &Constants, item
             flex_basis_is_definite: false,
             resolved_minimum_main_size: 0.0,
             relative_inset,
-            margin: margin_style.resolve_or_zero(c.node_inner_size.width, calc),
+            margin: margin_style.resolve_or_zero(basis.width, calc),
             margin_is_auto: margin_style.map(LengthPercentageAuto::is_auto),
             padding,
             border,
@@ -633,7 +646,7 @@ fn base_probes<S: NodeStyle, L: Measure>(
     let cross_parent = c.node_inner_size.height;
     let child_parent_size = Size {
         width: None,
-        height: cross_parent,
+        height: c.percent_basis().height,
     };
     let min_cross = item.min_size.height;
     let max_cross = item.max_size.height;
@@ -684,7 +697,7 @@ fn final_input(c: &Constants, item: &Item) -> LayoutInput {
         axis: RequestedAxis::Both,
         known_dimensions: item.target_size.map(Some),
         known_dimensions_are_definite: definiteness(c, item),
-        parent_size: c.node_inner_size,
+        parent_size: c.percent_basis(),
         available_space: size_sub(c.container_size, item.margin.sum_axes())
             .map(|s| AvailableSpace::Definite(s.max(0.0))),
         vertical_margins_are_collapsible: Line::FALSE,
@@ -784,7 +797,7 @@ fn content_contribution<S: NodeStyle, L: Measure>(
     let measured = view
         .child_output(
             id(item.child),
-            probe(known, c.node_inner_size, available.main, cross),
+            probe(known, c.percent_basis(), available.main, cross),
             None,
         )
         .size

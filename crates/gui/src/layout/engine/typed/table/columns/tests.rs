@@ -4,12 +4,6 @@
 //! failure TABLE-LAYOUT fixes (#290, #1174): a column narrower than the
 //! unbreakable content of one of its cells.
 
-#![expect(
-    clippy::indexing_slicing,
-    clippy::float_cmp,
-    reason = "tests: small fixed vectors, and numbers that are exact in f32"
-)]
-
 use super::*;
 
 fn column(min: f32, max: f32, percent: Option<f32>, constrained: bool) -> Column {
@@ -88,7 +82,7 @@ fn blink_colspan_min_goes_to_fixed_columns_by_max() {
 /// guess gives every column its max, untouched by distribution math.
 #[test]
 fn blink_exact_max_target_keeps_every_max() {
-    let widths = [0.1_f32, 22.123_456, 33.789_012, 2000.345_7];
+    let widths = [0.1_f32, 22.123_456, 33.789_012, 2_000.345_7];
     let columns = [
         column(0.0, widths[0], None, false),
         column(3.333_33, widths[1], None, false),

@@ -997,6 +997,7 @@ const SETTERS: &[&str] = &[
     "controls",
     "owns",
     "active_descendant",
+    "virtual_listbox_state",
 ];
 
 /// Compiles only while every setter in [`SETTERS`] takes a closure.
@@ -1047,7 +1048,15 @@ fn every_attribute_setter_takes_a_closure() {
         .active_descendant(move || Some(r));
     let (_, bound) = d.common.attrs_to_resolve();
     let names: Vec<&str> = bound.iter().map(|op| op.name).collect();
-    for setter in SETTERS {
+    // `virtual_listbox_state` owns the `active_descendant` attribute (it
+    // gives the row count with it), so it is bound on a node of its own.
+    let listbox: Div = div().virtual_listbox_state(move || (1, Some(r)));
+    let (_, listbox_bound) = listbox.common.attrs_to_resolve();
+    assert!(
+        listbox_bound.iter().any(|op| op.name == "active_descendant"),
+        "virtual_listbox_state kept no closure"
+    );
+    for setter in SETTERS.iter().filter(|s| **s != "virtual_listbox_state") {
         assert!(names.iter().any(|n| n.starts_with(setter)), "{setter} kept no closure");
     }
 }
