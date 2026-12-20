@@ -3722,6 +3722,24 @@ impl Scenario {
         Ok(())
     }
 
+    /// What the system draws over the window, in logical pixels from each
+    /// edge, as a phone's status bar, notch and home indicator, and the
+    /// on-screen keyboard's height: the window's code sees them as a live
+    /// window's (`environment::safe_area`, `environment::keyboard_inset`),
+    /// the bottom inset less the keyboard. Resize the window to what the
+    /// keyboard leaves of it as well: a live window is laid out above it.
+    pub fn insets(&mut self, edges: Option<crate::Edges<f32>>, keyboard: f32) {
+        let window = Rc::clone(&self.pipeline.focus);
+        let edges = edges.map(|e| crate::Edges {
+            bottom: (e.bottom - keyboard).max(0.0),
+            ..e
+        });
+        crate::engine::turn(&window, |t| {
+            crate::environment::put_safe_area(t, edges);
+            crate::environment::put_keyboard_inset(t, keyboard);
+        });
+    }
+
     /// Take what the platform told of its window as the live UI takes it
     /// (`window::ui_loop`, ADR-0033): a replayed log's size and scale (the
     /// next frame lays out at them), focus, visibility and decorations.

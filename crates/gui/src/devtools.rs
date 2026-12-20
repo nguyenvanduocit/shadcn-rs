@@ -119,6 +119,8 @@ Frames and time
   wait MS                    (headless) let MS milliseconds pass, timers and motion included
   rest                       (headless) run due timers and motion until the page is still
   size W H                   (headless) resize the window to W x H logical pixels
+  insets T R B L [K]         (headless) what the system draws over each edge (status bar,
+                             notch, home indicator) and the keyboard's height K
   motion play|still          (headless) play transitions and animations over the clock (before the
                              act whose motion `record` follows), or end each as it starts (the default)
 
@@ -745,7 +747,7 @@ fn execute_one(target: &mut dyn Target, log: &FrameLog, words: &[String]) -> Res
                 frames,
             })
         }
-        "wait" | "rest" | "size" | "bench" | "monkey" | "motion" => Ok(Done::Headless(words.to_vec())),
+        "wait" | "rest" | "size" | "insets" | "bench" | "monkey" | "motion" => Ok(Done::Headless(words.to_vec())),
         other => Err(format!("unknown command {other:?}; `help` lists them")),
     }
 }
@@ -2400,6 +2402,14 @@ impl Session {
                 let h = u32::try_from(count(arg(1)?)?).map_err(|e| e.to_string())?;
                 self.scenario.resize(w, h).map_err(|e| e.to_string())?;
                 self.draw().map(|r| format!("{w}x{h}\n{r}"))
+            }
+            "insets" => {
+                let n = |i: usize| -> Result<f32, String> { arg(i)?.parse::<f32>().map_err(|e| e.to_string()) };
+                let edges = crate::Edges { top: n(0)?, right: n(1)?, bottom: n(2)?, left: n(3)? };
+                let keyboard = if args.len() > 4 { n(4)? } else { 0.0 };
+                let none = edges.top == 0.0 && edges.right == 0.0 && edges.bottom == 0.0 && edges.left == 0.0;
+                self.scenario.insets((!none).then_some(edges), keyboard);
+                self.draw().map(|r| format!("insets {edges:?} keyboard {keyboard}\n{r}"))
             }
             "bench" => {
                 let n = args.first().map(|s| count(s)).transpose()?.unwrap_or(60);
