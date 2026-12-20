@@ -20,6 +20,7 @@ mod children;
 mod control;
 pub mod once;
 mod presence;
+mod present;
 
 use children::Children;
 
@@ -35,6 +36,7 @@ pub use control::{
     DuplicateKey, Dynamic, Each, Row, Show, StructureStats, dynamic_view, each, show, structure_stats,
     take_duplicate_keys,
 };
+pub use present::present;
 pub(crate) use control::{end_exits_due, end_hidden_exits, exits_froze, leaving_until, publish_exits_play};
 pub(crate) use presence::leave_style;
 

@@ -13,12 +13,15 @@ use primitives::alert_dialog::{AlertDialog, AlertDialogOptions};
 #[derive(Clone, Default)]
 #[non_exhaustive]
 pub struct AlertDialogProps {
+    /// Presented in a presentation context rather than over the window.
+    pub in_place: bool,
     /// Callback consulted before dismissal.
     pub veto: Option<Veto>,
 }
 
 impl AlertDialogProps {
     setters!(
+        in_place: bool,
         veto: Option<Veto>,
     );
 }
@@ -60,6 +63,7 @@ pub fn alert_dialog(
 fn mount(props: AlertDialogProps, open: Bind<bool>, described: bool) -> (Modal, gui::value::Value<bool>) {
     let alert = AlertDialog::new(gui::component::once::use_model(open), move || {
         AlertDialogOptions::default()
+            .in_place(props.in_place)
             .veto(props.veto.clone())
             .described(described)
     });
@@ -69,6 +73,13 @@ impl ModalRoot<AlertDialogProps> {
     /// Installs a callback that can veto dismissal.
     pub fn on_dismiss(mut self, f: impl Into<Veto>) -> Self {
         self.props.veto = Some(f.into());
+        self
+    }
+    /// Presents it in place: in what a presentation context presents
+    /// ([`gui::component::present`]), which it fills and which blocks the
+    /// context's content, rather than over the window.
+    pub fn in_place(mut self) -> Self {
+        self.props.in_place = true;
         self
     }
 }

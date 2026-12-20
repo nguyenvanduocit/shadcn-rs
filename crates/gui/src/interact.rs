@@ -4703,9 +4703,16 @@ impl InputState {
     }
 
     /// Escape to the top layer that takes it (above the top modal one):
-    /// it alone is asked, whatever it answers.
+    /// it alone is asked, whatever it answers. One in the main tree belongs
+    /// to a part of the page, as what a presentation context presents
+    /// ([`crate::component::present`]) does, not to the window: it takes
+    /// Escape only while focus is inside it.
     fn escape(&mut self, frame: &Frame) -> Option<Outcome> {
-        let e = self.layers.live().find(|e| e.spec.policy.escape)?;
+        let focused = self.state.focused.and_then(|id| focus::node_of(frame, id));
+        let e = self.layers.live().find(|e| {
+            e.spec.policy.escape
+                && (e.layer != 0 || focused.is_some_and(|h| self.layers.in_scope(frame, e, h)))
+        })?;
         let (spec, node) = (std::rc::Rc::clone(&e.spec), e.node);
         let answer = spec.ask(&DismissReason::Escape).unwrap_or(Dismiss::Veto);
         Some(Outcome::by(format!("Escape -> {answer:?} {}", label(frame, node))))

@@ -24,6 +24,9 @@ use crate::presence::Presence;
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct AlertDialogOptions {
+    /// Presented in a presentation context rather than over the window (as
+    /// [`DialogOptions::in_place`]).
+    pub in_place: bool,
     /// Kept mounted while closed (reka's `forceMount`).
     pub keep_mounted: bool,
     /// Focus moves to the Cancel (or the first Tab stop) as it opens.
@@ -38,6 +41,7 @@ pub struct AlertDialogOptions {
 
 impl AlertDialogOptions {
     setters!(const
+        in_place: bool,
         keep_mounted: bool,
         open_auto_focus: bool,
         close_auto_focus: bool,
@@ -51,6 +55,7 @@ impl AlertDialogOptions {
 impl Default for AlertDialogOptions {
     fn default() -> Self {
         Self {
+            in_place: false,
             keep_mounted: false,
             open_auto_focus: true,
             close_auto_focus: true,
@@ -64,6 +69,7 @@ impl From<AlertDialogOptions> for DialogOptions {
     fn from(o: AlertDialogOptions) -> Self {
         Self {
             modal: true,
+            in_place: o.in_place,
             keep_mounted: o.keep_mounted,
             open_auto_focus: o.open_auto_focus,
             close_auto_focus: o.close_auto_focus,

@@ -564,6 +564,67 @@ fn an_alert_dialog_whose_auto_focus_is_prevented_leaves_focus_alone() {
     let _ = p.trigger;
 }
 
+/// An alert dialog presented in place: the left half of the window is a
+/// sidebar with a button; the right half is a presentation context over a
+/// button of its own, presenting the dialog while it is open.
+#[test]
+fn an_alert_dialog_in_place_blocks_its_context_alone() {
+    let (side, behind, cancel) = (FocusHandle::new(), FocusHandle::new(), FocusHandle::new());
+    let got: Got<AlertDialog> = Rc::default();
+    let g = Rc::clone(&got);
+    let make: Rc<dyn Fn(UseModel<bool>) -> AlertDialog> = Rc::new(move |open| {
+        let a = AlertDialog::new(open, || AlertDialogOptions::default().in_place(true));
+        a.register_cancel(cancel);
+        a
+    });
+    let render: Rc<dyn Fn(AlertDialog) -> Element> = Rc::new(move |a| {
+        div()
+            .display(Display::Flex)
+            .size(pct(100.0))
+            .child(div().width(400.0).height(pct(100.0)).child(button("Side", side).focusable()))
+            .child(
+                gui::component::present(
+                    button("Behind", behind).focusable(),
+                    move || a.is_open().then_some(()),
+                    move |()| {
+                        a.content(div().named("content"))
+                            .width(200.0)
+                            .height(100.0)
+                            .margin_left(100.0)
+                            .margin_top(200.0)
+                            .child(part(move || a.register_title(), a.title(text("Archive?"))))
+                            .child(part(
+                                move || a.register_description(),
+                                a.description(text("It stops the session.")),
+                            ))
+                            .child(a.cancel(button("Cancel", cancel), cancel))
+                    },
+                )
+                .width(400.0)
+                .height(pct(100.0)),
+            )
+            .into_element()
+    });
+    let mut s = scenario(move || root(Open::closed(), Rc::clone(&make), Rc::clone(&render), &g));
+    let alert = got.get().expect("the alert dialog");
+    s.act("open", || alert.set_open(true));
+    s.settle().expect("settled");
+    assert!(focused(&mut s, cancel), "Cancel takes focus");
+
+    click(&mut s, (440.0, 15.0));
+    assert!(alert.is_open() && !focused(&mut s, behind), "what it covers takes no press");
+
+    click(&mut s, TRIGGER);
+    assert!(focused(&mut s, side), "the rest of the window takes focus: nothing traps it");
+    plain(&mut s, NamedKey::Escape);
+    assert!(alert.is_open(), "Escape outside its context does not close it");
+
+    s.act("back to the dialog", || cancel.focus());
+    s.settle().expect("settled");
+    plain(&mut s, NamedKey::Escape);
+    assert!(!alert.is_open(), "Escape inside closes it");
+}
+
 // Popover -----------------------------------------------------------------
 
 #[test]

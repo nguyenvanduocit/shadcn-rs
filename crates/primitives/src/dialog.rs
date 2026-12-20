@@ -19,6 +19,11 @@
 //!   it by code ([`gui::Layer::opener`], reka's `getFocusedBeforeOpen`): its
 //!   click closes it once instead of the press closing it and the click
 //!   opening it again.
+//! - **In place** ([`DialogOptions::in_place`]): presented in a
+//!   presentation context ([`gui::component::present`]), which blocks its
+//!   own content; the layer is not the window's modal one, focus is not
+//!   trapped (Tab still cycles in the content), and it closes as a modal one
+//!   does, Escape only while focus is inside it.
 //! - Each close a user asks for (Escape, a press or focus outside) goes to
 //!   the caller's veto first ([`DialogOptions::veto`], reka's
 //!   `escapeKeyDown`, `pointerDownOutside`, `focusOutside` and
@@ -79,6 +84,12 @@ pub type Veto = Callback<DismissReason, Dismiss>;
 pub struct DialogOptions {
     /// Trapped focus, an inert and hidden page (reka: `true`).
     pub modal: bool,
+    /// Presented in a presentation context ([`gui::component::present`])
+    /// rather than over the window: the context blocks its own content, so
+    /// the layer is not the window's modal one and focus is not trapped; Tab
+    /// still cycles in the content, and Escape reaches it only while focus
+    /// is inside it.
+    pub in_place: bool,
     /// Kept mounted while closed (reka's `forceMount`, `unmountOnHide`
     /// false).
     pub keep_mounted: bool,
@@ -99,6 +110,7 @@ pub struct DialogOptions {
 impl DialogOptions {
     setters!(const
         modal: bool,
+        in_place: bool,
         keep_mounted: bool,
         open_auto_focus: bool,
         close_auto_focus: bool,
@@ -113,6 +125,7 @@ impl Default for DialogOptions {
     fn default() -> Self {
         Self {
             modal: true,
+            in_place: false,
             keep_mounted: false,
             open_auto_focus: true,
             close_auto_focus: true,
@@ -413,6 +426,13 @@ impl Dialog {
         self.kind == Kind::Alert || self.options().modal
     }
 
+    /// Whether it is presented in a presentation context rather than over
+    /// the window ([`DialogOptions::in_place`]; tracked).
+    #[must_use]
+    pub fn in_place(self) -> bool {
+        self.options().in_place
+    }
+
     /// The focus of its trigger.
     #[must_use]
     pub fn trigger_focus(self) -> FocusHandle {
@@ -506,6 +526,9 @@ impl Dialog {
     fn layer(self) -> Layer {
         let o = self.options();
         let modal = self.modal();
+        // In place, its context blocks what it covers: the window's modal
+        // layer and a trap would block the rest of the window too.
+        let window_modal = modal && !o.in_place;
         let policy = match (self.kind, modal) {
             // `AlertDialogContent` prevents every press and interaction
             // outside: Escape is its only dismissal.
@@ -523,11 +546,11 @@ impl Dialog {
             (true, ..) => AutoFocus::First,
         };
         let scope = FocusScope::new()
-            .trapped(modal)
+            .trapped(window_modal)
             .auto_focus(auto_focus)
             .restore(o.close_auto_focus);
         Layer::new()
-            .modal(modal)
+            .modal(window_modal)
             .opener(self.opener.get())
             .dismiss(policy)
             .focus_scope(scope)

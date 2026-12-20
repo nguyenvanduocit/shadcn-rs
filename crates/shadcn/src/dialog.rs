@@ -43,6 +43,14 @@ pub(crate) enum Modal {
     Drawer(Drawer),
 }
 impl Modal {
+    /// Presented in a presentation context rather than over the window.
+    fn in_place(self) -> bool {
+        match self {
+            Self::Dialog(d) => d.in_place(),
+            Self::Alert(d) => d.dialog().in_place(),
+            Self::Drawer(_) => false,
+        }
+    }
     fn is_open(self) -> bool {
         match self {
             Self::Dialog(d) => d.is_open(),
@@ -260,10 +268,13 @@ impl<P: Clone + 'static> IntoElement for ModalRoot<P> {
             let panel = self.panel;
             let (d, overlay) = (self.mount)(self.props, self.open, panel.description.is_some());
             gui::provide(d);
+            // Fixed for the root's life: where it presents does not move while it is open.
+            let in_place = gui::untracked(|| d.in_place());
             // Radix `Dialog.Root` renders no box; only its trigger sits in flow. With no shown trigger the
             // root leaves the flow (absolute, no inset: zero size, no flex gap), since the panel presents on
-            // a layer.
+            // a layer. In place, the panel presents in the root, which fills what its context presents.
             let root = match (&self.trigger, &self.trigger_when) {
+                (None, _) if in_place => self.root.size(pct(100.0)),
                 (None, _) => self.root.position(Position::Absolute),
                 (Some(_), Some(shown)) => {
                     let shown = shown.clone();
@@ -283,7 +294,7 @@ impl<P: Clone + 'static> IntoElement for ModalRoot<P> {
             });
             root.child(trigger).child(gui::component::show(
                 move || d.is_open(),
-                move || panel.present(d, overlay.clone()),
+                move || panel.present(d, overlay.clone(), in_place),
             ))
         })
         .into_element()
@@ -313,7 +324,7 @@ impl ModalPanel<'_, crate::alert_dialog::AlertDialogProps> {
 }
 
 impl Panel {
-    fn present(&self, d: Modal, overlay: Value<bool>) -> Element {
+    fn present(&self, d: Modal, overlay: Value<bool>, in_place: bool) -> Element {
         gui::provide(DialogContent(matches!(d, Modal::Dialog(_)) && self.look.centred));
         let header = (self.header)(gui::column(|column| {
             if let Some(media) = self.media.clone() {
@@ -335,9 +346,9 @@ impl Panel {
                 let surface = surface.when(self.look.close_button, |s| {
                     s.child(corner_close(dialog, !self.look.centred))
                 });
-                modal_layer(overlay, self.look, dialog.content(surface))
+                modal_layer(overlay, self.look, in_place, dialog.content(surface))
             }
-            Modal::Alert(alert) => modal_layer(overlay, self.look, alert.content(surface)),
+            Modal::Alert(alert) => modal_layer(overlay, self.look, in_place, alert.content(surface)),
             Modal::Drawer(drawer) => crate::drawer::drawer_layer(drawer, overlay, surface, self.look),
         }
     }
@@ -385,6 +396,8 @@ pub(crate) fn modal_root<K, P>(
 pub struct DialogProps {
     /// Modality policy for the open panel.
     pub modal: Value<bool>,
+    /// Presented in a presentation context rather than over the window.
+    pub in_place: bool,
     /// Callback consulted before dismissal.
     pub veto: Option<Veto>,
 }
@@ -392,6 +405,7 @@ pub struct DialogProps {
 impl DialogProps {
     setters!(
         modal: Value<bool>,
+        in_place: bool,
         veto: Option<Veto>,
     );
 }
@@ -399,6 +413,7 @@ impl Default for DialogProps {
     fn default() -> Self {
         Self {
             modal: Value::Fixed(true),
+            in_place: false,
             veto: None,
         }
     }
@@ -416,6 +431,7 @@ pub(crate) fn mount_dialog(props: DialogProps, open: Bind<bool>, described: bool
     let dialog = Dialog::new(gui::component::once::use_model(open), move || {
         DialogOptions::default()
             .modal(read_policy(&props.modal))
+            .in_place(props.in_place)
             .veto(props.veto.clone())
             .described(described)
     });
@@ -457,6 +473,13 @@ impl ModalRoot<DialogProps> {
         self.props.modal = value.into_value();
         self
     }
+    /// Presents it in place: in what a presentation context presents
+    /// ([`gui::component::present`]), which it fills and which blocks the
+    /// context's content, rather than over the window.
+    pub fn in_place(mut self) -> Self {
+        self.props.in_place = true;
+        self
+    }
     /// Installs a callback that can veto dismissal.
     pub fn on_dismiss(mut self, f: impl Into<Veto>) -> Self {
         self.props.veto = Some(f.into());
@@ -495,11 +518,17 @@ pub(crate) struct ModalLook {
     pub(crate) close_button: bool,
 }
 
-/// A modal on its own window-sized layer: the overlay when it has one, then
-/// `content` (already its primitive's part), centred or placed by itself,
-/// for the lifetime of the root’s open presence row.
-pub(crate) fn modal_layer(overlay: Value<bool>, look: ModalLook, content: impl IntoElement) -> Element {
-    modal_layer_with(overlay, look, content, |f| f, |o| o)
+/// A modal on its own window-sized layer, or in its root when `in_place`
+/// (its presentation context covers the box it fills): the overlay when it
+/// has one, then `content` (already its primitive's part), centred or placed
+/// by itself, for the lifetime of the root’s open presence row.
+pub(crate) fn modal_layer(overlay: Value<bool>, look: ModalLook, in_place: bool, content: impl IntoElement) -> Element {
+    let frame = modal_frame(overlay, look, content, |f| f, |o| o);
+    if in_place {
+        frame.into_element()
+    } else {
+        deferred(Positioning::Fill, frame).into_element()
+    }
 }
 
 /// [`modal_layer`], its window-sized `frame` and its `overlay` given to the
@@ -512,6 +541,18 @@ pub(crate) fn modal_layer_with(
     frame_part: impl FnOnce(Div) -> Div,
     overlay_part: impl FnOnce(Div) -> Div,
 ) -> Element {
+    deferred(Positioning::Fill, modal_frame(overlay, look, content, frame_part, overlay_part)).into_element()
+}
+
+/// What a modal's layer holds, filling it: the overlay when it has one,
+/// then `content`, centred or placed by itself.
+fn modal_frame(
+    overlay: Value<bool>,
+    look: ModalLook,
+    content: impl IntoElement,
+    frame_part: impl FnOnce(Div) -> Div,
+    overlay_part: impl FnOnce(Div) -> Div,
+) -> Div {
     let t = use_theme();
     let frame = if look.centred {
         div()
@@ -527,12 +568,11 @@ pub(crate) fn modal_layer_with(
         Value::Fixed(true) => Some(scrim()),
         Value::Bound(read) => Some(scrim().display(move || if read() { Display::Block } else { Display::None })),
     };
-    let root = frame_part(frame.named("dialog-portal"))
+    frame_part(frame.named("dialog-portal"))
         .size(pct(100.0))
         .text_color(t.bind_ink(crate::theme::Tone::role(ColorRole::Foreground)))
         .child(backdrop)
-        .child(content);
-    deferred(Positioning::Fill, root).into_element()
+        .child(content)
 }
 
 /// The close button in a modal's top-right corner: an X at 70% opacity.
