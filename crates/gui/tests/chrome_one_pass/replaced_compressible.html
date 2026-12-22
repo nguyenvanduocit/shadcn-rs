@@ -1,0 +1,54 @@
+<!-- CSS Sizing 3 §5.2.2: an image whose width or max-width is a percentage adds nothing to a min-content width, whatever length its width has, so the boxes that hug it can shrink and it shrinks with them, keeping its ratio. In order: an image with a width under two blocks and a column in a wrapping row (a chat picture in its context menu); the same sized by a height cap; an image beside a fixed box, sized each way; an image that is itself the flex item; a max-width in pixels, which is not compressible. Then images that fill their box, as shadcn's do: an avatar's in a fixed flex box, a square preview in a flex box and in a column that hugs its text, a photo as wide as the column of an item in a row. -->
+<div style="width: 300px">
+  <div style="display: flex; flex-wrap: wrap; justify-content: flex-end; width: 300px">
+    <div style="display: flex; flex-direction: column">
+      <div>
+        <div><img data-natural="1200x200" style="display: block; width: 720px; max-width: 100%"/></div>
+      </div>
+    </div>
+  </div>
+  <div style="display: flex; flex-wrap: wrap; justify-content: flex-end; width: 300px">
+    <div style="display: flex; flex-direction: column">
+      <div>
+        <div><img data-natural="1200x200" style="display: block; max-width: 100%; max-height: 120px"/></div>
+      </div>
+    </div>
+  </div>
+  <div style="display: flex; flex-wrap: wrap; width: 300px">
+    <div style="display: flex; align-items: flex-start; column-gap: 2px">
+      <div><img data-natural="1200x200" style="display: block; width: 384px; max-width: 100%"/></div>
+      <div style="flex: none; width: 28px; height: 24px"></div>
+    </div>
+  </div>
+  <div style="display: flex; flex-wrap: wrap; width: 300px">
+    <div style="display: flex; align-items: flex-start; column-gap: 2px">
+      <div><img data-natural="1200x200" style="display: block; max-width: 100%; max-height: 64px"/></div>
+      <div style="flex: none; width: 28px; height: 24px"></div>
+    </div>
+  </div>
+  <div style="display: flex; align-items: flex-start; width: 300px">
+    <img data-natural="1200x200" style="width: 720px; max-width: 100%"/>
+    <div style="flex: none; width: 60px; height: 10px"></div>
+  </div>
+  <div style="display: flex; align-items: flex-start; width: 300px">
+    <div><img data-natural="1200x200" style="display: block; width: 720px; max-width: 360px"/></div>
+  </div>
+  <div style="display: flex; width: 300px">
+    <div style="display: flex; flex-shrink: 0; width: 32px; height: 32px; overflow: hidden">
+      <img data-natural="200x200" style="width: 100%; height: 100%; aspect-ratio: 1"/>
+    </div>
+    <div style="display: flex; align-items: center; justify-content: center; flex-shrink: 0; width: 40px; height: 40px; overflow: hidden">
+      <img data-natural="200x200" style="width: 100%; aspect-ratio: 1"/>
+    </div>
+  </div>
+  <div style="display: flex; width: 300px">
+    <div style="display: flex; flex-direction: column">
+      <div style="display: flex; width: 100%"><img data-natural="640x640" style="width: 100%; aspect-ratio: 1"/></div>
+      <div style="width: 96px; height: 20px"></div>
+    </div>
+    <div style="display: flex; flex-direction: column; flex: 1 1 0%">
+      <img data-natural="640x640" style="width: 100%; aspect-ratio: 1"/>
+      <div style="height: 20px"></div>
+    </div>
+  </div>
+</div>

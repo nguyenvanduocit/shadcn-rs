@@ -53,7 +53,8 @@ Option 3.
   `Words` (the min-content measure, `TextSystem::min_content`) and `WordsOrGlyphs` (laying out in a box, as
   `overflow-wrap: break-word`).
 - `layout.rs` measures a text leaf at `MinContent` by `min_content`; an image (`ImageMeasure`) by its natural size, a set
-  side keeping the natural ratio, and zero at `MinContent` when its width or max-width is a percentage.
+  side keeping the natural ratio. Its percentage width or max-width counts as zero in a `MinContent` question whose
+  containing block has no width yet, also when its width is a length (`engine/leaf.rs`, D493).
 - Baselines: the primary font is the style's own (`primary_metrics`), its ascent and descent rounded to whole pixels and
   the half-leading floored as before; the sum goes to the nearest device pixel, a half rounding up as Skia does
   (`baseline`, at draw, where the line's window place is known).

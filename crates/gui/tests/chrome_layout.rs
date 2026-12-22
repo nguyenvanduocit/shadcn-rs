@@ -1020,7 +1020,6 @@ fn ratio_tree(e: roxmltree::Node<'_, '_>) -> CaseNode {
             Some(Leaf::Image(gui::layout::ImageMeasure {
                 natural: (number(w), number(h)),
                 sized: (!b.size().width.is_auto(), !b.size().height.is_auto()),
-                compressible: false,
             }))
         }
         "p" => {

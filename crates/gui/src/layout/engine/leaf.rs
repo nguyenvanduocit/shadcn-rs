@@ -107,14 +107,21 @@ pub(super) fn compute_recording(
         Size::ZERO
     };
 
+    // CSS Sizing 3 §5.2.2, a compressible replaced element: in its
+    // min-content width a percentage width or maximum of a containing block
+    // with no width yet is zero. The boxes that hug an image can then
+    // shrink, and the image with them, whatever length its width has.
+    let open =
+        (replaced && known_dimensions.width.is_none() && inputs.width() == AvailableSpace::MinContent).then_some(0.0);
+
     // A content probe ignores the preferred size. Only an intrinsic
     // inline size accepts transferred limits. A known block size gives
     // a preferred width whose automatic minimum can exceed that transfer.
     let set = match sizing_mode {
         SizingMode::ContentSize => known_dimensions,
-        SizingMode::InherentSize => {
-            known_dimensions.or(inputs.resolve(style.size(), calc).maybe_add(box_sizing_adjustment))
-        }
+        SizingMode::InherentSize => known_dimensions.or(inputs
+            .resolve_over(style.size(), open, calc)
+            .maybe_add(box_sizing_adjustment)),
     };
     let preferred = of(style);
     let limits = if sizing_mode == SizingMode::InherentSize || preferred.is_some() {
@@ -122,7 +129,7 @@ pub(super) fn compute_recording(
             style,
             preferred.filter(|_| set == Size::NONE),
             inputs.resolve_min(style.min_size(), calc),
-            inputs.resolve(style.max_size().map(taffy::Dimension::from), calc),
+            inputs.resolve_over(style.max_size().map(taffy::Dimension::from), open, calc),
             box_sizing_adjustment,
         )
     } else {

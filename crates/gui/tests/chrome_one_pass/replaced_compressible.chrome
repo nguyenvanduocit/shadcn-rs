@@ -1,0 +1,43 @@
+# Chrome's boxes for replaced_compressible.html, written by crates/shadcn/verdict/one-pass.mjs: border boxes
+# (x y width height, logical px) in document order, indented by depth; Chrome 145,
+# a 800x600 window at 1x, gui's Inter.
+div 0 0 300 660
+  div 0 0 300 50
+    div 0 0 300 50
+      div 0 0 300 50
+        div 0 0 300 50
+          img 0 0 300 50
+  div 0 50 300 50
+    div 0 50 300 50
+      div 0 50 300 50
+        div 0 50 300 50
+          img 0 50 300 50
+  div 0 100 300 45
+    div 0 100 300 45
+      div 0 100 270 45
+        img 0 100 270 45
+      div 272 100 28 24
+  div 0 145 300 45
+    div 0 145 300 45
+      div 0 145 270 45
+        img 0 145 270 45
+      div 272 145 28 24
+  div 0 190 300 50
+    img 0 190 300 50
+    div 300 190 60 10
+  div 0 240 300 60
+    div 0 240 360 60
+      img 0 240 360 60
+  div 0 300 300 40
+    div 0 300 32 32
+      img 0 300 32 32
+    div 32 300 40 40
+      img 32 300 40 40
+  div 0 340 300 320
+    div 0 340 300 320
+      div 0 340 300 300
+        img 0 340 300 300
+      div 0 640 96 20
+    div 300 340 0 320
+      img 300 340 0 0
+      div 300 340 0 20

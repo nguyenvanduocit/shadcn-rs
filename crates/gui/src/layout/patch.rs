@@ -1623,13 +1623,11 @@ impl LayoutTree {
             }
             Element::Image(n) => {
                 let (w, h) = n.kind.size();
-                let percent = |l: Length| l.relative();
                 (
                     Pending::Image(n.kind.clone()),
                     Some(Leaf::Image(ImageMeasure {
                         natural: (crate::convert::u32_to_f32(w), crate::convert::u32_to_f32(h)),
                         sized: (style.width != Length::Auto, style.height != Length::Auto),
-                        compressible: percent(style.width) || percent(style.max_width),
                     })),
                 )
             }

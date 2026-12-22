@@ -195,9 +195,6 @@ gui_api! {
         /// The style sets its width, height: a definite space on that axis is
         /// that side's size.
         pub sized: (bool, bool),
-        /// Its width or max-width is a percentage: it shrinks to any width, so
-        /// adds nothing to its parent's min-content width (css-sizing-3 §5.2.2).
-        pub compressible: bool,
     }
 }
 
@@ -219,7 +216,6 @@ impl ImageMeasure {
             (Some(w), Some(h)) => (w, h),
             (Some(w), None) => (w, ratio.height(w)),
             (None, Some(h)) => (ratio.width(h), h),
-            (None, None) if self.compressible && available.width == AvailableSpace::MinContent => (0.0, 0.0),
             (None, None) => self.natural,
         }
     }

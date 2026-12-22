@@ -220,11 +220,22 @@ impl<'a> In<'a> {
     }
 
     pub(super) fn resolve(self, size: Size<taffy::Dimension>, calc: fn(*const (), f32) -> f32) -> Size<Option<f32>> {
+        self.resolve_over(size, None, calc)
+    }
+
+    /// [`Self::resolve`], a percentage width taken over `open` when the
+    /// containing block has no width yet.
+    pub(super) fn resolve_over(
+        self,
+        size: Size<taffy::Dimension>,
+        open: Option<f32>,
+        calc: fn(*const (), f32) -> f32,
+    ) -> Size<Option<f32>> {
         use taffy::MaybeResolve as _;
         Size {
             width: size.width.maybe_resolve(
                 if size.width.into_raw().uses_percentage() {
-                    self.parent_width()
+                    self.parent_width().or(open)
                 } else {
                     None
                 },
