@@ -58,6 +58,9 @@ works as it does.
 
 ## Using it
 
+For phone apps, see [Mobile layout](docs/mobile-layout.md) for safe areas, compact
+spacing and checks for excess space on all four edges.
+
 The crates are not on crates.io yet. Depend on them from Git, pinned to a release tag:
 
 ```toml

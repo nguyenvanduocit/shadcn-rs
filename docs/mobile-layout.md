@@ -1,0 +1,44 @@
+# Mobile layout
+
+Start with a full-window background. Keep important text and controls clear of system
+overlays. Treat the remaining space as usable on all four sides.
+
+## Give each inset one owner
+
+- Read `gui::environment::safe_area().unwrap_or_default()` and
+  `gui::environment::window_size()` in tracked layout closures. Use logical points.
+  Recompute when the window, orientation or keyboard changes. The reported bottom
+  inset already accounts for the keyboard.
+- Let the header own the top inset and the footer own the bottom inset. Paint their
+  backgrounds to the screen edges. Count each inset once when sizing the body.
+  If a parent already provides the safe content rectangle, use its dimensions directly.
+- Check left and right independently, including landscape cutouts. A full-width
+  carousel can accidentally repeat its parent's padding on each slide. Keep touch
+  targets generous while removing duplicate wrappers and unnecessary visual padding.
+
+## Budget the whole page
+
+For a dense dashboard, a useful starting point is 2 pt of page padding plus 2 pt on
+each side of a tile. That makes a 4 pt visible outer margin and a 4 pt gap between
+tiles. Count both layers. Keep card interiors readable. Use spacing appropriate to
+the app rather than making these numbers toolkit defaults.
+
+For a fixed header and footer, subtract their measured outer heights from the
+window height. With equal grid rows, divide the remaining height by the number of
+rows and clamp to the minimum readable row height. Allow scrolling only when the
+content needs it. Use the same dimensions for positioning, drawing and previews.
+Avoid an extra bottom spacer when the footer already reserves the home indicator.
+
+## Verify on a phone
+
+Inspect the narrowest supported phone and a taller phone. Compare the first and
+last visible pixels of content against each edge, then test the first, middle and
+last pages, empty states, scrolling lists and the keyboard where applicable.
+Check text, taps and system gestures near the notch and home indicator. A headless
+render with zero insets cannot establish device clearance.
+
+In CarInsight, 12 pt at the page plus 5 pt per tile produced a 17 pt side margin.
+Extra header padding, fixed-height rows and an end spacer also left unused space.
+The revised dashboard uses a 4 pt side margin, a 40 pt title row and a 45 pt
+navigation row, with flexible grid rows. Keep device-specific inset adjustments
+local to the app.

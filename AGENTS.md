@@ -210,6 +210,12 @@ Measurement
   on unsafe global state, such as alien-signals, out of the dependency graph.
   Their source can inform safe implementations.
 
+## Mobile app layouts
+
+When building or reviewing a phone app, follow [mobile layout](docs/mobile-layout.md).
+Check all four edges on every screen. Give each system inset a single owner and avoid
+stacking page, carousel, grid and card spacing. Let short pages fill the available height.
+
 ## Architecture and sources
 
 The unit of incremental work is a node and a phase. A signal read while building,
