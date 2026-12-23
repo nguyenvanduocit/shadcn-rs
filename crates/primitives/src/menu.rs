@@ -310,6 +310,8 @@ struct Level {
     sideways: WorldRefCell<Option<Sideways>>,
     /// What a wrapper does not count as outside.
     veto: WorldRefCell<Option<Veto>>,
+    /// The content's owner is its trigger (not a context menu's area).
+    owner_is_trigger: WorldCell<bool>,
     /// Where this level's content was placed (a submenu's side, for the
     /// grace area; the look's side and origin).
     placed: Signal<Option<Placement>>,
@@ -465,6 +467,7 @@ impl Menu {
                 options,
                 sideways: WorldRefCell::new("a menu level's sideways move", None),
                 veto: WorldRefCell::new("a menu level's veto", None),
+                owner_is_trigger: WorldCell::new("whether a menu level's owner is its trigger", true),
                 placed: Signal::labeled("menu placed", None),
                 pointer: WorldCell::new("a menu level's pointer", (0.0, 0.0)),
                 heading: WorldCell::new("a menu level's pointer heading", None),
@@ -543,6 +546,12 @@ impl Menu {
     pub(crate) fn veto(self, veto: impl Into<gui::Callback<DismissReason, bool>>) {
         let veto = veto.into();
         self.with(|l| l.veto.with_mut(|v| *v = Some(veto)));
+    }
+
+    /// Its content's owner is an area, not a trigger: closing gives focus to
+    /// nothing in it that did not hold it.
+    pub(crate) fn owned_by_area(self) {
+        self.with(|l| l.owner_is_trigger.set(false));
     }
 
     /// Whether this level is open (tracked).
@@ -1231,7 +1240,7 @@ impl Menu {
     /// this layer and its focus scope participate.
     #[must_use]
     pub fn open_content(self, d: Div) -> Div {
-        let (focus, link, labelled, parent, modal, trigger) = self.with(|l| {
+        let (focus, link, labelled, parent, modal, trigger, owner_is_trigger) = self.with(|l| {
             (
                 l.content,
                 l.link,
@@ -1239,6 +1248,7 @@ impl Menu {
                 l.parent,
                 l.options.modal,
                 l.trigger,
+                l.owner_is_trigger.get(),
             )
         });
         let d = link
@@ -1278,6 +1288,7 @@ impl Menu {
                         .trapped(modal)
                         .cycle(false)
                         .auto_focus(AutoFocus::Keep)
+                        .owner_is_trigger(owner_is_trigger)
                         .return_to(trigger),
                 )
                 .on_dismiss(move |r| self.dismissed(r)),

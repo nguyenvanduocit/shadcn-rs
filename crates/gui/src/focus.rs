@@ -1493,6 +1493,11 @@ pub struct FocusScope {
     /// drawer's trigger (reka's `PopoverContent` and `DrawerContent` focus
     /// their trigger, not what held focus as they opened).
     pub return_to: Option<FocusHandle>,
+    /// Its owner is what opened it, a trigger: with nothing else to give
+    /// focus back to, the owner's first focusable node takes it, else its
+    /// nearest focusable ancestor. Off, nothing holds focus then: what is
+    /// focusable in a context menu's area was not chosen.
+    pub owner_is_trigger: bool,
 }
 
 impl FocusScope {
@@ -1505,6 +1510,7 @@ impl FocusScope {
             auto_focus: AutoFocus::First,
             restore: true,
             return_to: None,
+            owner_is_trigger: true,
         }
     }
 
@@ -1530,6 +1536,16 @@ impl FocusScope {
     #[must_use]
     pub const fn restore(self, restore: bool) -> Self {
         Self { restore, ..self }
+    }
+
+    /// Choose whether focus with nowhere else to go back to goes to the
+    /// scope's owner.
+    #[must_use]
+    pub const fn owner_is_trigger(self, owner_is_trigger: bool) -> Self {
+        Self {
+            owner_is_trigger,
+            ..self
+        }
     }
 
     /// Give focus back to `to` as it closes, when `to` is there; else as
@@ -2088,11 +2104,13 @@ impl FocusManager {
                 continue;
             }
             let live = |id: &FocusId| node_of(frame, *id).is_some_and(|i| !stack.blocked(frame, i));
-            let to = c
-                .targets()
-                .find(live)
-                .or_else(|| c.owner.and_then(|o| near_owner(frame, stack, o)));
-            // Nowhere to give it back to (its opener went with it): left
+            let to = c.targets().find(live).or_else(|| {
+                c.owner
+                    .filter(|_| c.scope.owner_is_trigger)
+                    .and_then(|o| near_owner(frame, stack, o))
+            });
+            // Nowhere to give it back to (its opener went with it, or
+            // nothing held it and its owner is no trigger): left
             // where it was, gone, for an enclosing trap's rule below to take
             // back inside it, else for the fixup at the end to drop.
             if to.is_some() {

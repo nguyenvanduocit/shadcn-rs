@@ -23,7 +23,8 @@
 //! - **Content**: the [`Menu`]'s, modal by default, and unnamed (reka gives
 //!   it no `aria-labelledby`: there is no trigger to name it).
 //! - **Closing** gives focus back to what held it before it opened (the
-//!   engine's focus scope); after a press outside a menu that is not modal,
+//!   engine's focus scope), and to nothing when nothing held it: the area is
+//!   no trigger, so what is focusable in it takes none; after a press outside a menu that is not modal,
 //!   focus stays where the press put it.
 //! - A disabled area opens nothing.
 //! - A secondary press on another context menu's area while one is open
@@ -85,6 +86,7 @@ impl ContextMenu {
             },
         );
         menu.veto(move |reason: gui::DismissReason| me.inside(&reason));
+        menu.owned_by_area();
         me
     }
 

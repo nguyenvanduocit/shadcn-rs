@@ -146,8 +146,8 @@ of its Tab stops.
 
 ### Focus scopes
 
-`FocusScope { trapped, cycle, auto_focus, restore }`. The defaults are not trapped, cycling, `AutoFocus::First` and
-restoring.
+`FocusScope { trapped, cycle, auto_focus, restore, return_to, owner_is_trigger }`. The defaults are not trapped,
+cycling, `AutoFocus::First`, restoring, and an owner that is a trigger.
 
 - **Opening.**
   - When a scope opens and focus is not already in it, focus goes to one of:
@@ -168,7 +168,8 @@ restoring.
   subtree, as a portal placed at the trigger would be.
 - **Returning focus.** When a scope closes with `restore` set, focus goes back if the focused node went with the
   scope or is below a modal. It goes back to what held focus as the scope opened, or, if that node is gone, to the
-  first focusable node of the owner (its trigger), else to the nearest focusable ancestor. "What held focus as it
+  first focusable node of the owner (its trigger), else to the nearest focusable ancestor. A scope whose owner is no
+  trigger (`owner_is_trigger` off: a context menu's area) leaves nothing focused instead. "What held focus as it
   opened" means focus as the previous frame left it whenever the scope's own code moved focus inside it in the frame
   it opened (a menu focuses its content).
 - **Focus taken elsewhere is not taken back.** Focus is not returned in these cases:

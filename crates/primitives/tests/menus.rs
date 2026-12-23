@@ -1116,6 +1116,19 @@ fn the_context_menu_key_opens_it_on_its_first_item() {
 }
 
 #[test]
+fn a_context_menu_opened_with_nothing_focused_leaves_nothing_focused() {
+    // The area is no trigger: what is focusable in it was not chosen, and
+    // Space would press it.
+    let (mut s, c) = context_menu();
+    s.secondary_click(120.0, 120.0);
+    s.settle().expect("settled");
+    assert!(c.open.get_untracked());
+    plain(&mut s, NamedKey::Escape);
+    assert!(!c.open.get_untracked());
+    assert_eq!(s.read(gui::focus::focused), None, "nothing in the area takes focus");
+}
+
+#[test]
 fn what_a_screen_reader_is_told_of_a_context_menu() {
     let (mut s, _c) = context_menu();
     s.secondary_click(150.0, 150.0);
