@@ -1,6 +1,7 @@
 # 0010. `gui` is debugged from the command line
 
-Status: accepted, 2026-11-20; commands extended by ADR-0023 (`counters`, `paints`, `hangs`, memory by owner). Extends ADR-0008 (what a frame measures) and ADR-0009 (the accessibility tree).
+Status: accepted, 2026-11-20; commands extended by ADR-0023 (`counters`, `paints`, `hangs`, memory by owner)
+and D497 (`strip`, `comments`). Extends ADR-0008 (what a frame measures) and ADR-0009 (the accessibility tree).
 
 ## Context
 
@@ -58,6 +59,17 @@ Option 3. The user asked for it: "only the CLI, as complete as possible, so an a
   memory, the heap and cached images; nodes, components (named nodes), signals, computed values and effects. It paints
   again once a second while shown, so CPU and memory move when nothing else does. `process` reads CPU time and resident
   memory through `cpu-time` and `memory-stats` (MIT/Apache-2.0, safe APIs; the workspace forbids `unsafe`).
+- **A motion is one picture** (D497). An agent sees stills. Headless `strip PATH [SEL]` steps the scripted clock and
+  puts the page (or the part SEL moves through) as it was on each step on one labelled sheet. The sheet is laid out by
+  gui itself, in a `Scenario` on its own thread, since the clock is per thread and the page's must not go back. A live
+  window's clock is not the devtools' to step, so `strip` is headless only.
+- **A person points and says** (D497). On an attached window Shift+F12 outlines the node under the pointer, a click
+  picks it, and what is typed is a comment on it. `comments [--after=N]` answers with the text, the node, those it sits
+  in, what takes a click there, and a screenshot taken as the node was picked. Each is also written to stderr. The
+  outline and the box are drawn over the frame, not mounted in the app's tree. The app gets no key or press
+  meanwhile, so its focus, open menus and hover stay as they are to be commented on. It is not the inspector panel
+  option 1 turned down: it shows no state, and only takes what a person has to say. The box edits at the end of its
+  text only (typing, an input method, Backspace, undo and redo); it has no caret movement, selection or paste.
 - **The docs example exposes it**: `--inspect <page|docs> [--size=WxH --scale=N] [-e CMD]…` (else stdin, `#`
   comments), `--serve [--hud]`, `--attach [--socket=PATH] [CMD…]`. A failed command prints `error: …`, and the run
   exits with 1.
@@ -73,6 +85,7 @@ Option 3. The user asked for it: "only the CLI, as complete as possible, so an a
 - A live window that attaches keeps 120 frame reports (a layout diff each), and records the reactive trace every frame.
   A window that does not attach keeps only frame times, as before.
 - The HUD paints once a second while shown. Hidden, it costs nothing.
+- An input recording of a window holds what was typed into comments as well, and a replay gives it to the app.
 - Attaching needs Unix sockets. On Windows the window says so on stderr, and the headless session still works.
 
 ## Found by the stress scenes

@@ -216,6 +216,21 @@ When building or reviewing a phone app, follow [mobile layout](docs/mobile-layou
 Check all four edges on every screen. Give each system inset a single owner and avoid
 stacking page, carousel, grid and card spacing. Let short pages fill the available height.
 
+## Seeing the UI
+
+Look at what you change through `gui::devtools`, a plain-text command line (`help` lists every command;
+[README](crates/shadcn/README.md), [ADR-0010](docs/adr/0010-gui-is-debugged-from-the-command-line.md)).
+`D="cargo run -q -p shadcn --example docs --"`:
+
+- **A still:** `$D --inspect dialog -e 'click "Open Dialog"' -e 'screenshot PATH'`, then look at the PNG.
+- **A motion:** `$D --inspect dialog -e 'motion play' -e 'click "Open Dialog"' -e 'strip PATH --every=40'` puts its
+  frames on one labelled PNG. Use it for any change to a transition or animation; one screenshot does not show it.
+  Headless only.
+- **What the user points at:** when the user says they commented in a running app, run `$D --attach comments`
+  (`--after=N` for those after number N). Each has their words, the node, those it sits in and a screenshot with it
+  outlined. The user makes one with Shift+F12, a click on the node, the text, and Enter, in an app started with
+  `$D --serve`, `GUI_DEVTOOLS=1` or `DebugTools.attach`. Nothing announces a new comment: ask for them.
+
 ## Architecture and sources
 
 The unit of incremental work is a node and a phase. A signal read while building,

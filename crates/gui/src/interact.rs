@@ -5073,7 +5073,7 @@ enum EditOp<'k> {
 
 /// Whether `ev` undoes (`Some(false)`) or does again (`Some(true)`): ⌘Z and
 /// ⇧⌘Z on macOS; Ctrl+Z, and Ctrl+Shift+Z or Ctrl+Y, elsewhere.
-fn undoes(ev: &KeyEvent) -> Option<bool> {
+pub(crate) fn undoes(ev: &KeyEvent) -> Option<bool> {
     let Key::Character(c) = &ev.key else { return None };
     if !ev.modifiers.primary() || ev.modifiers.alt {
         return None;
@@ -5085,7 +5085,7 @@ fn undoes(ev: &KeyEvent) -> Option<bool> {
 }
 
 /// The text `ev` types into an input, if it types any.
-fn typed(ev: &KeyEvent) -> Option<&str> {
+pub(crate) fn typed(ev: &KeyEvent) -> Option<&str> {
     ev.text
         .as_deref()
         .filter(|s| !s.is_empty() && !s.chars().any(char::is_control))

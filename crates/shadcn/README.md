@@ -224,12 +224,25 @@ $D --attach -e 'click Button' -e 'screenshot target/now.png' -e memory
 | Inspect | `tree [SEL] [--depth=N]`, `components`, `node SEL`, `find TEXT`, `at X Y`, `a11y`, `focus`, `signals [FILTER]`, `signal ID\|LABEL`, `set ID\|LABEL VALUE`, `graph` |
 | Measure | `report [N]`, `perf`, `memory` (heap per process and thread, memory by owner), `counters [N]` (per phase), `paints`, `hangs`, `diff`, `bench [N]` and `monkey [N]` (headless) |
 | Act | `click`, `rclick`, `hover`, `leave`, `reveal`, `drag`, `wheel DY [SEL]`, `type TEXT`, `press KEYS…` (`enter`, `shift+tab`, `cmd+k`), `activate`, `focus SEL`, `setvalue SEL TEXT` |
-| Frames | `frame`, `screenshot PATH [--overlay]`, and headless `wait MS`, `rest`, `size W H` |
+| Frames | `frame`, `screenshot PATH [--overlay]`, and headless `wait MS`, `rest`, `size W H`, `strip PATH [SEL] [--frames=N] [--every=MS]` |
+| Comments | `comments [--after=N]` (attached) |
 
 `monkey [N] [--seed=S]` (headless) sends N seeded random clicks, keys, text,
 scrolls and waits, and after each one checks for a panic, a failed layout, a slow
 frame and what the heap kept. `click`, `hover` and `drag` scroll their node into
 view first, as `reveal SEL` does.
+
+`strip` (headless) draws a motion as one PNG: the page now and on the frames
+after, each labelled with its time. Play the motion, act, then take the strip:
+
+```sh
+$D --inspect dialog -e 'motion play' -e 'click "Open Dialog"' -e 'strip target/open.png --every=40'
+```
+
+In a window that answers devtools commands, Shift+F12 turns commenting on. Click
+a node, type what is wrong with it and press Enter. `comments` answers with what
+was typed, the node, the nodes it sits in and a screenshot with it outlined, and
+the app writes each comment to stderr. Shift+F12 or Esc ends it.
 
 ### Stress scenes
 

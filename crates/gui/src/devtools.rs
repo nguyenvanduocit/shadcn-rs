@@ -14,6 +14,9 @@
 //! `help` lists every command. Output is plain text, one fact per line, with
 //! nodes named by their path (`@0/1/k3`) so the next command can reuse it.
 
+mod comment;
+mod strip;
+
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -33,6 +36,8 @@ use crate::process;
 use crate::random::Rng;
 use crate::reactive;
 use crate::window::Input;
+
+pub(crate) use comment::{Comments, Taken};
 
 /// The devtools' reader of laid-out geometry ([`crate::layout::Sight`]):
 /// what they report and where they bring a node into view.
@@ -93,6 +98,12 @@ Measure
                              seeded so a run repeats; reports panics, failed layouts, slow frames and
                              what the heap kept, with the steps that led there
 
+Comments (live: the person at the window says what is wrong with what they see)
+  comments [--after=N]       those made after number N (default 0, all): what was typed, the node
+                             pointed at and those it sits in, and a screenshot with it outlined.
+                             In the window, Shift+F12, click a node, type, Enter (Shift+Enter
+                             a new line); Shift+F12 or Esc ends it. Each is written to the app's stderr too
+
 Act (each draws the next frame and prints its report)
   instances                  mounted instances and their structure sources
   click SEL                  press and release at the node's centre
@@ -116,6 +127,11 @@ Act (each draws the next frame and prints its report)
 Frames and time
   frame                      draw a frame and print its report
   screenshot PATH [--overlay]  write the next frame as PNG (with the debug overlay)
+  strip PATH [SEL] [--frames=N] [--every=MS]
+                             (headless) a motion as one PNG: the page now and on the frames
+                             after, MS apart (default 8 frames, 50 ms; at most 24), each labelled
+                             with its time; with SEL, only where that node goes. `motion play`,
+                             the act, then this
   wait MS                    (headless) let MS milliseconds pass, timers and motion included
   rest                       (headless) run due timers and motion until the page is still
   size W H                   (headless) resize the window to W x H logical pixels
@@ -403,6 +419,8 @@ pub(crate) enum Done {
     Frame,
     /// Write the next frame to `path`.
     Screenshot { path: PathBuf, overlay: bool },
+    /// The comments made on the window after this number ([`Comments`]).
+    Comments { after: usize },
     /// A command only a [`Session`] runs (time, size, bench).
     Headless(Vec<String>),
     /// Sample the node `sel` names on each of the next `frames` frames
@@ -656,7 +674,13 @@ fn execute_one(target: &mut dyn Target, log: &FrameLog, words: &[String]) -> Res
                 other => return Err(format!("touch {other}: expected down, move or up")),
             };
             let (x, y, at) = aim!(arg(1, "down|move|up SEL")?);
-            let finger = crate::events::TouchEvent { id: 1, kind: crate::layer::PointerKind::Touch, phase, x, y };
+            let finger = crate::events::TouchEvent {
+                id: 1,
+                kind: crate::layer::PointerKind::Touch,
+                phase,
+                x,
+                y,
+            };
             let out = target.send(Input::Touch(finger));
             Ok(Done::Acted(format!("{at}\n{}", handled(&out))))
         }
@@ -747,7 +771,15 @@ fn execute_one(target: &mut dyn Target, log: &FrameLog, words: &[String]) -> Res
                 frames,
             })
         }
-        "wait" | "rest" | "size" | "insets" | "bench" | "monkey" | "motion" => Ok(Done::Headless(words.to_vec())),
+        "comments" => {
+            let (flags, _) = flags(args);
+            Ok(Done::Comments {
+                after: flag_num(&flags, "after")?.unwrap_or(0),
+            })
+        }
+        "wait" | "rest" | "size" | "insets" | "bench" | "monkey" | "motion" | "strip" => {
+            Ok(Done::Headless(words.to_vec()))
+        }
         other => Err(format!("unknown command {other:?}; `help` lists them")),
     }
 }
@@ -2345,6 +2377,7 @@ impl Session {
                     pixmap.height()
                 ))
             }
+            Done::Comments { .. } => Err("comments: made on a live window only".to_owned()),
             Done::Headless(words) => self.headless(&words),
             Done::Record { sel, frames } => self.record(sel, frames),
         }
@@ -2405,17 +2438,24 @@ impl Session {
             }
             "insets" => {
                 let n = |i: usize| -> Result<f32, String> { arg(i)?.parse::<f32>().map_err(|e| e.to_string()) };
-                let edges = crate::Edges { top: n(0)?, right: n(1)?, bottom: n(2)?, left: n(3)? };
+                let edges = crate::Edges {
+                    top: n(0)?,
+                    right: n(1)?,
+                    bottom: n(2)?,
+                    left: n(3)?,
+                };
                 let keyboard = if args.len() > 4 { n(4)? } else { 0.0 };
                 let none = edges.top == 0.0 && edges.right == 0.0 && edges.bottom == 0.0 && edges.left == 0.0;
                 self.scenario.insets((!none).then_some(edges), keyboard);
-                self.draw().map(|r| format!("insets {edges:?} keyboard {keyboard}\n{r}"))
+                self.draw()
+                    .map(|r| format!("insets {edges:?} keyboard {keyboard}\n{r}"))
             }
             "bench" => {
                 let n = args.first().map(|s| count(s)).transpose()?.unwrap_or(60);
                 Ok(perf_of(&self.bench(n)?))
             }
             "monkey" => self.monkey(args),
+            "strip" => self.strip(args),
             "motion" => match arg(0)? {
                 "play" => {
                     self.scenario.play_motion();
@@ -3011,6 +3051,7 @@ pub(crate) struct Attached {
     again: std::rc::Rc<std::cell::RefCell<Vec<Rerun>>>,
     /// `record`s under way, sampled as frames are presented.
     recording: Vec<Recording>,
+    pub(crate) comments: Comments,
 }
 
 /// How often a live `record` looks for a newly presented frame: under a
@@ -3156,6 +3197,7 @@ impl Attached {
                     due = true;
                     self.waiting.push((req, String::new(), Some((path, overlay))));
                 }
+                Ok(Done::Comments { after }) => drop(req.answer.send(self.comments.told(after))),
                 Ok(Done::Headless(w)) => drop(req.answer.send(format!(
                     "error: {} runs only headless (a live window keeps its own time and size)",
                     w.first().map_or("", String::as_str)

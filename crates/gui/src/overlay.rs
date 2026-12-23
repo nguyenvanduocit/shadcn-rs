@@ -27,6 +27,7 @@ const RESIZED: u32 = 0x00fa_b387;
 const REPAINTED: u32 = 0x0089_b4fa;
 const REMOVED: u32 = 0x00f3_8ba8;
 const HOVER: u32 = 0x00cb_a6f7;
+const COMMENTED: u32 = 0x00f9_7316;
 const LABEL_BG: u32 = 0x0011_111b;
 const LABEL_TEXT: u32 = 0x00cd_d6f4;
 const LABEL_PAD: f32 = 6.0;
@@ -54,6 +55,21 @@ pub(crate) struct Overlay<'a> {
     /// Where this frame's paint recorded again or only moved what it kept.
     pub painted: &'a [Repaint],
 }
+
+/// What is drawn while the person at the window comments on what it shows
+/// ([`crate::devtools`]).
+pub(crate) struct CommentView {
+    /// How many comments were sent.
+    pub sent: usize,
+    /// The node under the pointer or picked, and what it is.
+    pub node: Option<(Bounds, String)>,
+    /// What is typed about the node picked.
+    pub typed: Option<String>,
+}
+
+/// The comment box: its width, and its room inside.
+const COMMENT_WIDTH: f32 = 320.0;
+const COMMENT_PAD: f32 = 10.0;
 
 fn change_color(change: &Change) -> u32 {
     match change {
@@ -172,6 +188,123 @@ pub(crate) fn record_overlay(size: (u32, u32), scale: f32, text: &mut TextSystem
     }
     scene.push(items);
     scene
+}
+
+/// Record the outline of a node picked, for the screenshot of a comment on it.
+pub(crate) fn record_outline(size: (u32, u32), scale: f32, node: Bounds) -> Scene {
+    let mut scene = Scene::new(size, scale, None);
+    let mut items = Vec::new();
+    let mut target = Target {
+        items: &mut items,
+        scale,
+        size,
+        cull: None,
+        snap: true,
+    };
+    stroke(&mut target, node.outset(2.0), 2.0, Color::hex(COMMENTED));
+    scene.push(items);
+    scene
+}
+
+/// Record `view`: the node outlined, the box its comment is typed in beside
+/// it, and what the keys do; and where the box is.
+pub(crate) fn record_comment(
+    size: (u32, u32),
+    scale: f32,
+    text: &mut TextSystem,
+    view: &CommentView,
+) -> (Scene, Option<Bounds>) {
+    let mut scene = Scene::new(size, scale, None);
+    let viewport = scene.logical_size();
+    let mut items = Vec::new();
+    let mut target = Target {
+        items: &mut items,
+        scale,
+        size,
+        cull: None,
+        snap: true,
+    };
+    let mut area = None;
+    if let Some((bounds, label)) = &view.node {
+        target.fill_rect(*bounds, Color::hex(COMMENTED).opacity(0.12));
+        stroke(&mut target, bounds.outset(2.0), 2.0, Color::hex(COMMENTED));
+        let below = (bounds.x, bounds.bottom() + 6.0);
+        if let Some(typed) = &view.typed {
+            area = Some(comment_box(&mut target, text, typed, *bounds, viewport));
+        } else {
+            chip(&mut target, text, label, below, viewport, None);
+        }
+    }
+    let keys = if view.typed.is_some() {
+        "Enter sends, Esc drops it"
+    } else {
+        "click a node, Esc ends"
+    };
+    let help = format!("Commenting  {keys}  {} sent", view.sent);
+    chip(
+        &mut target,
+        text,
+        &help,
+        (0.0, viewport.1),
+        viewport,
+        Some(Color::hex(COMMENTED)),
+    );
+    scene.push(items);
+    (scene, area)
+}
+
+/// Draw `typed` and its caret in a box below `node`, or above it where the
+/// window ends; where the box is.
+fn comment_box(
+    target: &mut Target<'_>,
+    text: &mut TextSystem,
+    typed: &str,
+    node: Bounds,
+    viewport: (f32, f32),
+) -> Bounds {
+    let t = ResolvedText {
+        size: 14.0,
+        line_height: 20.0,
+        ..ResolvedText::root(Color::hex(LABEL_TEXT))
+    };
+    let (shown, ink) = if typed.is_empty() {
+        ("What should change?", t.color.opacity(0.6))
+    } else {
+        (typed, t.color)
+    };
+    let caret = Color::hex(COMMENTED);
+    let t = ResolvedText { color: ink, ..t };
+    let width = COMMENT_WIDTH.min(viewport.0);
+    let wrap = Some(width - COMMENT_PAD * 2.0);
+    let height = text.measure(shown, &t, wrap).1 + COMMENT_PAD * 2.0;
+    let below = node.bottom() + 8.0;
+    let y = if below + height <= viewport.1 {
+        below
+    } else {
+        (node.y - 8.0 - height).max(0.0)
+    };
+    let b = Bounds {
+        x: node.x.min(viewport.0 - width).max(0.0),
+        y,
+        width,
+        height,
+    };
+    target.fill_rect(b, Color::hex(LABEL_BG));
+    stroke(target, b, 1.0, Color::hex(COMMENTED));
+    let origin = (b.x + COMMENT_PAD, b.y + COMMENT_PAD);
+    text.draw(target, shown, &t, wrap, origin, 1.0);
+    // Typing goes on at the end alone.
+    let at = text.caret(typed, &t, wrap, typed.len());
+    target.fill_rect(
+        Bounds {
+            x: origin.0 + at.x,
+            y: origin.1 + at.y,
+            width: 2.0,
+            height: at.height,
+        },
+        caret,
+    );
+    b
 }
 
 /// Record `lines` on chips stacked in the window's top-right corner, and

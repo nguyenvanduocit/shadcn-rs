@@ -17,7 +17,7 @@ use crate::color::Color;
 use crate::component::Root;
 use crate::compositor::{Compose, Headless, MainFrame, Presented, Shown};
 use crate::convert::u32_to_f32;
-use crate::devtools::Attached;
+use crate::devtools::{Attached, Comments, Taken};
 use crate::edit::Preedit;
 use crate::element::{Element, IntoElement};
 use crate::events::{ImeEvent, Key, KeyEvent, Modifiers, NamedKey};
@@ -28,7 +28,7 @@ use crate::interact::{self, ImeTarget, InputState, Outcome};
 use crate::layout::{Frame, LayoutTree};
 use crate::mailbox;
 use crate::motion::Motion;
-use crate::overlay::{Overlay, record_hud, record_overlay};
+use crate::overlay::{CommentView, Overlay, record_comment, record_hud, record_outline, record_overlay};
 use crate::paint::Painter;
 use crate::profile::wire::Stamp;
 use crate::reactive::{self, RenderNode};
@@ -136,6 +136,8 @@ pub struct Pipeline {
     background: Color,
     /// The frame HUD as last painted, drawn over every commit until the next.
     hud: Option<Scene>,
+    /// The comment being made on what the window shows, over the rest.
+    comment: Option<Scene>,
     input_state: InputState,
     /// The changes of the last frame that changed something.
     diff: LayoutDiff,
@@ -340,6 +342,7 @@ impl Pipeline {
             resend: false,
             background: Color::WHITE,
             hud: None,
+            comment: None,
             input_state: InputState::default(),
             diff: LayoutDiff::default(),
             frames: 0,
@@ -2007,10 +2010,28 @@ impl Pipeline {
     }
 
     /// What is drawn over the frame: the debug overlay when shown, the HUD
-    /// as last painted over it.
+    /// as last painted over it, and over both the comment being made.
     fn overlays(&mut self, size: (u32, u32), scale: f32) -> Option<Scene> {
         let debug = self.overlay.then(|| self.overlay_scene(size, scale));
-        merge(debug, self.hud.as_ref())
+        merge(merge(debug, self.hud.as_ref()), self.comment.as_ref())
+    }
+
+    /// Draw `view` over the next frame and every one after it until told
+    /// otherwise; where its box is. It goes with the frame's commit, which
+    /// takes the faces its text needs to the renderer.
+    fn record_comment(&mut self, view: Option<&CommentView>) -> Option<crate::Bounds> {
+        let (size, scale) = (self.painter.scene().size, self.painter.scene().scale);
+        let (scene, area) = view
+            .map(|v| record_comment(size, scale, &mut self.text, v))
+            .map_or((None, None), |(s, a)| (Some(s), a));
+        self.comment = scene;
+        area
+    }
+
+    /// The last frame read back from `target` with `node` outlined.
+    fn capture_outlined(&mut self, target: &mut dyn Compose, node: crate::Bounds) -> Option<Pixels> {
+        let (size, scale) = (self.painter.scene().size, self.painter.scene().scale);
+        target.capture(Some(record_outline(size, scale, node)))
     }
 
     /// Paint `lines` as the frame HUD over the last frame and every one
@@ -2555,6 +2576,7 @@ impl WindowHandler for Live {
         if let Some(attached) = &mut self.attached {
             let pipeline = &mut self.pipeline;
             attached.drawn(report, &mut |overlay| pipeline.capture(target, overlay));
+            attached.comments.drawn(size);
         }
         if self.hud {
             let components = self.pipeline.frame().walk().filter(|n| n.name.is_some()).count();
@@ -2595,6 +2617,30 @@ impl WindowHandler for Live {
     }
 
     fn input(&mut self, input: Input, presented: &Shown) -> bool {
+        // While the person at the window comments on it, their input is the
+        // comment's (Shift+F12, a window with devtools only).
+        if let Some(attached) = &mut self.attached {
+            let comments = &mut attached.comments;
+            if comments.on() || Comments::toggles(&input) {
+                let taken = self
+                    .pipeline
+                    .turn(|p| {
+                        let shown = p.on_screen(presented);
+                        comments.input(&input, p.frame(), &shown)
+                    })
+                    .unwrap_or(Taken::Yes);
+                match taken {
+                    Taken::No => {}
+                    // What it changed is drawn over the frame as the loop idles.
+                    Taken::Yes | Taken::Off(None) => return false,
+                    Taken::Off(Some(pointer)) => {
+                        let out = self.pipeline.input_shown(pointer, presented);
+                        return out.redraw || crate::component::take_due();
+                    }
+                }
+            }
+            comments.follow(&input);
+        }
         if let Input::Key(ev) = &input
             && !ev.repeat
             && ev.is(NamedKey::F12)
@@ -2634,10 +2680,16 @@ impl WindowHandler for Live {
     }
 
     fn cursor(&self) -> Cursor {
+        if self.attached.as_ref().is_some_and(|a| a.comments.on()) {
+            return Cursor::Default;
+        }
         self.pipeline.cursor()
     }
 
     fn ime_target(&mut self) -> Option<ImeTarget> {
+        if let Some(a) = self.attached.as_ref().filter(|a| a.comments.on()) {
+            return a.comments.ime_target();
+        }
         self.pipeline.ime_target()
     }
 
@@ -2766,6 +2818,19 @@ impl WindowHandler for Live {
             // What a command wrote shows in the frame it waits for.
             self.pipeline.stale |= crate::component::take_due();
             wake.redraw = true;
+        }
+        // The comment being made: the frame its node was picked on, before
+        // the box is drawn over it, then the box.
+        if let Some(attached) = &mut self.attached {
+            let (pipeline, comments) = (&mut self.pipeline, &mut attached.comments);
+            if let Some(node) = comments.wants_shot() {
+                comments.shot(pipeline.capture_outlined(target, node));
+            }
+            if let Some(view) = comments.redraw() {
+                let area = pipeline.record_comment(view.as_ref());
+                comments.placed(area);
+                wake.redraw = true;
+            }
         }
         // A `record` samples the frames the compositor presents: the loop
         // wakes to look, and asks for no frame of its own.
@@ -6433,5 +6498,72 @@ mod tests {
                 .collect()
         };
         assert_eq!(boxes(s.pipeline.last_diff()), boxes(&whole));
+    }
+
+    /// The box a comment is typed in is drawn over the frame, beside the node
+    /// it is about and inside the window, and leaves nothing behind.
+    #[test]
+    fn a_comment_is_typed_beside_its_node_and_inside_the_window() -> Result<(), ScenarioError> {
+        let mut s = Scenario::measuring(
+            || {
+                crate::div()
+                    .size(pct(100.0))
+                    .padding(24.0)
+                    .background(crate::Color::WHITE)
+                    .child(crate::element::text("Order total"))
+                    .into_element()
+            },
+            480,
+            240,
+            2.0,
+        )?;
+        s.settle()?;
+        let plain = s.shot(false)?;
+        let mut over = |node: crate::Bounds, typed: Option<&str>| -> Result<_, ScenarioError> {
+            let view = CommentView {
+                sent: 1,
+                node: Some((node, "@0/0 Text \"Order total\"".to_owned())),
+                typed: typed.map(str::to_owned),
+            };
+            let area = s.pipeline.record_comment(Some(&view));
+            s.pipeline.act("comment", || {});
+            s.settle()?;
+            let scene = s.pipeline.overlays((960, 480), 2.0);
+            Ok((area, Compose::capture(&mut s.headless, scene).expect("the frame")))
+        };
+        let node = |y| crate::Bounds {
+            x: 24.0,
+            y,
+            width: 432.0,
+            height: 24.0,
+        };
+        let (none, _) = over(node(24.0), None)?;
+        assert_eq!(none, None, "no box until a node is picked");
+        let (below, shot) = over(
+            node(24.0),
+            Some("make this bolder, đậm hơn một chút so với các dòng bên dưới"),
+        )?;
+        let below = below.expect("a box");
+        assert!(below.y >= 48.0 && below.height > 50.0, "below it, two lines: {below}");
+        assert_ne!(shot.data(), plain.data());
+        // The keys are said in a face the page itself never draws.
+        let bright = |y: u32| {
+            (0..700)
+                .filter(|&x| shot.pixel(x, y).is_some_and(|p| p[0] > 150))
+                .count()
+        };
+        assert!((440..475).map(bright).sum::<usize>() > 200, "the help is readable");
+        let (above, _) = over(node(200.0), Some("x"))?;
+        let above = above.expect("a box");
+        assert!(
+            above.bottom() <= 200.0 && above.y >= 0.0,
+            "above it at the end: {above}"
+        );
+        s.pipeline.record_comment(None);
+        assert!(
+            s.pipeline.overlays((960, 480), 2.0).is_none(),
+            "nothing left over the frame"
+        );
+        Ok(())
     }
 }
