@@ -465,7 +465,7 @@ fn mode_steps(seed: u64) {
         assert_eq!(actual.read_only, mode & 1 != 0);
         assert_eq!(*multiline, mode & 2 != 0);
         assert_eq!(actual.input_type == InputType::Password, mode & 4 != 0);
-        assert_eq!(placeholder, &mode.to_string());
+        assert_eq!(**placeholder, *mode.to_string());
     }
     // A deliberately stale mode in an otherwise identical frame must be detected.
     let original = node(&s);

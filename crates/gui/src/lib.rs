@@ -139,8 +139,8 @@ pub mod text {
 
     #[cfg(not(any(test, feature = "testing")))]
     pub use crate::text_engine::{
-        Coverage, GlyphContent, GlyphKey, GlyphUpdate, Glyphs, LineBox, OBJECT, RangeRect, Step, TextRef, TextSystem,
-        logical, physical, physical_pos, readable, settings,
+        ColorRun, Coverage, GlyphContent, GlyphKey, GlyphUpdate, Glyphs, LineBox, LineColors, OBJECT, RangeRect, Step,
+        TextRef, TextSystem, logical, physical, physical_pos, readable, settings,
     };
 
     #[cfg(not(any(test, feature = "testing")))]
@@ -205,7 +205,7 @@ pub use style::{
     Shadows, Sticky, Stop, StopColor, Stops, Style, TextAlign, TextStyle, Track, Tracks, WrapStyle, pct, px,
 };
 pub use styled::{Fluent, Styled};
-pub use text::{LineBox, RangeRect, TextRef};
+pub use text::{ColorRun, LineBox, LineColors, RangeRect, TextRef};
 pub use value::Preset;
 
 /// The traits a component file needs in scope, and the values its setters take.

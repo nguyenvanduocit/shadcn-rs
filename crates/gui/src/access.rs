@@ -1688,7 +1688,7 @@ fn inputs_of<'f>(
             ..
         } => {
             inputs.value = Some(Cow::Borrowed(&*edit.text));
-            inputs.placeholder = (!placeholder.is_empty()).then_some(Cow::Borrowed(placeholder.as_str()));
+            inputs.placeholder = (!placeholder.is_empty()).then_some(Cow::Borrowed(&**placeholder));
             inputs.read_only = mode.read_only;
             inputs.selection = Some((edit.anchor, edit.caret));
             // Its runs are in its content's space as laid out unscrolled:

@@ -674,7 +674,7 @@ pub(crate) fn find_text_in<'a>(nodes: impl Iterator<Item = &'a FrameNode>, text:
     nodes.filter(|r| !r.look.invisible).find(|r| match &r.content {
         Content::Text { content, .. } => **content == *text,
         Content::Input { edit, placeholder, .. } => {
-            *edit.text == *text || (edit.text.is_empty() && placeholder == text)
+            *edit.text == *text || (edit.text.is_empty() && **placeholder == *text)
         }
         Content::Icon { .. } | Content::Figures(_) | Content::Drawn(_) | Content::Image { .. } | Content::None => false,
     })

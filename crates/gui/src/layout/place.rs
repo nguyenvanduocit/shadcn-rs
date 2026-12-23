@@ -1000,6 +1000,7 @@ impl LayoutTree {
                 placeholder: input.placeholder.clone(),
                 placeholder_color: input.placeholder_color.unwrap_or(ex.text.color.opacity(0.5)),
                 selection_color: input.selection_color.unwrap_or(Color::hex(0x0003_66d6).opacity(0.3)),
+                line_colors: input.line_colors.clone(),
                 text: ex.text.clone(),
                 focused: ex.focus_id.is_some() && ex.focus_id == state.focused,
                 multiline: input.multiline,

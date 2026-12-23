@@ -573,11 +573,13 @@ pub enum Content {
         /// The byte range of `edit.text` an input method is composing.
         preedit: Option<(usize, usize)>,
         /// Text displayed when the input has no value.
-        placeholder: String,
+        placeholder: Arc<str>,
         /// Tint used for placeholder text.
         placeholder_color: Color,
         /// Highlight colour for the selected range.
         selection_color: Color,
+        /// Colours of the value's lines, in place of the text's own.
+        line_colors: Option<crate::LineColors>,
         /// Typography used to shape and position the displayed text.
         text: ResolvedText,
         /// Whether the field owns keyboard focus in this frame.

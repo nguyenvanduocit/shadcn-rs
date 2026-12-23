@@ -239,6 +239,64 @@ fn an_input_colour_binding_records_its_chunk_alone() {
     });
 }
 
+/// A coloured word after "é", a wide character and a tab: its glyphs, and
+/// no others, take its colour, and another colour is painted alone.
+#[test]
+fn line_colors_paint_without_layout() {
+    use crate::{ColorRun, LineColors};
+    use std::sync::Arc;
+
+    both_passes(|pass| {
+        let [own, red, green] = [0x18181b, 0xff0000, 0x00ff00].map(Color::hex);
+        let lead = "é語\t";
+        let of = move |color| {
+            let end = |s: &str| u32::try_from(s.len()).unwrap();
+            let runs = [(end(lead), own), (end(lead) + 3, color)].map(|(end, color)| ColorRun { end, color });
+            Some(LineColors::new(vec![Arc::from([]), Arc::from(runs)]))
+        };
+        let colors = Signal::new(of(red));
+        let field = crate::edit::TextField::new(format!("let\n{lead}let x"));
+        let mut s = Scenario::measuring(
+            move || {
+                rows_with(move || {
+                    crate::element::text_input(&field)
+                        .multiline()
+                        .width(200.0)
+                        .height(60.0)
+                        .text_color(own)
+                        .line_colors(move || colors.get())
+                        .into_element()
+                })
+            },
+            300,
+            900,
+            1.0,
+        )
+        .unwrap();
+        pass.scenario(&mut s);
+        s.settle().unwrap();
+        let painted = |s: &Scenario, color| {
+            let mut text = crate::text::TextSystem::new();
+            let scene = crate::paint::Painter::fresh(s.pipeline().frame(), &mut text, (300, 900), 1.0);
+            let glyphs = scene.chunks.iter().flat_map(|c| c.display.items.iter());
+            glyphs
+                .filter(|item| matches!(item, crate::scene::Item::Glyph { color: c, .. } if *c == color))
+                .count()
+        };
+        assert_eq!((painted(&s, red), painted(&s, green)), (3, 0));
+        s.take_reports();
+        s.act("colour", || colors.set(of(green)));
+        let r = s.frame("coloured").unwrap();
+        pass.measured(|| {
+            assert!(r.setups.is_empty(), "no component sets up: {:?}", r.setups);
+            assert_eq!(r.layout.misses, 0, "a colour lays out nothing");
+            assert_eq!(r.shaped, 0, "a colour shapes nothing");
+            assert_eq!(r.paint.recorded, 1, "its chunk alone records: {}", r.paint);
+        });
+        assert_eq!((painted(&s, red), painted(&s, green)), (0, 3));
+    });
+}
+
 #[test]
 fn a_layout_binding_lays_out_and_renders_nothing() {
     both_passes(|pass| {

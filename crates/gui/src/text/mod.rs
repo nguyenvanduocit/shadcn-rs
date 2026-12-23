@@ -16,10 +16,11 @@ mod access;
 mod case;
 use case::DisplayText;
 pub(crate) mod cells;
-mod handover;
 mod color_glyph;
+mod colors;
 mod fonts;
 pub mod gamma;
+mod handover;
 mod ink;
 mod ranges;
 mod raster;
@@ -39,6 +40,8 @@ use parley::{
 
 pub use self::access::TextRun;
 pub(crate) use self::access::{MarkedRun, mark_runs, mark_style};
+pub(crate) use self::colors::Shades;
+pub use self::colors::{ColorRun, LineColors};
 pub(crate) use self::fonts::CURVE_EM;
 pub use self::fonts::GlyphKey;
 pub use self::fonts::{Coverage, GlyphContent, Glyphs};
@@ -2514,7 +2517,7 @@ impl TextSystem {
         origin: (f32, f32),
         opacity: f32,
     ) {
-        self.draw_with_marks(target, p.into(), t, width, origin, opacity, (&[], 0.0, None));
+        self.draw_with_marks(target, p.into(), t, width, origin, opacity, (&[], 0.0, None), None);
     }
 
     #[expect(
@@ -2530,9 +2533,12 @@ impl TextSystem {
         origin: (f32, f32),
         opacity: f32,
         mut marks: (&[MarkFragment], f32, Option<&mut Vec<Item>>),
+        shades: Option<Shades<'_>>,
     ) {
         let mut sc = std::mem::take(&mut self.scratch);
         let display = self.cases.get(p, t.case, self.frame);
+        // Another case's text has offsets of its own.
+        let shades = shades.filter(|_| display.is_none());
         let p = display.as_deref().map_or(p, DisplayText::paragraph);
         self.lay_out_into(p, t, width, sc.laid.reuse());
         let laid = &sc.laid.buf;
@@ -2607,6 +2613,8 @@ impl TextSystem {
                 shown = shown.saturating_add(1);
                 continue;
             }
+            // Each piece of a paragraph is one of its hard lines.
+            let shades = shades.and_then(|s| s.line(pi, piece.start, piece.end, laid.len()));
             for (li, (line, row)) in layout.lines().zip(s.rows.iter()).enumerate() {
                 if clamp.is_some_and(|c| shown >= c) {
                     break 'pieces;
@@ -2945,6 +2953,9 @@ impl TextSystem {
                         let shift = packer.removed;
                         let kept = packer.place(cx, advance, (r.start, r.end)).is_some();
                         cx += advance;
+                        let color = shades
+                            .and_then(|l| l.at(r.start.saturating_sub(s.key.lead)))
+                            .map_or(color, |c| c.opacity(opacity));
                         for g in c.glyphs() {
                             if !kept {
                                 x += g.advance;

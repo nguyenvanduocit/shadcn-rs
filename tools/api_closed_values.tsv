@@ -23,3 +23,4 @@ primitives::hover::Boxes	The trigger and content bounds define the two rectangle
 primitives::selection::Rows	The selected rows and their range anchor define the selection state.
 primitives::slider::SliderValues	Form submission preserves thumb index order, including externally supplied values.
 primitives::toggle::Pressed	The wrapped boolean is the toggle state.
+gui::ColorRun	Where a colour ends in a line, and the colour: both are all a run is.

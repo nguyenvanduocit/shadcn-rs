@@ -253,6 +253,7 @@ pub(super) struct InputBindings {
     kind: Option<Box<PhaseBinding<crate::InputType>>>,
     placeholder: Option<Box<PhaseBinding<String>>>,
     multiline: Option<Box<PhaseBinding<bool>>>,
+    line_colors: Option<Box<PhaseBinding<Option<crate::LineColors>>>>,
 }
 
 #[derive(Default)]
@@ -261,6 +262,7 @@ pub(super) struct HeldInput {
     kind: Option<Option<crate::InputType>>,
     placeholder: Option<Option<String>>,
     multiline: Option<Option<bool>>,
+    line_colors: Option<Option<Option<crate::LineColors>>>,
 }
 
 impl InputBindings {
@@ -273,8 +275,14 @@ impl InputBindings {
             kind: value(&self.kind),
             placeholder: value(&self.placeholder),
             multiline: value(&self.multiline),
+            line_colors: value(&self.line_colors),
         };
-        (h.readonly.is_some() || h.kind.is_some() || h.placeholder.is_some() || h.multiline.is_some()).then_some(h)
+        (h.readonly.is_some()
+            || h.kind.is_some()
+            || h.placeholder.is_some()
+            || h.multiline.is_some()
+            || h.line_colors.is_some())
+        .then_some(h)
     }
 
     pub(super) fn resolve(
@@ -285,11 +293,21 @@ impl InputBindings {
         probe: crate::reactive::RenderNode,
         marks: &Marks,
         u: u32,
-    ) -> (crate::InputMode, String, bool) {
+    ) -> (crate::InputMode, String, bool, Option<crate::LineColors>) {
         let r = &spec.bindings;
-        if r.readonly.is_none() && r.kind.is_none() && r.placeholder.is_none() && r.multiline.is_none() {
+        if r.readonly.is_none()
+            && r.kind.is_none()
+            && r.placeholder.is_none()
+            && r.multiline.is_none()
+            && r.line_colors.is_none()
+        {
             *slot = None;
-            return (spec.mode, spec.placeholder.clone(), spec.multiline);
+            return (
+                spec.mode,
+                spec.placeholder.clone(),
+                spec.multiline,
+                spec.line_colors.clone(),
+            );
         }
         let bindings = slot.get_or_insert_with(Default::default);
         let ctx = InputPhase { owner, probe, marks, u };
@@ -317,7 +335,18 @@ impl InputBindings {
             held.and_then(|h| h.multiline.as_ref()),
             &spec.multiline,
         );
-        (crate::InputMode { input_type, read_only }, placeholder, multiline)
+        let line_colors = ctx.get(
+            &mut bindings.line_colors,
+            &r.line_colors,
+            held.and_then(|h| h.line_colors.as_ref()),
+            &spec.line_colors,
+        );
+        (
+            crate::InputMode { input_type, read_only },
+            placeholder,
+            multiline,
+            line_colors,
+        )
     }
 }
 

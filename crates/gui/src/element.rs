@@ -1607,6 +1607,7 @@ pub struct InputSpec {
     pub(crate) placeholder: String,
     pub(crate) multiline: bool,
     pub(crate) mode: InputMode,
+    pub(crate) line_colors: Option<crate::LineColors>,
     pub(crate) bindings: InputReads,
 }
 
@@ -1616,6 +1617,7 @@ pub(crate) struct InputReads {
     pub(crate) kind: Option<InputRead<InputType>>,
     pub(crate) placeholder: Option<InputRead<String>>,
     pub(crate) multiline: Option<InputRead<bool>>,
+    pub(crate) line_colors: Option<InputRead<Option<crate::LineColors>>>,
 }
 
 #[derive(Clone)]
@@ -3488,6 +3490,15 @@ impl TextInput {
         self
     }
 
+    /// Paint the value in these colours, line by line (syntax colours), in
+    /// place of the text's own: a value, or a closure bound to the node's
+    /// paint. What an input method is composing keeps the text's colour.
+    #[must_use]
+    pub fn line_colors<M>(mut self, colors: impl crate::value::IntoValue<Option<crate::LineColors>, M>) -> Self {
+        input_setting(&mut self.kind.line_colors, &mut self.kind.bindings.line_colors, colors);
+        self
+    }
+
     /// Wrap lines and take Enter as a newline (a textarea).
     #[must_use]
     pub fn multiline(self) -> Self {
@@ -3584,6 +3595,7 @@ pub fn text_input(field: &TextField) -> TextInput {
             placeholder: String::new(),
             multiline: false,
             mode: InputMode::default(),
+            line_colors: None,
             bindings: InputReads::default(),
         },
         Style::default(),

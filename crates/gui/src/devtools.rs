@@ -1357,7 +1357,7 @@ fn texts(frame: &Frame, i: usize) -> Vec<&str> {
             Content::Input { edit, placeholder, .. } => {
                 out.push(&*edit.text);
                 if !placeholder.is_empty() {
-                    out.push(placeholder.as_str());
+                    out.push(placeholder);
                 }
             }
             _ => {}

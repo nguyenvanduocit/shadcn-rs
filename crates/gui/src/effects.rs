@@ -186,6 +186,7 @@ pub(crate) fn record_text_through(
         (area.x, area.y),
         1.0,
         (marks, area.x, Some(&mut mark_lines)),
+        None,
     );
     let fill = node.look.effects.background_image.as_ref().and_then(|img| {
         let ch = ch(text, t);

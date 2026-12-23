@@ -1549,7 +1549,7 @@ impl LayoutTree {
                 None,
             ),
             Element::Input(n) => {
-                let (mode, placeholder, multiline) = super::binding::InputBindings::resolve(
+                let (mode, placeholder, multiline, line_colors) = super::binding::InputBindings::resolve(
                     &mut ex.input_bindings,
                     &n.kind,
                     self.held.get(&ex.path).and_then(|h| h.input.as_ref()),
@@ -1594,9 +1594,10 @@ impl LayoutTree {
                         field: n.kind.field,
                         shown,
                         preedit,
-                        placeholder,
+                        placeholder: placeholder.into(),
                         placeholder_color: style.placeholder_color,
                         selection_color: style.selection_color,
+                        line_colors,
                         multiline,
                         mode,
                     })),

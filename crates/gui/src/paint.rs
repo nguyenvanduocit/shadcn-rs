@@ -4521,6 +4521,7 @@ fn record_content(target: &mut Target<'_>, node: &FrameNode, text: &mut TextSyst
                     (area.x, area.y),
                     1.0,
                     (marks, area.x, None),
+                    None,
                 );
             }
         }
@@ -4546,6 +4547,7 @@ fn record_content(target: &mut Target<'_>, node: &FrameNode, text: &mut TextSyst
             placeholder,
             placeholder_color,
             selection_color,
+            line_colors,
             text: t,
             focused,
             multiline,
@@ -4572,7 +4574,7 @@ fn record_content(target: &mut Target<'_>, node: &FrameNode, text: &mut TextSyst
             if edit.text.is_empty() {
                 text.draw(
                     target,
-                    placeholder.as_str(),
+                    &**placeholder,
                     &ResolvedText {
                         color: *placeholder_color,
                         ..line_t.clone()
@@ -4590,6 +4592,10 @@ fn record_content(target: &mut Target<'_>, node: &FrameNode, text: &mut TextSyst
                     origin,
                     1.0,
                     (marks, area.x, None),
+                    line_colors.as_ref().map(|colors| crate::text::Shades {
+                        colors,
+                        offsets: edit.offsets(*preedit),
+                    }),
                 );
             }
             // What an input method is composing is underlined, as a
