@@ -424,7 +424,9 @@ fn drags_anywhere(b: &Behaviour) -> bool {
 /// [`crate::gesture::EDGE`] of that node's edge, and moved away from it more
 /// than along it.
 fn edge_drag_at(frame: &Frame, shown: &Shown, h: usize, start: (f32, f32), moved: (f32, f32)) -> Option<usize> {
-    let i = Reach::Gesture.target(frame, h, |b| b.handlers.drag.is_some() && b.handlers.edge_drag.is_some())?;
+    let i = Reach::Gesture.target(frame, h, |b| {
+        b.handlers.drag.is_some() && b.handlers.edge_drag.is_some()
+    })?;
     let side = frame.behaviour(i)?.handlers.edge_drag?;
     let b = shown.bounds(i);
     let edge = crate::gesture::EDGE;
@@ -3131,7 +3133,9 @@ impl InputState {
         if !(step.precise && step.phase == W::Began && dx.abs() > dy.abs()) {
             return None;
         }
-        let i = Reach::Gesture.target(frame, h, |b| b.handlers.drag.is_some() && b.handlers.edge_drag.is_some())?;
+        let i = Reach::Gesture.target(frame, h, |b| {
+            b.handlers.drag.is_some() && b.handlers.edge_drag.is_some()
+        })?;
         let away = match frame.behaviour(i)?.handlers.edge_drag? {
             crate::Side::Left => dx < 0.0,
             crate::Side::Right => dx > 0.0,
@@ -3784,7 +3788,9 @@ impl InputState {
             // A finger from a node's edge away from it drags that node's
             // edge drag ahead of everything inside.
             let edge = (kind == PointerKind::Touch)
-                .then(|| hit.and_then(|h| edge_drag_at(frame, &self.shown(frame), h, start, (x - start.0, y - start.1))))
+                .then(|| {
+                    hit.and_then(|h| edge_drag_at(frame, &self.shown(frame), h, start, (x - start.0, y - start.1)))
+                })
                 .flatten();
             let drags = edge.or(drags);
             // Captured by another pointer: it drags nothing there.
@@ -4977,12 +4983,15 @@ impl InputState {
                 }
                 Key::Character(c) if ev.modifiers.primary() && c.eq_ignore_ascii_case("v") => {
                     let pasted = crate::clipboard::paste().unwrap_or_default();
-                    EditOp::Insert(Cow::Owned(if multiline {
+                    EditOp::Paste(if multiline {
                         pasted
                     } else {
                         pasted.replace(['\n', '\r'], " ")
-                    }))
+                    })
                 }
+                _ if undoes(ev).is_some() => EditOp::Undo {
+                    redo: undoes(ev) == Some(true),
+                },
                 _ => EditOp::Insert(Cow::Borrowed(typed(ev)?)),
             })
         })?;
@@ -4996,11 +5005,7 @@ impl InputState {
                 if wrote.is_err() || !edit.is_alive() || edit.with_untracked(|e| e.revision()) != revision {
                     return;
                 }
-                edit.update(|e| {
-                    e.place(from, false);
-                    e.place(to, true);
-                    e.insert("");
-                });
+                edit.update(|e| e.replace(from..to, "", from, from));
             });
         }
         let changes = field.edit.with_untracked(|e| match &op {
@@ -5009,14 +5014,25 @@ impl InputState {
             EditOp::SelectAll => e.anchor != 0 || e.caret != e.text().len(),
             EditOp::DeleteTo(at) => e.has_selection() || *at != e.caret,
             EditOp::Insert(s) => !s.is_empty() || e.has_selection(),
+            EditOp::Paste(s) => !s.is_empty() || e.has_selection(),
+            EditOp::Undo { redo } => e.preedit().is_none() && if *redo { e.can_redo() } else { e.can_undo() },
         });
         if changes {
-            field.edit.update(|e| match op {
-                EditOp::Keep => {}
-                EditOp::Place(at, extend) => e.place(at, extend),
-                EditOp::SelectAll => e.select_all(),
-                EditOp::DeleteTo(at) => e.delete_to(at),
-                EditOp::Insert(s) => e.insert(&s),
+            field.edit.update(|e| {
+                match op {
+                    EditOp::Keep => {}
+                    EditOp::Place(at, extend) => e.place(at, extend),
+                    EditOp::SelectAll => e.select_all(),
+                    EditOp::DeleteTo(at) => e.delete_to(at),
+                    EditOp::Insert(s) => e.insert(&s),
+                    EditOp::Paste(s) => e.paste(&s),
+                    EditOp::Undo { redo: true } => drop(e.redo()),
+                    EditOp::Undo { redo: false } => drop(e.undo()),
+                }
+                // A password deleted is not kept to be brought back.
+                if !copyable {
+                    e.clear_history();
+                }
             });
         }
         Some(Outcome::by(format!("key {:?} -> edit {}", ev.key, label(frame, i))))
@@ -5028,7 +5044,9 @@ impl InputState {
         match &ev.key {
             Key::Named(NamedKey::Backspace | NamedKey::Delete) => true,
             Key::Named(NamedKey::Enter) => multiline,
-            Key::Character(c) if ev.modifiers.primary() => c.eq_ignore_ascii_case("x") || c.eq_ignore_ascii_case("v"),
+            Key::Character(c) if ev.modifiers.primary() => {
+                c.eq_ignore_ascii_case("x") || c.eq_ignore_ascii_case("v") || undoes(ev).is_some()
+            }
             _ => typed(ev).is_some(),
         }
     }
@@ -5045,6 +5063,25 @@ enum EditOp<'k> {
     DeleteTo(usize),
     /// The selection replaced by this.
     Insert(Cow<'k, str>),
+    /// The same, undone at once.
+    Paste(String),
+    /// The last step taken back, or the one undone last done again.
+    Undo {
+        redo: bool,
+    },
+}
+
+/// Whether `ev` undoes (`Some(false)`) or does again (`Some(true)`): ⌘Z and
+/// ⇧⌘Z on macOS; Ctrl+Z, and Ctrl+Shift+Z or Ctrl+Y, elsewhere.
+fn undoes(ev: &KeyEvent) -> Option<bool> {
+    let Key::Character(c) = &ev.key else { return None };
+    if !ev.modifiers.primary() || ev.modifiers.alt {
+        return None;
+    }
+    if c.eq_ignore_ascii_case("z") {
+        return Some(ev.modifiers.shift);
+    }
+    (!cfg!(target_os = "macos") && c.eq_ignore_ascii_case("y")).then_some(true)
 }
 
 /// The text `ev` types into an input, if it types any.

@@ -9,6 +9,9 @@ use std::sync::Arc;
 
 use crate::focus::FocusHandle;
 use crate::reactive::Signal;
+use history::{History, Kind};
+
+mod history;
 
 /// What a password field shows for each character of its value.
 const BULLET: char = '\u{2022}';
@@ -226,6 +229,8 @@ pub struct TextEdit {
     /// The revision of the composition's text: new with each text the
     /// input method composes, kept as only its caret moves.
     composition: u64,
+    /// What its edits replaced, to undo: none until the first one.
+    history: Option<Arc<History>>,
 }
 
 impl Clone for TextEdit {
@@ -238,6 +243,7 @@ impl Clone for TextEdit {
             anchor: self.anchor,
             preedit: self.preedit.clone(),
             composition: self.composition,
+            history: self.history.clone(),
         }
     }
 }
@@ -480,6 +486,7 @@ impl TextEdit {
             anchor: end,
             preedit: None,
             composition: 0,
+            history: None,
         }
     }
 
@@ -505,12 +512,14 @@ impl TextEdit {
     /// Replace its text, keeping the caret and the selection where they
     /// still fall (on a char boundary at or before); a composition ends.
     /// The same text keeps its revision: nothing reading the value changes.
+    /// Another one leaves nothing to undo: the edits made were on this one.
     pub fn set_text(&mut self, text: impl Into<String>) {
         let text = text.into();
         if text != self.text {
             self.text = text;
             self.rev = revision();
             self.changes = None;
+            self.history = None;
         }
         self.preedit = None;
         let (caret, anchor) = (self.boundary(self.caret), self.boundary(self.anchor));
@@ -585,25 +594,115 @@ impl TextEdit {
         self.text.get(a..b).unwrap_or("")
     }
 
-    /// Replace the selection with `s` and put the caret after it.
+    /// Replace the selection with `s` and put the caret after it, as typing
+    /// it does: edits typed soon after each other undo as one.
     pub fn insert(&mut self, s: &str) {
-        let (a, b) = self.selection();
-        let (a, b) = (self.boundary(a), self.boundary(b));
-        if a != b || !s.is_empty() {
-            self.text.replace_range(a..b, s);
-            self.changed(a, b.saturating_sub(a), s.len());
-        }
-        self.caret = a.saturating_add(s.len());
-        self.anchor = self.caret;
+        self.put(s, (self.anchor, self.caret), Kind::Typed);
     }
 
     /// Delete the selection, or from the caret to `at` (where Backspace or
     /// Delete reaches, by the text's graphemes or words).
     pub fn delete_to(&mut self, at: usize) {
+        let before = (self.anchor, self.caret);
         if !self.has_selection() {
             self.place(at, true);
         }
-        self.insert("");
+        self.put("", before, Kind::Typed);
+    }
+
+    /// Replace `range` with `with` and select from `anchor` to `caret`, all
+    /// of it undone at once: a paste, or an edit its app makes (a line
+    /// indented). Offsets are clamped to the text, on char boundaries.
+    pub fn replace(&mut self, range: Range<usize>, with: &str, anchor: usize, caret: usize) {
+        let before = (self.anchor, self.caret);
+        self.preedit = None;
+        self.place(range.start, false);
+        self.place(range.end, true);
+        self.put(with, before, Kind::Whole);
+        self.place(anchor, false);
+        self.place(caret, true);
+        if let Some(history) = &mut self.history {
+            Arc::make_mut(history).ended_at((self.anchor, self.caret));
+        }
+    }
+
+    /// Replace the selection with `s`, undone at once.
+    pub(crate) fn paste(&mut self, s: &str) {
+        self.put(s, (self.anchor, self.caret), Kind::Whole);
+    }
+
+    /// Replace the selection with `s`, the caret after it, and record it as
+    /// made from the selection `before`.
+    fn put(&mut self, s: &str, before: history::Ends, kind: Kind) {
+        let (a, b) = self.selection();
+        let (a, b) = (self.boundary(a), self.boundary(b));
+        let end = a.saturating_add(s.len());
+        if a != b || !s.is_empty() {
+            let step = history::Step {
+                at: a,
+                removed: self.text.get(a..b).unwrap_or_default().to_owned(),
+                inserted: s.to_owned(),
+                before,
+                after: (end, end),
+            };
+            Arc::make_mut(self.history.get_or_insert_default()).record(step, kind, crate::clock::current_time());
+            self.swap(a, b.saturating_sub(a), s);
+        }
+        (self.anchor, self.caret) = (end, end);
+    }
+
+    /// `with` in place of the `removed` bytes at `at`.
+    fn swap(&mut self, at: usize, removed: usize, with: &str) {
+        let end = at.saturating_add(removed);
+        if self.text.get(at..end).is_some() {
+            self.text.replace_range(at..end, with);
+            self.changed(at, removed, with.len());
+        }
+    }
+
+    /// Take the last step back, with the selection it was made from. `false`:
+    /// there is none, or an input method is composing.
+    pub fn undo(&mut self) -> bool {
+        if self.preedit.is_some() {
+            return false;
+        }
+        let Some(step) = self.history.as_mut().and_then(|h| Arc::make_mut(h).undo()) else {
+            return false;
+        };
+        self.swap(step.at, step.inserted.len(), &step.removed);
+        (self.anchor, self.caret) = step.before;
+        true
+    }
+
+    /// Do the step undone last again. `false`: there is none, or an input
+    /// method is composing.
+    pub fn redo(&mut self) -> bool {
+        if self.preedit.is_some() {
+            return false;
+        }
+        let Some(step) = self.history.as_mut().and_then(|h| Arc::make_mut(h).redo()) else {
+            return false;
+        };
+        self.swap(step.at, step.removed.len(), &step.inserted);
+        (self.anchor, self.caret) = step.after;
+        true
+    }
+
+    /// Whether [`Self::undo`] has a step to take back.
+    #[must_use]
+    pub fn can_undo(&self) -> bool {
+        self.history.as_ref().is_some_and(|h| h.can_undo())
+    }
+
+    /// Whether [`Self::redo`] has a step to do again.
+    #[must_use]
+    pub fn can_redo(&self) -> bool {
+        self.history.as_ref().is_some_and(|h| h.can_redo())
+    }
+
+    /// Forget the steps: nothing to undo from here.
+    pub fn clear_history(&mut self) {
+        self.history = None;
     }
 
     fn move_to(&mut self, at: usize, extend: bool) {
@@ -675,10 +774,14 @@ impl TextEdit {
         self.preedit = None;
     }
 
-    /// End the composition with `s`, typed as a key types it.
+    /// End the composition with `s`, undone at once; with none, `s` is typed
+    /// as a key types it (a phone's keyboard commits each letter).
     pub fn commit(&mut self, s: &str) {
-        self.preedit = None;
-        self.insert(s);
+        if self.preedit.take().is_some() {
+            self.paste(s);
+        } else {
+            self.insert(s);
+        }
     }
 
     /// The edit as it shows while composing: the preedit in place of the
@@ -843,6 +946,43 @@ impl TextField {
         }
     }
 
+    /// Whether [`Self::undo`] has an edit to take back (reactive).
+    #[must_use]
+    pub fn can_undo(&self) -> bool {
+        self.edit.with(TextEdit::can_undo)
+    }
+
+    /// Whether [`Self::redo`] has an edit to do again (reactive).
+    #[must_use]
+    pub fn can_redo(&self) -> bool {
+        self.edit.with(TextEdit::can_redo)
+    }
+
+    /// Take the last edit back and bring its caret into view. `false`: there
+    /// is none to take back.
+    pub fn undo(&self) -> bool {
+        self.stepped(TextEdit::can_undo, TextEdit::undo)
+    }
+
+    /// Do the edit undone last again and bring its caret into view.
+    /// `false`: there is none.
+    pub fn redo(&self) -> bool {
+        self.stepped(TextEdit::can_redo, TextEdit::redo)
+    }
+
+    fn stepped(&self, can: fn(&TextEdit) -> bool, step: fn(&mut TextEdit) -> bool) -> bool {
+        // Asked first: an update wakes what reads the edit.
+        if !self.edit.with_untracked(can) {
+            return false;
+        }
+        let mut done = false;
+        self.edit.update(|e| done = step(e));
+        if done {
+            self.reveal();
+        }
+        done
+    }
+
     /// Bring its caret into view as it is next laid out
     /// ([`crate::layout::caret_reveal`]), in its field's box as it is then:
     /// every way of editing it (a key, an input method, a screen reader, a
@@ -994,6 +1134,70 @@ impl FieldView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Undo brings back the text and the selection of before the step: typing
+    // is one step up to a pause, a line break or a caret moved; a paste, a
+    // composition and an app's own edit are each one; a setter ends them all.
+    #[test]
+    fn undo_joins_typing_and_splits_on_moves() {
+        let at = |ms| crate::clock::script(std::time::Duration::from_millis(ms));
+        let state = |e: &TextEdit| (e.text().to_owned(), e.anchor, e.caret);
+        let typed = |e: &mut TextEdit, s: &str| s.chars().for_each(|c| e.insert(&c.to_string()));
+        at(0);
+        let mut e = TextEdit::new("");
+        let mut steps = vec![state(&e)];
+        typed(&mut e, "helo");
+        e.delete_to(3);
+        typed(&mut e, "lo");
+        steps.push(state(&e));
+        at(1500);
+        typed(&mut e, " you");
+        steps.push(state(&e));
+        e.insert("\n");
+        steps.push(state(&e));
+        typed(&mut e, "é");
+        steps.push(state(&e));
+        // Typed over a selection made backwards.
+        e.place(5, false);
+        e.place(0, true);
+        steps.push(state(&e));
+        typed(&mut e, "Hi");
+        steps.push(state(&e));
+        e.paste(" to");
+        steps.push(state(&e));
+        e.compose(Preedit {
+            text: "日".into(),
+            cursor: None,
+        });
+        assert!(!e.undo(), "a composition is not undone under its input method");
+        e.commit("日本");
+        steps.push(state(&e));
+        // An app's own edit, with the selection it leaves.
+        e.replace(0..2, "    Hi", 4, 6);
+        steps.push(state(&e));
+
+        // The caret moved between two steps is where the second undoes to.
+        let moved = steps.remove(4);
+        assert_eq!(moved.0, steps[4].0);
+        for want in steps.iter().rev().skip(1) {
+            assert!(e.undo());
+            assert_eq!(&state(&e), want);
+        }
+        assert!(!e.undo());
+        for want in steps.iter().skip(1) {
+            assert!(e.redo());
+            assert_eq!(e.text(), want.0);
+        }
+        assert!(!e.redo());
+        assert_eq!((e.anchor, e.caret), (4, 6));
+
+        // An edit after an undo leaves nothing to do again; another text, nothing to undo.
+        e.undo();
+        e.insert("x");
+        assert!(!e.can_redo() && e.can_undo());
+        e.set_text("other");
+        assert!(!e.can_undo());
+    }
 
     // D258 classes 9, 13 and 19: invalid current offsets, bounded history,
     // and late answers through insertions, replacements and whole-value sets.
