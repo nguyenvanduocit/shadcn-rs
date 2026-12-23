@@ -27,8 +27,7 @@ use crate::clock;
 use crate::color::Color;
 use crate::compositor::Commit;
 use crate::compositor::{
-    Compositing, Hit, HitTarget, MovingNode, NodeKey, RecipientGeometry, ScrollNode, ShownText, ThumbNode,
-    WindowPart,
+    Compositing, Hit, HitTarget, MovingNode, NodeKey, RecipientGeometry, ScrollNode, ShownText, ThumbNode, WindowPart,
 };
 use crate::effects;
 use crate::figure::{Path, PathBuilder, PathStyle, Stroke, fitted_dash};
@@ -3455,8 +3454,9 @@ impl Painter {
             _ => (0.0, 0.0),
         };
         let mut clip = node.clip(SIGHT);
-        if overlay && matches!(node.content, Content::Input { .. }) && node.text_marks.is_some() {
-            // An input clips its own content even when no ancestor clips it.
+        if overlay && matches!(node.content, Content::Input { .. }) {
+            // An input clips its own content even when no ancestor clips it:
+            // a long text records the lines its box shows, not all of them.
             let field = crate::clip::clip_box(node);
             clip = Some(clip.map_or(field, |ancestor| ancestor.intersect(&field)));
         }
@@ -5366,6 +5366,38 @@ mod tests {
             .position(|item| matches!(item, Item::Path { .. }))
             .expect("wavy underline");
         assert!(under < selection && selection < glyph && glyph < wave);
+    }
+
+    /// With nothing above it that clips, a keystroke would otherwise draw
+    /// the whole text again.
+    #[test]
+    fn an_unclipped_long_input_records_what_its_box_shows() {
+        use crate::element::IntoElement;
+        use crate::prelude::*;
+
+        let field = crate::TextField::new("line\n".repeat(10_000));
+        let node = crate::text_input(&field)
+            .multiline()
+            .width(200.0)
+            .height(600.0)
+            .line_height(20.0)
+            .into_element();
+        let mut text = TextSystem::new();
+        let state = crate::layout::UiState::default();
+        let mut motion = crate::motion::Motion::default();
+        let frame = crate::layout::layout(&node, 200.0, 600.0, &state, &mut motion, &mut text);
+        let scene = Painter::fresh(&frame, &mut text, (200, 600), 1.0);
+        let lowest = scene
+            .chunks
+            .iter()
+            .flat_map(|chunk| chunk.display.items.iter())
+            .filter_map(|item| match item {
+                Item::Glyph { y, .. } => Some(*y),
+                _ => None,
+            })
+            .max()
+            .expect("the first lines are drawn");
+        assert!((600..4700).contains(&lowest), "the lowest line recorded is at {lowest}");
     }
 
     #[test]
