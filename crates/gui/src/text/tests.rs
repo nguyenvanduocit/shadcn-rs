@@ -4336,6 +4336,52 @@ fn a_focused_clamped_textarea_keeps_its_height_and_scrolls_to_its_caret() {
 }
 
 #[test]
+fn an_empty_textarea_is_as_tall_as_its_placeholders_lines() {
+    // Empty, an auto-height textarea shows its placeholder, wrapped, and is
+    // as tall as those lines; with a word typed it is one line tall, and
+    // emptied it is tall again. A one-line input stays one line.
+    use crate::app::Scenario;
+    use crate::edit::TextField;
+    use crate::element::{IntoElement, div, text_input};
+    use crate::styled::Styled;
+    let long = "one two three four five six seven eight nine ten";
+    let (area, line) = (TextField::new(""), TextField::new(""));
+    let mut s = Scenario::measuring(
+        move || {
+            div()
+                .child(text_input(&area).width(120.0).multiline().placeholder(long))
+                .child(text_input(&line).width(120.0).placeholder(long))
+                .into_element()
+        },
+        300,
+        300,
+        1.0,
+    )
+    .unwrap();
+    s.settle().unwrap();
+    let heights = |s: &Scenario| -> Vec<f32> {
+        s.last()
+            .walk()
+            .filter(|n| matches!(n.content, crate::layout::Content::Input { .. }))
+            .map(|n| n.bounds(crate::inspect::OUTSIDE).height)
+            .collect()
+    };
+    let [empty, one] = heights(&s)[..] else {
+        panic!("two inputs");
+    };
+    assert!(
+        empty > one * 1.9,
+        "{empty} holds the wrapped placeholder, a line is {one}"
+    );
+    s.act("type", || area.edit.update(|e| e.set_text("hi")));
+    s.settle().unwrap();
+    assert_eq!(heights(&s), [one, one]);
+    s.act("clear", || area.edit.update(|e| e.set_text("")));
+    s.settle().unwrap();
+    assert_eq!(heights(&s), [empty, one]);
+}
+
+#[test]
 fn a_press_on_an_unfocused_clamped_textarea_hits_what_it_shows() {
     // A textarea clamped to one line, not focused: a press over its
     // ellipsis (what is painted: the cut text) puts the caret at the

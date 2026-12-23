@@ -1588,13 +1588,20 @@ impl LayoutTree {
                 } else {
                     Default::default()
                 };
-                let content = Arc::clone(&shown.text);
+                let placeholder: Arc<str> = placeholder.into();
+                // An empty multiline field is as tall as the lines of its
+                // placeholder, which it shows in place of text.
+                let content = if multiline && shown.text.is_empty() {
+                    Arc::clone(&placeholder)
+                } else {
+                    Arc::clone(&shown.text)
+                };
                 (
                     Pending::Input(Box::new(PendingInput {
                         field: n.kind.field,
                         shown,
                         preedit,
-                        placeholder: placeholder.into(),
+                        placeholder,
                         placeholder_color: style.placeholder_color,
                         selection_color: style.selection_color,
                         line_colors,
