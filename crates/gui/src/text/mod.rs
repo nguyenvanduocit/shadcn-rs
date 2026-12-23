@@ -72,6 +72,25 @@ const ELLIPSIS: &str = "\u{2026}";
 /// What is shaped to read a font's metrics.
 const PROBE: &str = "x";
 
+/// How far past its box, in ems, the prefix a truncated line shapes reaches
+/// ([`TextSystem::truncated_prefix`]): many characters beyond any glyph a
+/// kept one shapes with.
+const PREFIX_REACH_EM: f32 = 16.0;
+
+/// The shortest prefix a truncated line shapes, in bytes; longer ones are
+/// this doubled ([`TextSystem::truncated_prefix`]).
+const PREFIX_MIN: usize = 256;
+
+/// Whether laying a paragraph out shapes what a truncation hides
+/// ([`TextSystem::lay_out_into`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Hidden {
+    /// Only what shows, and enough past it to shape it as the whole does.
+    Unshaped,
+    /// All of it.
+    Shaped,
+}
+
 /// U+FFFC OBJECT REPLACEMENT CHARACTER: the text an inline box stands on.
 pub const OBJECT: char = '\u{FFFC}';
 
@@ -399,6 +418,28 @@ struct Shaped {
     /// text drawn at a few widths (labels of one text in boxes of their
     /// own) swaps between them rather than breaking again.
     spare: Vec<Broken>,
+    /// Where a truncation cut its line, by how it was asked
+    /// ([`TextSystem::cut`]), with the padding it dropped ([`trim_of`]):
+    /// measuring and drawing a truncated line walk its units once, not on
+    /// every measure and every draw, whatever its length.
+    cuts: Vec<KeptCut>,
+}
+
+/// A cut kept: how it was asked, the cut, and the padding it dropped.
+type KeptCut = (CutKey, Option<Cut>, Vec<(usize, f32)>);
+
+/// What a truncation's cut of a piece's line depends on besides the piece
+/// (its text and style, so its ellipsis's style too): how its lines are
+/// broken, which line, the box's width, the alignment, and whether text
+/// follows the line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct CutKey {
+    how: Breaking,
+    piece: usize,
+    line: usize,
+    width: u32,
+    align: TextAlign,
+    more: bool,
 }
 
 /// A piece's lines as broken once, kept aside: its layout, rows and shift.
@@ -532,6 +573,9 @@ pub struct TextSystem {
     prefixes: Vec<Prefix>,
     /// Lines broken, ever: a clamp breaks only those it shows.
     lines_broken: u64,
+    /// Truncated or clamped lines cut by walking their units, ever: a
+    /// truncated line measured and drawn again is cut once ([`Shaped::cuts`]).
+    cuts_made: u64,
     /// Line starts `text-wrap: pretty` scored a line end against, ever
     /// ([`best_breaks`]): bounded by its window, whatever the text. A
     /// count only, kept across cold frames.
@@ -578,6 +622,7 @@ pub(crate) struct LiveCaches {
     ends: Vec<usize>,
     prefixes: Vec<Prefix>,
     lines_broken: u64,
+    cuts_made: u64,
     hidden_lines: Map<u64, access::HiddenLines>,
     hidden_segmented: u64,
     hidden_order: Vec<(u64, u64)>,
@@ -607,6 +652,7 @@ impl TextSystem {
             ends: std::mem::take(&mut self.ends),
             prefixes: std::mem::take(&mut self.prefixes),
             lines_broken: std::mem::take(&mut self.lines_broken),
+            cuts_made: std::mem::take(&mut self.cuts_made),
             hidden_lines: std::mem::take(&mut self.hidden_lines),
             hidden_segmented: std::mem::take(&mut self.hidden_segmented),
             hidden_order: std::mem::take(&mut self.hidden_order),
@@ -634,6 +680,7 @@ impl TextSystem {
             ends,
             prefixes,
             lines_broken,
+            cuts_made,
             hidden_lines,
             hidden_segmented,
             hidden_order,
@@ -656,6 +703,7 @@ impl TextSystem {
         self.ends = ends;
         self.prefixes = prefixes;
         self.lines_broken = lines_broken;
+        self.cuts_made = cuts_made;
         self.hidden_lines = hidden_lines;
         self.hidden_segmented = hidden_segmented;
         self.hidden_order = hidden_order;
@@ -816,6 +864,7 @@ impl TextSystem {
             ends: Vec::new(),
             prefixes: Vec::new(),
             lines_broken: 0,
+            cuts_made: 0,
             scores_visited: 0,
             hidden_lines: Map::default(),
             hidden_segmented: 0,
@@ -978,6 +1027,7 @@ impl TextSystem {
                 used: frame,
                 boxes,
                 spare: Vec::new(),
+                cuts: Vec::new(),
             },
         );
         hash
@@ -1215,8 +1265,30 @@ impl TextSystem {
     /// after each `\n`), each shaped and broken for `width`, with its top.
     /// Cut short (a line clamp, a truncation), only the pieces up to the
     /// last line shown: what the clamp hides past them is never shaped,
-    /// so a one-line preview of a long document holds one piece.
+    /// so a one-line preview of a long document holds one piece, and a
+    /// long truncated line in a box only a prefix of its piece
+    /// ([`Self::truncated_prefix`]).
     fn lay_out_into(&mut self, p: Paragraph<'_>, t: &ResolvedText, width: Option<f32>, out: &mut Vec<(Piece, f32)>) {
+        self.lay_out_shaping(p, t, width, out, Hidden::Unshaped);
+    }
+
+    /// [`Self::laid_out`] with a truncated line's piece shaped whole, for
+    /// what walks the text a truncation hides (a caret stepping through it).
+    fn laid_out_whole(&mut self, p: Paragraph<'_>, t: &ResolvedText, width: Option<f32>) -> Vec<(Piece, f32)> {
+        let mut out = Vec::new();
+        self.lay_out_shaping(p, t, width, &mut out, Hidden::Shaped);
+        out
+    }
+
+    /// [`Self::lay_out_into`], shaping what a truncation hides or not.
+    fn lay_out_shaping(
+        &mut self,
+        p: Paragraph<'_>,
+        t: &ResolvedText,
+        width: Option<f32>,
+        out: &mut Vec<(Piece, f32)>,
+        hidden: Hidden,
+    ) {
         out.clear();
         let mut how = Breaking::of(t, width);
         let clamp = shown_lines(t);
@@ -1227,7 +1299,14 @@ impl TextSystem {
         let mut lines = 0_usize;
         loop {
             let end = piece_end(content, start);
-            let hash = self.piece(p, t, start, end);
+            let prefix = match hidden {
+                Hidden::Unshaped => self.truncated_prefix(p, t, how, start, end),
+                Hidden::Shaped => None,
+            };
+            let hash = match prefix {
+                Some(prefix) => prefix,
+                None => self.piece(p, t, start, end),
+            };
             if wraps {
                 how.lines = clamp.map(|c| u32::try_from(c.saturating_sub(lines)).unwrap_or(u32::MAX));
             }
@@ -1250,6 +1329,12 @@ impl TextSystem {
         let Some(s) = self.shaped.get(&piece.hash) else {
             return piece.end;
         };
+        // A truncation's prefix ([`Self::truncated_prefix`]): its one line
+        // ends where the prefix does.
+        let shaped = piece.start.saturating_add(s.content.len().saturating_sub(s.key.lead));
+        if shaped < piece.end {
+            return shaped;
+        }
         if s.broken.is_none_or(|b| b.lines.is_none()) {
             return piece.end;
         }
@@ -1258,6 +1343,60 @@ impl TextSystem {
         };
         let end = last.text_range().end.saturating_sub(s.key.lead);
         piece.start.saturating_add(end).min(piece.end)
+    }
+
+    /// A truncated line laid out in a box (`how` has a width) shapes only a
+    /// prefix of its piece `start..end` that reaches [`PREFIX_REACH_EM`]
+    /// past the box: what the ellipsis hides further on is never shaped, so
+    /// a long command line in a narrow cell costs what shows, not its
+    /// length. Its hash, or none to shape the whole piece.
+    ///
+    /// What shows is what the whole line shows: the kept glyphs and their
+    /// neighbours shape alike (kerning and contextual forms reach a few
+    /// characters, far short of the reach), the line's height and
+    /// baseline come from the same fonts (ASCII only, one style, so a
+    /// fallback font or a bigger run hidden further on cannot change them),
+    /// and its order is the text's (left to right, no inline box). The
+    /// prefix is checked to reach past the box once shaped; one that does
+    /// not doubles, up to the whole piece. Its length is a power of two of
+    /// [`PREFIX_MIN`], so the widths layout probes share one prefix.
+    /// Laid out with no width (a max-content size), the whole piece is.
+    fn truncated_prefix(
+        &mut self,
+        p: Paragraph<'_>,
+        t: &ResolvedText,
+        how: Breaking,
+        start: usize,
+        end: usize,
+    ) -> Option<u64> {
+        #[cfg(test)]
+        if tests::WHOLE_TRUNCATION.with(std::cell::Cell::get) {
+            return None;
+        }
+        let width = how.width()?;
+        if !t.truncate || start != 0 || t.direction != Direction::Ltr || !p.runs.is_empty() || !p.boxes.is_empty() {
+            return None;
+        }
+        let text = p.content.get(start..end)?;
+        if !text.is_ascii() {
+            return None;
+        }
+        let reach = width + PREFIX_REACH_EM * t.size;
+        let mut n = PREFIX_MIN;
+        while n < text.len() {
+            let known = self.shaped.len();
+            let hash = self.piece(p, t, start, start.saturating_add(n));
+            let fresh = self.shaped.len() > known;
+            self.break_piece(hash, how);
+            if self.shaped.get(&hash).is_some_and(|s| s.layout.width() >= reach) {
+                return Some(hash);
+            }
+            if fresh {
+                self.shaped.remove(&hash);
+            }
+            n = n.saturating_mul(2);
+        }
+        None
     }
 
     /// The last shown line of `p` (laid out as `laid`), when it is cut
@@ -1286,6 +1425,58 @@ impl TextSystem {
         }
         let (pi, line) = last?;
         let &(piece, _) = laid.get(pi)?;
+        // A truncation's cut, found where the line was cut as asked before.
+        // A clamp's is not kept: it shapes pieces apart ([`Apart`]) that
+        // live only while it draws.
+        let key = self
+            .shaped
+            .get(&piece.hash)
+            .and_then(|s| s.broken)
+            .filter(|_| t.truncate)
+            .map(|how| CutKey {
+                how,
+                piece: pi,
+                line,
+                width: width.to_bits(),
+                align: t.physical_align(),
+                more,
+            });
+        if let Some(k) = key
+            && let Some((_, c, trims)) = self
+                .shaped
+                .get(&piece.hash)
+                .and_then(|s| s.cuts.iter().find(|(x, ..)| *x == k))
+        {
+            self.trims.extend_from_slice(trims);
+            return *c;
+        }
+        let c = self.cut_line(p, t, width, pi, piece, line, more);
+        if let Some(k) = key
+            && let Some(s) = self.shaped.get_mut(&piece.hash)
+        {
+            if s.cuts.len() >= 4 {
+                s.cuts.remove(0);
+            }
+            s.cuts.push((k, c, self.trims.clone()));
+        }
+        self.cuts_made = self.cuts_made.saturating_add(1);
+        c
+    }
+
+    /// [`Self::cut`] of line `line` of piece `piece` (the `pi`th laid out),
+    /// the last shown, with `more` text after it: worked out by walking the
+    /// line's units.
+    #[expect(clippy::too_many_arguments, reason = "the cut's inputs, found by its caller")]
+    fn cut_line(
+        &mut self,
+        p: Paragraph<'_>,
+        t: &ResolvedText,
+        width: f32,
+        pi: usize,
+        piece: Piece,
+        line: usize,
+        more: bool,
+    ) -> Option<Cut> {
         let s = self.shaped.get(&piece.hash)?;
         let l = s.layout.get(line)?;
         let rtl = s.key.rtl;
@@ -2392,7 +2583,7 @@ impl TextSystem {
     }
 
     fn step_display(&mut self, content: &str, t: &ResolvedText, width: Option<f32>, at: usize, step: Step) -> usize {
-        let laid = self.laid_out(content.into(), t, width);
+        let laid = self.laid_out_whole(content.into(), t, width);
         let Some(pi) = laid.iter().position(|(p, _)| at <= p.end).or(laid.len().checked_sub(1)) else {
             return at;
         };

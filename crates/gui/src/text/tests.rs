@@ -113,6 +113,9 @@ crate::engine::engine_local! {
     /// The broken variant of D1: a cut line's hit, caret and selection
     /// take a byte inside a grapheme as it comes ([`exposed_edge`]).
     [Fork] pub(super) static UNSNAPPED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// A truncated line shaped whole, as a reference for what its prefix
+    /// shows ([`TextSystem::truncated_prefix`]).
+    [Fork] pub(super) static WHOLE_TRUNCATION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 fn style(size: f32, line_height: f32, weight: u16) -> ResolvedText {
@@ -3463,6 +3466,139 @@ fn a_clamp_searches_its_prefix_in_bounded_shapes_and_keeps_only_the_one_it_shows
             assert_eq!(ts.shapes, again, "at {w}px drawn again: no shape");
             w += 2.5;
         }
+    }
+}
+
+#[test]
+fn a_truncated_line_measured_and_drawn_again_is_cut_once_and_draws_as_cut_fresh() {
+    // A long command line in a narrow box (cove's process table, T-031):
+    // the cut walks every unit of the line, so it is made once for a width
+    // and found after, by layout's measures and by each draw; what is
+    // drawn is what a fresh system draws. Another width, alignment or
+    // direction is a cut of its own.
+    let arg = "-c source /Users/x/.claude/shell-snapshots/snapshot-zsh.sh && eval 'cargo build' ".repeat(40);
+    let ltr = ResolvedText {
+        truncate: true,
+        ..style(13.0, 20.0, 400)
+    };
+    let rtl = ResolvedText {
+        direction: Direction::Rtl,
+        ..ltr.clone()
+    };
+    let right = ResolvedText {
+        align: TextAlign::Right,
+        ..ltr.clone()
+    };
+    let mut ts = TextSystem::new();
+    for t in [&ltr, &rtl, &right] {
+        for w in [180.0, 420.5] {
+            let before = ts.cuts_made;
+            ts.metrics(arg.as_str(), t, None);
+            let size = ts.metrics(arg.as_str(), t, Some(w));
+            let first = drawn(&mut ts, Paragraph::from(arg.as_str()), t, Some(w));
+            let again = drawn(&mut ts, Paragraph::from(arg.as_str()), t, Some(w));
+            assert_eq!(ts.metrics(arg.as_str(), t, Some(w)), size, "{w}px measured again");
+            assert_eq!(ts.cuts_made - before, 1, "{w}px: one cut for its measures and draws");
+            assert_eq!(first, again, "{w}px drawn again");
+            let mut fresh = TextSystem::new();
+            assert_eq!(
+                first,
+                drawn(&mut fresh, Paragraph::from(arg.as_str()), t, Some(w)),
+                "{w}px as cut fresh"
+            );
+            assert_eq!(fresh.metrics(arg.as_str(), t, Some(w)), size, "{w}px measured fresh");
+        }
+    }
+}
+
+/// What a screen reader hears of `runs`, character by character, however
+/// they are split into runs: each character's bytes, x in the text box,
+/// advance, line, whether it is hidden and whether it starts a word.
+fn heard(runs: &[TextRun]) -> Vec<(usize, u8, f32, f32, usize, bool, bool)> {
+    let mut out = Vec::new();
+    for r in runs {
+        let mut at = r.range.start;
+        for (i, &len) in r.lengths.iter().enumerate() {
+            let x = r.bounds.x + r.positions.get(i).copied().unwrap_or(f32::NAN);
+            let width = r.widths.get(i).copied().unwrap_or(f32::NAN);
+            let word = r.word_starts.iter().any(|&k| usize::from(k) == i);
+            out.push((at, len, x, width, r.line, r.hidden, word));
+            at = at.saturating_add(usize::from(len));
+        }
+    }
+    out
+}
+
+#[test]
+fn a_long_truncated_line_in_a_box_shapes_a_prefix_and_reads_as_shaped_whole() {
+    // A 3 KB command line truncated in boxes of a few widths, at two
+    // sizes: laid out in a box it shapes a prefix, far shorter than the
+    // line, and everything read of it (size, drawing, hits, carets, steps,
+    // what a screen reader hears) is what the line shaped whole gives.
+    // With no width (a max-content size) the whole line is shaped.
+    let line =
+        "-c source /Users/x/.claude/shell-snapshots/snapshot-zsh.sh && eval 'cargo build --profile dev-app -p cove' "
+            .repeat(30);
+    let whole = |f: &mut dyn FnMut(&mut TextSystem)| {
+        tests::WHOLE_TRUNCATION.with(|c| c.set(true));
+        let mut ts = TextSystem::new();
+        f(&mut ts);
+        tests::WHOLE_TRUNCATION.with(|c| c.set(false));
+    };
+    for size in [13.0, 20.0] {
+        let t = ResolvedText {
+            truncate: true,
+            ..style(size, size * 1.5, 400)
+        };
+        for w in [40.0, 333.3, 900.0] {
+            let read = |ts: &mut TextSystem| {
+                let metrics = ts.metrics(line.as_str(), &t, Some(w));
+                let items = drawn(ts, Paragraph::from(line.as_str()), &t, Some(w));
+                let hits: Vec<usize> = [-5.0, 0.0, 7.5, w * 0.5, w - 3.0, w + 50.0, 5_000.0]
+                    .iter()
+                    .map(|&x| ts.hit(&line, &t, Some(w), x, size * 0.5))
+                    .collect();
+                let carets: Vec<Caret> = [0, 1, 17, 120, 600, 2_000, line.len()]
+                    .iter()
+                    .map(|&at| ts.caret(&line, &t, Some(w), at))
+                    .collect();
+                let runs = heard(&ts.text_runs(&line, &t, Some(w)));
+                // What shows, read: a prefix shaped, not the line. A caret
+                // stepping through what is hidden shapes the line whole.
+                let longest = ts.shaped.values().map(|s| s.content.len()).max().unwrap_or(0);
+                let steps: Vec<usize> = [Step::Right, Step::WordRight, Step::LineEnd, Step::Left]
+                    .iter()
+                    .flat_map(|&s| [0, 30, 1_500].map(|at| ts.step(&line, &t, Some(w), at, s)))
+                    .collect();
+                (metrics, items, hits, carets, steps, runs, longest)
+            };
+            let mut ts = TextSystem::new();
+            let fast = read(&mut ts);
+            let longest = fast.6;
+            assert!(
+                longest < line.len() / 2,
+                "{size}px at {w}: shaped {longest} of {}",
+                line.len()
+            );
+            let mut expected = None;
+            whole(&mut |ts| expected = Some(read(ts)));
+            let expected = expected.unwrap();
+            assert_eq!(fast.0, expected.0, "{size}px at {w}: size");
+            assert_eq!(fast.1, expected.1, "{size}px at {w}: drawing");
+            assert_eq!(fast.2, expected.2, "{size}px at {w}: hits");
+            assert_eq!(fast.3, expected.3, "{size}px at {w}: carets");
+            assert_eq!(fast.4, expected.4, "{size}px at {w}: steps");
+            assert_eq!(fast.5, expected.5, "{size}px at {w}: screen reader");
+        }
+        let mut ts = TextSystem::new();
+        let natural = ts.metrics(line.as_str(), &t, None);
+        let mut expected = None;
+        whole(&mut |ts| expected = Some(ts.metrics(line.as_str(), &t, None)));
+        assert_eq!(Some(natural), expected, "{size}px: max-content");
+        assert!(
+            ts.shaped.values().any(|s| s.content.len() == line.len()),
+            "{size}px: max-content shapes it whole"
+        );
     }
 }
 
