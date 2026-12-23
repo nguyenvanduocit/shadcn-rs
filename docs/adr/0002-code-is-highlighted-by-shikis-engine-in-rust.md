@@ -1,6 +1,6 @@
 # 0002. Code is highlighted by Shiki's engine, in Rust
 
-Status: accepted, 2026-11-20. Extends ADR-0001 (a paragraph holds inline runs).
+Status: accepted, 2026-11-20; amended 2026-12-23 (D495). Extends ADR-0001 (a paragraph holds inline runs).
 
 ## Context
 
@@ -28,17 +28,21 @@ token boundaries and other colours.
 
 Option 3. `irosashi = "0.3.1"` is pinned in `crates/shadcn/Cargo.toml`; `deny.toml` allows `BSD-2-Clause` for ferroni.
 
-- `crates/shadcn/src/code_block/highlighter.rs` owns the language list and aliases as `highlighter.ts` lists them
-  (`bash` is Shiki's `shellscript`), and `highlight_code(code, language)` returns each line's tokens with their light and
-  dark colours (`TokenColors`), or `None` for an unlisted language, which then reads as plain text
-  (`highlighted_lines`).
-- One `irosashi::Highlighter` per thread, held as a `gui` context value made on first use (Vue's module-level
-  `getHighlighter`), compiles each grammar the first time it is used and keeps the last 256 results, so a frame does not
-  tokenize code it already has.
+- `crates/shadcn/src/syntax.rs` owns the language list and aliases: `highlighter.ts`'s (`bash` is Shiki's `shellscript`)
+  plus Go, Rust, Swift, TOML and XML. `language_of_path` names a file's language. An unlisted language reads as plain
+  text.
+- `irosashi` is built with `default-features = false`. The 26 grammars and 2 themes used (1.2 MB) are vendored under
+  `crates/shadcn/assets/irosashi/`, and one `Highlighter` per process holds them.
+- `Highlighted` is a text and its tokens, kept through edits (D495). `set_text` keeps the lines both texts start and end
+  with; `advance(bytes)` tokenizes the lines that wait, from the top, and stops where a line starts from the state it was
+  tokenized with. The budget is bytes of source, not time: `gui::clock` holds still for a whole UI turn, and slices cut by
+  wall time would replay differently. A line over 10,000 bytes stays plain.
+- The code block draws a `Highlighted`'s lines. A text input paints `Highlighted::colors(scheme)` through
+  `TextInput::line_colors`, where lines unchanged since the last call share their runs.
 - A line is one paragraph of runs (ADR-0001): `CodeBlockLine` holds `HighlightedToken`s, and each token is a span coloured
   by the theme in force.
 - `ansi` follows Shiki's `tokenizeAnsiWithTheme` (`@shikijs/core`) rather than irosashi's own path, which uses VS Code's
-  fixed palette and ignores dim: `highlighter/ansi.rs` reads the SGR escapes as Shiki's parser does (every reset, then
+  fixed palette and ignores dim: `syntax/ansi.rs` reads the SGR escapes as Shiki's parser does (every reset, then
   every set), colours them from the theme's `terminal.ansi*` colours (irosashi's `theme_colors`) with Shiki's defaults
   where a theme names none, and halves the alpha of dim text. `CodeBlockAnsiDemo` went from 85 to 97 light.
 
@@ -46,18 +50,13 @@ Option 3. `irosashi = "0.3.1"` is pinned in `crates/shadcn/Cargo.toml`; `deny.to
 
 - Highlighted lines match Shiki token for token: `CodeBlockStartLineDemo` 81 to 99, `CodeBlockHighlightingDemo` 92 to 98,
   `CodeBlockLanguagesDemo` 100 light.
-- Every binary that links `shadcn` carries all of irosashi's grammars and themes (about 9 MB before compression), though
-  the code block reads 15 grammars and 2 themes.
+- Every binary that links `shadcn` carries the vendored grammars and themes (1.2 MB). A language outside the list needs
+  its grammar vendored, with those it embeds.
+- irosashi keeps every pattern built from a document's text for the life of the process (issue 780).
 - A Markdown or Vue fence pulls the grammars it embeds (css, javascript, typescript in `vue`), which irosashi resolves
   from the same embedded set.
 
 ## Revisit when
 
-- **Binary size** matters: build irosashi with `default-features = false` and register only the code block's grammars and
-  the two GitHub themes (`load_language`, `load_theme`), with the grammars they embed; the seam is `highlighting()`, the
-  one place a `Highlighter` is made.
-- **Streaming code** grows long: Vue's `useHighlightedCode` tokenizes only new lines from the last grammar state; here a
-  streamed block is tokenized whole each frame its text changes (kept results make repeats free). irosashi's tokenizer
-  state is where incremental tokenizing goes.
-- irosashi's `ansi` path follows Shiki's palette and dim: drop `highlighter/ansi.rs`.
-- A theme other than GitHub's is wanted: `tokenize` names the two themes in one place.
+- irosashi's `ansi` path follows Shiki's palette and dim: drop `syntax/ansi.rs`.
+- A theme other than GitHub's is wanted: `Tokenizer::new` names the two themes in one place.

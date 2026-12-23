@@ -7,10 +7,6 @@
 //! paragraph of tokens, coloured as Vue's `CodeBlockToken` paints Shiki's
 //! in both colour schemes.
 
-mod highlighter;
-
-use highlighter::HighlightedToken;
-use highlighter::{End, Tokenizer};
 use std::rc::Rc;
 
 use std::time::Duration;
@@ -23,6 +19,7 @@ use gui::{Div, Icon, Interaction, Signal, Track, div, icon, span, text};
 
 use crate::button::{ButtonSize, ButtonVariant, button};
 use crate::design::{CodeBlockSurface, use_design};
+use crate::syntax::{Highlighted, HighlightedToken};
 use crate::theme::{ColorRole, Scheme, ThemeHandle, use_theme};
 
 #[cfg(test)]
@@ -710,13 +707,7 @@ fn code_block_content(
     let pad = move || p.inset(design);
     let lines = gui::component::once::component(move || {
         let owner = gui::Scope::new();
-        let store = gui::engine::WorldRefCell::new(
-            "code block lines",
-            LineStore {
-                tokenizer: Tokenizer::new(&language),
-                lines: Vec::new(),
-            },
-        );
+        let store = gui::engine::WorldRefCell::new("code block lines", LineStore::new(&language));
         let rows = Signal::new(Vec::new());
         #[cfg(feature = "testing")]
         let measured = Signal::labeled("code block lines retokenized", 0_usize);
@@ -792,54 +783,58 @@ fn code_block_content(
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct LineData {
+pub(crate) struct LineData {
     text: Signal<Rc<str>>,
     tokens: Signal<Rc<Vec<HighlightedToken>>>,
 }
 
 struct Line {
     text: Rc<str>,
-    end: End,
+    tokens: Rc<Vec<HighlightedToken>>,
     data: LineData,
 }
 
-struct LineStore {
-    tokenizer: Tokenizer,
+/// The source's lines, each with the signals its row reads.
+pub(crate) struct LineStore {
+    source: Highlighted,
     lines: Vec<Line>,
 }
 
 impl LineStore {
-    fn update(&mut self, code: &str, rows: Signal<Vec<(usize, LineData)>>) -> usize {
+    pub(crate) fn new(language: &str) -> Self {
+        Self {
+            source: Highlighted::new(Some(language)),
+            lines: Vec::new(),
+        }
+    }
+
+    /// Show `code`, and count the lines tokenized for it.
+    pub(crate) fn update(&mut self, code: &str, rows: Signal<Vec<(usize, LineData)>>) -> usize {
+        self.source.set_text(code.strip_suffix('\n').unwrap_or(code));
+        let count = self.source.tokenize(usize::MAX);
         let previous_len = self.lines.len();
-        let mut count = 0_usize;
-        let mut propagated = false;
-        let mut len = 0;
-        for (i, text) in code.strip_suffix('\n').unwrap_or(code).split('\n').enumerate() {
-            let text = text.strip_suffix('\r').unwrap_or(text);
-            len = i.saturating_add(1);
-            if !propagated && self.lines.get(i).is_some_and(|line| line.text.as_ref() == text) {
-                continue;
-            }
-            let previous = i.checked_sub(1).and_then(|j| self.lines.get(j)).map(|line| &line.end);
-            let (end, tokens) = self.tokenizer.line(text, previous.unwrap_or(&End::default()), i == 0);
-            count = count.saturating_add(1);
+        for (i, (text, tokens)) in self.source.lines().enumerate() {
             if let Some(line) = self.lines.get_mut(i) {
-                propagated = end != line.end;
-                line.end = end;
-                if line.text.as_ref() != text {
-                    line.text = Rc::from(text);
-                    line.data.text.set(Rc::clone(&line.text));
+                if line.text != *text {
+                    line.text = Rc::clone(text);
+                    line.data.text.set(Rc::clone(text));
                 }
-                line.data.tokens.set(Rc::new(tokens));
+                if !Rc::ptr_eq(&line.tokens, tokens) {
+                    line.tokens = Rc::clone(tokens);
+                    line.data.tokens.set(Rc::clone(tokens));
+                }
             } else {
-                let text: Rc<str> = Rc::from(text);
-                let data = LineData {
-                    text: Signal::new(Rc::clone(&text)),
-                    tokens: Signal::new(Rc::new(tokens)),
-                };
-                self.lines.push(Line { text, end, data });
+                self.lines.push(Line {
+                    text: Rc::clone(text),
+                    tokens: Rc::clone(tokens),
+                    data: LineData {
+                        text: Signal::new(Rc::clone(text)),
+                        tokens: Signal::new(Rc::clone(tokens)),
+                    },
+                });
             }
         }
+        let len = self.source.lines().len();
         if previous_len != len {
             for line in self.lines.drain(len..) {
                 line.data.text.dispose();
@@ -848,6 +843,15 @@ impl LineStore {
             rows.set(self.lines.iter().enumerate().map(|(i, line)| (i, line.data)).collect());
         }
         count
+    }
+
+    /// The tokens each row shows.
+    #[cfg(test)]
+    pub(crate) fn shown(&self) -> Vec<Vec<HighlightedToken>> {
+        self.lines
+            .iter()
+            .map(|line| line.data.tokens.get_untracked().as_ref().clone())
+            .collect()
     }
 }
 

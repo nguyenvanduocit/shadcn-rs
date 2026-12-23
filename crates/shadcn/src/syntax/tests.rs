@@ -1,4 +1,4 @@
-//! The highlighter loads only the grammars and themes the code block lists, so
+//! The highlighter loads only the grammars and themes this module lists, so
 //! these tests hold its output to what the full irosashi bundle (257 grammars,
 //! 65 themes) produced: one sample per language, each token's text and both
 //! colours, hashed. The hashes were taken from the full bundle before the
@@ -64,6 +64,22 @@ const SAMPLES: &[(&str, &str)] = &[
         "<script setup lang=\"ts\">\nimport { ref } from 'vue'\nconst n = ref<number>(0)\n</script>\n\n<template>\n  <button class=\"b\" :disabled=\"n > 3\" @click=\"n++\" v-if=\"ok\">{{ n + 1 }} clicks</button>\n  <Foo v-for=\"i in 3\" :key=\"i\" #default=\"{ a }\">{{ a }}</Foo>\n</template>\n\n<style scoped>\n.b { color: v-bind(color); margin: 0 }\n</style>\n",
     ),
     (
+        "go",
+        "// Package a does.\npackage a\n\nimport (\n\t\"fmt\"\n)\n\ntype P[T any] struct {\n\tX int `json:\"x\"`\n}\n\nfunc (p *P[T]) F(ch chan<- string) error {\n\tfor i := range 3 {\n\t\tgo func() { ch <- fmt.Sprintf(\"%d\\n\", i) }()\n\t}\n\treturn nil /* done */\n}\n",
+    ),
+    (
+        "swift",
+        "import SwiftUI\n\n/// Doc.\n@MainActor final class A<T: Sendable>: B {\n    @Published private(set) var n: Int? = 0x1F\n    func f(_ x: String) async throws -> [T] {\n        guard let n, n > 1 else { return [] }\n        print(\"v \\(n + 1)\") // c\n        return try await g { $0 }\n    }\n}\nlet s = \"\"\"\n  raw\n  \"\"\"\n",
+    ),
+    (
+        "toml",
+        "# c\n[package]\nname = \"x\"\nn = [1, 2.5, true]\nat = 2026-12-23T10:00:00Z\ns = \"\"\"\na\n\"\"\"\n\n[[bin]]\npath = 'src/a.rs'\ndeps.gui = { path = \"../gui\", features = [\"y\"] }\n",
+    ),
+    (
+        "xml",
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist SYSTEM \"a.dtd\">\n<!-- c\n  d -->\n<svg:g a=\"1\" b='2'>\n  <key>K &amp; L</key>\n  <![CDATA[ x < y ]]>\n  <br/>\n</svg:g>\n",
+    ),
+    (
         "yaml",
         "# c\nname: ci\non: [push, pull_request]\njobs:\n  test:\n    runs-on: ${{ matrix.os }}\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          cargo test\n    env: { A: \"1\", B: 'two', C: null, D: 3.5 }\n",
     ),
@@ -121,6 +137,10 @@ const EXPECTED: &[(&str, u64)] = &[
     ("tsx", 0x0ec5_592a_ccc3_e331),
     ("typescript", 0x716f_901e_b562_6e54),
     ("vue", 0x2ea6_c9ac_44d0_b7b0),
+    ("go", 0x341d_2beb_eaff_553d),
+    ("swift", 0xee48_de61_b93b_e115),
+    ("toml", 0x7c8c_27ef_7d29_2d35),
+    ("xml", 0x5acd_1741_ae69_ffab),
     ("yaml", 0x6861_11e4_efc7_db05),
     ("ansi", 0xa3a7_612e_5a59_4ef5),
 ];
@@ -133,7 +153,7 @@ fn every_language_highlights_as_the_full_bundle_did() {
     assert_eq!(got, EXPECTED);
 }
 
-/// The highlighter holds the files `build.rs` named and none of irosashi's bundle.
+/// The highlighter holds the files `assets` names and none of irosashi's bundle.
 #[test]
 fn only_the_listed_grammars_and_themes_are_loaded() {
     let highlighter = build_highlighter().expect("the assets load");
@@ -206,14 +226,11 @@ fn the_vendored_assets_are_the_locked_irosashi() {
 
 #[test]
 fn edited_lines_match_a_fresh_whole_source_tokenization() {
-    use crate::code_block::{LineStore, Tokenizer};
+    use crate::code_block::LineStore;
     let assets = build_highlighter().expect("vendored grammars");
     let owner = gui::Scope::new();
     owner.run(|| {
-        let mut store = LineStore {
-            tokenizer: Tokenizer::new("rust"),
-            lines: Vec::new(),
-        };
+        let mut store = LineStore::new("rust");
         let rows = gui::Signal::new(Vec::new());
         let inputs = [
             ("let a = 1;\nlet b = 2;\nlet c = 3;\nlet d = 4;", 4),
@@ -227,11 +244,7 @@ fn edited_lines_match_a_fresh_whole_source_tokenization() {
             let count = store.update(source, rows);
             assert_eq!(count, expected_work, "{source}");
             let expected = tokenize(&assets, source, "rust").expect("cold tokenizer");
-            let actual = store
-                .lines
-                .iter()
-                .map(|line| line.data.tokens.get_untracked().as_ref().clone())
-                .collect::<Vec<_>>();
+            let actual = store.shown();
             // Theme runs may be merged by the whole-source API. Compare the colour applied to every character.
             let painted = |rows: &[Vec<HighlightedToken>]| {
                 rows.iter()
@@ -246,4 +259,103 @@ fn edited_lines_match_a_fresh_whole_source_tokenization() {
         }
     });
     owner.dispose();
+}
+
+/// Every language a path can name has a grammar.
+#[test]
+fn paths_name_their_language() {
+    let of = super::language_of_path;
+    for (path, language) in [
+        ("src/main.rs", "rust"),
+        ("Cargo.lock", "toml"),
+        ("a/Info.plist", "xml"),
+        ("ICON.SVG", "xml"),
+        ("C:\\src\\a.mjs", "javascript"),
+        ("tsconfig.jsonc", "json"),
+        ("run.sh", "bash"),
+    ] {
+        assert_eq!(of(path), Some(language), "{path}");
+        assert!(grammar(language).is_some(), "{language}");
+    }
+    for path in ["Dockerfile", "a.rs/README", "a.c", ""] {
+        assert_eq!(of(path), None, "{path}");
+    }
+}
+
+/// Edits near the top of a long file tokenize what they change alone, in
+/// slices, and every colour is what the text would have if opened anew.
+#[test]
+fn an_edit_tokenizes_like_a_fresh_text() {
+    use super::Highlighted;
+    use crate::Scheme;
+
+    let fresh = |text: &str| {
+        let mut code = Highlighted::new(Some("rust"));
+        code.set_text(text);
+        while code.advance(4096) {}
+        code
+    };
+    let same = |code: &Highlighted, text: &str, what: &str| {
+        let anew = fresh(text);
+        assert!(code.lines().eq(anew.lines()), "{what}: tokens");
+        for scheme in [Scheme::Light, Scheme::Dark] {
+            assert_eq!(
+                code.colors(scheme).lines(),
+                anew.colors(scheme).lines(),
+                "{what}: {scheme:?}"
+            );
+        }
+    };
+    let opened = include_str!("../code_block.rs");
+    let (top, rest) = opened.split_at(opened.find("use gui::prelude").expect("an import"));
+    let mut code = fresh(opened);
+    let before = code.colors(Scheme::Dark);
+
+    let inserted = format!("{top}let a = 1;\n{rest}");
+    code.set_text(&inserted);
+    let count = code.tokenize(usize::MAX);
+    assert!((1..5).contains(&count), "a line inserted tokenizes {count}");
+    same(&code, &inserted, "inserted");
+    let after = code.colors(Scheme::Dark);
+    assert_eq!(before.lines().len() + 1, after.lines().len());
+    let shared = before
+        .lines()
+        .iter()
+        .rev()
+        .zip(after.lines().iter().rev())
+        .take_while(|(a, b)| std::sync::Arc::ptr_eq(a, b))
+        .count();
+    assert!(shared + 20 > before.lines().len(), "{shared} lines keep their colours");
+
+    let opened_comment = format!("{top}/*\n{rest}");
+    code.set_text(&opened_comment);
+    let mut slices = 1;
+    while code.advance(1024) {
+        slices += 1;
+    }
+    assert!(slices > 5, "the rest turns into a comment slice by slice: {slices}");
+    same(&code, &opened_comment, "a comment opened");
+
+    code.set_text(opened);
+    // An edit while lines still wait.
+    assert!(code.advance(1024));
+    code.set_text(&inserted);
+    while code.advance(1024) {}
+    same(&code, &inserted, "the comment removed, and a line typed meanwhile");
+
+    code.set_text(rest);
+    code.tokenize(usize::MAX);
+    same(&code, rest, "the first lines removed");
+}
+
+/// A line too long to tokenize is plain, and the next starts where it did.
+#[test]
+fn a_very_long_line_stays_plain() {
+    let mut code = super::Highlighted::new(Some("rust"));
+    code.set_text(&format!("/*\n{}\n*/ let a = 1;", "x".repeat(10_001)));
+    code.tokenize(usize::MAX);
+    let colors = code.colors(crate::Scheme::Dark);
+    let runs: Vec<usize> = colors.lines().iter().map(|l| l.len()).collect();
+    assert_eq!(runs.get(1), Some(&0));
+    assert!(runs.first() > Some(&0) && runs.get(2) > Some(&1), "{runs:?}");
 }

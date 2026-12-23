@@ -111,7 +111,7 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "global allocator selected by the stress binary, including allocation counters for measurement",
     ),
     (
-        "crates/shadcn/src/code_block/highlighter.rs",
+        "crates/shadcn/src/syntax.rs",
         "ASSETS",
         "shared bundled grammars, themes and compiled regexes; irosashi retains one entry per distinct expanded pattern for process lifetime (one per distinct unquoted Bash heredoc delimiter in the repro, with no document-count bound; issue 780)",
     ),

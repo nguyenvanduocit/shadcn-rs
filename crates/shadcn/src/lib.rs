@@ -683,6 +683,7 @@ pub mod stepper;
 /// # scene.frame("example").expect("mount and draw");
 /// ```
 pub mod switch;
+pub mod syntax;
 /// ```rust
 /// # use gui::prelude::*;
 /// # use shadcn::*;
