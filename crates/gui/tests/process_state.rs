@@ -1983,6 +1983,7 @@ fn unlisted_handles(found: &[(String, String)]) -> Vec<String> {
 /// and listed here (Codex 1, Opus nit 3, F1 review 6).
 const CLOSURES: &[&str] = &[
     "crates/gui/src/app.rs | FrameObserver.0 | UI-thread report observer runs after the live turn; a panic is caught and disables it.",
+    "crates/gui/src/pick.rs | Answer | Built only by `files`: posts the paths and the caller's context to a port, in a UI turn of its own.",
     "crates/gui/src/observe.rs | InputObserver.0 | Live input notification outside dispatch; attempt catches a panic and Watch removes the observer.",
     "crates/gui/src/component/control.rs | Lazy.<F> | Formats a referee finding on demand; the closure computes diagnostic text.",
     "crates/gui/src/element.rs | MarkValue.Bound | Reads marks under the owning node's tracked phase and panic boundary.",

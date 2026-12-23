@@ -93,6 +93,7 @@ pub mod observe;
 pub mod open;
 pub mod overlay;
 pub mod paint;
+pub mod pick;
 pub mod place;
 pub mod placement;
 pub mod port;

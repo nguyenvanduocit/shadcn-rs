@@ -9,7 +9,7 @@
 /// declarations (extern blocks, impls, functions) it may hold. Each of them
 /// is lifted by one `#[expect(unsafe_code, …)]` on its own function or
 /// extern block, so the count of those is the sum.
-const SITES: [(&str, &str, usize, usize); 14] = [
+const SITES: [(&str, &str, usize, usize); 15] = [
     ("lib.rs", include_str!("../src/lib.rs"), 0, 0),
     ("app.rs", include_str!("../src/app.rs"), 0, 0),
     // Site 21: the thread_selfcounts declaration.
@@ -27,6 +27,10 @@ const SITES: [(&str, &str, usize, usize); 14] = [
     ("pasteboard.rs", include_str!("../src/pasteboard.rs"), 1, 0),
     // Site 36: iOS's URL opening, called with an empty options dictionary and no completion handler.
     ("open.rs", include_str!("../src/open.rs"), 1, 0),
+    // Sites 40–43: a chosen photo's file loaded, the URL and error its block is handed, and a chooser's delegate set.
+    // (Sites 39 and 44, the PhotosUI declarations and the delegate class, are objc2's macro syntax, which the lint
+    // does not see.)
+    ("pick.rs", include_str!("../src/pick.rs"), 4, 0),
     // Sites 37 and 38: a surface texture's Metal drawable, and its presented handler (D488).
     ("presented.rs", include_str!("../src/presented.rs"), 2, 0),
     // Sites 1–9 and 12–19, the ColorSync declaration, the Mach clock declaration (20), the two application
@@ -286,13 +290,13 @@ const MACOS_CALLS: &[(&str, (u32, u32))] = &[
         "mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure",
         (10, 0),
     ),
+    // The pointer during a file drag from another app, where winit gives
+    // none (on_drop_files, 4731ccdc; NSWindow).
+    ("mouseLocationOutsideOfEventStream", (10, 0)),
     // Window drag (WINDOW-DRAG, D465): the press that started it, the drag
     // and the double click on the title bar (NSApplication, NSEvent,
     // NSWindow, NSUserDefaults).
     ("currentEvent", (10, 0)),
-    // The pointer during a file drag from another app, where winit gives
-    // none (on_drop_files, 4731ccdc; NSWindow).
-    ("mouseLocationOutsideOfEventStream", (10, 0)),
     ("clickCount", (10, 0)),
     ("isMovable", (10, 6)),
     ("styleMask", (10, 0)),

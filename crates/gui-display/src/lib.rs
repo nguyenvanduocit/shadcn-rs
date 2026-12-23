@@ -39,6 +39,7 @@ mod macos;
 mod open;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub mod pasteboard;
+pub mod pick;
 #[cfg(target_os = "macos")]
 pub mod presented;
 mod scroll;

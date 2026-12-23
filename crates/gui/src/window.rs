@@ -362,6 +362,8 @@ pub(crate) enum ToUi {
     SlowInput(Duration),
     /// How an open the platform was handed ([`ToPlatform::OpenUrl`]) went.
     Opened(u64, crate::open::Opened),
+    /// What a chooser the platform was handed ([`ToPlatform::Pick`]) gave.
+    Picked(u64, crate::pick::Picked),
     Record(Instant, input_log::Line),
     RecordEvent(input_log::StampedEvent),
     /// The app stops (an offscreen window dropped, a test's end).
@@ -392,6 +394,10 @@ pub(crate) enum ToPlatform {
     /// the main thread only; [`crate::open`]); how it went comes back as
     /// [`ToUi::Opened`] under the id.
     OpenUrl(u64, String),
+    /// Show the system's file chooser ([`crate::pick`]), from the main
+    /// thread as AppKit and UIKit ask; what it gave comes back as
+    /// [`ToUi::Picked`] under the id.
+    Pick(u64, crate::pick::Source),
 }
 
 /// What reaches the event loop from elsewhere: the accessibility adapter,
@@ -820,6 +826,9 @@ fn run_turns(
         for (id, url) in crate::open::take_pending() {
             platform(ToPlatform::OpenUrl(id, url));
         }
+        for (id, source) in crate::pick::take_pending() {
+            platform(ToPlatform::Pick(id, source));
+        }
         let c = edge.map_or_else(|| cursor_icon(handler.cursor()), Edge::cursor);
         if *cursor != Some(c) {
             *cursor = Some(c);
@@ -918,6 +927,7 @@ fn run_turns(
                     | ToUi::Mail(..)
                     | ToUi::MailEnded(..)
                     | ToUi::Opened(..)
+                    | ToUi::Picked(..)
                     | ToUi::Render(FromRender::Wheel { .. })
             )
         {
@@ -1260,6 +1270,17 @@ fn run_turns(
                     wants |= send_move(handler, last);
                 }
                 crate::open::answered(id, opened);
+                follow(handler, edge, &mut cursor, &mut ime);
+            }
+            // As an open's answer: a turn of its own, in order with the input.
+            ToUi::Picked(id, picked) => {
+                let _turn = start_ui_turn(handler, &mut wants, turn_clock);
+                let handler = handler.window();
+                wants = true;
+                if let Some(last) = held.flush() {
+                    wants |= send_move(handler, last);
+                }
+                crate::pick::answered(id, picked);
                 follow(handler, edge, &mut cursor, &mut ime);
             }
             ToUi::Record(at, line) => crate::field::record(at, line),
@@ -3421,6 +3442,17 @@ impl ApplicationHandler<UserEvent> for Platform {
                     let to_ui = s.threads.to_ui.clone();
                     open_url(&url, move |opened| {
                         to_ui.send(ToUi::Opened(id, opened)).ok();
+                    });
+                }
+            }
+            // With the window gone, no one waits for the answer. The chooser
+            // may answer from another thread (iOS's Photos copies each image
+            // off the main thread).
+            UserEvent::Ui(ToPlatform::Pick(id, source)) => {
+                if let Some(s) = &self.state {
+                    let to_ui = s.threads.to_ui.clone();
+                    gui_display::pick::pick(source, move |picked| {
+                        to_ui.send(ToUi::Picked(id, picked)).ok();
                     });
                 }
             }
