@@ -472,7 +472,8 @@ impl MessageScroller {
             let threshold = f64::from(props.get().scroll_edge_threshold);
             MessageScrollerScrollable {
                 start: view.top > threshold,
-                end: !list.is_at_end(),
+                // Before its first layout the view has no viewport: the end is unknown, not away.
+                end: view.viewport > 0.0 && !list.is_at_end(),
             }
         });
         let visibility = gui::Holder::new();
@@ -1083,6 +1084,43 @@ mod tests {
                 *y <= 0.0 && y + h > 0.0
             })
             .unwrap()
+    }
+
+    /// Before the first layout a long thread is not yet known to end below
+    /// the view, so nothing offers to scroll to its end; laid out, it is.
+    #[test]
+    fn the_end_is_unknown_until_the_view_is_laid_out() {
+        let msgs = Signal::new(thread_of(100));
+        let first = Rc::new(std::cell::Cell::new(None));
+        let into = Rc::clone(&first);
+        #[expect(clippy::disallowed_types, reason = "test-local state read back by the fixture")]
+        let got: Rc<RefCell<Option<MessageScroller>>> = Rc::default();
+        let keep = Rc::clone(&got);
+        let props =
+            MessageScrollerProps::default().default_scroll_position(MessageScrollerDefaultScrollPosition::Start);
+        let mut s = Scenario::measuring(
+            move || {
+                let (into, keep) = (Rc::clone(&into), Rc::clone(&keep));
+                div()
+                    .width(400.0)
+                    .height(HEIGHT)
+                    .child(message_scroller_provider(props, move |s| {
+                        let viewport = test_viewport(s, msgs);
+                        into.set(into.get().or(Some(s.scrollable.get_untracked().end)));
+                        *keep.borrow_mut() = Some(s.clone());
+                        message_scroller().child(viewport)
+                    }))
+                    .into_element()
+            },
+            WIDTH,
+            600,
+            1.0,
+        )
+        .unwrap();
+        s.settle().unwrap();
+        assert_eq!(first.get(), Some(false), "before layout");
+        let state = got.borrow().clone().unwrap();
+        assert!(state.scrollable().end, "laid out at the start of 100 messages");
     }
 
     /// A viewport replaced by another in one update: the new one's setup
