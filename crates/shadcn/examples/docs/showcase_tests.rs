@@ -50,7 +50,7 @@ fn gallery_api_key_label_focuses_password_input() {
     let mut scene = gallery_fixture("input", 480, 800);
     click_text(&mut scene, "API Key");
     assert!(scene.last().walk().any(|node| {
-        matches!(&node.content, Content::Input { placeholder, focused: true, .. } if placeholder == "sk-...")
+        matches!(&node.content, Content::Input { placeholder, focused: true, .. } if **placeholder == *"sk-...")
     }));
 }
 
