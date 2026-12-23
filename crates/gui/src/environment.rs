@@ -16,6 +16,15 @@ crate::engine::engine_local! {
     [Shared("a handle made live; the value is the reactive arena's, which forks")] static REDUCED: Owned<bool> = Owned::labeled("reduced motion", false);
 }
 
+/// The device is pointed at with a finger first (a phone or a tablet), as
+/// CSS `pointer: coarse` and Android's `Configuration.touchscreen` tell.
+/// Focusing a text field there raises the on-screen keyboard over the
+/// window, so an app leaves fields unfocused until they are tapped.
+#[must_use]
+pub const fn touch_primary() -> bool {
+    cfg!(any(target_os = "ios", target_os = "android"))
+}
+
 /// The current window's size in logical pixels, once the platform has
 /// said (tracked): what a node's box is on screen within.
 #[must_use]
