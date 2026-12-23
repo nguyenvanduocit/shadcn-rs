@@ -63,8 +63,8 @@ use objc2_core_video::{
     CVTimeStampFlags,
 };
 use objc2_foundation::{
-    NSArray, NSDictionary, NSNotification, NSNotificationCenter, NSNotificationName, NSNull, NSNumber, NSOperationQueue,
-    NSProcessInfo, NSUserDefaults, ns_string,
+    NSArray, NSDictionary, NSNotification, NSNotificationCenter, NSNotificationName, NSNull, NSNumber,
+    NSOperationQueue, NSProcessInfo, NSUserDefaults, ns_string,
 };
 use objc2_quartz_core::{CAAction, CALayer, CALayerContentsGravity, CAMetalLayer, CATransaction};
 
@@ -1252,7 +1252,10 @@ impl ResizeWindow {
     /// changed (`NSWindowDidMoveNotification`).
     #[must_use]
     pub fn moves(&self) -> (u64, u64) {
-        (self.moves.will.load(Ordering::Relaxed), self.moves.did.load(Ordering::Relaxed))
+        (
+            self.moves.will.load(Ordering::Relaxed),
+            self.moves.did.load(Ordering::Relaxed),
+        )
     }
 
     /// Whether the window was movable (`isMovable`) when the check opened.
@@ -1635,7 +1638,13 @@ pub fn drag_window(window: u64, point: (f64, f64)) -> WindowDrag {
     let current = NSApplication::sharedApplication(mtm).currentEvent();
     let Some(event) = current.filter(|e| {
         let (at, _) = point_of(e, mtm);
-        is_the_press(e.r#type() == NSEventType::LeftMouseDown, window_of(e, mtm), window, at, point)
+        is_the_press(
+            e.r#type() == NSEventType::LeftMouseDown,
+            window_of(e, mtm),
+            window,
+            at,
+            point,
+        )
     }) else {
         DRAGS_MISMATCHED.fetch_add(1, Ordering::Relaxed);
         return WindowDrag::NotThisPress;
@@ -1712,7 +1721,10 @@ pub fn title_bar_double_click(window: u64) {
 
 /// Run `run` on the main thread after the current call stack returns, from
 /// the main operation queue.
-#[expect(unsafe_code, reason = "queues a block on the main operation queue (ADR-0029, site 28)")]
+#[expect(
+    unsafe_code,
+    reason = "queues a block on the main operation queue (ADR-0029, site 28)"
+)]
 fn on_main_queue(run: impl Fn() + Send + Sync + 'static) {
     let block = RcBlock::new(run);
     // SAFETY: `addOperationWithBlock:` requires a sendable block: `run` is
@@ -2300,12 +2312,21 @@ mod tests {
     fn a_drag_starts_only_on_the_press_it_was_judged_for() {
         let p = (40.0, 12.0);
         assert!(is_the_press(true, Some(7), 7, p, p), "the press itself");
-        assert!(is_the_press(true, Some(7), 7, (40.9, 11.1), p), "within a point (rounding)");
+        assert!(
+            is_the_press(true, Some(7), 7, (40.9, 11.1), p),
+            "within a point (rounding)"
+        );
         assert!(!is_the_press(false, Some(7), 7, p, p), "a drag or an up is not a press");
         assert!(!is_the_press(true, Some(8), 7, p, p), "another window's press");
         assert!(!is_the_press(true, None, 7, p, p), "a press to no window");
-        assert!(!is_the_press(true, Some(7), 7, (42.0, 12.0), p), "a later press elsewhere");
-        assert!(!is_the_press(true, Some(7), 7, (40.0, 13.5), p), "a later press elsewhere");
+        assert!(
+            !is_the_press(true, Some(7), 7, (42.0, 12.0), p),
+            "a later press elsewhere"
+        );
+        assert!(
+            !is_the_press(true, Some(7), 7, (40.0, 13.5), p),
+            "a later press elsewhere"
+        );
     }
 
     /// Rung 1 (D465): a strip the app owns never moves the window on its

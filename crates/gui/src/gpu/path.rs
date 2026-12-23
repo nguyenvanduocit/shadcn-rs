@@ -837,7 +837,8 @@ impl Paths {
         let tiles_r = keep(&mut self.tiles, old.as_ref().map(|j| j.tiles), tiles);
         let inst_r = keep(&mut self.instances, old.as_ref().map(|j| j.instances), tiles);
         let entries_r = keep(&mut self.entries, old.as_ref().map(|j| j.entries), entries);
-        let (Some(lines_r), Some(tiles_r), Some(inst_r), Some(entries_r)) = (lines_r, tiles_r, inst_r, entries_r) else {
+        let (Some(lines_r), Some(tiles_r), Some(inst_r), Some(entries_r)) = (lines_r, tiles_r, inst_r, entries_r)
+        else {
             // Past the device's binding limit even with the arenas emptied of
             // jobs not drawn this frame: the path is not drawn, the ranges
             // and the slot are given back.
