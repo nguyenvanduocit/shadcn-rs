@@ -106,7 +106,8 @@
 //! move cursor, or the one-way cursor of both ways still open. A handle is
 //! reached through the group the pointer is over, or, just outside a
 //! group, through the group around it, not through a node laid over it
-//! (reka compares stacking order for that).
+//! (reka compares stacking order for that). A double click runs what each
+//! handle it reaches has for one ([`Splitter::on_double_click`]).
 //!
 //! **To assistive technology.** A handle is a separator, its orientation
 //! across the group's (a horizontal group's handles are vertical), its
@@ -1693,20 +1694,8 @@ impl Splitter {
             let reached = family.reached(self.id(), e.window_position);
             let mut partners = Vec::new();
             for (m, handle) in &reached {
-                if self.is(m) {
-                    // As a partner's: the window point put in this group's
-                    // space, none where that fails (dispatch's own `x`, `y`
-                    // are a fallback there, not a point of this group).
-                    if let Some(at) = self.local(e) {
-                        self.start_drag(at, *handle);
-                    }
-                    if e.count == 2
-                        && let Some(f) = self.state.with_untracked(|s| s.double_clicks.with(|d| d.get(handle).cloned()))
-                    {
-                        f.call(());
-                    }
-                } else {
-                    m.start(e, *handle);
+                m.start(e, *handle);
+                if !self.is(m) {
                     partners.push(Rc::clone(m));
                 }
             }
@@ -2013,8 +2002,19 @@ impl Member for Splitter {
     }
 
     fn start(&self, e: &DragEvent, handle: usize) {
+        // The window point put in this group's space, none where that fails
+        // (dispatch's own `x`, `y` are a fallback there, not a point of this
+        // group).
         if let Some(at) = self.local(e) {
             self.start_drag(at, handle);
+        }
+        // Here, so a handle reached through a group in its panel has it too.
+        if e.count == 2
+            && let Some(f) = self
+                .state
+                .with_untracked(|s| s.double_clicks.with(|d| d.get(&handle).cloned()))
+        {
+            f.call(());
         }
     }
 
