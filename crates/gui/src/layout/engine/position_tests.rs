@@ -86,6 +86,24 @@ fn layout(n: &mut BoxNode) {
     n.compute_root(Size::MAX_CONTENT, &mut (), Schedule::default());
 }
 
+/// What `place` asks to know whether a run moved a box no node between tells of.
+#[test]
+fn a_box_is_hoisted_from_below_only_past_a_static_one() {
+    for (between, own, from_below) in [(Position::Relative, 0, false), (Position::Static, 1, true)] {
+        let middle = container(Display::Flex, between, vec![fixed(65.0, Position::Absolute)]);
+        let mut root = container(Display::Flex, Position::Relative, vec![middle]);
+        root.recount();
+        layout(&mut root);
+        assert_eq!((root.hoisted().len(), root.hoists_from_below()), (own, from_below));
+        assert!(!root.children[0].hoists_from_below());
+    }
+    // A child of its own is no such box.
+    let mut root = container(Display::Flex, Position::Relative, vec![fixed(65.0, Position::Absolute)]);
+    root.recount();
+    layout(&mut root);
+    assert_eq!((root.hoisted().len(), root.hoists_from_below()), (1, false));
+}
+
 #[test]
 fn equal_relayout_answers_are_unchanged_on_each_miss_path() {
     use super::{RunStats, attr, compute, compute_missed, relayout};

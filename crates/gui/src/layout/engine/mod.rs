@@ -1938,6 +1938,15 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
         &self.hoisted
     }
 
+    /// Whether one of [`Self::hoisted`] lies deeper than its own children
+    /// (below a static box, or it is the root): a run of this node moved it
+    /// with no mark on the nodes between. One that is a child of its own
+    /// says it moved itself ([`Self::moved`], [`Self::run`]).
+    #[must_use]
+    pub fn hoists_from_below(&self) -> bool {
+        self.hoisted.iter().any(|&id| u64::from(id) >= FOREIGN)
+    }
+
     fn out_of_flow(&self) -> bool {
         let s = self.style.view();
         s.position().is_out_of_flow() && self.style.display() != Display::None

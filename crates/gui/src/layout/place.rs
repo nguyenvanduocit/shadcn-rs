@@ -571,9 +571,11 @@ impl LayoutTree {
             return;
         };
         self.put_extra(u, ex);
-        // Out-of-flow boxes below are placed by this node's run, wherever
-        // they lie in its subtree: a run places the whole subtree again.
-        let all_below = append || all || (ran_again && !node.hoisted().is_empty());
+        // An out-of-flow box deeper than this node's children is placed by
+        // this node's run, and no node between says so: a run places the
+        // whole subtree again. An out-of-flow child is seen to have moved
+        // as any child is, below.
+        let all_below = append || all || (ran_again && node.hoists_from_below());
         let from = From {
             parent: Some(&kids),
             origin: from.origin,

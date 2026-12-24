@@ -349,6 +349,82 @@ fn a_layout_binding_lays_out_and_renders_nothing() {
     });
 }
 
+/// Where each node that shows one of `names` is.
+fn boxes(s: &Scenario, names: [&str; 3]) -> [(f32, f32); 3] {
+    names.map(|name| {
+        let frame = s.pipeline().frame();
+        let node = frame
+            .walk()
+            .find(|n| crate::inspect::find_text(std::slice::from_ref(*n), name).is_some())
+            .expect(name);
+        (node.bounds.x, node.bounds.y)
+    })
+}
+
+/// A thread of 40 answers with an out-of-flow box of its own at its bottom
+/// right: an answer that grows places what it moves, not the thread again, and
+/// that box follows the thread as it grows, takes another size and moves.
+#[test]
+fn a_box_that_grows_beside_one_out_of_flow_places_what_it_moves_alone() {
+    both_passes(|pass| {
+        let (answer, width, above) = (Signal::new(20.0_f32), Signal::new(200.0_f32), Signal::new(10.0_f32));
+        let mut s = Scenario::measuring(
+            move || {
+                let rows = (0..40).map(move |i| {
+                    let row = div()
+                        .height(10.0)
+                        .child(div().child(text(format!("row {i}")).line_height(8.0)));
+                    if i == 39 { row.height(move || answer.get()) } else { row }
+                });
+                let pin = div()
+                    .position(Position::Absolute)
+                    .bottom(0.0)
+                    .right(0.0)
+                    .width(30.0)
+                    .height(10.0)
+                    .child(div().child(text("pin").line_height(8.0)));
+                div()
+                    .display(Display::Flex)
+                    .flex_direction(FlexDirection::Column)
+                    .child(div().height(move || above.get()))
+                    .child(
+                        div()
+                            .display(Display::Flex)
+                            .flex_direction(FlexDirection::Column)
+                            .flex_shrink(0.0)
+                            .width(move || width.get())
+                            .children(rows)
+                            .child(pin),
+                    )
+                    .into_element()
+            },
+            300,
+            500,
+            1.0,
+        )
+        .unwrap();
+        pass.scenario(&mut s);
+        s.settle().unwrap();
+        s.take_reports();
+        let seen = ["row 0", "row 39", "pin"];
+        assert_eq!(boxes(&s, seen), [(0.0, 10.0), (0.0, 400.0), (170.0, 410.0)]);
+        s.act("answer", || answer.set(40.0));
+        let r = s.frame("a longer answer").unwrap();
+        pass.measured(|| {
+            // The answer, the thread and what holds it, and the pinned box
+            // with the two nodes in it.
+            assert!(r.visits.placed <= 6, "{}", r.visits);
+        });
+        assert_eq!(boxes(&s, seen), [(0.0, 10.0), (0.0, 400.0), (170.0, 430.0)]);
+        s.act("width", || width.set(250.0));
+        s.frame("a wider thread").unwrap();
+        assert_eq!(boxes(&s, seen), [(0.0, 10.0), (0.0, 400.0), (220.0, 430.0)]);
+        s.act("above", || above.set(30.0));
+        s.frame("a thread further down").unwrap();
+        assert_eq!(boxes(&s, seen), [(0.0, 30.0), (0.0, 420.0), (220.0, 450.0)]);
+    });
+}
+
 #[test]
 fn accessibility_sends_and_reads_only_the_node_that_changed() {
     both_passes(|pass| {

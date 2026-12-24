@@ -5,6 +5,7 @@ use crate::element::{IntoElement, Side, SideAlign, Text, deferred, div, key_of, 
 use crate::focus::FocusHandle;
 use crate::placement::EDGE_MARGIN;
 use crate::prelude::*;
+use crate::reactive::Signal;
 use crate::styled::Styled;
 
 mod peer;
@@ -1424,6 +1425,8 @@ fn built(s: &Spec, keyed: bool, emptied: bool) -> Element {
             .grid_columns(Tracks::repeat(2, Track::Fr(1.0))),
         3 => div().display(Display::Flex).flex_wrap(true),
         4 => div().display(Display::Block),
+        // From one corner of what holds it or the other, which its size moves.
+        5 if s.look >= 32 => div().position(Position::Absolute).bottom(4.0).right(8.0),
         5 => div().position(Position::Absolute).top(4.0).left(8.0),
         6 => div()
             .display(Display::Flex)
@@ -1624,6 +1627,88 @@ fn check(seed: u64, schedule: Schedule) {
         check_intrinsic_twins(&s, &mut cold_text, seed, step);
         check_intrinsic_ratio_twins(element(&s), &mut cold_text, seed, step);
         mutate(&mut s, &mut r);
+    }
+}
+
+/// A tree of boxes built once: each one's size, inset and margin is a signal
+/// (kept in `turns`), and about one in three is out of flow, pinned to one
+/// corner of what holds it, to the other or to both.
+fn bound_boxes(r: &mut Rng, depth: usize, turns: &mut Vec<[Signal<usize>; 3]>) -> Element {
+    const SIZES: [Length; 4] = [Length::Auto, Length::Px(10.0), Length::Px(35.0), Length::Px(80.0)];
+    let [size, inset, margin] = [(); 3].map(|()| Signal::new(r.below(4)));
+    turns.push([size, inset, margin]);
+    let d = match r.below(5) {
+        0 => div().display(Display::Flex),
+        1 => div().display(Display::Flex).flex_direction(FlexDirection::Column),
+        2 => div().display(Display::Block),
+        3 => div()
+            .display(Display::Grid)
+            .grid_columns(Tracks::repeat(2, Track::Fr(1.0))),
+        _ => div()
+            .display(Display::Flex)
+            .flex_direction(FlexDirection::Column)
+            .overflow_y(Overflow::Scroll)
+            .overflow_x(Overflow::Hidden),
+    };
+    let at = move || [0.0_f32, 3.0, 7.0, 20.0][inset.get()];
+    let d = match r.below(9) {
+        0 => d.position(Position::Absolute).top(at).left(at),
+        1 => d.position(Position::Absolute).bottom(at).right(at),
+        2 => d.position(Position::Absolute).top(at).left(at).bottom(4.0).right(4.0),
+        _ => d,
+    };
+    let d = if r.below(2) == 0 {
+        d.width(move || SIZES[size.get()])
+    } else {
+        d.height(move || SIZES[size.get()])
+    };
+    let kids = if depth == 0 { 0 } else { r.below(5) };
+    d.margin_top(move || [0.0_f32, 2.0, 5.0, 9.0][margin.get()])
+        .padding(2.0)
+        .children((0..kids).map(|_| bound_boxes(r, depth - 1, turns)).collect::<Vec<_>>())
+        .into_element()
+}
+
+/// Nothing is built again, so each step places only what says it moved: a box
+/// no node places again stays where it was (class: a missed write).
+#[test]
+fn boxes_whose_bound_sizes_change_are_placed_as_cold_ones() {
+    for seed in 0..60 {
+        let mut r = Rng(seed);
+        let mut turns = Vec::new();
+        let el = div()
+            .width(pct(100.0))
+            .child(bound_boxes(&mut r, 4, &mut turns))
+            .into_element();
+        let mut tree = LayoutTree::new();
+        let (mut ts, mut cold_text) = (TextSystem::new(), TextSystem::new());
+        let state = UiState::default();
+        for step in 0..40 {
+            let warm = tree
+                .layout(&el, 400.0, 300.0, &state, &mut Motion::default(), &mut ts)
+                .clone();
+            let cold = layout_carrying(
+                &el,
+                400.0,
+                300.0,
+                &state,
+                &mut Motion::default(),
+                &mut cold_text,
+                Some(&tree),
+            );
+            let d = crate::inspect::diff(&cold.snapshot(), &warm.snapshot());
+            assert!(
+                d.is_empty() && warm.len() == cold.len(),
+                "seed {seed} step {step}: a box is not where a cold layout has it:\n{d}"
+            );
+            for _ in 0..=r.below(2) {
+                turns[r.below(turns.len() as u64)][r.below(3)].set(r.below(4));
+            }
+        }
+        drop((tree, el));
+        for signal in turns.into_iter().flatten() {
+            signal.dispose();
+        }
     }
 }
 
