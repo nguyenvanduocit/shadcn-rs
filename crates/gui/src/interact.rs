@@ -25,8 +25,8 @@ use crate::layout::{Behaviour, Content, Frame, LayoutTree, UiState, input_text};
 use crate::reactive::Signal;
 use crate::scroll::ScrollHandle;
 use crate::style::{Cursor, ResolvedText};
-use crate::text::Step;
-use crate::text::TextSystem;
+use crate::text::unit::{Place, Unit};
+use crate::text::{Step, TextSystem};
 use crate::text_menu::{FieldMenu, MenuOf};
 
 /// Pixels scrolled per wheel line.
@@ -1019,9 +1019,9 @@ struct Pointer {
     seen: Option<(f32, f32)>,
     /// The text input it selects in by dragging.
     selecting: Option<Held>,
-    /// The word a contact was held on in a text input (empty where there was
-    /// none), kept selected however it moves ([`InputState::hold_text`]).
-    word: Option<HeldWord>,
+    /// A contact was held on a text input ([`InputState::hold_text`]): the
+    /// revision of its value then.
+    word: Option<u64>,
     /// A drag handler of its claimed it ([`claim_press`]): its release
     /// clicks nothing.
     claimed: bool,
@@ -1046,14 +1046,6 @@ struct Pointer {
     press: u64,
     /// Its press's count in a run of clicks ([`ClickEvent::count`]).
     clicks: u32,
-}
-
-/// What a contact was held on in a text input: a range of the value it had
-/// then, `revision`.
-#[derive(Clone, Copy)]
-struct HeldWord {
-    range: (usize, usize),
-    revision: u64,
 }
 
 /// Where presses take their numbers ([`Pointer::press`]): an identity, so
@@ -1096,7 +1088,7 @@ impl Pointer {
         let field = frame.behaviour(i)?.field.filter(TextField::is_alive)?;
         let same = self
             .word
-            .is_none_or(|w| w.revision == field.edit.with_untracked(crate::edit::TextEdit::revision));
+            .is_none_or(|w| w == field.edit.with_untracked(crate::edit::TextEdit::revision));
         same.then_some((i, field))
     }
 
@@ -1299,6 +1291,9 @@ pub struct InputState {
     focus: FocusManager,
     /// The mouse's run of clicks so far ([`ClickEvent::count`]).
     click_run: Option<crate::gesture::ClickRun>,
+    /// How soon a press follows the last to go on with that run, once the
+    /// platform has said ([`crate::gesture::MULTI_CLICK`] until then).
+    double_click_time: Option<std::time::Duration>,
 }
 
 /// Nodes of a frame a flag was written on, by index, and the frame they
@@ -2039,6 +2034,12 @@ impl InputState {
         self.state.scale = scale;
     }
 
+    /// The platform told how soon a press follows the last to be a double
+    /// click.
+    pub(crate) fn set_double_click_time(&mut self, time: std::time::Duration) {
+        self.double_click_time = Some(time);
+    }
+
     /// Record the modifiers held for subsequent input events.
     pub fn set_modifiers(&mut self, m: Modifiers) {
         self.modifiers = m;
@@ -2214,6 +2215,11 @@ impl InputState {
         {
             return c;
         }
+        // Selecting text, wherever it goes.
+        let selecting = |p: &Pointer| p.id == PointerId::Mouse && p.selecting.is_some();
+        if self.pointers.iter().any(selecting) || self.selecting_area(PointerId::Mouse).is_some() {
+            return Cursor::Text;
+        }
         self.pointer.map_or(Cursor::Default, |p| shown.cursor_at(p))
     }
 
@@ -2336,8 +2342,8 @@ impl InputState {
         // a resting pointer (a field's focus frame expanding its text)
         // extend nothing.
         if moved && let Some(i) = selecting {
-            let (x, y) = self.shown(frame).to_node(i, (x, y));
-            self.place_caret(frame, text, i, x, y, true);
+            let at = self.shown(frame).to_node(i, (x, y));
+            self.extend_field(frame, text, i, at);
             out = out.merge(Outcome::redraw());
         }
         if moved && self.selecting_area(PointerId::Mouse).is_some() {
@@ -2709,7 +2715,8 @@ impl InputState {
             self.outside_at(x, y, PointerKind::Mouse, PointerButton::Primary),
         );
         let now = crate::clock::current_nanos();
-        let count = crate::gesture::click_count(self.click_run, (x, y), now);
+        let time = self.double_click_time.unwrap_or(crate::gesture::MULTI_CLICK);
+        let count = crate::gesture::click_count(self.click_run, (x, y), now, time);
         self.click_run = Some(crate::gesture::ClickRun {
             at: now,
             point: (x, y),
@@ -2770,8 +2777,8 @@ impl InputState {
                 .copied()
                 .find(|&i| frame.behaviour(i).is_some_and(|b| b.field.is_some()))
         {
-            let (fx, fy) = self.shown(frame).to_node(i, (x, y));
-            self.place_caret(frame, text, i, fx, fy, self.modifiers.shift);
+            let at = self.shown(frame).to_node(i, (x, y));
+            self.press_field(frame, text, i, at, self.clicks_of(id));
             if let Some(p) = self.pointers.iter_mut().find(|p| p.id == id) {
                 p.selecting = Held::of(frame, i);
             }
@@ -3206,10 +3213,7 @@ impl InputState {
                     .map(|(from, to)| (value(from), value(to)))
                     .filter(|(from, to)| from < to);
                 match word {
-                    Some((from, to)) => field.edit.update(|e| {
-                        e.place(from, false);
-                        e.place(to, true);
-                    }),
+                    Some((from, to)) => field.edit.update(|e| e.begin(Unit::Word, from..to)),
                     None if !had_focus || cfg!(any(target_os = "macos", target_os = "ios")) => {
                         field.edit.update(|e| e.place(hit, false));
                     }
@@ -4011,7 +4015,7 @@ impl InputState {
 
     /// Pointer `k`, held on `h` at `at` on screen into a long press, selects
     /// the word there in the text input `i`, or puts the caret there where
-    /// there is none. Its moves extend from that word ([`Self::held_moved`])
+    /// there is none. Its moves extend it by the word ([`Self::held_moved`])
     /// and its lift opens the menu ([`crate::text_menu`]). A password is one
     /// word, so where its words end is not told. `None` when the input does
     /// not take focus.
@@ -4031,9 +4035,9 @@ impl InputState {
         }
         let shown = self.shown(frame);
         let (x, y) = shown.to_node(i, at);
+        let secret = Self::is_secret(frame, i);
         let word = shown.field(i).and_then(|f| {
-            let (mode, _) = Self::input_mode(frame, i)?;
-            if !crate::text_menu::copyable(mode) {
+            if secret {
                 return Some((0, field.edit.with_untracked(|e| e.text().len())));
             }
             let it = input_text(text, &f.content, &f.text, f.area, f.multiline, f.focused, f.scrolled);
@@ -4043,25 +4047,16 @@ impl InputState {
                 Some((value(from), value(to)))
             })
         });
-        let range = match word.filter(|(from, to)| from < to) {
+        match word.filter(|(from, to)| from < to) {
             Some((from, to)) => {
-                field.edit.update(|e| {
-                    e.place(from, false);
-                    e.place(to, true);
-                });
-                (from, to)
+                let unit = if secret { Unit::Paragraph } else { Unit::Word };
+                field.edit.update(|e| e.begin(unit, from..to));
             }
-            None => {
-                self.place_caret(frame, text, i, x, y, false);
-                field.edit.with_untracked(|e| (e.caret, e.caret))
-            }
-        };
+            None => self.place_caret(frame, text, i, x, y),
+        }
         let p = self.pointers.get_mut(k)?;
         p.selecting = Held::of(frame, i);
-        p.word = Some(HeldWord {
-            range,
-            revision: field.edit.with_untracked(crate::edit::TextEdit::revision),
-        });
+        p.word = Some(field.edit.with_untracked(crate::edit::TextEdit::revision));
         Some(Outcome::by(format!(
             "long press ({:.0},{:.0}) selects in {}",
             at.0,
@@ -4075,7 +4070,7 @@ impl InputState {
     fn held_moved(&mut self, frame: &Frame, text: &mut TextSystem, ev: &TouchEvent) -> Option<Outcome> {
         let id = PointerId::Contact(ev.id);
         let p = self.pointers.iter_mut().find(|p| p.id == id)?;
-        let word = p.word?;
+        p.word?;
         p.last = (ev.x, ev.y);
         if let Some(f) = self.raw_of(frame, id) {
             f(ev);
@@ -4085,11 +4080,9 @@ impl InputState {
             .iter()
             .find(|p| p.id == id)
             .and_then(|p| p.selects_in(frame));
-        if let Some((i, field)) = input {
-            let (x, y) = self.shown(frame).to_node(i, (ev.x, ev.y));
-            if let Some(at) = self.offset_at(frame, text, i, x, y) {
-                field.edit.update(|e| extend(e, at, Some(word.range)));
-            }
+        if let Some((i, _)) = input {
+            let at = self.shown(frame).to_node(i, (ev.x, ev.y));
+            self.extend_field(frame, text, i, at);
         }
         Some(Outcome::redraw())
     }
@@ -4146,7 +4139,7 @@ impl InputState {
     /// Keep the menu open where its selection is laid out, and close it once
     /// the value or the selection it is for is another; whether it changed.
     /// A Select all asked of an area is done first, and the menu is for it.
-    fn settle_text_menu(&self, frame: &Frame, text: &mut TextSystem) -> bool {
+    fn settle_text_menu(&mut self, frame: &Frame, text: &mut TextSystem) -> bool {
         let all = self.select_all_asked(frame);
         let Some(menu) = crate::text_menu::open() else {
             return all;
@@ -4717,9 +4710,9 @@ impl InputState {
                 PointerId::Mouse => self.pointer.filter(|_| p.pressing),
                 PointerId::Contact(_) => p.word.map(|_| p.last),
             }?;
-            Some((p.selects_in(frame)?.0, at, p.word.map(|w| w.range)))
+            Some((p.selects_in(frame)?.0, at))
         });
-        let Some((i, (x, y), word)) = held else {
+        let Some((i, (x, y))) = held else {
             self.stop_autoscroll();
             return false;
         };
@@ -4784,7 +4777,8 @@ impl InputState {
             scroll_by,
         );
         let (hx, hy) = (px.clamp(a.x, a.right()), py.clamp(a.y, a.bottom()));
-        let at = text.hit(&field.content, &it.t, it.width, hx - it.origin.0, hy - it.origin.1);
+        let content = field.content.as_ref();
+        let at = text.place_in(content.into(), &it.t, it.width, hx - it.origin.0, hy - it.origin.1);
         let offsets = field.offsets;
         // Again in a frame's time.
         self.queue_autoscroll();
@@ -4793,22 +4787,63 @@ impl InputState {
             return true;
         };
         f.edit.update(|e| {
-            let offset = offsets.value_offset(e.text(), at);
-            extend(e, offset, word);
+            let at = value_place(e, offsets, at);
+            e.reach(at);
         });
         true
     }
 
-    fn place_caret(&self, frame: &Frame, text: &mut TextSystem, i: usize, x: f32, y: f32, extend: bool) {
+    /// Put the caret of the input at `i` at `(x, y)` in its space.
+    fn place_caret(&self, frame: &Frame, text: &mut TextSystem, i: usize, x: f32, y: f32) {
         if let Some(field) = frame.behaviour(i).and_then(|b| b.field)
-            && let Some(at) = self.offset_at(frame, text, i, x, y)
+            && let Some(at) = self.place_at(frame, text, i, x, y)
         {
-            field.edit.update(|e| e.place(at, extend));
+            field.edit.update(|e| e.begin(Unit::Character, at.caret..at.caret));
         }
     }
 
+    /// A press at `(x, y)` in the space of the input at `i`, the `clicks`th
+    /// of a run: the caret goes there, or the word or the paragraph there is
+    /// selected, and with Shift held what is selected extends to there.
+    fn press_field(&self, frame: &Frame, text: &mut TextSystem, i: usize, (x, y): (f32, f32), clicks: u32) {
+        let Some(field) = frame.behaviour(i).and_then(|b| b.field) else {
+            return;
+        };
+        let Some(at) = self.place_at(frame, text, i, x, y) else {
+            return;
+        };
+        let (shift, secret) = (self.modifiers.shift, Self::is_secret(frame, i));
+        field.edit.update(|e| {
+            if shift {
+                return e.reach_pressed(at);
+            }
+            let unit = match Unit::of_clicks(clicks) {
+                Unit::Word if secret => Unit::Paragraph,
+                unit => unit,
+            };
+            let range = unit.around(e.text(), at);
+            e.begin(unit, range);
+        });
+    }
+
+    /// Extend the selection of the input at `i` to `(x, y)` in its space, by
+    /// the unit it was begun with.
+    fn extend_field(&self, frame: &Frame, text: &mut TextSystem, i: usize, (x, y): (f32, f32)) {
+        if let Some(field) = frame.behaviour(i).and_then(|b| b.field)
+            && let Some(at) = self.place_at(frame, text, i, x, y)
+        {
+            field.edit.update(|e| e.reach(at));
+        }
+    }
+
+    /// Whether the input at `i` hides its value: it is one word, so where its
+    /// words end is not told.
+    fn is_secret(frame: &Frame, i: usize) -> bool {
+        Self::input_mode(frame, i).is_some_and(|(mode, _)| !crate::text_menu::copyable(mode))
+    }
+
     /// Where `(x, y)` in the space of the input at `i` falls in its value.
-    fn offset_at(&self, frame: &Frame, text: &mut TextSystem, i: usize, x: f32, y: f32) -> Option<usize> {
+    fn place_at(&self, frame: &Frame, text: &mut TextSystem, i: usize, x: f32, y: f32) -> Option<Place> {
         let field = frame.behaviour(i)?.field?;
         // Hit what the frame the event was routed in showed ([`Shown::field`]):
         // its text, its type and its box as that frame showed them, not as
@@ -4829,8 +4864,9 @@ impl InputState {
             shown.focused,
             shown.scrolled,
         );
-        let at = text.hit(&shown.content, &it.t, it.width, x - it.origin.0, y - it.origin.1);
-        Some(field.edit.with_untracked(|e| shown.offsets.value_offset(e.text(), at)))
+        let content = shown.content.as_ref();
+        let at = text.place_in(content.into(), &it.t, it.width, x - it.origin.0, y - it.origin.1);
+        Some(field.edit.with_untracked(|e| value_place(e, shown.offsets, at)))
     }
 
     // For unit fixtures with an already laid-out frame. Production keys
@@ -4911,7 +4947,7 @@ impl InputState {
             return out;
         }
         if focused.is_none_or(|i| frame.behaviour(i).is_none_or(|b| b.field.is_none()))
-            && let Some(out) = self.area_key(frame, ev)
+            && let Some(out) = self.area_key(frame, text, ev)
         {
             return out;
         }
@@ -5150,9 +5186,16 @@ impl InputState {
     /// is in (built or only pinned); any other container by as little as
     /// shows it. Whether anything scrolled.
     fn scroll_into_view(&mut self, frame: &Frame, i: usize) -> bool {
-        let Some(mut b) = frame.node(i).map(laid_bounds) else {
+        let Some(b) = frame.node(i).map(laid_bounds) else {
             return false;
         };
+        self.scroll_to_show(frame, i, b, true)
+    }
+
+    /// Scroll the containers around node `i` until `b`, a part of it as laid
+    /// out, shows; with `rows`, a virtual list moves to the whole row it is
+    /// in. Whether anything scrolled.
+    fn scroll_to_show(&mut self, frame: &Frame, i: usize, mut b: Bounds, rows: bool) -> bool {
         let mut child = i;
         let mut scrolled = false;
         for a in frame.ancestors(i).skip(1) {
@@ -5162,7 +5205,8 @@ impl InputState {
                 continue;
             };
             let key = frame.node(child).and_then(|c| c.seg.element_key());
-            if let (Some(h), Some(k)) = (handle, key)
+            if rows
+                && let (Some(h), Some(k)) = (handle, key)
                 && let Some(moved) = h.reveal(k)
             {
                 scrolled |= moved;
@@ -5378,6 +5422,12 @@ impl InputState {
             return None;
         }
         let copyable = crate::text_menu::copyable(mode);
+        // The end of the selection the key moves.
+        let flips = shift && moves_back(ev).is_some_and(|back| field.edit.with_untracked(|e| e.turns(back)));
+        let caret_at = match frame.node(i).map(|n| &n.content) {
+            Some(Content::Input { edit, .. }) if flips => edit.anchor,
+            _ => caret_at,
+        };
         // Where the caret goes by `step` through the text as shown (a
         // password's bullets, a composition), by its graphemes, words and
         // lines as laid out, in the value's offsets.
@@ -5475,6 +5525,9 @@ impl InputState {
         });
         if changes {
             field.edit.update(|e| {
+                if flips {
+                    e.flip();
+                }
                 match op {
                     EditOp::Keep => {}
                     EditOp::Place(at, extend) => e.place(at, extend),
@@ -5508,19 +5561,21 @@ impl InputState {
     }
 }
 
-/// Select from the caret's anchor to `at`; from a held `word`, that word and
-/// all from it to `at`.
-fn extend(e: &mut crate::edit::TextEdit, at: usize, word: Option<(usize, usize)>) {
-    match word {
-        Some((from, to)) if at < from => {
-            e.place(to, false);
-            e.place(at, true);
-        }
-        Some((from, to)) => {
-            e.place(from, false);
-            e.place(at.max(to), true);
-        }
-        None => e.place(at, true),
+/// Whether `ev` moves a caret back (`true`) or on; `None` for a key that
+/// moves none.
+fn moves_back(ev: &KeyEvent) -> Option<bool> {
+    match ev.key {
+        Key::Named(NamedKey::ArrowLeft | NamedKey::ArrowUp | NamedKey::Home) => Some(true),
+        Key::Named(NamedKey::ArrowRight | NamedKey::ArrowDown | NamedKey::End) => Some(false),
+        _ => None,
+    }
+}
+
+/// Where a place in what an input showed falls in its value.
+fn value_place(e: &crate::edit::TextEdit, offsets: crate::edit::Offsets, at: Place) -> Place {
+    Place {
+        caret: offsets.value_offset(e.text(), at.caret),
+        on: offsets.value_offset(e.text(), at.on),
     }
 }
 

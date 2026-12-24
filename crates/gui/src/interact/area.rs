@@ -2,30 +2,34 @@
 //! the keys of [`crate::SelectionArea`]. Every point is hit in the frame the
 //! event was routed in, by [`super::Shown::paragraph`].
 
+use std::ops::Range;
+
+use crate::edit::APPLE;
 use crate::element::Handlers;
-use crate::events::{Key, KeyEvent, PointerId, TouchEvent};
+use crate::events::{Key, KeyEvent, NamedKey, PointerId, TouchEvent};
 use crate::geometry::{Bounds, NodeId};
 use crate::layout::{Content, Frame};
 use crate::selection::{InArea, Part, SelectionArea, SelectionGroup};
-use crate::text::{Caret, Paragraph, TextSystem};
+use crate::text::unit::{Grain, Place, Unit};
+use crate::text::{Caret, Paragraph, Step, TextSystem};
 use crate::text_menu::{AreaMenu, MenuOf, TextMenu};
 
 use super::shown::{Shown, laid_content_box, laid_painted_rect, laid_scroll, laid_viewport};
-use super::{InputState, Outcome, interactive, label, past, pulls};
-
-/// Whether the platform's own text selects the word under a secondary press.
-const APPLE: bool = cfg!(any(target_os = "macos", target_os = "ios"));
+use super::{InputState, Outcome, interactive, label, moves_back, past, pulls};
 
 /// The press an area's selection started from: kept once it ends, for a
-/// Shift press to extend from and Select all to take the group of.
+/// Shift press and the keys to extend from and Select all to take the group
+/// of.
 pub(super) struct AreaPress {
     area: SelectionArea,
     group: Option<SelectionGroup>,
-    /// The text pressed, and the bytes kept selected however the press
-    /// moves: a word, a line, or nothing at the place pressed.
+    /// The text the selection was begun in, and what it was begun with there:
+    /// kept selected however it is extended.
     text: NodeId,
-    from: usize,
-    to: usize,
+    grain: Grain,
+    /// The end that moves: a text and a byte of it. `None` while the
+    /// selection has no direction yet, as one just made.
+    end: Option<(NodeId, usize)>,
     /// The pointer that selects, while it is down.
     by: Option<PointerId>,
     /// The frame whose texts between the ends are all selected
@@ -154,19 +158,67 @@ impl InputState {
             if let Some(press) = &mut self.area_press {
                 press.by = Some(id);
             }
+            if APPLE {
+                self.keep_far_end(frame, text, at);
+            }
             self.extend_area(frame, text, at);
             return;
         }
-        let Some((i, offset)) = self.nearest_text(frame, text, area, chain.first().copied(), at) else {
+        let Some((i, place)) = self.nearest_text(frame, text, area, chain.first().copied(), at) else {
             return;
         };
-        let Some(node) = frame.node(i) else { return };
-        let (from, to) = match self.clicks_of(id) {
-            0 | 1 => (offset, offset),
-            2 => self.word_of(frame, text, i, at).unwrap_or((offset, offset)),
-            _ => line_of(&node.content, offset),
+        let unit = Unit::of_clicks(self.clicks_of(id));
+        self.start_area(
+            frame,
+            area,
+            (i, Grain::new(unit, around(frame, i, unit, place))),
+            Some(id),
+        );
+    }
+
+    /// Before a Shift press at `at` extends what is selected: of its two ends
+    /// the one farther from the press stays, as macOS has it, where a
+    /// selection has no direction.
+    fn keep_far_end(&mut self, frame: &Frame, text: &mut TextSystem, at: (f32, f32)) {
+        let Some(area) = self.area_press.as_ref().map(|p| p.area).filter(SelectionArea::is_alive) else {
+            return;
         };
-        self.start_area(frame, area, (i, from, to), Some(id));
+        let hit = self.locate(frame, at.0, at.1).0;
+        let Some((i, place)) = self.nearest_text(frame, text, area, hit, at) else {
+            return;
+        };
+        let order = texts(frame, area);
+        // Bytes from the area's first text, to compare places by.
+        let far = |i: usize, byte: usize| {
+            let before = order.iter().take_while(|&&t| t != i);
+            before
+                .map(|&t| content_of(frame, t).len())
+                .fold(byte, usize::saturating_add)
+        };
+        let parts = area.parts();
+        let end = |part: Option<&Part>, byte: fn(&Part) -> usize| {
+            let part = part?;
+            Some((frame.index_of(part.id)?, byte(part)))
+        };
+        let (Some(first), Some(last)) = (end(parts.first(), |p| p.from), end(parts.last(), |p| p.to)) else {
+            return;
+        };
+        let pressed = far(i, place.caret);
+        let to_first = pressed.abs_diff(far(first.0, first.1));
+        let to_last = pressed.abs_diff(far(last.0, last.1));
+        self.fix_end(frame, if to_first <= to_last { last } else { first });
+    }
+
+    /// Extend from `fixed`, a text and a byte of it, from here on: by the
+    /// unit and with what the selection was begun with, when that ends there.
+    fn fix_end(&mut self, frame: &Frame, (i, byte): (usize, usize)) {
+        if let Some(press) = &mut self.area_press
+            && let Some(id) = frame.node(i).map(|n| n.id)
+            && (press.text != id || ![press.grain.from, press.grain.to].contains(&byte))
+        {
+            press.text = id;
+            press.grain = Grain::new(press.grain.unit, byte..byte);
+        }
     }
 
     /// Clear what is selected, unless it is in `area`: a window has one
@@ -191,24 +243,18 @@ impl InputState {
         }
     }
 
-    /// Select bytes `from..to` of text `i` of `area`, `by` the pointer that
-    /// goes on selecting from them (`None`: the press is over).
-    fn start_area(
-        &mut self,
-        frame: &Frame,
-        area: SelectionArea,
-        (i, from, to): (usize, usize, usize),
-        by: Option<PointerId>,
-    ) {
+    /// Select `grain` of text `i` of `area`, `by` the pointer that goes on
+    /// selecting from it (`None`: the press is over).
+    fn start_area(&mut self, frame: &Frame, area: SelectionArea, (i, grain): (usize, Grain), by: Option<PointerId>) {
         let Some(node) = frame.node(i) else { return };
-        let parts = part(frame, i, from, Some(to)).into_iter().collect();
+        let parts = part(frame, i, grain.from, Some(grain.to)).into_iter().collect();
         select(frame, area, parts, by.is_none());
         self.area_press = Some(AreaPress {
             area,
             group: text_in(frame, i).and_then(|t| t.group.clone()),
             text: node.id,
-            from,
-            to,
+            grain,
+            end: None,
             by,
             filled: None,
         });
@@ -221,12 +267,13 @@ impl InputState {
             return false;
         };
         self.leave_area(Some(area));
-        self.start_area(frame, area, (i, anchor.min(caret), anchor.max(caret)), None);
+        let grain = Grain::new(Unit::Character, anchor.min(caret)..anchor.max(caret));
+        self.start_area(frame, area, (i, grain), None);
         true
     }
 
     /// Contact `id`, held on `h` at `at` on screen into a long press, selects
-    /// the word there. Its moves extend from that word ([`Self::area_moved`])
+    /// the word there. Its moves extend it by the word ([`Self::area_moved`])
     /// and its lift opens the menu. `None` where there is no word, or for a
     /// press that is another node's. What has focus keeps it: a phone's
     /// keyboard going down would move the text from under the finger.
@@ -242,10 +289,10 @@ impl InputState {
             h.long_press.is_some() || h.secondary_click.is_some() || h.drag_after_long_press
         })?;
         let i = frame.ancestors(h).find(|&i| text_in(frame, i).is_some())?;
-        let (from, to) = self.word_of(frame, text, i, at)?;
+        let word = self.word_of(frame, text, i, at)?;
         crate::text_menu::set(None);
         self.leave_area(Some(area));
-        self.start_area(frame, area, (i, from, to), Some(id));
+        self.start_area(frame, area, (i, Grain::new(Unit::Word, word)), Some(id));
         Some(Outcome::by(format!(
             "long press ({:.0},{:.0}) selects in {}",
             at.0,
@@ -283,7 +330,7 @@ impl InputState {
         at: (f32, f32),
     ) -> Option<Outcome> {
         let area = area_of(frame, h, |h| h.secondary_click.is_some())?;
-        let (i, offset) = self.nearest_text(frame, text, area, Some(h), at)?;
+        let (i, Place { caret: offset, .. }) = self.nearest_text(frame, text, area, Some(h), at)?;
         let chain: Vec<usize> = frame.ancestors(h).collect();
         self.apply_press_focus(frame, &chain);
         self.leave_area(Some(area));
@@ -296,8 +343,10 @@ impl InputState {
                 .any(|p| p.id == id && p.from < p.to && (p.from..=p.to).contains(&offset));
         if !inside && (APPLE || area.is_empty()) {
             let word = APPLE.then(|| self.word_of(frame, text, i, at)).flatten();
-            let (from, to) = word.unwrap_or((offset, offset));
-            self.start_area(frame, area, (i, from, to), None);
+            let grain = word.map_or(Grain::new(Unit::Character, offset..offset), |w| {
+                Grain::new(Unit::Word, w)
+            });
+            self.start_area(frame, area, (i, grain), None);
         }
         let menu = self.area_menu(frame, text, area)?;
         crate::text_menu::set(Some(TextMenu {
@@ -394,15 +443,15 @@ impl InputState {
 
     /// Do the Select all a menu asked of the area last pressed; whether it
     /// was asked.
-    pub(super) fn select_all_asked(&self, frame: &Frame) -> bool {
+    pub(super) fn select_all_asked(&mut self, frame: &Frame) -> bool {
         let Some(press) = self
             .area_press
-            .as_ref()
+            .as_mut()
             .filter(|p| p.area.is_alive() && p.area.all_asked())
         else {
             return false;
         };
-        select(frame, press.area, whole(frame, press.area, press.group.as_ref()), true);
+        press.select_all(frame);
         true
     }
 
@@ -417,38 +466,19 @@ impl InputState {
         self.area_press.as_ref().filter(|p| p.by == Some(id)).map(|p| p.area)
     }
 
-    /// Select from the press to `at` on screen.
+    /// Select from the press to `at` on screen, by the unit it was begun with.
     pub(super) fn extend_area(&mut self, frame: &Frame, text: &mut TextSystem, at: (f32, f32)) {
         let Some(press) = self.area_press.as_ref().filter(|p| p.area.is_alive()) else {
             return;
         };
-        let area = press.area;
-        let (from, to) = (press.from, press.to);
-        let Some(start) = frame.index_of(press.text) else {
-            return;
-        };
+        let (area, unit) = (press.area, press.grain.unit);
         let hit = self.locate(frame, at.0, at.1).0;
-        let Some((end, offset)) = self.nearest_text(frame, text, area, hit, at) else {
+        let Some((i, place)) = self.nearest_text(frame, text, area, hit, at) else {
             return;
         };
-        let order = texts(frame, area);
-        let place = |i| order.iter().position(|&t| t == i);
-        let (Some(a), Some(b)) = (place(start), place(end)) else {
-            return;
-        };
-        let covered = order.get(a.min(b)..=a.max(b)).unwrap_or_default();
-        let parts = covered
-            .iter()
-            .filter_map(|&i| match (i == start, i == end) {
-                (true, true) => part(frame, i, from.min(offset), Some(to.max(offset))),
-                (true, false) if a < b => part(frame, i, from, None),
-                (true, false) => part(frame, i, 0, Some(to)),
-                (false, true) if a < b => part(frame, i, 0, Some(offset)),
-                (false, true) => part(frame, i, offset, None),
-                (false, false) => part(frame, i, 0, None),
-            })
-            .collect();
-        select(frame, area, parts, false);
+        if let Some(press) = &mut self.area_press {
+            press.reach(frame, i, &around(frame, i, unit, place), false);
+        }
     }
 
     /// Pointer `id` came up or was lost: what it selected stays.
@@ -521,24 +551,145 @@ impl InputState {
     }
 
     /// The keys of the area last pressed: ⌘C copies, ⌘A selects the group
-    /// pressed, or the whole area.
-    pub(super) fn area_key(&self, frame: &Frame, ev: &KeyEvent) -> Option<Outcome> {
+    /// pressed, or the whole area, and Shift with a key that moves a caret
+    /// extends the selection as it does in an input.
+    pub(super) fn area_key(&mut self, frame: &Frame, text: &mut TextSystem, ev: &KeyEvent) -> Option<Outcome> {
         let press = self.area_with_keys(frame)?;
+        let area = press.area;
         let command =
             |key: &str| ev.modifiers.primary() && matches!(&ev.key, Key::Character(c) if c.eq_ignore_ascii_case(key));
         if command("a") {
-            select(frame, press.area, whole(frame, press.area, press.group.as_ref()), true);
+            self.area_press.as_mut()?.select_all(frame);
             return Some(Outcome::by("select all of a selection area".to_owned()));
         }
-        if command("c") && !press.area.is_empty() {
-            press.area.copy();
+        if command("c") && !area.is_empty() {
+            area.copy();
             return Some(Outcome::by("copy of a selection area".to_owned()));
         }
-        None
+        let back = moves_back(ev).filter(|_| ev.modifiers.shift)?;
+        // The end that moves: of a selection with no direction yet, the one
+        // the key goes to.
+        let (first, last) = {
+            let parts = area.parts();
+            let (first, last) = (parts.first()?, parts.last()?);
+            (
+                (frame.index_of(first.id)?, first.from),
+                (frame.index_of(last.id)?, last.to),
+            )
+        };
+        let end = press.end.and_then(|(id, byte)| Some((frame.index_of(id)?, byte)));
+        let (from, fixed) = match end {
+            Some(end) if end == first && end != last => (first, last),
+            Some(_) => (last, first),
+            None if back && (APPLE || first == last) => (first, last),
+            None => (last, first),
+        };
+        let to = self.step_area(frame, text, area, from, ev)?;
+        self.fix_end(frame, fixed);
+        self.area_press.as_mut()?.reach(frame, to.0, &(to.1..to.1), true);
+        self.reveal_byte(frame, text, to);
+        Some(Outcome::by(format!("key {:?} -> selection area", ev.key)))
     }
 
-    /// The text of `area` nearest to `at` on screen, and the byte of it
-    /// there: the one hit, else of those in sight the one on the line
+    /// Where a caret at byte `at` of text `i` of `area` goes by `ev`, over
+    /// the ends of the area's texts.
+    fn step_area(
+        &self,
+        frame: &Frame,
+        text: &mut TextSystem,
+        area: SelectionArea,
+        (i, at): (usize, usize),
+        ev: &KeyEvent,
+    ) -> Option<(usize, usize)> {
+        let order = texts(frame, area);
+        let here = order.iter().position(|&t| t == i)?;
+        let (first, last) = (*order.first()?, *order.last()?);
+        let start = (first, 0);
+        let end = (last, content_of(frame, last).len());
+        let word = ev.modifiers.word();
+        let line = cfg!(target_os = "macos") && ev.modifiers.command;
+        let Key::Named(key) = ev.key else { return None };
+        let step = match key {
+            NamedKey::ArrowUp if line => return Some(start),
+            NamedKey::ArrowDown if line => return Some(end),
+            NamedKey::Home if ev.modifiers.primary() => return Some(start),
+            NamedKey::End if ev.modifiers.primary() => return Some(end),
+            NamedKey::ArrowLeft if line => Step::LineStart,
+            NamedKey::ArrowRight if line => Step::LineEnd,
+            NamedKey::ArrowLeft if word => Step::WordLeft,
+            NamedKey::ArrowRight if word => Step::WordRight,
+            NamedKey::ArrowLeft => Step::Left,
+            NamedKey::ArrowRight => Step::Right,
+            NamedKey::ArrowUp => Step::Up,
+            NamedKey::ArrowDown => Step::Down,
+            NamedKey::Home => Step::LineStart,
+            NamedKey::End => Step::LineEnd,
+            _ => return None,
+        };
+        let shown = self.shown(frame);
+        let p = shown.paragraph(i)?;
+        let to = text.step_in(p.paragraph(), &p.text, p.width, at, step);
+        let mut caret = |i: usize, at| -> Option<Bounds> {
+            let p = shown.paragraph(i)?;
+            let c = text.caret_in_paragraph(p.paragraph(), &p.text, p.width, at);
+            Some(Bounds {
+                x: p.origin.0 + c.x,
+                y: p.origin.1 + c.y,
+                width: 0.0,
+                height: c.height,
+            })
+        };
+        // Whether the step leaves the text, which has no more that way.
+        let leaves = match step {
+            Step::Up | Step::Down => (caret(i, at)?.y - caret(i, to)?.y).abs() < 0.5,
+            Step::LineStart | Step::LineEnd => false,
+            _ => to == at,
+        };
+        let beside = match step {
+            _ if !leaves => None,
+            Step::Left | Step::WordLeft | Step::Up => here.checked_sub(1).and_then(|n| order.get(n)),
+            _ => order.get(here.saturating_add(1)),
+        };
+        let Some(&beside) = beside else { return Some((i, to)) };
+        let len = content_of(frame, beside).len();
+        let at = match step {
+            Step::Left => len,
+            Step::Right => 0,
+            Step::WordLeft | Step::WordRight => {
+                let p = shown.paragraph(beside)?;
+                let from = if step == Step::WordLeft { len } else { 0 };
+                text.step_in(p.paragraph(), &p.text, p.width, from, step)
+            }
+            // Its line nearest to this one, at the same x on screen.
+            _ => {
+                let from = shown.rect_on_screen(i, caret(i, at)?);
+                let line = caret(beside, if step == Step::Up { len } else { 0 })?;
+                let x = shown.to_node(beside, (from.x, from.y)).0;
+                let p = shown.paragraph(beside)?;
+                let y = line.y + line.height / 2.0 - p.origin.1;
+                text.hit_paragraph(p.paragraph(), &p.text, p.width, x - p.origin.0, y)
+            }
+        };
+        Some((beside, at))
+    }
+
+    /// Scroll what byte `at` of text `i` is in until it shows.
+    fn reveal_byte(&mut self, frame: &Frame, text: &mut TextSystem, (i, at): (usize, usize)) {
+        let Some(p) = Shown::new(frame, None, &self.hit_keys).paragraph(i) else {
+            return;
+        };
+        let caret = text.caret_in_paragraph(p.paragraph(), &p.text, p.width, at);
+        let line = Bounds {
+            x: p.origin.0 + caret.x,
+            y: p.origin.1 + caret.y,
+            width: 1.0,
+            height: caret.height,
+        };
+        self.scroll_to_show(frame, i, line, false);
+    }
+
+    /// The text of `area` nearest to `at` on screen, and where that is in
+    /// it: the one hit, else of those in sight the one on the line
     /// pressed, else the closest above or below, at the place in sight
     /// closest to `at`.
     fn nearest_text(
@@ -548,7 +699,7 @@ impl InputState {
         area: SelectionArea,
         hit: Option<usize>,
         at: (f32, f32),
-    ) -> Option<(usize, usize)> {
+    ) -> Option<(usize, Place)> {
         let shown = self.shown(frame);
         let own = hit
             .into_iter()
@@ -571,8 +722,8 @@ impl InputState {
         })?;
         let p = shown.paragraph(i)?;
         let (x, y) = shown.to_node(i, at);
-        let offset = text.hit_paragraph(p.paragraph(), &p.text, p.width, x - p.origin.0, y - p.origin.1);
-        Some((i, offset))
+        let place = text.place_in(p.paragraph(), &p.text, p.width, x - p.origin.0, y - p.origin.1);
+        Some((i, place))
     }
 
     /// A press selecting in an area, held with its pointer past the edge of
@@ -621,11 +772,72 @@ impl InputState {
     }
 
     /// The word of text `i` at `at` on screen.
-    fn word_of(&self, frame: &Frame, text: &mut TextSystem, i: usize, at: (f32, f32)) -> Option<(usize, usize)> {
+    fn word_of(&self, frame: &Frame, text: &mut TextSystem, i: usize, at: (f32, f32)) -> Option<Range<usize>> {
         let shown = self.shown(frame);
         let p = shown.paragraph(i)?;
         let (x, y) = shown.to_node(i, at);
         text.word_in_paragraph(p.paragraph(), &p.text, p.width, x - p.origin.0, y - p.origin.1)
+            .map(|(from, to)| from..to)
+    }
+}
+
+impl AreaPress {
+    /// Select from what the selection was begun with to `range` of text `i`.
+    fn reach(&mut self, frame: &Frame, i: usize, range: &Range<usize>, settled: bool) {
+        let order = texts(frame, self.area);
+        let place = |i| order.iter().position(|&t| t == i);
+        let Some(start) = frame.index_of(self.text) else { return };
+        let (Some(a), Some(b), Some(id)) = (place(start), place(i), frame.node(i).map(|n| n.id)) else {
+            return;
+        };
+        let Grain { from, to, .. } = self.grain;
+        let one = self.grain.reach(range);
+        let covered = order.get(a.min(b)..=a.max(b)).unwrap_or_default();
+        let parts = covered
+            .iter()
+            .filter_map(|&t| match (t == start, t == i) {
+                (true, true) => part(frame, t, one.0.min(one.1), Some(one.0.max(one.1))),
+                (true, false) if a < b => part(frame, t, from, None),
+                (true, false) => part(frame, t, 0, Some(to)),
+                (false, true) if a < b => part(frame, t, 0, Some(range.end)),
+                (false, true) => part(frame, t, range.start, None),
+                (false, false) => part(frame, t, 0, None),
+            })
+            .collect();
+        let end = match a.cmp(&b) {
+            std::cmp::Ordering::Equal => one.1,
+            std::cmp::Ordering::Less => range.end,
+            std::cmp::Ordering::Greater => range.start,
+        };
+        self.end = Some((id, end));
+        select(frame, self.area, parts, settled);
+    }
+
+    /// Select the group pressed, or the whole area.
+    fn select_all(&mut self, frame: &Frame) {
+        self.end = None;
+        select(frame, self.area, whole(frame, self.area, self.group.as_ref()), true);
+    }
+}
+
+/// The text of node `i`, empty for one that has none.
+fn content_of(frame: &Frame, i: usize) -> &str {
+    match frame.node(i).map(|n| &n.content) {
+        Some(Content::Text { content, .. }) => content,
+        _ => "",
+    }
+}
+
+/// The bytes `unit` has at `place` of text `i`. The break between two texts
+/// is in neither, so a paragraph here is without its own.
+fn around(frame: &Frame, i: usize, unit: Unit, place: Place) -> Range<usize> {
+    let content = content_of(frame, i);
+    let range = unit.around(content, place);
+    match unit {
+        Unit::Paragraph if content.get(..range.end).is_some_and(|t| t.ends_with('\n')) => {
+            range.start..range.end.saturating_sub(1)
+        }
+        _ => range,
     }
 }
 
@@ -652,17 +864,6 @@ fn within(rect: Bounds, area: &Bounds) -> Bounds {
         width: rect.right().clamp(x, right) - x,
         height: rect.bottom().clamp(y, bottom) - y,
     }
-}
-
-/// The line of `content` between the line breaks written around byte `at`.
-fn line_of(content: &Content, at: usize) -> (usize, usize) {
-    let Content::Text { content, .. } = content else {
-        return (at, at);
-    };
-    let (before, after) = content.split_at_checked(at).unwrap_or((content, ""));
-    let from = before.rfind('\n').map_or(0, |n| n.saturating_add(1));
-    let to = after.find('\n').map_or(content.len(), |n| at.saturating_add(n));
-    (from, to)
 }
 
 impl super::shown::ShownParagraph<'_> {

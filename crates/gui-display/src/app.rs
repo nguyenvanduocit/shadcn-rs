@@ -43,6 +43,21 @@ pub fn app_active() -> Option<bool> {
     }
 }
 
+/// How soon a press follows the last to be a double click, as the user set
+/// it for the system (macOS: `NSEvent.doubleClickInterval`). `None` where it
+/// is not read.
+#[must_use]
+pub fn double_click_time() -> Option<std::time::Duration> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::macos::double_click_time()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        None
+    }
+}
+
 /// Tell `on` each time the application becomes active (`true`) or stops
 /// being active (`false`), on the main thread, while the returned value
 /// lives. `None` where there is nothing to watch (as [`app_active`]).

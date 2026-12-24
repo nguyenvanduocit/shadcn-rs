@@ -1870,6 +1870,11 @@ pub(crate) fn app_active() -> Option<bool> {
     Some(NSApplication::sharedApplication(mtm).isActive())
 }
 
+/// The user's double click time ([`crate::double_click_time`]).
+pub(crate) fn double_click_time() -> Option<std::time::Duration> {
+    std::time::Duration::try_from_secs_f64(NSEvent::doubleClickInterval()).ok()
+}
+
 /// The observers of the application's activity ([`crate::AppActivity`]),
 /// removed when this is dropped.
 pub(crate) struct Activity {

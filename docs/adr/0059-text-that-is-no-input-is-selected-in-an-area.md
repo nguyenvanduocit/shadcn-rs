@@ -41,10 +41,13 @@ What can be built on already exists: `TextRef` geometry and `TextMark` fills (D2
    the lines of one (`selection_lines`, a code block's) are joined by a line break.
 3. **Groups.** Select all and ⌘A select the group of the last press, or the whole area when it has none. With
    `copies`, Copy of a whole group writes that text, so a message copies as it was typed.
-4. **Gestures** are an input's where it has them, by the same functions: drag, Shift-click to extend, a finger held
-   for a word and moved to extend. Double click for a word and triple for a line are the area's own: inputs have
-   neither today. A press that does not move still
-   opens a link. A control under the press keeps it. A box that takes focus only for
+4. **Gestures** are an input's, by the same functions (`text/unit.rs`). A selection is made by a unit: one press puts
+   the caret, two select a word, three a paragraph, and a finger held selects a word. What it was made with stays
+   selected whole, and a drag, a Shift press and a moved finger extend it by that unit. Shift with the keys that move
+   a caret moves an end, over the ends of the texts too. On macOS and iOS a selection has two ends and no direction:
+   a Shift press moves the nearer one, and the first key after a double click the one it points to. Two presses are a
+   double click by the time the user set for the system. The pointer is an I-beam over the text and while it selects.
+   A press that does not move still opens a link. A control under the press keeps it. A box that takes focus only for
    its keys to scroll it, as a code block's, is no control: its text is selected with the text around it.
 5. **The menu is the one that exists.** `TextMenu` is for a field or for an area. An area is never editable, so
    the menu has Copy and Select all (D500). An app adds its commands to the bar of a touch with

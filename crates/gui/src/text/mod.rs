@@ -25,6 +25,7 @@ mod ink;
 mod ranges;
 mod raster;
 pub mod settings;
+pub(crate) mod unit;
 
 use crate::hash::Map;
 use std::hash::{Hash, Hasher};
@@ -54,6 +55,7 @@ pub(crate) use self::ranges::{MarkAttribute, MarkFragment, PlacedMarks, RangeGeo
 #[cfg(test)]
 pub(crate) use self::ranges::{range_rects_agree_with_text_runs, take_mark_boxes};
 use self::settings::TextSettings;
+use self::unit::Place;
 use crate::color::Color;
 use crate::convert::{f32_to_i32, f32_to_u32, i32_to_f32};
 use crate::geometry::Bounds;
@@ -2100,6 +2102,52 @@ impl TextSystem {
         piece.start.saturating_add(cursor.index()).min(piece.end)
     }
 
+    /// Where `(x, y)` is in a paragraph, relative to the text box: the caret
+    /// nearest to it ([`Self::hit_paragraph`]) and the character it is on.
+    pub(crate) fn place_in(&mut self, p: Paragraph<'_>, t: &ResolvedText, width: Option<f32>, x: f32, y: f32) -> Place {
+        let caret = self.hit_paragraph(p, t, width, x, y);
+        let display = self.cases.get(p, t.case, self.frame);
+        let under = self
+            .under_display(display.as_ref().map_or(p, |d| d.paragraph()), t, width, x, y)
+            .map(|r| match &display {
+                Some(d) => d.source(r.start, false)..d.source(r.end, true),
+                None => r,
+            })
+            .filter(|r| (r.start..=r.end).contains(&caret));
+        // Over what a line cut short hides, the last character it hides.
+        let on = under.map_or_else(
+            || {
+                let before = p.content.get(..caret).and_then(|b| b.char_indices().next_back());
+                before.map_or(caret, |(i, _)| i)
+            },
+            |r| r.start,
+        );
+        Place { caret, on }
+    }
+
+    /// The bytes of the cluster of `p`, as shown, that `(x, y)` is on or
+    /// nearest to; `None` in a paragraph's empty line.
+    fn under_display(
+        &mut self,
+        p: Paragraph<'_>,
+        t: &ResolvedText,
+        width: Option<f32>,
+        x: f32,
+        y: f32,
+    ) -> Option<Range<usize>> {
+        let laid = self.laid_out_whole(p, t, width);
+        let index = laid.iter().rposition(|(_, top)| *top <= y).unwrap_or(0);
+        let (piece, top) = laid.get(index)?;
+        let s = self.shaped.get(&piece.hash)?;
+        let local = y - top;
+        let line = s.rows.iter().rposition(|r| r.top <= local).unwrap_or(0);
+        let local = s.rows.get(line).map_or(local, |r| r.parley(local));
+        let (cluster, _) = parley::Cluster::from_point(&s.layout, x - s.shift, local)?;
+        let r = cluster.text_range();
+        let within = |at: usize| piece.start.saturating_add(at).min(piece.end);
+        Some(within(r.start)..within(r.end))
+    }
+
     /// The byte range of the word at `(x, y)`, relative to the text box;
     /// `None` away from any word.
     pub fn word_at(
@@ -2650,9 +2698,21 @@ impl TextSystem {
     /// Where the caret at byte `at` goes by `step` (in a field of `width`),
     /// by the grapheme clusters, words and lines of the laid out text.
     pub fn step(&mut self, content: &str, t: &ResolvedText, width: Option<f32>, at: usize, step: Step) -> usize {
-        if let Some(display) = self.cases.get(content.into(), t.case, self.frame) {
+        self.step_in(content.into(), t, width, at, step)
+    }
+
+    /// [`Self::step`] in a paragraph with styled runs and inline boxes.
+    pub(crate) fn step_in(
+        &mut self,
+        p: Paragraph<'_>,
+        t: &ResolvedText,
+        width: Option<f32>,
+        at: usize,
+        step: Step,
+    ) -> usize {
+        if let Some(display) = self.cases.get(p, t.case, self.frame) {
             let start = display.display(at);
-            let end = self.step_display(&display.content, t, width, start, step);
+            let end = self.step_display(display.paragraph(), t, width, start, step);
             // Backspace removes one scalar of an ordinary combining sequence;
             // Parley already groups emoji and hard breaks for this operation.
             if step == Step::DeleteBack {
@@ -2660,11 +2720,30 @@ impl TextSystem {
             }
             return display.source(end, end > start);
         }
-        self.step_display(content, t, width, at, step)
+        self.step_display(p, t, width, at, step)
     }
 
-    fn step_display(&mut self, content: &str, t: &ResolvedText, width: Option<f32>, at: usize, step: Step) -> usize {
-        let laid = self.laid_out_whole(content.into(), t, width);
+    /// [`Self::step_once`]; on macOS and iOS a step by the word goes on over
+    /// what is between two words, to the next one's end.
+    fn step_display(&mut self, p: Paragraph<'_>, t: &ResolvedText, width: Option<f32>, at: usize, step: Step) -> usize {
+        let by_word = matches!(
+            step,
+            Step::WordLeft | Step::WordRight | Step::DeleteWordBack | Step::DeleteWordForward
+        );
+        let mut from = at;
+        loop {
+            let to = self.step_once(p, t, width, from, step);
+            let crossed = p.content.get(from.min(to)..from.max(to)).unwrap_or_default();
+            if to == from || !(by_word && crate::edit::APPLE) || crossed.chars().any(char::is_alphanumeric) {
+                return to;
+            }
+            from = to;
+        }
+    }
+
+    fn step_once(&mut self, p: Paragraph<'_>, t: &ResolvedText, width: Option<f32>, at: usize, step: Step) -> usize {
+        let content = p.content;
+        let laid = self.laid_out_whole(p, t, width);
         let Some(pi) = laid.iter().position(|(p, _)| at <= p.end).or(laid.len().checked_sub(1)) else {
             return at;
         };
@@ -2715,7 +2794,7 @@ impl TextSystem {
                 if (up && pi == 0) || (!up && pi.saturating_add(1) >= laid.len()) {
                     return if up { 0 } else { content.len() };
                 }
-                self.hit_display(content.into(), t, width, x, y)
+                self.hit_display(p, t, width, x, y)
             }
             Step::DeleteBack => {
                 if local == 0 {

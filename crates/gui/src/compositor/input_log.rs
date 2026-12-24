@@ -227,6 +227,9 @@ pub enum Told {
     Access(bool),
     /// Text settings read on focus.
     Settings(crate::text::settings::TextSettings),
+    /// How soon a press follows the last to be a double click, as the user
+    /// set it for the system: read on focus.
+    DoubleClickTime(std::time::Duration),
     /// The renderer was rebuilt.
     Lost,
     /// A synchronous clipboard read. Length is in bytes.
@@ -938,6 +941,7 @@ fn told_text(t: &Told) -> String {
                 u8::from(s.stem_darkening)
             )
         }
+        Told::DoubleClickTime(time) => format!("double-click-time {}", time.as_nanos()),
         Told::Lost => "lost".to_owned(),
         Told::Paste { len: None, .. } => "paste -".to_owned(),
         Told::Paste {
@@ -1021,6 +1025,9 @@ fn parse_told(w: &[&str]) -> Result<Option<Told>, String> {
         }
         ["access", "on"] => Told::Access(true),
         ["access", "off"] => Told::Access(false),
+        ["double-click-time", nanos] => Told::DoubleClickTime(std::time::Duration::from_nanos(
+            nanos.parse().map_err(|_| format!("not a double click time: {nanos}"))?,
+        )),
         ["lost"] => Told::Lost,
         ["paste", "-"] => Told::Paste { len: None, text: None },
         ["paste-image", "-"] => Told::PasteImage(None),
@@ -2532,6 +2539,10 @@ mod tests {
                 Stamped {
                     at: 0.040,
                     event: Event::Left,
+                },
+                Stamped {
+                    at: 0.0405,
+                    event: Event::Told(Told::DoubleClickTime(std::time::Duration::from_millis(1250))),
                 },
                 Stamped {
                     at: 0.041,

@@ -47,7 +47,7 @@ mod ticks;
 #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
 mod x11;
 
-pub use app::{AppActivity, Reopen, app_active, on_reopen, watch_activity};
+pub use app::{AppActivity, Reopen, app_active, double_click_time, on_reopen, watch_activity};
 pub use keyboard::{KeyboardFrame, KeyboardWatch, watch_keyboard};
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub use open::open_url;

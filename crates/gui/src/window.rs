@@ -263,6 +263,9 @@ pub trait WindowHandler {
     /// The window took focus again: settings the user may have changed
     /// meanwhile (text smoothing) are read again. Whether to redraw.
     fn focused(&mut self) -> bool;
+    /// The platform told how soon a press follows the last to be a double
+    /// click, as the user set it.
+    fn double_click_time(&mut self, _time: std::time::Duration) {}
     /// The platform told the window is `size` logical pixels: written, in
     /// a turn of the window (ADR-0015), to what reads its size. A handler
     /// with no window signals (a test's) takes nothing.
@@ -1201,6 +1204,7 @@ fn run_turns(
                         handler.access_reset();
                     }
                     Said::Focused => wants |= handler.focused(),
+                    Said::DoubleClickTime(time) => handler.double_click_time(time),
                     // Each a turn of the window (ADR-0015): the handler's.
                     Said::Visible(visible) => {
                         handler.visible(visible);
@@ -2663,6 +2667,11 @@ impl Platform {
                 self.focused = focused;
                 if focused {
                     self.tell(Said::Focused);
+                    // The user may have set it in the system's settings
+                    // while the window was not focused.
+                    if let Some(time) = gui_display::double_click_time() {
+                        self.tell(Said::DoubleClickTime(time));
+                    }
                 }
                 // Losing focus releases held keys and cancels pointers,
                 // in order with the input before it.

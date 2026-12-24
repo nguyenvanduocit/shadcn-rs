@@ -2304,13 +2304,15 @@ impl Painter {
     }
 
     /// The cursor node `i` shows: its own, or its parent's as the last
-    /// tables had it. A node whose own cursor changed is visited, so its
-    /// tables are made again, and every node under it resolved afresh.
+    /// tables had it, or over text a drag selects, with neither, the text
+    /// one. A node whose own cursor changed is visited, so its tables are
+    /// made again, and every node under it resolved afresh.
     fn cursor_at(&self, frame: &Frame, i: usize, node: &FrameNode) -> Option<crate::style::Cursor> {
-        frame
-            .behaviour(i)
-            .and_then(|b| b.cursor)
+        let own = frame.behaviour(i);
+        let read = own.is_some_and(|b| b.selects.is_some()) && matches!(node.content, Content::Text { .. });
+        own.and_then(|b| b.cursor)
             .or_else(|| node.parent.and_then(|q| self.pointer_of.get(q)?.cursor))
+            .or(read.then_some(crate::style::Cursor::Text))
     }
 
     /// What a press on node `i` does to the window (WINDOW-DRAG, D464):

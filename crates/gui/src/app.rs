@@ -2731,6 +2731,10 @@ impl WindowHandler for Live {
             .unwrap_or(true)
     }
 
+    fn double_click_time(&mut self, time: Duration) {
+        self.pipeline.input_state.set_double_click_time(time);
+    }
+
     fn resized(&mut self, size: (f32, f32)) {
         self.pipeline.told_size(size);
     }
@@ -3858,6 +3862,7 @@ impl Scenario {
                 self.pipeline.reload_text_settings();
             }
             Told::Settings(settings) => self.pipeline.text.apply_settings(*settings),
+            Told::DoubleClickTime(time) => self.set_double_click_time(*time),
             Told::Visible(v) => crate::environment::put_window_visible(t, *v),
             Told::Chrome(c) => {
                 self.pipeline.window_active_in(t, c.active);
@@ -4054,6 +4059,12 @@ impl Scenario {
     /// platform's focus event says ([`crate::interact::window_active`]).
     pub fn set_window_active(&mut self, active: bool) {
         self.pipeline.set_window_active(active);
+    }
+
+    /// The user set how soon a press follows the last to be a double click,
+    /// as the platform tells it; [`crate::gesture::MULTI_CLICK`] until then.
+    pub fn set_double_click_time(&mut self, time: Duration) {
+        self.pipeline.input_state.set_double_click_time(time);
     }
 
     /// Move the pointer to `(x, y)`.

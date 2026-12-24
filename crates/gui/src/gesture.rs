@@ -40,7 +40,8 @@ pub const SLOP: f32 = 10.0;
 pub const EDGE: f32 = 24.0;
 
 /// How soon a press follows the last to count as its next click (a double
-/// click), the default of macOS and Windows.
+/// click) until the platform has said what the user set: the default of
+/// macOS and Windows.
 pub const MULTI_CLICK: Duration = Duration::from_millis(500);
 
 /// How far a press may land from the last and still count as its next
@@ -48,11 +49,11 @@ pub const MULTI_CLICK: Duration = Duration::from_millis(500);
 pub const MULTI_CLICK_RADIUS: f32 = 4.0;
 
 /// The count of a press at `point` and `now` (nanoseconds) after `last`,
-/// the run's previous press: one more when close enough in time and place,
-/// else 1 ([`crate::events::ClickEvent::count`]).
+/// the run's previous press: one more when within `interval` of it and close
+/// enough, else 1 ([`crate::events::ClickEvent::count`]).
 #[must_use]
-pub fn click_count(last: Option<ClickRun>, point: (f32, f32), now: u64) -> u32 {
-    let interval = u64::try_from(MULTI_CLICK.as_nanos()).unwrap_or(u64::MAX);
+pub fn click_count(last: Option<ClickRun>, point: (f32, f32), now: u64, interval: Duration) -> u32 {
+    let interval = u64::try_from(interval.as_nanos()).unwrap_or(u64::MAX);
     match last {
         Some(run)
             if now.saturating_sub(run.at) <= interval

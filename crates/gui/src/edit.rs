@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use crate::focus::FocusHandle;
 use crate::reactive::Signal;
+use crate::text::unit::{Grain, Place, Unit};
 use history::{History, Kind};
 
 mod history;
@@ -231,6 +232,9 @@ pub struct TextEdit {
     composition: u64,
     /// What its edits replaced, to undo: none until the first one.
     history: Option<Arc<History>>,
+    /// What its selection was begun with, and its text's revision then
+    /// ([`Self::grain`]).
+    begun: Option<(Grain, u64)>,
 }
 
 impl Clone for TextEdit {
@@ -244,6 +248,7 @@ impl Clone for TextEdit {
             preedit: self.preedit.clone(),
             composition: self.composition,
             history: self.history.clone(),
+            begun: self.begun,
         }
     }
 }
@@ -487,6 +492,7 @@ impl TextEdit {
             preedit: None,
             composition: 0,
             history: None,
+            begun: None,
         }
     }
 
@@ -845,7 +851,70 @@ impl TextEdit {
     pub fn place(&mut self, at: usize, extend: bool) {
         self.move_to(self.boundary(at), extend);
     }
+
+    /// Select `range` by `unit`: what a press selected, which it and a Shift
+    /// press after it go on from ([`Self::reach`]).
+    pub(crate) fn begin(&mut self, unit: Unit, range: Range<usize>) {
+        self.place(range.start, false);
+        self.place(range.end, true);
+        self.begun = Some((Grain::new(unit, self.anchor..self.caret), self.rev));
+    }
+
+    /// What its selection was begun with, while its fixed end is still an end
+    /// of that; else its fixed end alone.
+    fn grain(&self) -> Grain {
+        self.begun
+            .filter(|(g, rev)| *rev == self.rev && [g.from, g.to].contains(&self.anchor))
+            .map_or(Grain::new(Unit::Character, self.anchor..self.anchor), |(grain, _)| {
+                grain
+            })
+    }
+
+    /// Extend the selection to `at` by the unit it was begun with.
+    pub(crate) fn reach(&mut self, at: Place) {
+        let grain = self.grain();
+        (self.anchor, self.caret) = grain.reach(&grain.unit.around(&self.text, at));
+    }
+
+    /// Extend the selection to `at` as a Shift press there does. On macOS and
+    /// iOS a selection has two ends and no direction: the one farther from
+    /// the press stays.
+    pub(crate) fn reach_pressed(&mut self, at: Place) {
+        let (from, to) = self.selection();
+        if APPLE && self.has_selection() {
+            let far = if at.caret.abs_diff(from) <= at.caret.abs_diff(to) {
+                to
+            } else {
+                from
+            };
+            let grain = self.grain();
+            if far != self.anchor && ![grain.from, grain.to].contains(&far) {
+                self.begun = Some((Grain::new(grain.unit, far..far), self.rev));
+            }
+            self.anchor = far;
+        }
+        self.reach(at);
+    }
+
+    /// Whether a key that extends the selection back (`true`) or on moves its
+    /// fixed end: one that is just what a press selected by the word or the
+    /// paragraph has no direction yet on macOS, and grows the way of the key.
+    pub(crate) fn turns(&self, back: bool) -> bool {
+        let grain = self.grain();
+        APPLE
+            && grain.unit != Unit::Character
+            && self.selection() == (grain.from, grain.to)
+            && back != (self.caret < self.anchor)
+    }
+
+    /// Move the fixed end of the selection from here on.
+    pub(crate) fn flip(&mut self) {
+        std::mem::swap(&mut self.anchor, &mut self.caret);
+    }
 }
+
+/// Whether a selection is made as macOS and iOS have it.
+pub(crate) const APPLE: bool = cfg!(any(target_os = "macos", target_os = "ios"));
 
 /// The state behind one text input: its edit, its focus, and how it
 /// scrolls (`FieldView`), as Compose's `TextFieldState` holds its
