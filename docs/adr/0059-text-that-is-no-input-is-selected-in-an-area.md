@@ -1,0 +1,111 @@
+# ADR-0059: Text that is no input is selected in an area
+
+Status: accepted 2026-12-24 (the user, cove T-123), Select all being the whole message. Not built.
+
+## Context
+
+gui selects text in text inputs only:
+- `TextMenu` holds a `TextField` (`crates/gui/src/text_menu.rs`), and a secondary press looks for a node with a field
+  (`interact.rs`, `menu_input`).
+- Drag, long press, autoscroll and a screen reader's `SetTextSelection` all go through a field too (`selects_in`,
+  `hold_text`, `autoscroll`, `access.rs`).
+
+Issue CHATCN-B02 has recorded this since 2026-12-03. Cove works around it twice:
+- **Read-only inputs** (`chat_text::plain`) for thoughts, tool output, sent words and terminal blocks. Each is an
+  editor that never edits, and a selection cannot leave it.
+- **A selection of its own** (`TranscriptSelection`, `chat_text.rs`) for replies and sent messages: hit testing,
+  ordering, highlight, keys, long press and toolbar, in the app. gui cannot see it, so it has no right-click menu, no
+  autoscroll and no selection for a screen reader.
+
+What can be built on already exists: `TextRef` geometry and `TextMark` fills (D258), span nodes for links (ADR-0044),
+`word_at` and `hit`, rows a list keeps mounted outside its window (`virtual_list.rs`, `pin_rows`), and the menu.
+
+## Decision
+
+1. **An area owns one selection.** Every `text` and `text_spans` under it joins by itself; the nearest area wins.
+
+   ```rust
+   let area = SelectionArea::new();                 // Copy, like TextField
+   div().selection_area(&area)                      // its text can be selected
+   div().selectable(false)                          // a subtree left out: footers, step headers, buttons
+   div().selection_group(SelectionGroup::new(key))  // one message
+   div().selection_group(SelectionGroup::new(key).copies(typed))
+
+   area.selected() -> Option<Selected>              // tracked
+   area.clear(); area.copy();
+   ```
+
+   `Selected` has the text, its bounds, the groups it touches in reading order, whether the press has ended, and by
+   which pointer. gui knows no message, quote or fork: an app maps a group's key to its own data.
+2. **Order is tree order.** Text of separate paragraphs is joined by a blank line, as cove joins it today.
+3. **Groups.** Select all and ⌘A select the group of the last press, or the whole area when it has none. With
+   `copies`, Copy of a whole group writes that text, so a message copies as it was typed.
+4. **Gestures** are an input's where it has them, by the same functions: drag, Shift-click to extend, a finger held
+   for a word and moved to extend. Double click for a word and triple for a line are the area's own: inputs have
+   neither today. A press that does not move still
+   opens a link. A control under the press keeps it.
+5. **The menu is the one that exists.** `TextMenu` is for a field or for an area. An area is never editable, so
+   the menu has Copy and Select all (D500). An app adds its commands to the bar of a touch with
+   `area.actions(|selected| vec![TextAction::new("Add to chat", run)])`, as UIKit's edit menu and Flutter's
+   `contextMenuBuilder` let it, so a phone shows one bar and not two.
+6. **Rows stay while they hold selected text.** A list pins them, as it pins the focused row. A drag held past the
+   edge scrolls the container the area's text is in.
+7. **Text that changes** keeps its selection while the selected bytes are the same, so a reply being written can be
+   selected in. Otherwise the selection clears.
+8. **A screen reader** gets the selection of each paragraph and may set it. One selection over several paragraphs
+   is told as each paragraph's own part.
+
+## Not in it
+
+Selection handles and the magnifier (inputs have none either), rich text on the clipboard, Look Up and Share.
+
+## What stays in cove
+
+The floating toolbar after a mouse drag (Copy message, Add to chat, Ask in side chat, Ask in fork), drawn from
+`area.selected()`, and the map from a group's key to its fork point and typed text.
+
+## Order of steps
+
+Each leaves both trees working.
+
+| | Where | Step |
+|---|---|---|
+| 1 | gui | Area, groups, mouse and keys, highlight, copy |
+| 2 | gui, shadcn | Right-click menu, long press, the bar with an app's actions |
+| 3 | gui | Pinned rows, autoscroll of the container around |
+| 4 | gui | Selection told to and set by a screen reader |
+| 5 | cove | Replies, sent messages, recaps and file previews use the area; `TranscriptSelection` goes |
+| 6 | cove | Thoughts, tool output and terminal blocks are `text` in an area; `plain` goes |
+
+## What changes for the user in cove
+
+- A right click works on replies, with Copy and Select all.
+- Double and triple click select a word and a paragraph.
+- Code blocks and tool output can be part of one selection with the text around them.
+- ⌘A in a reply selects the whole reply; today it selects one paragraph.
+- A selection survives scrolling away; today it clears when its row leaves the list.
+
+## Risks
+
+- **`interact.rs`** is where inputs' gestures live; steps 1 and 2 generalise them. The input tests guard it.
+- **Pinned rows cost memory** in proportion to the selection. Flutter accepts this. Measure a selection over 500
+  turns in step 3; if it is too slow, keep the text of rows that left and pin the two ends only.
+- **Long output.** Tool output is a multiline input today. Measure the longest as `text` before step 6.
+
+## Peers
+
+- **Flutter** `widgets/selectable_region.dart` (master, read 2026-12-24): `SelectionArea` over a subtree whose `Text`
+  joins by itself, `SelectionContainer.disabled` for what does not, nested regions separate; `getSelectableButtonItems`
+  offers copy and select all only; `_handleRightClickDown` selects the word on macOS. `widgets/scroll_delegate.dart`,
+  `_SelectionKeepAlive`: a list keeps rows that hold a selection. `widgets/scrollable.dart`: the scrollable
+  autoscrolls a selection drag.
+- **Order differs from Flutter**, which uses screen order by default: our tree is laid out in reading order and pinned
+  rows have no place on screen.
+- **UIKit**: a non-editable `UITextView` selects within one view only, so it is the model for the menu and the
+  gestures, not for the area.
+
+## Alternatives
+
+- **Give `TranscriptSelection` the menu in cove.** Every app writes its own selection again; this is the workaround.
+- **One read-only input per reply.** No selection across messages, tables or code, and no links.
+- **Opt in per text.** Text forgotten is text that cannot be selected; Flutter opts out for the same reason.
