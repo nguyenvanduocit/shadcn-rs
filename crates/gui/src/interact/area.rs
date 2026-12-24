@@ -56,9 +56,11 @@ fn part(frame: &Frame, i: usize, from: usize, to: Option<usize>) -> Option<Part>
     let Content::Text { content, .. } = &node.content else {
         return None;
     };
+    let within = text_in(frame, i)?;
     Some(Part {
         id: node.id,
-        group: text_in(frame, i)?.group.clone(),
+        group: within.group.clone(),
+        lines: within.lines,
         content: std::sync::Arc::clone(content),
         from,
         to: to.unwrap_or(content.len()),
@@ -386,6 +388,7 @@ impl InputState {
             }),
             bounds: within(bounds?, &laid_viewport(frame)),
             pointer: None,
+            by_mouse: false,
         })
     }
 

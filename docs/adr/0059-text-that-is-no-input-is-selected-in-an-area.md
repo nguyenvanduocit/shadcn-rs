@@ -37,13 +37,15 @@ What can be built on already exists: `TextRef` geometry and `TextMark` fills (D2
 
    `Selected` has the text, its bounds, the groups it touches in reading order, whether the press has ended, and by
    which pointer. gui knows no message, quote or fork: an app maps a group's key to its own data.
-2. **Order is tree order.** Text of separate paragraphs is joined by a blank line, as cove joins it today.
+2. **Order is tree order.** Text of separate paragraphs is joined by a blank line, as cove joins it today. Texts that are
+   the lines of one (`selection_lines`, a code block's) are joined by a line break.
 3. **Groups.** Select all and ⌘A select the group of the last press, or the whole area when it has none. With
    `copies`, Copy of a whole group writes that text, so a message copies as it was typed.
 4. **Gestures** are an input's where it has them, by the same functions: drag, Shift-click to extend, a finger held
    for a word and moved to extend. Double click for a word and triple for a line are the area's own: inputs have
    neither today. A press that does not move still
-   opens a link. A control under the press keeps it.
+   opens a link. A control under the press keeps it. A box that takes focus only for
+   its keys to scroll it, as a code block's, is no control: its text is selected with the text around it.
 5. **The menu is the one that exists.** `TextMenu` is for a field or for an area. An area is never editable, so
    the menu has Copy and Select all (D500). An app adds its commands to the bar of a touch with
    `area.actions(|selected| vec![TextAction::new("Add to chat", run)])`, as UIKit's edit menu and Flutter's
@@ -56,6 +58,8 @@ What can be built on already exists: `TextRef` geometry and `TextMark` fills (D2
    is told as each paragraph's own part. A paragraph holding a link or an inline object is read piece by piece, as
    before, and has no selection told: AccessKit reads one only over the runs of a label. On iOS its adapter sets a
    selection in inputs alone.
+9. **After a mouse drag** the app's commands open on the same bar, alone: Copy and Select all are the right click's
+   and the keys'. An area says what is painted behind its selection (`area.color`).
 
 ## Not in it
 
@@ -63,8 +67,7 @@ Selection handles and the magnifier (inputs have none either), rich text on the 
 
 ## What stays in cove
 
-The floating toolbar after a mouse drag (Copy message, Add to chat, Ask in side chat, Ask in fork), drawn from
-`area.selected()`, and the map from a group's key to its fork point and typed text.
+The commands themselves (Copy message, Add to chat, Ask in side chat, Ask in fork), and the map from a group's key to its fork point and typed text.
 
 ## Order of steps
 
@@ -92,7 +95,9 @@ Each leaves both trees working.
 - **`interact.rs`** is where inputs' gestures live; steps 1 and 2 generalise them. The input tests guard it.
 - **Pinned rows cost memory** in proportion to the selection. Flutter accepts this. Measure a selection over 500
   turns in step 3; if it is too slow, keep the text of rows that left and pin the two ends only.
-- **Long output.** Tool output is a multiline input today. Measure the longest as `text` before step 6.
+- **Long output.** Tool output is a multiline input today. Measured unoptimised, 700 wide in a box 400 tall:
+  up to 1,000 lines a `text` in an area opens, selects and scrolls in the same time as the input. At 5,000 lines a
+  drag takes 176 ms against 522 ms and a wheel turn 3 ms against 36 ms, while the first frame takes 16 s against 10 s.
 
 ## Peers
 

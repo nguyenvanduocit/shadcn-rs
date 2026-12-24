@@ -945,7 +945,7 @@ impl Pipeline {
             Input::PointerLeft => f.with_current(|| self.input_state.pointer_left(f)),
             Input::Blur => self.route_blur(),
             Input::MouseDown { x, y } => f.with_current(|| self.input_state.mouse_down(f, t, x, y)),
-            Input::MouseUp { x, y } => f.with_current(|| self.input_state.mouse_up(f, x, y)),
+            Input::MouseUp { x, y } => f.with_current(|| self.input_state.mouse_released(f, t, x, y)),
             Input::ButtonDown { x, y, button } => f.with_current(|| self.input_state.button_down(f, t, x, y, button)),
             Input::Wheel { dx, dy } => {
                 // A scroll moves every box under it: the next input (the

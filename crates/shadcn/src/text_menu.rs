@@ -8,6 +8,8 @@
 //!   room, inside the window's sides. An area's text has Copy and Select all,
 //!   then the app's own commands ([`gui::SelectionArea::actions`]), on more
 //!   lines when they need them.
+//! - **By a mouse drag**: that bar with the app's own commands alone, when an
+//!   area's app has any.
 //! - **By a right click**: a menu that also has Undo, Redo and Delete, as a
 //!   desktop's own fields have it, below the line pressed, above it when there
 //!   is no room. What cannot be done now is greyed out, so each command keeps
@@ -134,8 +136,12 @@ impl Command {
     }
 }
 
-/// What the bar of `menu` offers, in a phone's order.
+/// What the bar of `menu` offers, in a phone's order: nothing for a mouse,
+/// which has the menu of a right click and the keys.
 fn bar_commands(menu: &TextMenu) -> Vec<Command> {
+    if menu.by_mouse() {
+        return Vec::new();
+    }
     [Command::Cut, Command::Copy, Command::Paste, Command::SelectAll]
         .into_iter()
         .filter(|c| c.offered(menu))

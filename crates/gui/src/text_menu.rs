@@ -15,7 +15,7 @@
 //!
 //! An area's text is selected and served the same way (`interact/area.rs`).
 //! It takes no edits, and an app adds commands of its own to the bar
-//! ([`SelectionArea::actions`]).
+//! ([`SelectionArea::actions`]). Those also open as a mouse has selected.
 
 use crate::edit::TextField;
 use crate::element::{InputMode, InputType};
@@ -29,6 +29,7 @@ pub struct TextMenu {
     pub(crate) of: MenuOf,
     pub(crate) bounds: Bounds,
     pub(crate) pointer: Option<Bounds>,
+    pub(crate) by_mouse: bool,
 }
 
 /// The selection a menu is for.
@@ -117,6 +118,13 @@ impl TextMenu {
     #[must_use]
     pub fn pointer(&self) -> Option<Bounds> {
         self.pointer
+    }
+
+    /// Whether it opened as the mouse had selected in an area whose app has
+    /// commands of its own ([`Self::actions`]): the rest is a right click's.
+    #[must_use]
+    pub fn by_mouse(&self) -> bool {
+        self.by_mouse
     }
 
     /// The input it is for, while that is there.

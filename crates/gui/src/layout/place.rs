@@ -360,7 +360,7 @@ impl LayoutTree {
                 span_geometry(frame, from.parent?, span, text, fragments)
             });
             let ((mut fresh, kids), selected) = tracker.run(probe, &marks, u, need::PLACE, || {
-                let selected = ex.text_part.as_ref().and_then(crate::selection::TextPart::range);
+                let selected = ex.text_part.as_ref().and_then(crate::selection::TextPart::selected);
                 let placed = crate::TextRef::during_layout(ex.element.common().and_then(|c| c.text_ref), || {
                     self.frame_node(
                         &ex,
@@ -1112,7 +1112,7 @@ impl LayoutTree {
 }
 
 /// Paint bytes `from..to` of a paragraph as selected, under its other marks.
-fn highlight(node: &mut FrameNode, (from, to): (usize, usize), text: &mut TextSystem) {
+fn highlight(node: &mut FrameNode, ((from, to), color): ((usize, usize), Option<Color>), text: &mut TextSystem) {
     let Some(input) = TextGeometryInput::new(node, text) else {
         return;
     };
@@ -1127,7 +1127,7 @@ fn highlight(node: &mut FrameNode, (from, to): (usize, usize), text: &mut TextSy
         0..0,
         rects.into_iter().map(|rect| crate::text::MarkFragment {
             rect,
-            fill: Some(selection_color()),
+            fill: Some(color.unwrap_or_else(selection_color)),
             line: None,
         }),
     );

@@ -277,6 +277,8 @@ pub struct Common {
     pub(crate) selection_area: Option<crate::SelectionArea>,
     /// The group its text is selected with ([`Div::selection_group`]).
     pub(crate) selection_group: Option<crate::SelectionGroup>,
+    /// Its texts are the lines of one ([`Div::selection_lines`]).
+    pub(crate) selection_lines: bool,
     /// An acting span, placed by its paragraph.
     pub(crate) span: Option<Rc<SpanNode>>,
     /// Layout's in-flow projection of a deferred declaration.
@@ -2787,9 +2789,18 @@ impl<K> Node<K> {
         self
     }
 
+    /// The texts of this subtree are the lines of one text, as code drawn a
+    /// row a line: Copy writes them a line apart, not a blank line apart.
+    #[must_use]
+    pub fn selection_lines(mut self) -> Self {
+        self.common.selection_lines = true;
+        self
+    }
+
     /// While not `on`, the text of this subtree is left out of the selection
     /// area around it: a time, a caption. That of a control (it takes a
-    /// click or focus) is left out as it is.
+    /// click, or focus for more than its keys to scroll it) is left out as
+    /// it is.
     #[must_use]
     pub fn selectable<M>(self, on: impl crate::value::IntoValue<bool, M>) -> Self {
         self.attr("selectable", on, |a, v| a.unselectable = !v)

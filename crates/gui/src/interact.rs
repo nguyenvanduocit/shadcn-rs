@@ -2843,6 +2843,20 @@ impl InputState {
         cancelled.merge(self.release(frame, PointerId::Mouse, x, y))
     }
 
+    /// [`Self::mouse_up`], and the commands an area's app has for what the
+    /// mouse selected there open over it.
+    pub(crate) fn mouse_released(&mut self, frame: &Frame, text: &mut TextSystem, x: f32, y: f32) -> Outcome {
+        let area = self.selecting_area(PointerId::Mouse);
+        let out = self.mouse_up(frame, x, y);
+        if let Some(area) = area.filter(|a| a.is_alive() && a.has_actions() && !a.is_empty()) {
+            crate::text_menu::set(
+                self.area_menu(frame, text, area)
+                    .map(|menu| crate::text_menu::TextMenu { by_mouse: true, ..menu }),
+            );
+        }
+        out
+    }
+
     /// Pointer `id` comes up at `(x, y)` on screen (the mouse's primary
     /// button, a contact's tap): it ends its drag there, and clicks the
     /// node under it if it went down on it or below it and no drag of its
@@ -3688,7 +3702,10 @@ impl InputState {
         acts_by(Modality::Pointer);
         let out = match ev.phase {
             TouchPhase::Started => self.contact_down(frame, ev),
-            TouchPhase::Moved => match self.held_moved(frame, text, ev).or_else(|| self.area_moved(frame, text, ev)) {
+            TouchPhase::Moved => match self
+                .held_moved(frame, text, ev)
+                .or_else(|| self.area_moved(frame, text, ev))
+            {
                 Some(out) => out,
                 None => self.contact_moved(frame, ev),
             },
@@ -4122,6 +4139,7 @@ impl InputState {
             }),
             bounds: laid_painted_rect(frame, i, seen),
             pointer: None,
+            by_mouse: false,
         })
     }
 
@@ -4141,6 +4159,7 @@ impl InputState {
             .filter(|m| all || m.of.is_for(&menu.of))
             .map(|m| crate::text_menu::TextMenu {
                 pointer: menu.pointer,
+                by_mouse: menu.by_mouse,
                 ..m
             });
         if now == Some(menu) {

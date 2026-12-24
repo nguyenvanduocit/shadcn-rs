@@ -235,3 +235,20 @@ fn a_finger_that_moves_first_scrolls_and_a_scroll_closes_the_bar() {
     assert!(p.menu().is_none(), "the text moved from under the bar");
     assert_eq!(p.selected().as_deref(), Some("other"), "and is selected still");
 }
+
+#[test]
+fn a_mouse_drag_opens_the_apps_own_commands() {
+    let mut p = page();
+    let y = p.line("alpha beta gamma");
+    p.s.drag((0.0, y), (290.0, y));
+    p.s.settle().expect("settled");
+    assert_eq!(p.selected().as_deref(), Some("alpha beta gamma"));
+    let menu = p.menu().expect("a bar");
+    assert!(menu.by_mouse() && menu.pointer().is_none());
+    assert_eq!(menu.actions().len(), 1);
+    // A press closes it, and a click that selects nothing opens none.
+    p.s.click(20.0, p.line("second line"));
+    p.s.settle().expect("settled");
+    assert_eq!(p.selected(), None);
+    assert!(p.menu().is_none());
+}

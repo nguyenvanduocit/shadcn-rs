@@ -1764,7 +1764,8 @@ impl LayoutTree {
             inherit.keyboard_scope.clone()
         };
         let passes = inherit.passes || own_passes;
-        let selects = selects_in(common, inherit.selects.as_ref(), unselectable);
+        let scrolls = super::Scroll::user_axes(node.style.overflow) != (false, false);
+        let selects = selects_in(common, inherit.selects.as_ref(), unselectable, scrolls, ex.id);
         let area = selects
             .as_ref()
             .filter(|_| matches!(&content, Pending::Text { .. }))
@@ -2341,20 +2342,24 @@ impl LayoutTree {
 
 /// What the text of a node is selected in: its own area or group over the
 /// one around it, nothing where it is left out. The text of a control is
-/// left out too, as a press on it is the control's.
+/// left out too, as a press on it is the control's. A box that takes focus
+/// for its keys to scroll it (`scrolls`) is no control: its text is read.
 fn selects_in(
     common: &crate::element::Common,
     around: Option<&Rc<crate::selection::InArea>>,
     unselectable: bool,
+    scrolls: bool,
+    id: crate::geometry::NodeId,
 ) -> Option<Rc<crate::selection::InArea>> {
     if unselectable {
         return None;
     }
-    let control = common.focusable || common.focus.is_some() || common.handlers.click.is_some();
+    let takes_focus = common.focusable || common.focus.is_some();
+    let control = common.handlers.click.is_some() || takes_focus && !(scrolls && common.handlers.key_down.is_none());
     if control && common.selection_area.is_none() && common.span.is_none() {
         return None;
     }
-    if common.selection_area.is_none() && common.selection_group.is_none() {
+    if common.selection_area.is_none() && common.selection_group.is_none() && !common.selection_lines {
         return around.cloned();
     }
     let area = common.selection_area.or(around.map(|a| a.area))?;
@@ -2363,7 +2368,12 @@ fn selects_in(
         (None, Some(_)) => None,
         (None, None) => around.and_then(|a| a.group.clone()),
     };
-    Some(Rc::new(crate::selection::InArea { area, group }))
+    let lines = match (common.selection_lines, common.selection_area) {
+        (true, _) => Some(id),
+        (false, Some(_)) => None,
+        (false, None) => around.and_then(|a| a.lines),
+    };
+    Some(Rc::new(crate::selection::InArea { area, group, lines }))
 }
 
 #[cfg(test)]

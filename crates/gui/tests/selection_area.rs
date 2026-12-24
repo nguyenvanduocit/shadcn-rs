@@ -249,3 +249,58 @@ fn a_dialog_over_the_area_takes_the_keys() {
     assert!(!p.dialog.get_untracked(), "Escape closes the dialog");
     assert_eq!(p.selected().as_deref(), Some("One two three"));
 }
+
+#[test]
+fn code_that_scrolls_is_selected_a_line_apart_without_its_numbers() {
+    let got: Rc<Cell<Option<SelectionArea>>> = Rc::default();
+    let give = Rc::clone(&got);
+    let mut s = Scenario::measuring(
+        move || {
+            let give = Rc::clone(&give);
+            gui::component::once::component(move || {
+                let area = SelectionArea::new();
+                give.set(Some(area));
+                let line = |number: &'static str, code: &'static str| {
+                    div()
+                        .display(Display::Flex)
+                        .child(div().selectable(false).child(text(number)))
+                        .child(text(code))
+                };
+                div()
+                    .width(WIDTH)
+                    .selection_area(&area)
+                    .child(text("Before"))
+                    .child(
+                        div().focusable().overflow(Overflow::Scroll).child(
+                            div()
+                                .selection_lines()
+                                .child(line("1", "let a = 1;"))
+                                .child(line("2", "let b = 2;")),
+                        ),
+                    )
+                    .child(text("After"))
+            })
+            .into_element()
+        },
+        400,
+        300,
+        1.0,
+    )
+    .expect("a scenario");
+    s.settle().expect("settled");
+    let area = got.take().expect("built");
+    let (top, bottom) = (
+        s.locate("Before").expect("shown").1,
+        s.locate("After").expect("shown").1,
+    );
+    s.drag((0.0, top), (WIDTH - 1.0, bottom));
+    let selected = area.selected().expect("selected").text;
+    assert_eq!(selected, "Before\n\nlet a = 1;\nlet b = 2;\n\nAfter");
+    // A press on the code itself selects there too.
+    s.click(WIDTH - 1.0, bottom);
+    let code = s.locate("let a = 1;").expect("shown");
+    s.click(code.0, code.1);
+    s.click(code.0, code.1);
+    s.click(code.0, code.1);
+    assert_eq!(area.selected().expect("selected").text, "let a = 1;");
+}

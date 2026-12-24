@@ -772,6 +772,7 @@ fn code_block_content(
         .child(
             div()
                 .named("code-block-code")
+                .selection_lines()
                 .display(Display::Flex)
                 .flex_direction(FlexDirection::Column)
                 .align_content(Justify::Start)
@@ -905,14 +906,16 @@ fn line_view(
                 CodeBlockLineVariant::Removed => Some(t.color(ColorRole::Destructive).opacity(0.1)),
             })
             .child(
-                gui::text_spans(move || match variant.get() {
-                    CodeBlockLineVariant::Added => vec![span("+").text_color(t.color(ColorRole::MutedForeground))],
-                    CodeBlockLineVariant::Removed => vec![span("−").text_color(t.color(ColorRole::Destructive))],
-                    _ => Vec::new(),
-                })
-                .position(Position::Absolute)
-                .top(0.0)
-                .left(4.0),
+                div()
+                    .selectable(false)
+                    .position(Position::Absolute)
+                    .top(0.0)
+                    .left(4.0)
+                    .child(gui::text_spans(move || match variant.get() {
+                        CodeBlockLineVariant::Added => vec![span("+").text_color(t.color(ColorRole::MutedForeground))],
+                        CodeBlockLineVariant::Removed => vec![span("−").text_color(t.color(ColorRole::Destructive))],
+                        _ => Vec::new(),
+                    })),
             );
     }
     if let Some(digits) = digits {
@@ -922,6 +925,7 @@ fn line_view(
             .grid_columns(vec![Track::Auto, Track::Fr(1.0)])
             .child(
                 div()
+                    .selectable(false)
                     .min_width(24.0)
                     .margin_right(12.0)
                     .text_align(TextAlign::End)

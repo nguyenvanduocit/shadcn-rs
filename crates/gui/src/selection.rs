@@ -12,6 +12,7 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
+use crate::Color;
 use crate::element::ElementKey;
 use crate::geometry::NodeId;
 use crate::hash::Map;
@@ -23,6 +24,7 @@ use crate::reactive::{Computed, Signal};
 pub struct SelectionArea {
     held: Signal<Held>,
     actions: Signal<Option<Actions>>,
+    color: Signal<Option<Color>>,
 }
 
 /// The commands an app has for what is selected ([`SelectionArea::actions`]).
@@ -39,7 +41,8 @@ impl PartialEq for Actions {
 }
 
 /// A command of an app's own for what is selected in an area, on the bar of a
-/// touch after Copy and Select all ([`SelectionArea::actions`]).
+/// touch after Copy and Select all, and alone on the bar of a mouse
+/// ([`SelectionArea::actions`]).
 #[derive(Clone)]
 pub struct TextAction {
     label: Rc<str>,
@@ -108,6 +111,8 @@ impl Held {
 pub(crate) struct Part {
     pub(crate) id: NodeId,
     pub(crate) group: Option<SelectionGroup>,
+    /// The node it is a line of ([`crate::Div::selection_lines`]).
+    pub(crate) lines: Option<NodeId>,
     /// The text it is of, inline objects included.
     pub(crate) content: Arc<str>,
     /// Bytes of `content`.
@@ -155,7 +160,8 @@ impl SelectionGroup {
 /// What is selected in an area ([`SelectionArea::selected`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Selected {
-    /// The text, separate paragraphs a blank line apart.
+    /// The text, separate paragraphs a blank line apart, the lines of one
+    /// text ([`crate::Div::selection_lines`]) a line apart.
     pub text: String,
     /// What Copy writes: `text`, or what a group selected whole says it
     /// copies ([`SelectionGroup::copies`]).
@@ -187,14 +193,25 @@ impl SelectionArea {
         Self {
             held: Signal::new(Held::default()),
             actions: Signal::new(None),
+            color: Signal::new(None),
         }
     }
 
+    /// Paint `color` behind what is selected.
+    pub fn color(&self, color: Color) {
+        self.color.set(Some(color));
+    }
+
     /// Offer commands of the app's own for what is selected, on the bar of a
-    /// touch: `made` gives them, and is asked again for each selection and as
+    /// touch and on one that opens as the mouse has selected: `made` gives them, and is asked again for each selection and as
     /// what it reads changes. It only reads; a command writes as it is run.
     pub fn actions(&self, made: impl Fn(&Selected) -> Vec<TextAction> + 'static) {
         self.actions.set(Some(Actions(Rc::new(made))));
+    }
+
+    /// Whether the app has commands of its own for what is selected.
+    pub(crate) fn has_actions(&self) -> bool {
+        self.actions.with_untracked(Option::is_some)
     }
 
     /// The commands offered for what is selected now (tracked).
@@ -322,10 +339,24 @@ impl SelectionArea {
     }
 }
 
-/// The text of `parts` as it shows.
+/// The text of `parts` as it shows: paragraphs a blank line apart, the lines
+/// of one text ([`crate::Div::selection_lines`]) a line apart.
 fn joined(parts: &[Part]) -> String {
-    let texts: Vec<_> = parts.iter().map(Part::text).filter(|t| !t.is_empty()).collect();
-    texts.join("\n\n")
+    let mut all = String::new();
+    let mut before: Option<&Part> = None;
+    for part in parts {
+        let text = part.text();
+        if text.is_empty() {
+            continue;
+        }
+        if let Some(before) = before {
+            let one = part.lines.is_some() && part.lines == before.lines;
+            all.push_str(if one { "\n" } else { "\n\n" });
+        }
+        all.push_str(&text);
+        before = Some(part);
+    }
+    all
 }
 
 /// The area and the group a node is in, handed down the tree.
@@ -333,6 +364,8 @@ fn joined(parts: &[Part]) -> String {
 pub(crate) struct InArea {
     pub(crate) area: SelectionArea,
     pub(crate) group: Option<SelectionGroup>,
+    /// The node whose texts are lines of one.
+    pub(crate) lines: Option<NodeId>,
 }
 
 /// A text's own part of its area's selection, held by its layout node: a
@@ -355,9 +388,11 @@ impl TextPart {
         self.0.area == area
     }
 
-    /// The bytes selected (tracked).
-    pub(crate) fn range(&self) -> Option<(usize, usize)> {
-        self.0.area.is_alive().then(|| self.0.range.get()).flatten()
+    /// The bytes selected, and what is painted behind them if the app says so
+    /// (tracked).
+    pub(crate) fn selected(&self) -> Option<((usize, usize), Option<Color>)> {
+        let area = Some(self.0.area).filter(SelectionArea::is_alive)?;
+        Some((self.0.range.get()?, area.color.get()))
     }
 }
 
