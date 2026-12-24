@@ -273,6 +273,10 @@ pub struct Common {
     pub(crate) text_ref: Option<crate::TextRef>,
     pub(crate) text_ref_site: Option<&'static std::panic::Location<'static>>,
     pub(crate) marks: Option<Rc<MarkSource>>,
+    /// The area its text is selected in ([`Div::selection_area`]).
+    pub(crate) selection_area: Option<crate::SelectionArea>,
+    /// The group its text is selected with ([`Div::selection_group`]).
+    pub(crate) selection_group: Option<crate::SelectionGroup>,
     /// An acting span, placed by its paragraph.
     pub(crate) span: Option<Rc<SpanNode>>,
     /// Layout's in-flow projection of a deferred declaration.
@@ -378,6 +382,8 @@ pub(crate) struct Attrs {
     pub(crate) passes_secondary: bool,
     /// Tab visits its children last first ([`Div::tab_children_reversed`]).
     pub(crate) tab_reversed: bool,
+    /// Its text joins no selection ([`Div::selectable`]).
+    pub(crate) unselectable: bool,
     /// [`Div::aria_pos_in_set`]'s position and size as each was given:
     /// the set is told once both are.
     set_parts: (Option<usize>, Option<usize>),
@@ -2764,6 +2770,29 @@ impl<K> Node<K> {
     #[must_use]
     pub fn window_drag<M>(self, on: impl crate::value::IntoValue<bool, M>) -> Self {
         self.attr("window_drag", on, |a, v| a.window_drag = v)
+    }
+
+    /// Let the text in this subtree be selected, across paragraphs, in
+    /// `area` (ADR-0059). The nearest area around a text is its own.
+    #[must_use]
+    pub fn selection_area(mut self, area: &crate::SelectionArea) -> Self {
+        self.common.selection_area = Some(*area);
+        self
+    }
+
+    /// Select the text of this subtree as one by Select all.
+    #[must_use]
+    pub fn selection_group(mut self, group: crate::SelectionGroup) -> Self {
+        self.common.selection_group = Some(group);
+        self
+    }
+
+    /// While not `on`, the text of this subtree is left out of the selection
+    /// area around it: a time, a caption. That of a control (it takes a
+    /// click or focus) is left out as it is.
+    #[must_use]
+    pub fn selectable<M>(self, on: impl crate::value::IntoValue<bool, M>) -> Self {
+        self.attr("selectable", on, |a, v| a.unselectable = !v)
     }
 
     /// While `on`, a secondary click passes this node's own

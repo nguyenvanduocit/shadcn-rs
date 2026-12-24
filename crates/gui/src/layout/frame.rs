@@ -1031,6 +1031,9 @@ pub struct Behaviour {
     /// Tab visits its children last first
     /// ([`crate::Div::tab_children_reversed`]).
     pub(crate) tab_reversed: bool,
+    /// The area its text is selected in, and with which group
+    /// ([`crate::Div::selection_area`]).
+    pub(crate) selects: Option<Rc<crate::selection::InArea>>,
 }
 
 /// A text range with its own cursor.

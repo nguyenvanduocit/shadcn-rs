@@ -28,12 +28,12 @@ mod frame;
 mod identity;
 pub mod lay;
 mod layers;
-pub mod table;
 mod patch;
 mod place;
 #[cfg(debug_assertions)]
 pub(crate) mod referee;
 mod state;
+pub mod table;
 mod write;
 
 use crate::hash::{Map, Set};
@@ -296,6 +296,8 @@ struct Extra {
     paragraph_children: Option<Rc<[Element]>>,
     /// Retained mark binding and unscrolled range geometry, when requested.
     annotations: Option<Box<place::Annotations>>,
+    /// Its text's part of the selection of the area it is in.
+    text_part: Option<crate::selection::TextPart>,
     /// The runs its last resolve made, kept for the buffer
     /// ([`trim_scratch`]).
     runs: Vec<Run>,
@@ -420,6 +422,7 @@ impl Extra {
             span_styles: Vec::new(),
             paragraph_children: None,
             annotations: None,
+            text_part: None,
             opacity: 1.0,
             invisible: false,
             dormant: false,
@@ -636,6 +639,8 @@ struct Inherit {
     passes: bool,
     /// It or an ancestor is disabled.
     disabled: bool,
+    /// The area its text is selected in ([`crate::Div::selection_area`]).
+    selects: Option<Rc<crate::selection::InArea>>,
     /// It lays its children out in block flow.
     block: bool,
 }
@@ -651,6 +656,7 @@ impl Inherit {
             keyboard_scope: ScopeChain::default(),
             passes: false,
             disabled: false,
+            selects: None,
             block: true,
         }
     }
@@ -664,6 +670,7 @@ impl Inherit {
             && self.keyboard_scope == other.keyboard_scope
             && self.passes == other.passes
             && self.disabled == other.disabled
+            && self.selects == other.selects
             && self.block == other.block
             && self.text.clone().shape() == other.text.clone().shape()
     }
@@ -1077,7 +1084,14 @@ impl LayoutTree {
                     .as_deref()
                     .and_then(place::Annotations::mark_write)
                     .cloned();
-                if held.is_none() && tab_after.is_none() && input.is_none() && marks.is_none() && mark_write.is_none() {
+                let selects = ex.text_part.is_some().then_some(ex.id);
+                if held.is_none()
+                    && tab_after.is_none()
+                    && input.is_none()
+                    && marks.is_none()
+                    && mark_write.is_none()
+                    && selects.is_none()
+                {
                     return None;
                 }
                 let mut held = held.unwrap_or_default();
@@ -1085,6 +1099,7 @@ impl LayoutTree {
                 held.input = input;
                 held.marks = marks;
                 held.mark_write = mark_write.map(Box::new);
+                held.selects = selects;
                 Some((ex.path.clone(), held))
             })
             .collect();

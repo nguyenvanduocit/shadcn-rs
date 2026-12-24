@@ -408,6 +408,18 @@ pub(super) struct ShownField {
     pub(super) preedit: Option<(usize, usize)>,
 }
 
+/// A paragraph that can be selected, as a frame showed it
+/// ([`ShownText::Paragraph`]), set where the frame laid out has it.
+pub(super) struct ShownParagraph<'a> {
+    pub(super) content: &'a str,
+    pub(super) runs: &'a [crate::text::Run],
+    pub(super) boxes: &'a [crate::text::InlineSlot],
+    pub(super) text: ResolvedText,
+    pub(super) width: Option<f32>,
+    /// The corner of its text.
+    pub(super) origin: (f32, f32),
+}
+
 /// What the screen showed, as one frame: the frame input is routed in
 /// for an event, the frame on screen for hover, the cursor and the input
 /// method; with no frame shown to the input side (the devtools' frame as
@@ -622,6 +634,56 @@ impl<'a> Shown<'a> {
         self.frame
             .ancestors(i)
             .find_map(|i| self.frame.behaviour(i).and_then(|b| b.cursor))
+    }
+
+    /// Paragraph `i` as the frame showed it; with no frame shown, as laid
+    /// out. `None` for one that cannot be selected, or not shown.
+    pub(super) fn paragraph(&self, i: usize) -> Option<ShownParagraph<'a>> {
+        match self.place(i) {
+            Placing::Shown(a) => {
+                let ShownText::Paragraph {
+                    content,
+                    runs,
+                    boxes,
+                    text,
+                    area,
+                    ..
+                } = &**a.text?
+                else {
+                    return None;
+                };
+                Some(ShownParagraph {
+                    content,
+                    runs,
+                    boxes,
+                    width: crate::layout::text_width(text, area),
+                    text: text.clone(),
+                    origin: (a.origin.0 + area.x, a.origin.1 + area.y),
+                })
+            }
+            Placing::Laid(_) => {
+                let node = self.frame.node(i)?;
+                let Content::Text {
+                    content,
+                    text,
+                    runs,
+                    boxes,
+                } = &node.content
+                else {
+                    return None;
+                };
+                let area = node.content_box(SIGHT);
+                Some(ShownParagraph {
+                    content,
+                    runs,
+                    boxes,
+                    width: crate::layout::text_width(text, &area),
+                    text: text.clone(),
+                    origin: (area.x, area.y),
+                })
+            }
+            Placing::Nowhere(_) => None,
+        }
     }
 
     /// Text field `i` as the frame showed it: its text, type, box, scroll

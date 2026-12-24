@@ -1187,6 +1187,7 @@ impl LayoutTree {
             attrs.window_drag,
         );
         let passes_secondary = attrs.passes_secondary;
+        let unselectable = attrs.unselectable;
         let disabled = inherit.disabled || own_disabled;
         if disabled != was_disabled {
             self.bind_flags(pass.state, el, common, disabled, ex, layer, focused);
@@ -1763,6 +1764,15 @@ impl LayoutTree {
             inherit.keyboard_scope.clone()
         };
         let passes = inherit.passes || own_passes;
+        let selects = selects_in(common, inherit.selects.as_ref(), unselectable);
+        let area = selects
+            .as_ref()
+            .filter(|_| matches!(&content, Pending::Text { .. }))
+            .map(|s| s.area);
+        if ex.text_part.as_ref().is_none_or(|p| area.is_none_or(|a| !p.is_of(a))) {
+            let id = self.held.get(&ex.path).and_then(|h| h.selects).unwrap_or(ex.id);
+            ex.text_part = area.map(|a| crate::selection::TextPart::mount(a, id));
+        }
         let pass_through = common.pass_through || inert || passes;
         // An inert node keeps its focus id: it holds no focus as one not
         // shown ([`Frame::shown`]), and focus asked for it is refused.
@@ -1785,6 +1795,7 @@ impl LayoutTree {
             || ex.behaviour.pass_through != pass_through
             || ex.behaviour.window_drag != window_drag
             || ex.behaviour.passes_secondary != passes_secondary
+            || ex.behaviour.selects != selects
         {
             ex.behaviour = Rc::new(Behaviour {
                 handlers: crate::element::Handlers {
@@ -1815,6 +1826,7 @@ impl LayoutTree {
                     common.tab_stop.clone()
                 },
                 tab_reversed,
+                selects: selects.clone(),
             });
             ex.fresh_behaviour = true;
         }
@@ -1847,6 +1859,7 @@ impl LayoutTree {
             keyboard_scope,
             passes,
             disabled,
+            selects,
             // Hidden, it lays nothing out: its children keep the flow it
             // last gave them, so hiding and showing it again resolves none
             // of them.
@@ -2324,6 +2337,33 @@ impl LayoutTree {
             None => ex.interaction.clear(),
         }
     }
+}
+
+/// What the text of a node is selected in: its own area or group over the
+/// one around it, nothing where it is left out. The text of a control is
+/// left out too, as a press on it is the control's.
+fn selects_in(
+    common: &crate::element::Common,
+    around: Option<&Rc<crate::selection::InArea>>,
+    unselectable: bool,
+) -> Option<Rc<crate::selection::InArea>> {
+    if unselectable {
+        return None;
+    }
+    let control = common.focusable || common.focus.is_some() || common.handlers.click.is_some();
+    if control && common.selection_area.is_none() && common.span.is_none() {
+        return None;
+    }
+    if common.selection_area.is_none() && common.selection_group.is_none() {
+        return around.cloned();
+    }
+    let area = common.selection_area.or(around.map(|a| a.area))?;
+    let group = match (&common.selection_group, common.selection_area) {
+        (Some(group), _) => Some(group.clone()),
+        (None, Some(_)) => None,
+        (None, None) => around.and_then(|a| a.group.clone()),
+    };
+    Some(Rc::new(crate::selection::InArea { area, group }))
 }
 
 #[cfg(test)]

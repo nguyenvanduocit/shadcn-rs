@@ -147,6 +147,7 @@ pub mod text {
     #[cfg(not(any(test, feature = "testing")))]
     pub(crate) use crate::text_engine::*;
 }
+mod selection;
 pub mod text_menu;
 pub mod value;
 pub mod window;
@@ -156,7 +157,8 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub use access::NodeRef;
 pub use app::{
-    DebugTools, FrameObserver, RunOptions, Scenario, ScenarioError, offscreen, run, run_until_closed, run_until_closed_with, snapshot,
+    DebugTools, FrameObserver, RunOptions, Scenario, ScenarioError, offscreen, run, run_until_closed,
+    run_until_closed_with, snapshot,
 };
 pub use color::Color;
 pub use component::{
@@ -173,8 +175,8 @@ pub use element::{
 };
 pub use element::{MarkKey, MarkMeaning, TextMark};
 pub use events::{
-    CaptureGroup, ClickEvent, DragEvent, DragPhase, FileDrop, ImeEvent, Key, KeyEvent, Modifiers, NamedKey, PointerEvent,
-    PointerId, TouchEvent, TouchPhase, WheelEvent,
+    CaptureGroup, ClickEvent, DragEvent, DragPhase, FileDrop, ImeEvent, Key, KeyEvent, Modifiers, NamedKey,
+    PointerEvent, PointerId, TouchEvent, TouchPhase, WheelEvent,
 };
 pub use figure::{Cap, Dash, Draw, Figure, FillRule, Join, Path, PathBuilder, PathStyle, Stroke};
 pub use focus::{AutoFocus, FocusHandle, FocusScope, Modality};
@@ -199,6 +201,7 @@ pub use reactive::{
     watch,
 };
 pub use scroll::{ScrollChild, ScrollHandle, ScrollLayout};
+pub use selection::{Selected, SelectionArea, SelectionGroup};
 pub use shape::{Backdrop, Blend, Decoration, EdgeBar, InsetLayer, OverlayBorder, Shape};
 pub use style::{
     Align, Axis, BackgroundImage, BorderStyle, Calc, ContentStyle, Corners, Cursor, DecorationStyle, Direction,

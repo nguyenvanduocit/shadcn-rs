@@ -2042,26 +2042,38 @@ impl TextSystem {
     /// ellipsis's start ([`TextSystem::text_runs`]), so a point over the
     /// ellipsis is past the end of the last run.
     pub fn hit(&mut self, content: &str, t: &ResolvedText, width: Option<f32>, x: f32, y: f32) -> usize {
-        if let Some(display) = self.cases.get(content.into(), t.case, self.frame) {
-            let at = self.hit_display(&display.content, t, width, x, y);
+        self.hit_paragraph(content.into(), t, width, x, y)
+    }
+
+    /// [`Self::hit`] in a paragraph with styled runs and inline boxes.
+    pub(crate) fn hit_paragraph(
+        &mut self,
+        p: Paragraph<'_>,
+        t: &ResolvedText,
+        width: Option<f32>,
+        x: f32,
+        y: f32,
+    ) -> usize {
+        if let Some(display) = self.cases.get(p, t.case, self.frame) {
+            let at = self.hit_display(display.paragraph(), t, width, x, y);
             let before = display.source(at, false);
             let after = display.source(at, true);
             if before != after {
                 let distance =
                     |caret: Caret| (caret.x - x).hypot((caret.y - y).max(0.0).max(y - caret.y - caret.height));
-                let left = self.caret_display(&display.content, t, width, display.display(before));
-                let right = self.caret_display(&display.content, t, width, display.display(after));
+                let left = self.caret_display(display.paragraph(), t, width, display.display(before));
+                let right = self.caret_display(display.paragraph(), t, width, display.display(after));
                 if distance(right) < distance(left) {
                     return after;
                 }
             }
             return before;
         }
-        self.hit_display(content, t, width, x, y)
+        self.hit_display(p, t, width, x, y)
     }
 
-    fn hit_display(&mut self, content: &str, t: &ResolvedText, width: Option<f32>, x: f32, y: f32) -> usize {
-        let p = Paragraph::from(content);
+    fn hit_display(&mut self, p: Paragraph<'_>, t: &ResolvedText, width: Option<f32>, x: f32, y: f32) -> usize {
+        let content = p.content;
         let laid = self.laid_out(p, t, width);
         let cut = self.cut(p, &laid, t, width);
         let index = laid.iter().rposition(|(_, top)| *top <= y).unwrap_or(0);
@@ -2098,9 +2110,22 @@ impl TextSystem {
         x: f32,
         y: f32,
     ) -> Option<(usize, usize)> {
-        let display = self.cases.get(content.into(), t.case, self.frame);
-        let shown = display.as_ref().map_or(content, |d| d.content.as_str());
-        let laid = self.laid_out_whole(shown.into(), t, width);
+        self.word_in_paragraph(content.into(), t, width, x, y)
+    }
+
+    /// [`Self::word_at`] in a paragraph with styled runs and inline boxes.
+    pub(crate) fn word_in_paragraph(
+        &mut self,
+        p: Paragraph<'_>,
+        t: &ResolvedText,
+        width: Option<f32>,
+        x: f32,
+        y: f32,
+    ) -> Option<(usize, usize)> {
+        let display = self.cases.get(p, t.case, self.frame);
+        let p = display.as_ref().map_or(p, |d| d.paragraph());
+        let shown = p.content;
+        let laid = self.laid_out_whole(p, t, width);
         let index = laid.iter().rposition(|(_, top)| *top <= y).unwrap_or(0);
         let (piece, top) = laid.get(index)?;
         let s = self.shaped.get(&piece.hash)?;
@@ -2191,11 +2216,10 @@ impl TextSystem {
         let (content, at) = display
             .as_ref()
             .map_or((content, at), |d| (d.content.as_str(), d.display(at)));
-        self.caret_display(content, t, width, at)
+        self.caret_display(content.into(), t, width, at)
     }
 
-    fn caret_display(&mut self, content: &str, t: &ResolvedText, width: Option<f32>, at: usize) -> Caret {
-        let p = Paragraph::from(content);
+    fn caret_display(&mut self, p: Paragraph<'_>, t: &ResolvedText, width: Option<f32>, at: usize) -> Caret {
         let laid = self.laid_out(p, t, width);
         let cut = self.cut(p, &laid, t, width);
         let index = laid
@@ -2682,7 +2706,7 @@ impl TextSystem {
                 if (up && pi == 0) || (!up && pi.saturating_add(1) >= laid.len()) {
                     return if up { 0 } else { content.len() };
                 }
-                self.hit_display(content, t, width, x, y)
+                self.hit_display(content.into(), t, width, x, y)
             }
             Step::DeleteBack => {
                 if local == 0 {

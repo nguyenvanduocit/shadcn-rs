@@ -1228,6 +1228,8 @@ pub struct InputState {
     /// When a drag selecting in a text field held past its edge last
     /// scrolled it ([`Self::autoscroll`]).
     autoscrolled: Option<std::time::Duration>,
+    /// The press the selection of an area started from ([`area`]).
+    area_press: Option<area::AreaPress>,
     /// The wakeup it queued for its next step, cancelled when it stops.
     autoscroll_timer: Option<crate::clock::TimerId>,
     /// The scroll handles the last main frame gave a reach (ADR-0015).
@@ -1430,6 +1432,7 @@ fn label(frame: &Frame, i: usize) -> String {
         .unwrap_or_default()
 }
 
+mod area;
 pub(crate) mod shown;
 use shown::{HitKeys, Shown, ShownField, laid_bounds, laid_content_box, laid_scroll, painted, shown_node};
 pub(crate) use shown::{laid_local_point, laid_painted_rect};
@@ -2304,6 +2307,10 @@ impl InputState {
             self.place_caret(frame, text, i, x, y, true);
             out = out.merge(Outcome::redraw());
         }
+        if moved && self.selects_area(PointerId::Mouse) {
+            self.extend_area(frame, text, (x, y));
+            out = out.merge(Outcome::redraw());
+        }
         out.merge(self.follow_drags(frame, moved.then_some(PointerId::Mouse)))
     }
 
@@ -2732,6 +2739,10 @@ impl InputState {
                 p.selecting = Held::of(frame, i);
             }
         }
+        // A finger's press scrolls or taps; it selects by being held.
+        if !disabled && kind == PointerKind::Mouse {
+            self.press_area(frame, text, id, &chain, (x, y));
+        }
         // A press and a drag are gestures: they pass a disabled or
         // unavailable node by to the ancestor that owns them
         // (`Reach::Gesture`).
@@ -2805,6 +2816,7 @@ impl InputState {
         if p.selecting.is_some() {
             self.stop_autoscroll();
         }
+        self.end_area_press(id);
         self.write_pressed(frame);
         let mut out = Outcome::redraw();
         // Lost since (gone or disabled): cancelled before this.
@@ -3664,6 +3676,7 @@ impl InputState {
     /// one made again with the same key comes; a text selection in a field
     /// gone or disabled stops.
     fn cancel_lost(&mut self, frame: &Frame) -> Outcome {
+        self.keep_area(frame);
         let mut out = Outcome::default();
         let mut unpressed = false;
         for k in 0..self.pointers.len() {
@@ -3718,6 +3731,7 @@ impl InputState {
         self.write_pressed(frame);
         let mut out = Outcome::redraw();
         for mut p in gone {
+            self.end_area_press(p.id);
             if let Some(grip) = p.drag.as_mut() {
                 out = out.merge(self.cancel_drag(frame, grip, p.last, p.id, p.kind, p.on_control));
             }
@@ -4823,6 +4837,11 @@ impl InputState {
             }
             return out;
         }
+        if focused.is_none_or(|i| frame.behaviour(i).is_none_or(|b| b.field.is_none()))
+            && let Some(out) = self.area_key(frame, ev)
+        {
+            return out;
+        }
         let ask = |i| -> Option<Outcome> {
             let handler = frame.behaviour(i)?.handlers.key_down.as_ref()?;
             handler(ev).then(|| Outcome::by(format!("key {:?} -> {}", ev.key, label(frame, i))))
@@ -4841,7 +4860,7 @@ impl InputState {
         }
         if ev.is(NamedKey::Escape)
             && !self.composing_now()
-            && let Some(out) = self.escape(frame)
+            && let Some(out) = self.escape(frame).or_else(|| self.escape_area(frame))
         {
             return out;
         }

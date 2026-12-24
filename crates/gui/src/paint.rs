@@ -1152,11 +1152,29 @@ fn shown_text(frame: &Frame, i: usize, node: &FrameNode, content: u32) -> Option
             selection: edit.selection(),
             preedit: *preedit,
         }),
+        Content::Text {
+            content,
+            text,
+            runs,
+            boxes,
+        } if selectable(frame, i) => Some(ShownText::Paragraph {
+            cursors: span_boxes(frame, i, node).collect(),
+            content: Arc::clone(content),
+            runs: runs.iter().cloned().collect(),
+            boxes: boxes.iter().copied().collect(),
+            text: text.clone(),
+            area: from_corner(node, node.content_box(SIGHT)),
+        }),
         _ if frame.behaviour(i).is_some_and(|b| !b.spans.is_empty()) => {
             Some(ShownText::Cursors(span_boxes(frame, i, node).collect()))
         }
         _ => None,
     }
+}
+
+/// Whether the text of node `i` can be selected ([`crate::SelectionArea`]).
+fn selectable(frame: &Frame, i: usize) -> bool {
+    frame.behaviour(i).is_some_and(|b| b.selects.is_some())
 }
 
 /// Whether node `i` shows input the text `was` holds (`None`: none), by
@@ -1200,6 +1218,32 @@ fn shows_text(frame: &Frame, i: usize, node: &FrameNode, content_at: u32, was: O
                 && shown_preedit == preedit
         }
         (Content::Input { .. }, _) => false,
+        (
+            Content::Text {
+                content,
+                text,
+                runs,
+                boxes,
+            },
+            Some(ShownText::Paragraph {
+                cursors,
+                content: c,
+                runs: r,
+                boxes: b,
+                text: t,
+                area,
+            }),
+        ) => {
+            selectable(frame, i)
+                && (Arc::ptr_eq(content, c) || **content == **c)
+                && text == t
+                && **runs == **r
+                && **boxes == **b
+                && from_corner(node, node.content_box(SIGHT)) == *area
+                && span_boxes(frame, i, node).eq(cursors.iter().copied())
+        }
+        (Content::Text { .. }, _) if selectable(frame, i) => false,
+        (_, Some(ShownText::Paragraph { .. })) => false,
         (_, Some(ShownText::Cursors(boxes))) => {
             frame.behaviour(i).is_some_and(|b| !b.spans.is_empty())
                 && span_boxes(frame, i, node).eq(boxes.iter().copied())

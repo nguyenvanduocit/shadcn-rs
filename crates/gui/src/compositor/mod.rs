@@ -571,6 +571,22 @@ pub enum ShownText {
     /// A paragraph's spans that take the pointer: a box each span's text
     /// took, one per line, from the corner of the paragraph's border box.
     Cursors(Arc<[ShownCursor]>),
+    /// A paragraph whose text can be selected ([`crate::SelectionArea`]):
+    /// what its offsets are hit in, as painted.
+    Paragraph {
+        /// Its spans that take the pointer, as in [`Self::Cursors`].
+        cursors: Arc<[ShownCursor]>,
+        /// The text, an object character for each atomic inline.
+        content: Arc<str>,
+        /// The parts of it styled on their own.
+        runs: Arc<[crate::text::Run]>,
+        /// The boxes of its atomic inlines.
+        boxes: Arc<[crate::text::InlineSlot]>,
+        /// Resolved typography used to lay it out.
+        text: crate::style::ResolvedText,
+        /// Its content box, from the corner of its border box.
+        area: Bounds,
+    },
     /// The line boxes of an acting span, relative to their union.
     Fragments(Arc<[Bounds]>),
     /// A text field's text: what its offsets are hit in, as painted.
@@ -1512,7 +1528,7 @@ impl Presented {
     /// the box showed a paragraph's spans.
     fn span_cursor_at(&self, place: u32, local: impl FnOnce() -> Option<(f32, f32)>) -> Option<crate::style::Cursor> {
         let at = self.texts.binary_search_by_key(&place, |e| e.0).ok()?;
-        let ShownText::Cursors(boxes) = &*self.texts.get(at)?.1 else {
+        let (ShownText::Cursors(boxes) | ShownText::Paragraph { cursors: boxes, .. }) = &*self.texts.get(at)?.1 else {
             return None;
         };
         let p = local()?;

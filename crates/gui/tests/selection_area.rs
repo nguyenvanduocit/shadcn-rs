@@ -1,0 +1,251 @@
+//! Text that is no input, selected in an area (ADR-0059), driven as its user does.
+//! ⌘C is not pressed here: it would write the clipboard of whoever runs this
+//! (what it writes is read from `Selected::copies`).
+#![expect(clippy::expect_used, reason = "a scenario that cannot run is a failed test")]
+
+use std::cell::Cell;
+use std::rc::Rc;
+
+use gui::prelude::*;
+use gui::{Modifiers, NamedKey, Scenario, SelectionArea, SelectionGroup, Signal, div, span, text, text_bound};
+
+const WIDTH: f32 = 400.0;
+
+struct Page {
+    s: Scenario,
+    dialog: Signal<bool>,
+    area: SelectionArea,
+    reply: Signal<String>,
+    pressed: Rc<Cell<u32>>,
+    opened: Rc<Cell<u32>>,
+}
+
+/// What the page hands out: its area, the text of its second message and whether its
+/// dialog is open.
+type Made = (SelectionArea, Signal<String>, Signal<bool>);
+
+/// Two messages in an area, a button and a label in it, a text outside it.
+fn page() -> Page {
+    let got: Rc<Cell<Option<Made>>> = Rc::default();
+    let (pressed, opened): (Rc<Cell<u32>>, Rc<Cell<u32>>) = Default::default();
+    let (give, press, open) = (Rc::clone(&got), Rc::clone(&pressed), Rc::clone(&opened));
+    let mut s = Scenario::measuring(
+        move || {
+            let (give, press, open) = (Rc::clone(&give), Rc::clone(&press), Rc::clone(&open));
+            gui::component::once::component(move || {
+                let area = SelectionArea::new();
+                let reply = Signal::new("Second message".to_owned());
+                let dialog = Signal::new(false);
+                give.set(Some((area, reply, dialog)));
+                let (press, open) = (Rc::clone(&press), Rc::clone(&open));
+                let first = div()
+                    .selection_group(SelectionGroup::new(1_u64).copies("**typed**"))
+                    .child(text("One two three"))
+                    .child(
+                        text("")
+                            .span(span("Plain "))
+                            .span(span("bold").font_weight(700))
+                            .span(span(" and "))
+                            .span(span("link").on_click(move |_| open.set(open.get().saturating_add(1)))),
+                    )
+                    .child(div().selectable(false).child(text("10:45")));
+                let button = div()
+                    .focusable()
+                    .on_click(move |_| press.set(press.get().saturating_add(1)))
+                    .child(text("Button"));
+                let second = div()
+                    .selection_group(SelectionGroup::new(2_u64))
+                    .child(text_bound(move || reply.get()));
+                div()
+                    .width(WIDTH)
+                    .child(div().selection_area(&area).child(first).child(button).child(second))
+                    .child(text("Outside"))
+                    .child(gui::component::show(
+                        move || dialog.get(),
+                        move || {
+                            gui::deferred(
+                                gui::Positioning::Fill,
+                                div()
+                                    .child(text("Dialog"))
+                                    .layer(gui::Layer::new().modal(true).on_dismiss(move |_| {
+                                        dialog.set(false);
+                                        gui::Dismiss::Close
+                                    })),
+                            )
+                        },
+                    ))
+            })
+            .into_element()
+        },
+        400,
+        300,
+        1.0,
+    )
+    .expect("a scenario");
+    s.check_cold(true);
+    s.settle().expect("a first frame");
+    let (area, reply, dialog) = got.get().expect("made");
+    Page {
+        s,
+        dialog,
+        area,
+        reply,
+        pressed,
+        opened,
+    }
+}
+
+impl Page {
+    fn line(&self, text: &str) -> f32 {
+        self.s.locate(text).expect("shown").1
+    }
+
+    fn selected(&mut self) -> Option<String> {
+        self.s.settle().expect("settled");
+        self.area.selected().map(|s| s.text)
+    }
+
+    fn drag(&mut self, from: (f32, f32), to: (f32, f32)) -> Option<String> {
+        self.s.drag(from, to);
+        self.selected()
+    }
+}
+
+fn held(set: impl Fn(&mut Modifiers)) -> Modifiers {
+    let mut m = Modifiers::default();
+    set(&mut m);
+    m
+}
+
+fn primary() -> Modifiers {
+    held(|m| {
+        m.command = cfg!(target_os = "macos");
+        m.control = !cfg!(target_os = "macos");
+    })
+}
+
+#[test]
+fn a_drag_selects_across_paragraphs_and_groups_either_way() {
+    let mut p = page();
+    let (top, bottom) = (p.line("One two three"), p.line("Second message"));
+    let all = "One two three\n\nPlain bold and link\n\nSecond message";
+    assert_eq!(p.drag((0.0, top), (WIDTH - 1.0, bottom)).as_deref(), Some(all));
+    let selected = p.area.selected().expect("selected");
+    assert_eq!(selected.groups, [1, 2]);
+    assert!(selected.settled, "the press has ended");
+    assert_eq!(p.drag((WIDTH - 1.0, bottom), (0.0, top)).as_deref(), Some(all));
+    // The label and the button between them are in neither.
+    p.s.click(WIDTH - 1.0, p.line("Outside"));
+    assert_eq!(p.selected(), None, "a press outside clears it");
+}
+
+#[test]
+fn clicks_take_a_word_then_the_line_and_shift_extends() {
+    let mut p = page();
+    let (x, y) = (10.0, p.line("One two three"));
+    p.s.click(x, y);
+    assert_eq!(p.selected(), None);
+    p.s.click(x, y);
+    assert_eq!(p.selected().as_deref(), Some("One"));
+    p.s.click(x, y);
+    assert_eq!(p.selected().as_deref(), Some("One two three"));
+    p.s.click(0.0, p.line("Second message"));
+    p.s.click_with(WIDTH - 1.0, p.line("Second message"), held(|m| m.shift = true));
+    assert_eq!(p.selected().as_deref(), Some("Second message"));
+}
+
+#[test]
+fn select_all_takes_the_message_pressed_and_escape_clears() {
+    let mut p = page();
+    p.s.click(10.0, p.line("One two three"));
+    p.s.shortcut('a', primary());
+    assert_eq!(p.selected().as_deref(), Some("One two three\n\nPlain bold and link"));
+    p.s.press(NamedKey::Escape, Modifiers::default());
+    assert_eq!(p.selected(), None);
+}
+
+#[test]
+fn a_control_keeps_its_press_and_a_link_opens_unless_dragged() {
+    let mut p = page();
+    let top = p.line("One two three");
+    p.drag((0.0, top), (WIDTH - 1.0, top));
+    p.s.click_text("Button").expect("pressed");
+    assert_eq!(p.pressed.get(), 1);
+    assert_eq!(
+        p.selected().as_deref(),
+        Some("One two three"),
+        "still there for the button to use"
+    );
+    p.s.click_text("link").expect("opened");
+    assert_eq!(p.opened.get(), 1);
+    let (x, y) = p.s.locate("link").expect("shown");
+    assert_eq!(
+        p.drag((x, y), (0.0, y)).map(|t| t.starts_with("Plain bold and ")),
+        Some(true)
+    );
+    assert_eq!(p.opened.get(), 1, "a drag opens nothing");
+}
+
+#[test]
+fn a_reply_that_grows_keeps_what_is_selected_and_one_that_changes_does_not() {
+    let mut p = page();
+    let y = p.line("Second message");
+    p.drag((0.0, y), (WIDTH - 1.0, y));
+    let reply = p.reply;
+    p.s.act("more of the reply", || reply.set("Second message goes on".to_owned()));
+    assert_eq!(p.selected().as_deref(), Some("Second message"));
+    p.s.hover(5.0, 290.0);
+    assert_eq!(p.selected().as_deref(), Some("Second message"));
+    p.s.act("another reply", || reply.set("Other words entirely".to_owned()));
+    p.s.settle().expect("settled");
+    p.s.hover(6.0, 290.0);
+    assert_eq!(p.selected(), None);
+}
+
+#[test]
+fn what_is_selected_is_painted() {
+    let mut p = page();
+    let y = p.line("One two three");
+    let before = p.s.shot(false).expect("a picture");
+    p.drag((0.0, y), (WIDTH - 1.0, y));
+    p.s.hover(5.0, 290.0);
+    p.s.settle().expect("settled");
+    let after = p.s.shot(false).expect("a picture");
+    if let Some(dir) = std::env::var_os("SELECTION_SHOTS") {
+        let dir = std::path::PathBuf::from(dir);
+        after.save_png(dir.join("selected.png")).expect("saved");
+    }
+    assert!(before != after, "a highlight shows");
+}
+
+#[test]
+fn copy_writes_a_message_as_typed_only_when_all_of_it_is_selected() {
+    let mut p = page();
+    let top = p.line("One two three");
+    p.drag((0.0, top), (WIDTH - 1.0, top));
+    let copies = |p: &Page| p.area.selected().map(|s| s.copies);
+    assert_eq!(copies(&p).as_deref(), Some("One two three"), "one paragraph of two");
+    p.s.shortcut('a', primary());
+    p.s.settle().expect("settled");
+    assert_eq!(copies(&p).as_deref(), Some("**typed**"));
+}
+
+#[test]
+fn a_dialog_over_the_area_takes_the_keys() {
+    let mut p = page();
+    let top = p.line("One two three");
+    p.drag((0.0, top), (WIDTH - 1.0, top));
+    let dialog = p.dialog;
+    p.s.act("open the dialog", || dialog.set(true));
+    p.s.settle().expect("settled");
+    p.s.shortcut('a', primary());
+    assert_eq!(
+        p.selected().as_deref(),
+        Some("One two three"),
+        "⌘A is not for what is behind"
+    );
+    p.s.press(NamedKey::Escape, Modifiers::default());
+    p.s.settle().expect("settled");
+    assert!(!p.dialog.get_untracked(), "Escape closes the dialog");
+    assert_eq!(p.selected().as_deref(), Some("One two three"));
+}

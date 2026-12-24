@@ -574,6 +574,8 @@ pub(super) struct HeldNode {
     /// The drawing (`None` inside: it never drew).
     pub(super) draw: Option<Option<crate::chunk::Drawing>>,
     pub(super) marks: Option<Option<Rc<[TextMark]>>>,
+    /// The live text's id, which its area knows its selected part by.
+    pub(super) selects: Option<crate::geometry::NodeId>,
     /// What a field was showing when its mark getter wrote its next value.
     pub(super) mark_write: Option<Box<super::MarkWrite>>,
     /// Its held bound attributes ([`super::attrs::AttrBinding`]).
@@ -593,6 +595,7 @@ impl HeldNode {
     ) -> Option<Self> {
         let held = Self {
             input: None,
+            selects: None,
             layer: layer.filter(|b| b.failed || b.frozen).map(|b| b.value.clone()),
             positioning: positioning.filter(|b| b.failed).map(|b| b.value),
             tab_after: None,

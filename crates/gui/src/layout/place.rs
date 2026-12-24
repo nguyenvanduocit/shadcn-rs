@@ -14,6 +14,11 @@ use super::{
     UiState, caret_reveal, field_reach, keep_spare, leaf, need, text_width,
 };
 
+/// What selected text is painted on, where an app names no colour.
+fn selection_color() -> Color {
+    Color::hex(0x0003_66d6).opacity(0.3)
+}
+
 /// Where a placed node puts its children.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct ChildPlacement {
@@ -354,8 +359,9 @@ impl LayoutTree {
                 }
                 span_geometry(frame, from.parent?, span, text, fragments)
             });
-            let (mut fresh, kids) = tracker.run(probe, &marks, u, need::PLACE, || {
-                crate::TextRef::during_layout(ex.element.common().and_then(|c| c.text_ref), || {
+            let ((mut fresh, kids), selected) = tracker.run(probe, &marks, u, need::PLACE, || {
+                let selected = ex.text_part.as_ref().and_then(crate::selection::TextPart::range);
+                let placed = crate::TextRef::during_layout(ex.element.common().and_then(|c| c.text_ref), || {
                     self.frame_node(
                         &ex,
                         node,
@@ -368,7 +374,8 @@ impl LayoutTree {
                         previous_interest,
                         native_scroll,
                     )
-                })
+                });
+                (placed, selected)
             });
             ex.place = tracker;
             if let (Some(annotations), Some(common)) = (&mut ex.annotations, ex.element.common()) {
@@ -377,6 +384,9 @@ impl LayoutTree {
                     _ => None,
                 };
                 annotations.place(&mut fresh, common, field, text, self.detached);
+            }
+            if let Some(selected) = selected {
+                highlight(&mut fresh, selected, text);
             }
             if ex.measures {
                 motion.natural(ex.id, fresh.bounds.height);
@@ -999,7 +1009,7 @@ impl LayoutTree {
                 preedit: input.preedit,
                 placeholder: input.placeholder.clone(),
                 placeholder_color: input.placeholder_color.unwrap_or(ex.text.color.opacity(0.5)),
-                selection_color: input.selection_color.unwrap_or(Color::hex(0x0003_66d6).opacity(0.3)),
+                selection_color: input.selection_color.unwrap_or_else(selection_color),
                 line_colors: input.line_colors.clone(),
                 text: ex.text.clone(),
                 focused: ex.focus_id.is_some() && ex.focus_id == state.focused,
@@ -1099,6 +1109,30 @@ impl LayoutTree {
         };
         (fresh, kids)
     }
+}
+
+/// Paint bytes `from..to` of a paragraph as selected, under its other marks.
+fn highlight(node: &mut FrameNode, (from, to): (usize, usize), text: &mut TextSystem) {
+    let Some(input) = TextGeometryInput::new(node, text) else {
+        return;
+    };
+    // The geometry counts bytes without the paragraph's inline objects.
+    let readable = |at: usize| {
+        let objects = input.boxes.iter().filter(|b| b.at < at).count();
+        at.saturating_sub(objects.saturating_mul(crate::text::OBJECT.len_utf8()))
+    };
+    let rects = input.geometry(text).rects(readable(from)..readable(to));
+    let mut marks = node.text_marks.as_deref().cloned().unwrap_or_default();
+    marks.fragments.splice(
+        0..0,
+        rects.into_iter().map(|rect| crate::text::MarkFragment {
+            rect,
+            fill: Some(selection_color()),
+            line: None,
+        }),
+    );
+    marks.sort_by_line();
+    node.text_marks = Some(Rc::new(marks));
 }
 
 fn span_geometry(

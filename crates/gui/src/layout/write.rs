@@ -521,6 +521,7 @@ impl LayoutTree {
                         keyboard_scope: super::ScopeChain::default(),
                         passes: false,
                         disabled: false,
+                        selects: None,
                         block: e.style.display == Display::Block,
                     };
                 }
