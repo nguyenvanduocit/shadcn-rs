@@ -1798,3 +1798,96 @@ fn a_clamped_textarea_of_a_hundred_thousand_lines_resized_compares_each_run_once
         );
     }
 }
+
+// ── Text in a selection area (ADR-0059) ─────────────────────────────────────
+
+/// Two paragraphs of one selection area, the second with a mark.
+fn area_scenario(area: crate::SelectionArea) -> Scenario {
+    let mut s = Scenario::measuring(
+        move || {
+            div()
+                .width(300.0)
+                .child(div().selection_area(&area).child(crate::text("hello world")).child(
+                    crate::text("second one").marks(vec![
+                        crate::TextMark::new(1, crate::TextRange::new(0..6)).meaning(crate::MarkMeaning::SearchMatch),
+                    ]),
+                ))
+                .into_element()
+        },
+        300,
+        200,
+        1.0,
+    )
+    .unwrap();
+    s.check_cold(true);
+    s.settle().unwrap();
+    s
+}
+
+/// The label of `u` holding `runs` of text, with those runs.
+fn label_of(u: &TreeUpdate, text: &str) -> Option<(NodeId, Node)> {
+    let nodes: Map<NodeId, &Node> = u.nodes.iter().map(|(id, n)| (*id, n)).collect();
+    u.nodes
+        .iter()
+        .find(|(_, n)| {
+            let said: String = n.children().iter().filter_map(|c| nodes.get(c)?.value()).collect();
+            n.role() == Role::Label && said == text
+        })
+        .map(|(id, n)| (*id, n.clone()))
+}
+
+/// What `node` has selected, as a screen reader reads it.
+fn said_selected(u: TreeUpdate, node: NodeId) -> Option<String> {
+    let tree = Tree::new(u, true);
+    let node = tree.state().node_by_tree_local_id(node, TreeId::ROOT).unwrap();
+    assert!(node.supports_text_ranges());
+    node.text_selection().map(|range| range.text())
+}
+
+#[test]
+fn a_selection_over_two_paragraphs_is_told_as_each_ones_part_and_can_be_set() {
+    let area = crate::SelectionArea::new();
+    let mut s = area_scenario(area);
+    let first = update(&mut s);
+    let (hello, node) = label_of(&first, "hello world").expect("the first paragraph");
+    let (second, _) = label_of(&first, "second one").expect("the marked paragraph");
+    assert!(node.supports_action(Action::SetTextSelection));
+    assert!(node.is_read_only(), "it is no input");
+    assert_eq!(said_selected(first, hello), None);
+
+    // All of it, as ⌘A selects it: each paragraph is told its own part.
+    let run = node.children()[0];
+    let at = |character_index| TextPosition {
+        node: run,
+        character_index,
+    };
+    let select = |anchor, focus| {
+        Input::Act(ActionRequest {
+            action: Action::SetTextSelection,
+            target_tree: TreeId::ROOT,
+            target_node: hello,
+            data: Some(ActionData::SetTextSelection(TextSelection {
+                anchor: at(anchor),
+                focus: at(focus),
+            })),
+        })
+    };
+    assert!(s.send(select(11, 6)).handled_by.is_some());
+    s.settle().unwrap();
+    assert_eq!(area.selected().unwrap().text, "world");
+    let moved = update(&mut s);
+    assert_eq!(moved.nodes.len(), 1, "its runs stay: {:?}", moved.nodes);
+    assert_eq!(said_selected(full(&mut s), hello).as_deref(), Some("world"));
+    assert_eq!(said_selected(full(&mut s), second), None);
+
+    let mut command = crate::Modifiers::default();
+    if cfg!(target_os = "macos") {
+        command.command = true;
+    } else {
+        command.control = true;
+    }
+    s.shortcut('a', command);
+    s.settle().unwrap();
+    assert_eq!(said_selected(full(&mut s), hello).as_deref(), Some("hello world"));
+    assert_eq!(said_selected(full(&mut s), second).as_deref(), Some("second one"));
+}

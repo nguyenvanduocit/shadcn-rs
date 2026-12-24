@@ -212,6 +212,17 @@ impl InputState {
         });
     }
 
+    /// Select the bytes between `anchor` and `caret` of text `i`, as a screen
+    /// reader asks; whether `i` is a text of an area.
+    pub(super) fn select_said(&mut self, frame: &Frame, i: usize, (anchor, caret): (usize, usize)) -> bool {
+        let Some(area) = text_in(frame, i).map(|t| t.area).filter(SelectionArea::is_alive) else {
+            return false;
+        };
+        self.leave_area(Some(area));
+        self.start_area(frame, area, (i, anchor.min(caret), anchor.max(caret)), None);
+        true
+    }
+
     /// Contact `id`, held on `h` at `at` on screen into a long press, selects
     /// the word there. Its moves extend from that word ([`Self::area_moved`])
     /// and its lift opens the menu. `None` where there is no word, or for a

@@ -20,6 +20,11 @@
 //! word and line and follows the caret. `SetTextSelection` comes back as
 //! input (`selection_in`).
 //!
+//! **A paragraph in a selection area** ([`crate::Div::selection_area`]) is a
+//! label with the same runs and its own part of what the area has selected,
+//! and takes `SetTextSelection`. One holding links or inline objects is told
+//! as before, by the pieces around them, with no selection.
+//!
 //! **Rows** (a node with a row index, as [`crate::list::virtual_each`] marks
 //! its rows) take the role their list's role implies and their place in the
 //! whole list: position and size of set, row index; the list carries the
@@ -315,8 +320,11 @@ struct Inputs<'f> {
     value: Option<Cow<'f, str>>,
     placeholder: Option<Cow<'f, str>>,
     field: Option<Field>,
-    /// A field's selection, (anchor, caret), in what it shows.
+    /// A field's selection, (anchor, caret), in what it shows, or the part
+    /// of a paragraph its area has selected.
     selection: Option<(usize, usize)>,
+    /// A paragraph whose text is selected in an area.
+    selectable: bool,
     read_only: bool,
     focusable: bool,
     clickable: bool,
@@ -361,6 +369,7 @@ impl Inputs<'_> {
             scroll: self.scroll,
             field: self.field,
             selection: self.selection,
+            selectable: self.selectable,
             read_only: self.read_only,
             focusable: self.focusable,
             clickable: self.clickable,
@@ -421,6 +430,16 @@ impl GroupKept {
 struct InlineChildren {
     order: Vec<NodeId>,
     runs: Vec<(NodeId, Node)>,
+}
+
+impl InlineChildren {
+    /// Its runs as they are read.
+    fn in_order(&self) -> impl Iterator<Item = (NodeId, &Node)> {
+        self.order.iter().filter_map(|id| {
+            let at = self.runs.binary_search_by_key(&id.0, |(id, _)| id.0).ok()?;
+            self.runs.get(at).map(|(id, run)| (*id, run))
+        })
+    }
 }
 
 impl Kept {
@@ -1451,7 +1470,10 @@ impl Accessibility {
                 emit,
             );
         }
-        let Some(n) = frame.node(i).filter(|n| n.acting_text || has_mark_attributes(n)) else {
+        let Some(n) = frame
+            .node(i)
+            .filter(|n| n.acting_text || has_mark_attributes(n) || kept.inputs.selectable)
+        else {
             if let Some(previous) = kept.inline.take() {
                 self.runs = self.runs.saturating_sub(previous.runs.len());
                 return true;
@@ -1644,6 +1666,7 @@ fn inputs_of<'f>(
         placeholder: None,
         field: None,
         selection: None,
+        selectable: false,
         read_only: false,
         focusable: b.focus.is_some(),
         clickable: crate::interact::has_click_action(frame, i, b, floor),
@@ -1707,7 +1730,16 @@ fn inputs_of<'f>(
         }
         _ => {}
     }
+    if selectable(n, b) {
+        inputs.selectable = true;
+        inputs.selection = n.text_marks.as_ref().and_then(|m| m.selected);
+    }
     Some(inputs)
+}
+
+/// Whether the text of `n` is selected in an area and told by its runs.
+fn selectable(n: &FrameNode, b: &Behaviour) -> bool {
+    b.selects.is_some() && !n.acting_text && matches!(n.content, Content::Text { .. })
 }
 
 /// The AccessKit node kept as `k`: its inputs, its text selection, its
@@ -1715,7 +1747,10 @@ fn inputs_of<'f>(
 fn build(k: &Kept) -> Node {
     let mut node = node_of(&k.inputs, k.inline.is_some());
     if let Some(selection) = k.inputs.selection
-        && let Some(sel) = selection_of(&k.runs, selection)
+        && let Some(sel) = match &k.inline {
+            Some(inline) => selection_of(|| inline.in_order(), selection),
+            None => selection_of(|| k.runs.iter().map(|(id, run)| (*id, run)), selection),
+        }
     {
         node.set_text_selection(sel);
     }
@@ -1762,6 +1797,10 @@ fn node_of(inputs: &Inputs<'_>, has_inline_text: bool) -> Node {
     }
     if let Some(p) = &inputs.placeholder {
         node.set_placeholder(&**p);
+    }
+    if inputs.selectable {
+        node.add_action(Action::SetTextSelection);
+        node.set_read_only();
     }
     if inputs.field.is_some() {
         node.add_action(Action::SetTextSelection);
@@ -2079,14 +2118,14 @@ fn accessible_runs(parent: NodeId, value: &str, lang: Option<&str>, runs: Vec<Ma
         .collect()
 }
 
-/// Where byte `at` of a field's text lies in its runs.
-fn position_of(runs: &[(NodeId, Node)], at: usize) -> Option<TextPosition> {
+/// Where byte `at` of a text lies in its runs.
+fn position_of<'a>(runs: impl Iterator<Item = (NodeId, &'a Node)>, at: usize) -> Option<TextPosition> {
     let mut start = 0_usize;
-    let last = runs.len().checked_sub(1)?;
-    for (i, (id, node)) in runs.iter().enumerate() {
+    let mut runs = runs.peekable();
+    while let Some((id, node)) = runs.next() {
         let len = node.value().map_or(0, str::len);
         let end = start.saturating_add(len);
-        if at < end || i == last {
+        if at < end || runs.peek().is_none() {
             let mut index = 0_usize;
             let mut b = start;
             for l in node.character_lengths() {
@@ -2098,7 +2137,7 @@ fn position_of(runs: &[(NodeId, Node)], at: usize) -> Option<TextPosition> {
                 index = index.saturating_add(1);
             }
             return Some(TextPosition {
-                node: *id,
+                node: id,
                 character_index: index,
             });
         }
@@ -2107,16 +2146,20 @@ fn position_of(runs: &[(NodeId, Node)], at: usize) -> Option<TextPosition> {
     None
 }
 
-/// A field's selection, (anchor, caret), over its runs.
-fn selection_of(runs: &[(NodeId, Node)], (anchor, caret): (usize, usize)) -> Option<TextSelection> {
+/// A text's selection, (anchor, caret), over its runs.
+fn selection_of<'a, I>(runs: impl Fn() -> I, (anchor, caret): (usize, usize)) -> Option<TextSelection>
+where
+    I: Iterator<Item = (NodeId, &'a Node)>,
+{
     Some(TextSelection {
-        anchor: position_of(runs, anchor)?,
-        focus: position_of(runs, caret)?,
+        anchor: position_of(runs(), anchor)?,
+        focus: position_of(runs(), caret)?,
     })
 }
 
-/// The byte range of the text shown by the input at `i` a selection over
-/// its runs names: (anchor, caret), in what the input shows.
+/// The byte range of the text shown at `i`, an input's or a paragraph's in
+/// a selection area, that a selection over its runs names: (anchor, caret),
+/// in what it shows.
 pub(crate) fn selection_in(
     frame: &Frame,
     i: usize,
@@ -2124,25 +2167,37 @@ pub(crate) fn selection_in(
     text: &mut TextSystem,
 ) -> Option<(usize, usize)> {
     let n = frame.node(i)?;
-    let Content::Input {
-        edit,
-        text: t,
-        multiline,
-        focused,
-        ..
-    } = &n.content
-    else {
-        return None;
-    };
-    let field = Field {
-        area: n.content_box(SIGHT),
-        text: t.clone(),
-        multiline: *multiline,
-        focused: *focused,
-        marks: n.text_marks.clone().filter(|m| !m.attributes.is_empty()),
+    let marks = n.text_marks.clone().filter(|m| !m.attributes.is_empty());
+    let runs = match &n.content {
+        Content::Input {
+            edit,
+            text: t,
+            multiline,
+            focused,
+            ..
+        } => {
+            let field = Field {
+                area: n.content_box(SIGHT),
+                text: t.clone(),
+                multiline: *multiline,
+                focused: *focused,
+                marks: None,
+            };
+            field_runs(&edit.text, &field, text)
+        }
+        Content::Text {
+            content,
+            text: style,
+            runs,
+            boxes,
+        } if frame.behaviour(i).is_some_and(|b| selectable(n, b)) => {
+            let width = crate::layout::text_width(style, &n.content_box(SIGHT));
+            text.paragraph_runs(crate::text::Paragraph { content, runs, boxes }, style, width)
+        }
+        _ => return None,
     };
     let parent = id_of(n.id);
-    let runs = mark_runs(field_runs(&edit.text, &field, text), attributes(&field));
+    let runs = mark_runs(runs, marks.as_ref().map_or(&[], |m| m.attributes.as_slice()));
     let byte = |p: &TextPosition| {
         runs.iter()
             .find(|r| marked_run_id(parent, r) == p.node)
@@ -2200,6 +2255,8 @@ fn implied_role(n: &FrameNode, b: &Behaviour, s: &Semantics) -> Option<Role> {
         return None;
     }
     match &n.content {
+        // AccessKit reads a selection over a label's runs, and none over a paragraph's.
+        Content::Text { .. } if selectable(n, b) => Some(Role::Label),
         Content::Text { .. } if n.acting_text || has_mark_attributes(n) => Some(Role::Paragraph),
         Content::Text { .. } => Some(Role::Label),
         Content::Input { mode, multiline, .. } => Some(match (mode.input_type, multiline) {

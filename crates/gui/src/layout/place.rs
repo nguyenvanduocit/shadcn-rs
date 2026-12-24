@@ -1132,6 +1132,7 @@ fn highlight(node: &mut FrameNode, (from, to): (usize, usize), text: &mut TextSy
         }),
     );
     marks.sort_by_line();
+    marks.selected = Some((from, to));
     node.text_marks = Some(Rc::new(marks));
 }
 

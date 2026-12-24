@@ -403,6 +403,9 @@ pub(crate) struct PlacedMarks {
     pub(crate) fragments: Vec<MarkFragment>,
     pub(crate) attributes: Vec<MarkAttribute>,
     pub(crate) actions: BTreeMap<crate::MarkKey, MarkAction>,
+    /// The bytes of the paragraph its area has selected, whose fragments are
+    /// the highlight.
+    pub(crate) selected: Option<(usize, usize)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -416,7 +419,8 @@ impl PartialEq for PlacedMarks {
         std::ptr::eq(self, other)
             || (self.fragments == other.fragments
                 && self.attributes == other.attributes
-                && self.actions == other.actions)
+                && self.actions == other.actions
+                && self.selected == other.selected)
     }
 }
 

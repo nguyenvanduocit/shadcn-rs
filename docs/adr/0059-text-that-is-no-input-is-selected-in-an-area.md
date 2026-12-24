@@ -1,6 +1,6 @@
 # ADR-0059: Text that is no input is selected in an area
 
-Status: accepted 2026-12-24 (the user, cove T-123), Select all being the whole message. Steps 1 to 3 are built in gui and shadcn; the screen reader is not.
+Status: accepted 2026-12-24 (the user, cove T-123), Select all being the whole message. Steps 1 to 4 are built in gui and shadcn; cove's text (5 and 6) is not in an area yet.
 
 ## Context
 
@@ -53,7 +53,9 @@ What can be built on already exists: `TextRef` geometry and `TextMark` fills (D2
 7. **Text that changes** keeps its selection while the selected bytes are the same, so a reply being written can be
    selected in. Otherwise the selection clears.
 8. **A screen reader** gets the selection of each paragraph and may set it. One selection over several paragraphs
-   is told as each paragraph's own part.
+   is told as each paragraph's own part. A paragraph holding a link or an inline object is read piece by piece, as
+   before, and has no selection told: AccessKit reads one only over the runs of a label. On iOS its adapter sets a
+   selection in inputs alone.
 
 ## Not in it
 

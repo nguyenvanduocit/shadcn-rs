@@ -5113,6 +5113,7 @@ impl InputState {
                         f.reveal();
                         true
                     }
+                    (None, Some(range), None) => self.select_said(frame, i, range),
                     _ => false,
                 }
             }
