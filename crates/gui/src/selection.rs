@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 use crate::element::ElementKey;
 use crate::geometry::NodeId;
+use crate::hash::Map;
 use crate::reactive::{Computed, Signal};
 
 /// One selection over the texts of a subtree ([`crate::Div::selection_area`]).
@@ -78,6 +79,8 @@ impl std::fmt::Debug for TextAction {
 #[derive(Clone, Default, PartialEq)]
 struct Held {
     parts: Rc<[Part]>,
+    /// The bytes selected of each text with any: each text asks for its own.
+    ranges: Rc<Map<NodeId, (usize, usize)>>,
     /// They are one group, all of it.
     whole_group: bool,
     /// The press that selects has ended.
@@ -264,8 +267,14 @@ impl SelectionArea {
         {
             return;
         }
+        let ranges = parts
+            .iter()
+            .filter(|p| p.from < p.to)
+            .map(|p| (p.id, (p.from, p.to)))
+            .collect();
         self.held.set(Held {
             parts: parts.into(),
+            ranges: Rc::new(ranges),
             whole_group,
             settled,
             revision: if same { revision } else { revision.wrapping_add(1) },
@@ -276,6 +285,11 @@ impl SelectionArea {
     /// The parts selected, one with no bytes for a place alone (not tracked).
     pub(crate) fn parts(&self) -> Rc<[Part]> {
         self.held.with_untracked(|held| Rc::clone(&held.parts))
+    }
+
+    /// Whether the press that selects has ended.
+    pub(crate) fn is_settled(&self) -> bool {
+        self.held.with_untracked(|held| held.settled)
     }
 
     /// Which selection it has: another once other text is selected.
@@ -301,7 +315,7 @@ impl SelectionArea {
     }
 
     /// Clear the selection unless `stands` holds for each of its parts.
-    pub(crate) fn keep(&self, stands: impl Fn(&Part) -> bool) {
+    pub(crate) fn keep(&self, stands: impl FnMut(&Part) -> bool) {
         if self.held.with_untracked(|held| !held.parts.iter().all(stands)) {
             self.clear();
         }
@@ -332,17 +346,8 @@ struct Mounted {
 
 impl TextPart {
     pub(crate) fn mount(area: SelectionArea, id: NodeId) -> Self {
-        let range = crate::reactive::detached(|| {
-            Computed::new(move || {
-                area.held.with(|held| {
-                    held.parts
-                        .iter()
-                        .find(|p| p.id == id)
-                        .map(|p| (p.from, p.to))
-                        .filter(|(from, to)| from < to)
-                })
-            })
-        });
+        let range =
+            crate::reactive::detached(|| Computed::new(move || area.held.with(|held| held.ranges.get(&id).copied())));
         Self(crate::engine::Ends::new(Mounted { area, range }))
     }
 

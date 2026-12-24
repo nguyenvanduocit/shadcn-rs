@@ -1,5 +1,6 @@
 //! What decides the rows pinned outside the window (ADR-0026, K4c): the
-//! row holding focus, the rows kept around it, the active row.
+//! row holding focus, the rows kept around it, the active row, the rows
+//! from the first text selected to the last.
 //!
 //! A plan reads these, and the window's source is run again only when its
 //! list's version moves. So they are private here and written only through
@@ -20,6 +21,10 @@ pub(super) struct Pins {
     active: Option<u64>,
     /// Rows on each side of the focused one kept built with it.
     around: u64,
+    /// The rows of the first and the last text selected in an area
+    /// ([`crate::SelectionArea`]), as last planned (or followed through a
+    /// splice or a reorder), and their keys.
+    selected: Option<(KeyedRow, KeyedRow)>,
     /// One of them changed since the last write told the list's version.
     changed: bool,
 }
@@ -62,6 +67,17 @@ impl Pins {
     /// source read already, so nothing new to tell.
     pub(super) fn adopt_focus_row(&mut self, row: Option<KeyedRow>) {
         self.focus_row = row;
+    }
+
+    pub(super) fn selected(&self) -> Option<(KeyedRow, KeyedRow)> {
+        self.selected
+    }
+
+    /// The selected rows a plan found and built, or where rows that moved
+    /// put them. Which texts are selected is a signal the source reads
+    /// itself, so nothing new to tell.
+    pub(super) fn adopt_selected(&mut self, rows: Option<(KeyedRow, KeyedRow)>) {
+        self.selected = rows;
     }
 
     pub(super) fn changed(&self) -> bool {

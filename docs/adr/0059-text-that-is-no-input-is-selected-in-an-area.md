@@ -1,6 +1,6 @@
 # ADR-0059: Text that is no input is selected in an area
 
-Status: accepted 2026-12-24 (the user, cove T-123), Select all being the whole message. Steps 1 and 2 are built in gui and shadcn; pinned rows, autoscroll and the screen reader are not.
+Status: accepted 2026-12-24 (the user, cove T-123), Select all being the whole message. Steps 1 to 3 are built in gui and shadcn; the screen reader is not.
 
 ## Context
 

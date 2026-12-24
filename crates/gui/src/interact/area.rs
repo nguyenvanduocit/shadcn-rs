@@ -10,8 +10,8 @@ use crate::selection::{InArea, Part, SelectionArea, SelectionGroup};
 use crate::text::{Caret, Paragraph, TextSystem};
 use crate::text_menu::{AreaMenu, MenuOf, TextMenu};
 
-use super::shown::{Shown, laid_content_box, laid_painted_rect, laid_viewport};
-use super::{InputState, Outcome, interactive, label};
+use super::shown::{Shown, laid_content_box, laid_painted_rect, laid_scroll, laid_viewport};
+use super::{InputState, Outcome, interactive, label, past, pulls};
 
 /// Whether the platform's own text selects the word under a secondary press.
 const APPLE: bool = cfg!(any(target_os = "macos", target_os = "ios"));
@@ -28,6 +28,9 @@ pub(super) struct AreaPress {
     to: usize,
     /// The pointer that selects, while it is down.
     by: Option<PointerId>,
+    /// The frame whose texts between the ends are all selected
+    /// ([`Frame::epoch`]).
+    filled: Option<u64>,
 }
 
 /// The area text `i` of `frame` is selected in, `None` for a node that has no
@@ -86,6 +89,30 @@ fn area_of(frame: &Frame, h: usize, own: impl Fn(&Handlers) -> bool) -> Option<S
     (area.is_alive() && !taken).then_some(area)
 }
 
+/// The texts whose rows a list keeps built ([`crate::focus::WindowSignals`]):
+/// the first and the last with a part in `area`'s selection, a place alone
+/// included, as a Shift press extends from it.
+fn note_ends(frame: &Frame, area: Option<SelectionArea>) {
+    let parts = area
+        .filter(SelectionArea::is_alive)
+        .map(|a| a.parts())
+        .unwrap_or_default();
+    let path = |part: &Part| frame.index_of(part.id).map(|i| frame.path_of(i));
+    let ends = match (parts.first(), parts.last()) {
+        (Some(first), Some(last)) => match (path(first), path(last)) {
+            (Some(first), Some(last)) => Some((first, last)),
+            // Not in this frame: what is known of them stands.
+            _ => return,
+        },
+        _ => None,
+    };
+    if crate::reactive::untracked(|| crate::focus::window_signals().selected.get()) != ends
+        && let Some(s) = crate::focus::window_signals_to_write()
+    {
+        crate::engine::commit_here(|c| s.selected.put(ends, c));
+    }
+}
+
 /// Select `parts` of the texts of `area`.
 fn select(frame: &Frame, area: SelectionArea, parts: Vec<Part>, settled: bool) {
     let group = parts.first().and_then(|p| p.group.clone());
@@ -97,6 +124,7 @@ fn select(frame: &Frame, area: SelectionArea, parts: Vec<Part>, settled: bool) {
             .count()
             == parts.len();
     area.select(parts, whole, settled);
+    note_ends(frame, Some(area));
 }
 
 impl InputState {
@@ -180,6 +208,7 @@ impl InputState {
             from,
             to,
             by,
+            filled: None,
         });
     }
 
@@ -419,19 +448,47 @@ impl InputState {
     }
 
     /// Clear a selection whose text has gone or is another where it was
-    /// selected.
-    pub(super) fn keep_area(&self, frame: &Frame) {
-        let Some(press) = self.area_press.as_ref().filter(|p| p.area.is_alive()) else {
-            return;
+    /// selected, and take in the texts that came between its ends since: a
+    /// list builds the rows of a selection extended past what it had built,
+    /// and a message can grow a paragraph.
+    pub(super) fn keep_area(&mut self, frame: &Frame) {
+        let Some(press) = self.area_press.as_mut().filter(|p| p.area.is_alive()) else {
+            return note_ends(frame, None);
         };
+        let mut same = press.filled == Some(frame.epoch());
         press.area.keep(|part| {
             let node = frame.index_of(part.id).and_then(|i| frame.node(i));
             let Some(Content::Text { content, .. }) = node.map(|n| &n.content) else {
                 return false;
             };
-            std::sync::Arc::ptr_eq(content, &part.content)
-                || content.get(part.from..part.to) == part.content.get(part.from..part.to)
+            if std::sync::Arc::ptr_eq(content, &part.content) {
+                return true;
+            }
+            same = false;
+            content.get(part.from..part.to) == part.content.get(part.from..part.to)
         });
+        let parts = press.area.parts();
+        if let [first, .., last] = &*parts
+            && !same
+        {
+            press.filled = Some(frame.epoch());
+            let order = texts(frame, press.area);
+            let place = |p: &Part| order.iter().position(|&i| frame.node(i).is_some_and(|n| n.id == p.id));
+            let between = place(first).zip(place(last)).and_then(|(a, b)| order.get(a..=b));
+            let now: Vec<Part> = between
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|&i| {
+                    let id = frame.node(i)?.id;
+                    let from = if id == first.id { first.from } else { 0 };
+                    part(frame, i, from, (id == last.id).then_some(last.to))
+                })
+                .collect();
+            if !now.is_empty() && *now != *parts {
+                select(frame, press.area, now, press.area.is_settled());
+            }
+        }
+        note_ends(frame, Some(press.area));
     }
 
     /// The press whose area takes keys: the last one, unless a modal layer
@@ -467,8 +524,9 @@ impl InputState {
     }
 
     /// The text of `area` nearest to `at` on screen, and the byte of it
-    /// there: the one hit, else the one on the line pressed, else the
-    /// closest above or below.
+    /// there: the one hit, else of those in sight the one on the line
+    /// pressed, else the closest above or below, at the place in sight
+    /// closest to `at`.
     fn nearest_text(
         &self,
         frame: &Frame,
@@ -481,23 +539,71 @@ impl InputState {
         let own = hit
             .into_iter()
             .flat_map(|h| frame.ancestors(h))
-            .find(|&i| text_in(frame, i).is_some_and(|t| t.area == area));
-        let i = own.or_else(|| {
+            .find(|&i| text_in(frame, i).is_some_and(|t| t.area == area))
+            .map(|i| (i, at));
+        let (i, at) = own.or_else(|| {
             let away = |p: f32, lo: f32, hi: f32| (lo - p).max(p - hi).max(0.0);
             texts(frame, area)
                 .into_iter()
                 .filter(|&i| shown.paragraph(i).is_some())
-                .map(|i| {
-                    let b = shown.rect_on_screen(i, shown.bounds(i));
-                    (i, (away(at.1, b.y, b.bottom()), away(at.0, b.x, b.right())))
+                .filter_map(|i| {
+                    let seen = in_sight(frame, &shown, i)?;
+                    let far = (away(at.1, seen.y, seen.bottom()), away(at.0, seen.x, seen.right()));
+                    let to = (at.0.clamp(seen.x, seen.right()), at.1.clamp(seen.y, seen.bottom()));
+                    Some(((i, to), far))
                 })
                 .min_by(|(_, a), (_, b)| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)))
-                .map(|(i, _)| i)
+                .map(|(found, _)| found)
         })?;
         let p = shown.paragraph(i)?;
         let (x, y) = shown.to_node(i, at);
         let offset = text.hit_paragraph(p.paragraph(), &p.text, p.width, x - p.origin.0, y - p.origin.1);
         Some((i, offset))
+    }
+
+    /// A press selecting in an area, held with its pointer past the edge of
+    /// what its text scrolls in, scrolls that and extends the selection to
+    /// what comes there, as a text field does ([`Self::autoscroll`]);
+    /// whether it did. `None` with no such press.
+    pub(super) fn autoscroll_area(&mut self, frame: &Frame, text: &mut TextSystem) -> Option<bool> {
+        let press = self.area_press.as_ref().filter(|p| p.area.is_alive())?;
+        let at = match press.by? {
+            PointerId::Mouse => self.pointer?,
+            id @ PointerId::Contact(_) => self.pointers.iter().find(|p| p.id == id)?.last,
+        };
+        let i = frame.index_of(press.text)?;
+        let shown = self.shown(frame);
+        // The innermost container the pointer is past an edge of and that
+        // can still go that way: a code block sideways, the list down.
+        let pulled = frame.ancestors(i).find_map(|c| {
+            let node = frame.node(c)?;
+            let scroll = laid_scroll(node)?;
+            let (x, y) = shown.to_node(c, at);
+            let b = shown.bounds(c);
+            let axes = scroll.user_scroll();
+            let dx = if axes.0 { past(x, b.x, b.right()) } else { 0.0 };
+            let dy = if axes.1 { past(y, b.y, b.bottom()) } else { 0.0 };
+            let along = if node.look.text.direction == crate::style::Direction::Rtl {
+                -dx
+            } else {
+                dx
+            };
+            pulls(&scroll, (along, dy)).then_some((c, scroll, (along, dy)))
+        });
+        // What the last step brought under the pointer, at the end too.
+        if self.autoscrolled.is_some() {
+            self.extend_area(frame, text, at);
+        }
+        let Some((c, scroll, pull)) = pulled else {
+            self.stop_autoscroll();
+            return Some(false);
+        };
+        let Some(by) = self.autoscroll_step(&scroll, pull) else {
+            return Some(false);
+        };
+        self.queue_autoscroll();
+        self.scroll_by(frame, c, by, true);
+        Some(true)
     }
 
     /// The word of text `i` at `at` on screen.
@@ -507,6 +613,18 @@ impl InputState {
         let (x, y) = shown.to_node(i, at);
         text.word_in_paragraph(p.paragraph(), &p.text, p.width, x - p.origin.0, y - p.origin.1)
     }
+}
+
+/// The part of text `i` on screen that what it scrolls in shows, `None` for
+/// one scrolled out of it: a row a list keeps built out of sight is nowhere
+/// a pointer can be near.
+fn in_sight(frame: &Frame, shown: &Shown<'_>, i: usize) -> Option<Bounds> {
+    let own = shown.rect_on_screen(i, shown.bounds(i));
+    let seen = frame
+        .ancestors(i)
+        .filter(|&c| frame.node(c).and_then(laid_scroll).is_some())
+        .fold(own, |seen, c| seen.intersect(&shown.rect_on_screen(c, shown.bounds(c))));
+    (seen.height > 0.0 && seen.width > 0.0).then_some(seen)
 }
 
 /// `rect` moved and cut to lie within `area`: empty at the nearest edge for

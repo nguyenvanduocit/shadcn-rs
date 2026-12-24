@@ -543,6 +543,9 @@ pub(crate) struct WindowSignals {
     pub(crate) keyboard: Owned<f32>,
     pub(crate) files: Owned<bool>,
     pub(crate) text_menu: Owned<Option<crate::text_menu::TextMenu>>,
+    /// The first and the last text selected in the window's area
+    /// ([`crate::SelectionArea`]): a list keeps the rows between them built.
+    pub(crate) selected: Owned<Option<(NodePath, NodePath)>>,
 }
 
 impl WindowSignals {
@@ -557,6 +560,7 @@ impl WindowSignals {
             keyboard: Owned::labeled("keyboard inset", 0.0),
             files: Owned::labeled("files hovering", false),
             text_menu: Owned::labeled("text menu", None),
+            selected: Owned::labeled("selected texts", None),
         }
     }
 
@@ -570,6 +574,7 @@ impl WindowSignals {
         self.keyboard.dispose_quietly();
         self.files.dispose_quietly();
         self.text_menu.dispose_quietly();
+        self.selected.dispose_quietly();
     }
 }
 

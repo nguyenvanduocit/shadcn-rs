@@ -328,6 +328,38 @@ fn disabled(frame: &Frame, i: usize) -> bool {
     frame.behaviour(i).is_none_or(|b| b.disabled)
 }
 
+/// How far `p` is past the end of `lo..=hi` it is beyond: 0 within.
+fn past(p: f32, lo: f32, hi: f32) -> f32 {
+    if p < lo {
+        p - lo
+    } else if p > hi {
+        p - hi
+    } else {
+        0.0
+    }
+}
+
+/// Which way `d` goes, 0 for no way (`signum` is 1 at 0).
+fn sign(d: f32) -> f32 {
+    if d > 0.0 {
+        1.0
+    } else if d < 0.0 {
+        -1.0
+    } else {
+        0.0
+    }
+}
+
+/// Whether a pointer past the edges of `scroll` by `pull` has some way left
+/// to pull it.
+fn pulls(scroll: &crate::layout::Scroll, pull: (f32, f32)) -> bool {
+    crate::compositor::wheel_moves(
+        scroll.pos,
+        scroll.user_range(),
+        motion::units2((sign(pull.0), sign(pull.1))),
+    )
+}
+
 /// Whether a primary press on the node `b` describes is the app's to
 /// handle, the one predicate the window-drag rule reads (WINDOW-DRAG,
 /// D464: the nearest node up its chain that handles presses or is marked
@@ -4619,6 +4651,34 @@ impl InputState {
         }
     }
 
+    /// How far autoscroll moves `scroll` now, pulled by `pull` past its
+    /// edges: faster the farther past, by the time since its last step.
+    /// `None` at its first tick, whose step comes in a frame's time, and at
+    /// its limit.
+    fn autoscroll_step(&mut self, scroll: &crate::layout::Scroll, pull: (f32, f32)) -> Option<motion::Exact> {
+        let now = clock_now();
+        let Some(dt) = self
+            .autoscrolled
+            .replace(now)
+            .map(|t| now.saturating_sub(t).as_secs_f32().min(0.25))
+        else {
+            self.queue_autoscroll();
+            return None;
+        };
+        let step = |d: f32| sign(d) * (AUTOSCROLL_BASE + d.abs() * AUTOSCROLL_PER_PX) * dt;
+        // Exactly ([`crate::compositor::motion`]), on the grid.
+        let to = motion::add2(scroll.pos, motion::units2((step(pull.0), step(pull.1))));
+        let next = scroll.user_range().clamp(to);
+        if next == scroll.pos {
+            // At its limit that way: no wakeup until something moves.
+            if let Some(t) = self.autoscroll_timer.take() {
+                crate::clock::cancel(t);
+            }
+            return None;
+        }
+        Some(motion::sub2(next, scroll.pos))
+    }
+
     /// Whether autoscroll has a wakeup queued.
     #[cfg(test)]
     pub(crate) fn autoscroll_queued(&self) -> bool {
@@ -4630,6 +4690,9 @@ impl InputState {
     /// extends the selection to what comes under the pointer, as Chrome
     /// autoscrolls; whether it did. Run as each frame starts.
     pub fn autoscroll(&mut self, frame: &Frame, text: &mut TextSystem) -> bool {
+        if let Some(scrolled) = self.autoscroll_area(frame, text) {
+            return scrolled;
+        }
         let held = self.pointers.iter().find_map(|p| {
             let at = match p.id {
                 PointerId::Mouse => self.pointer.filter(|_| p.pressing),
@@ -4665,15 +4728,6 @@ impl InputState {
             return false;
         };
         let a = field.area;
-        let past = |p: f32, lo: f32, hi: f32| {
-            if p < lo {
-                p - lo
-            } else if p > hi {
-                p - hi
-            } else {
-                0.0
-            }
-        };
         let (dx, dy) = (past(px, a.x, a.right()), past(py, a.y, a.bottom()));
         if (dx, dy) == (0.0, 0.0) {
             self.stop_autoscroll();
@@ -4684,46 +4738,17 @@ impl InputState {
         } else {
             dx
         };
-        // Not past an edge on an axis: no step along it (`signum` is 1 at 0).
-        let sign = |d: f32| {
-            if d > 0.0 {
-                1.0
-            } else if d < 0.0 {
-                -1.0
-            } else {
-                0.0
-            }
-        };
         // At its limit every way it is pulled: no wakeup until something
         // moves, from the first tick on.
-        let range = scroll.user_range();
-        if !crate::compositor::wheel_moves(scroll.pos, range, motion::units2((sign(along), sign(dy)))) {
+        if !pulls(&scroll, (along, dy)) {
             self.stop_autoscroll();
             return false;
         }
-        let now = clock_now();
-        let Some(dt) = self
-            .autoscrolled
-            .replace(now)
-            .map(|t| now.saturating_sub(t).as_secs_f32().min(0.25))
-        else {
-            // Past the edge just now: its first step in a frame's time.
-            self.queue_autoscroll();
+        let Some(by) = self.autoscroll_step(&scroll, (along, dy)) else {
             return false;
         };
-        let step = |d: f32| sign(d) * (AUTOSCROLL_BASE + d.abs() * AUTOSCROLL_PER_PX) * dt;
-        // Exactly ([`crate::compositor::motion`]), on the grid.
-        let next = range.clamp(motion::add2(scroll.pos, motion::units2((step(along), step(dy)))));
-        if next == scroll.pos {
-            // At its limit that way: no wakeup until something moves.
-            if let Some(t) = self.autoscroll_timer.take() {
-                crate::clock::cancel(t);
-            }
-            return false;
-        }
         // The selection reaches what the scroll brings under the pointer,
         // kept in the box: the text as shown, moved by the step.
-        let by = motion::sub2(next, scroll.pos);
         let moved = motion::px2(by);
         let rtl = node.look.text.direction == crate::style::Direction::Rtl;
         let scroll_by = (

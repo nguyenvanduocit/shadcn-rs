@@ -4,7 +4,8 @@
 //! - **Built once.** [`virtual_each`] builds the list's boxes once; what
 //!   changes after is the [`each`] of its rows. Its source is the window:
 //!   the rows in view and prefetched, the rows pinned outside it (the one
-//!   holding focus and those kept around it, the active row), and the room
+//!   holding focus and those kept around it, the active row, the rows
+//!   between the ends of a selection), and the room
 //!   below the last row, in data order. It reads the list's state (the
 //!   anchor, the window, the heights) and the data (`rows`, `key`), so a
 //!   window moved by the list's layout hook, a scroll asked for or data
@@ -134,7 +135,8 @@ impl ListRow {
     }
 
     /// Whether it is kept built outside the window (it holds focus, is
-    /// next to the row that does, or is the active row), tracked.
+    /// next to the row that does, is the active row, or holds selected
+    /// text), tracked.
     #[must_use]
     pub fn is_pinned(&self) -> bool {
         self.row.with_item(|s| matches!(s, Slot::Row { pinned: true, .. }))

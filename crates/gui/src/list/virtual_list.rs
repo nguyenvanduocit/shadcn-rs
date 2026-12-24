@@ -667,6 +667,8 @@ struct Plan {
     pins_before: usize,
     /// The row holding focus, as the render found it by its key.
     focus: Option<(u64, ElementKey)>,
+    /// The rows of the first and the last text selected, and their keys.
+    selected: Option<(KeyedRow, KeyedRow)>,
     /// The rows' extent and the end space, in units, over `rows` rows.
     total: u64,
     /// Estimated extent before the window, in extent units.
@@ -685,7 +687,7 @@ struct Plan {
 /// own signals, not by the list's version (the source tracks them): the
 /// row count `rows()` gave, and the active row [`ListState::active_from`]'s
 /// closure gave (`None` when the active row is [`ListState::set_active`]'s,
-/// behind the version). The pins check compares the rows built with these
+/// behind the version), and the rows the window's selection is in. The pins check compares the rows built with these
 /// as the plan read them ([`ListState::check_pins`]): one of them changed
 /// mid-pass (a sibling's layout callback writing its signal) reruns the
 /// source, and is no stale plan.
@@ -693,6 +695,8 @@ struct Plan {
 struct Signalled {
     rows: u64,
     active: Option<Option<u64>>,
+    /// The first and the last row with selected text.
+    selected: Option<(u64, u64)>,
     headings: Vec<u64>,
 }
 
@@ -984,6 +988,13 @@ impl FocusNow {
     fn map(self, to: impl FnOnce(u64) -> Option<u64>) -> Self {
         Self(self.0.and_then(|(row, key)| to(row).map(|r| (r, key))))
     }
+}
+
+/// The rows the ends of a selection are in, where `to` moved them: `None`
+/// once either went, and the next plan finds them by key.
+fn moved_ends(ends: Option<(KeyedRow, KeyedRow)>, to: impl Fn(u64) -> Option<u64>) -> Option<(KeyedRow, KeyedRow)> {
+    let ((a, first), (b, last)) = ends?;
+    Some(((to(a)?, first), (to(b)?, last)))
 }
 
 /// Row `row` after `removed` rows at `at` were replaced by `inserted`:
@@ -1613,6 +1624,7 @@ struct Follow {
     anchor: Anchor,
     opening_row: Option<u64>,
     focus_row: FocusNow,
+    selected: Option<(KeyedRow, KeyedRow)>,
 }
 
 impl Follow {
@@ -1626,6 +1638,7 @@ impl Follow {
         // The rows built, and those pinned, were found by position: the
         // window is decided anew, and the plan taken in again.
         forget_built(s, self.focus_row);
+        s.pins.adopt_selected(self.selected);
         // The rows around the anchor may be estimates: it holds, as a row
         // scrolled to does, until the viewport shows it measured, aligned
         // as a scroll still pending asked (its bottom, say).
@@ -1656,6 +1669,7 @@ struct Seen {
     opening_row: Option<u64>,
     requests: u64,
     focus_row: Option<KeyedRow>,
+    selected: Option<(KeyedRow, KeyedRow)>,
     window: Window,
     pinned: bool,
     to_end: EndJump,
@@ -1680,6 +1694,7 @@ impl Seen {
             opening_row: s.alignment.map(|a| a.row),
             requests: s.requests,
             focus_row: s.pins.focus_row(),
+            selected: s.pins.selected(),
             window: s.window,
             pinned: s.pinned,
             to_end: s.to_end,
@@ -2410,13 +2425,15 @@ fn visible_rows(
 }
 
 /// The rows pinned outside window `w`, in data order, each once. Keep the
-/// focused row and its neighbours, the active row, and any outgoing rows
-/// still held by an opening.
+/// focused row and its neighbours, the active row, the rows from the first
+/// text selected to the last (a selection is copied, and extended, through
+/// all of them), and any outgoing rows still held by an opening.
 /// A pinned row in a gap of the window is built as a pin (D455 5).
 fn pin_rows(
     focus: Option<u64>,
     active: Option<u64>,
     around: u64,
+    selected: Option<(u64, u64)>,
     w: Segments<'_>,
     rows: u64,
     prepared: [std::ops::Range<u64>; 2],
@@ -2428,6 +2445,11 @@ fn pin_rows(
         .into_iter()
         .chain(neighbours)
         .chain(active.filter(|&r| r < rows))
+        .chain(
+            selected
+                .into_iter()
+                .flat_map(|(a, b)| a..b.saturating_add(1).min(rows)),
+        )
         // Keep outgoing prepared keys mounted outside the rows built, in a
         // gap too (D457 2): an opening holds its rows until it settles.
         .chain(prepared.into_iter().flat_map(|r| r.start..r.end.min(rows)))
@@ -3459,8 +3481,8 @@ impl ListState {
         self.write(|s| s.pins.set_around(rows));
     }
 
-    /// The rows built outside the window, kept for focus, the active row
-    /// or an item-aligned opening.
+    /// The rows built outside the window, kept for focus, the active row,
+    /// selected text or an item-aligned opening.
     #[must_use]
     pub fn pinned(&self) -> Vec<u64> {
         self.peek(|s| s.outputs.pins).map(|v| v.get()).unwrap_or_default()
@@ -3487,8 +3509,44 @@ impl ListState {
     /// the same turn) keeps it built.
     fn noted_focus(&self, w: Segments<'_>, keys: &[ElementKey]) -> Option<(u64, ElementKey)> {
         let path = crate::untracked(crate::focus::focused).and_then(crate::focus::path_of)?;
+        let k = self.key_on(&path)?;
+        // The row the layout found holding it, by its place among the
+        // rows built (keys may repeat): when that row has this key.
+        let laid = self.read(|s| s.pins.focus_row()).flatten().filter(|&(_, key)| key == k);
+        let row = laid.map(|(r, _)| r).or_else(|| self.built_row(k, w, keys));
+        row.map(|r| (r, k))
+    }
+
+    /// The first and the last row with text selected in the window's area,
+    /// each found again by key over the `rows` rows keyed `key`. Tracks
+    /// which texts those are. An end outside this list counts for nothing:
+    /// the rows on the way to it are not known.
+    fn selected_rows(
+        &self,
+        w: Segments<'_>,
+        keys: &[ElementKey],
+        rows: u64,
+        key: &dyn Fn(u64) -> ElementKey,
+    ) -> Option<(KeyedRow, KeyedRow)> {
+        let (first, last) = crate::focus::window_signals().selected.get()?;
+        let held = self.read(|s| s.pins.selected()).flatten();
+        let row = |path: &crate::geometry::NodePath| {
+            let k = self.key_on(path)?;
+            let near = held
+                .and_then(|(a, b)| [a, b].into_iter().find(|&(_, key)| key == k))
+                .map(|(r, _)| r)
+                .or_else(|| self.built_row(k, w, keys))?;
+            Some((locate(near, k, rows, key)?, k))
+        };
+        let (first, last) = (row(&first), row(&last));
+        let (first, last) = (first.or(last)?, last.or(first)?);
+        Some(if first.0 <= last.0 { (first, last) } else { (last, first) })
+    }
+
+    /// The key of this list's row that the node at `path` is in.
+    fn key_on(&self, path: &crate::geometry::NodePath) -> Option<ElementKey> {
         // A row is a child of this list's scroll container: the segment
-        // past the container's in the focused node's path, and no other.
+        // past the container's in the node's path, and no other.
         let seg = self
             .read(|s| {
                 s.viewport_path.as_ref().and_then(|v| {
@@ -3502,27 +3560,22 @@ impl ListState {
         // A row the list keyed: as a node (a windowed list's row is also
         // the root of its row's instance, and keeps its own key), or as a
         // component's root.
-        let k = match seg? {
-            crate::geometry::PathSeg::Key(k) | crate::geometry::PathSeg::Component(_, Some(k)) => k,
-            crate::geometry::PathSeg::Component(k, None) => k,
+        match seg? {
+            crate::geometry::PathSeg::Key(k) | crate::geometry::PathSeg::Component(_, Some(k)) => Some(k),
+            crate::geometry::PathSeg::Component(k, None) => Some(k),
             crate::geometry::PathSeg::Index(_)
             | crate::geometry::PathSeg::SpanIndex(_)
             | crate::geometry::PathSeg::SpanKey(_)
-            | crate::geometry::PathSeg::MarkKey(_) => return None,
-        };
-        // The row the layout found holding it, by its place among the
-        // rows built (keys may repeat): when that row has this key.
-        let laid = self.read(|s| s.pins.focus_row()).flatten().filter(|&(_, key)| key == k);
-        // Else built in the last frame: in its window or pinned.
-        let row = laid
-            .map(|(r, _)| r)
-            .or_else(|| {
-                self.read(|s| row_keyed(s.built.segments(s.window), &s.built.keys, &s.built.pins, k))
-                    .flatten()
-            })
-            // Or in the window this render builds.
-            .or_else(|| keys.iter().position(|key| *key == k).and_then(|j| w.row(j)));
-        row.map(|r| (r, k))
+            | crate::geometry::PathSeg::MarkKey(_) => None,
+        }
+    }
+
+    /// The row keyed `k` among those built in the last frame, in its window
+    /// or pinned, or in the window `w` this render builds (keyed `keys`).
+    fn built_row(&self, k: ElementKey, w: Segments<'_>, keys: &[ElementKey]) -> Option<u64> {
+        self.read(|s| row_keyed(s.built.segments(s.window), &s.built.keys, &s.built.pins, k))
+            .flatten()
+            .or_else(|| keys.iter().position(|key| *key == k).and_then(|j| w.row(j)))
     }
 
     /// The pinned rows for this render, outside the window `w`. The
@@ -3530,6 +3583,7 @@ impl ListState {
     fn pins_for(
         &self,
         focus: Option<(u64, ElementKey)>,
+        selected: Option<(u64, u64)>,
         w: Segments<'_>,
         rows: u64,
         source: &dyn ListRows,
@@ -3540,7 +3594,7 @@ impl ListState {
             return (None, Vec::new(), Signalled::default());
         };
         let (around, prepared) = self.read(|s| (s.pins.around(), prepared_rows(s))).unwrap_or_default();
-        let mut pins = pin_rows(focus.map(|(r, _)| r), active, around, w, rows, prepared);
+        let mut pins = pin_rows(focus.map(|(r, _)| r), active, around, selected, w, rows, prepared);
         // In valid data only the first row can need a heading above the
         // window. A failed read leaves that answer unknown, so use the
         // first successful row's answer.
@@ -3560,6 +3614,7 @@ impl ListState {
         let read = Signalled {
             rows,
             active: from_signal.then_some(active),
+            selected,
             headings,
         };
         let pins = pins
@@ -3869,6 +3924,8 @@ impl ListState {
             s.extents.splice(at, removed, inserted);
             record_height_structure(s, &before);
             s.stick = s.stick.map(|row| spliced_row(row, at, removed, inserted));
+            let selected = moved_ends(s.pins.selected(), |row| spliced_row(row, at, removed, inserted));
+            s.pins.adopt_selected(selected);
             s.alignment = s
                 .alignment
                 .and_then(|a| spliced_row(a.row, at, removed, inserted).map(|row| Alignment { row, ..a }));
@@ -3965,6 +4022,7 @@ impl ListState {
             anchor,
             opening_row,
             focus_row,
+            selected: moved_ends(read.seen.selected, |r| to(r).filter(|&r| r < rows)),
         }
     }
 
@@ -4490,6 +4548,7 @@ impl ListState {
             focus.map(|(r, _)| r),
             active,
             around,
+            read.selected,
             built.segments(w),
             read.rows,
             prepared,
@@ -4596,7 +4655,9 @@ impl ListState {
         };
         let segments = Segments::of(window, &gaps);
         let focus = self.noted_focus(segments, &keys).or(focus_row);
-        let (focus, pins, read) = self.pins_for(focus, segments, rows, source, key);
+        let selected = self.selected_rows(segments, &keys, rows, key);
+        let ends = selected.map(|((a, _), (b, _))| (a, b));
+        let (focus, pins, read) = self.pins_for(focus, ends, segments, rows, source, key);
         let pins_before = pins.iter().take_while(|(r, _)| *r < window.first).count();
         // The rows below the column: past the window and the pins laid in it.
         let laid = window.last.saturating_add(
@@ -4625,6 +4686,7 @@ impl ListState {
             pins,
             pins_before,
             focus,
+            selected,
             total,
             head,
             tail,
@@ -4684,6 +4746,7 @@ impl ListState {
             };
             Built::set(&mut s.built, rows, p.read.clone());
             s.pins.adopt_focus_row(p.focus);
+            s.pins.adopt_selected(p.selected);
             p.rebased
                 || p.followed.is_some()
                 || s.position.request().is_some()
