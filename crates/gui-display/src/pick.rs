@@ -126,10 +126,7 @@ mod imp {
     use objc2_foundation::{NSArray, NSError, NSItemProvider, NSString, NSURL};
     // Links PhotosUI, whose classes are declared below: the crate declares its picker for macOS only.
     use objc2_photos_ui as _;
-    use objc2_ui_kit::{
-        UIApplication, UIDocumentPickerViewController, UIResponder, UISceneActivationState, UIViewController,
-        UIWindowScene,
-    };
+    use objc2_ui_kit::{UIDocumentPickerViewController, UIResponder, UIViewController};
     use objc2_uniform_type_identifiers::UTType;
 
     use super::{Done, Picked, Source, answer, paths};
@@ -199,19 +196,7 @@ mod imp {
     /// foreground: a chooser presents over it. One being dismissed is not
     /// presented over.
     fn presenter(mtm: MainThreadMarker) -> Option<Retained<UIViewController>> {
-        let app = UIApplication::sharedApplication(mtm);
-        let window = app
-            .connectedScenes()
-            .allObjects()
-            .iter()
-            .filter(|scene| scene.activationState() == UISceneActivationState::ForegroundActive)
-            .filter_map(|scene| scene.downcast::<UIWindowScene>().ok())
-            .find_map(|scene| scene.windows().iter().find(|w| w.isKeyWindow()))
-            .or_else(|| {
-                #[expect(deprecated, reason = "an app without scenes has only the application's key window")]
-                app.keyWindow()
-            })?;
-        let mut top = window.rootViewController()?;
+        let mut top = crate::ios::key_window(mtm)?.rootViewController()?;
         while let Some(shown) = top.presentedViewController() {
             if shown.isBeingDismissed() {
                 break;

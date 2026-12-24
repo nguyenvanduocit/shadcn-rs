@@ -33,6 +33,7 @@ pub mod gamut;
 #[cfg(target_os = "ios")]
 mod ios;
 mod keyboard;
+mod loupe;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -52,6 +53,7 @@ pub use app::{
     watch_activity,
 };
 pub use keyboard::{KeyboardFrame, KeyboardWatch, watch_keyboard};
+pub use loupe::Loupe;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub use open::open_url;
 #[cfg(target_os = "macos")]

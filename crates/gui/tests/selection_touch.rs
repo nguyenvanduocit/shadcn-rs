@@ -206,6 +206,37 @@ fn a_tap_on_the_selection_keeps_it_and_turns_the_menu_on_and_off() {
     }
 }
 
+/// The system magnifies the end that moves, or the caret an input has instead,
+/// as long as the finger selects.
+#[test]
+fn the_magnifier_is_at_the_end_the_finger_moves() {
+    for within in [In::Area, In::Field] {
+        let mut p = page(within);
+        let (from, to) = (p.at(BETA), p.at((95.0, 30.0)));
+        p.finger(TouchPhase::Started, from);
+        assert_eq!(p.s.loupe(), None, "not long yet, {within:?}");
+        p.wait(800);
+        assert_eq!(p.s.loupe().expect("held").at, from);
+        p.finger(TouchPhase::Moved, to);
+        let loupe = p.s.loupe().expect("still held");
+        let caret = loupe.caret.expect("an end");
+        assert_eq!(loupe.at, to);
+        assert!(
+            caret.y <= to.1 && caret.bottom() >= to.1 && (caret.x - to.0).abs() < 40.0,
+            "on the second line by the finger, {within:?}: {caret:?}"
+        );
+        p.finger(TouchPhase::Ended, to);
+        assert_eq!(p.s.loupe(), None, "{within:?}");
+    }
+    // A mouse hides nothing.
+    let mut p = page(In::Area);
+    p.s.send(Input::PointerMoved { x: 5.0, y: 8.0 });
+    p.s.send(Input::MouseDown { x: 5.0, y: 8.0 });
+    p.s.hover(80.0, 8.0);
+    assert!(!p.selected().is_empty());
+    assert_eq!(p.s.loupe(), None);
+}
+
 #[test]
 fn a_tap_at_the_caret_opens_the_menu_to_paste() {
     let mut p = page(In::Field);

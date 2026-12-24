@@ -88,10 +88,14 @@ What can be built on already exists: `TextRef` geometry and `TextMark` fills (D2
     (`TextMenu::select`). Elsewhere, and in text that is only read, a finger held selects the word.
 13. **The bar is there while its words are** (D516): none of the selection in sight (scrolled out, in a row no list
     has built, or under what the system draws over the window) puts it away, and it is back once some of it is.
+14. **The system magnifies what the finger covers** (D517): iOS's own loupe (`UITextLoupeSession`, iOS 17) is over the
+    end that moves, or over the caret an input has instead, as long as a finger selects. The engine says where
+    (`interact/loupe.rs`), a value of the frame on screen as the input method's area is, and the platform thread shows
+    it. A caret held does not blink. A mouse and a pen have none, nor has any other system.
 
 ## Not in it
 
-The magnifier, rich text on the clipboard, Look Up and Share. In an input of several lines the next line's letters are
+Rich text on the clipboard, Look Up and Share. In an input of several lines the next line's letters are
 drawn over a knob: it is painted with the input's box, which is not cut to the field as its text is.
 
 ## What stays in cove

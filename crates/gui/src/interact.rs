@@ -1550,8 +1550,10 @@ mod area;
 mod glide;
 mod handle;
 mod in_view;
+mod loupe;
 pub(crate) mod shown;
 mod touch;
+pub use loupe::Loupe;
 use shown::{HitKeys, Shown, ShownField, laid_bounds, laid_content_box, laid_scroll, painted, shown_node};
 pub(crate) use shown::{laid_local_point, laid_painted_rect};
 

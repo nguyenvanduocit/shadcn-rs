@@ -100,6 +100,8 @@ struct Caret {
     clock: CaretClock,
     marks: Vec<(u64, crate::edit::ShownMark)>,
     activation: u64,
+    /// A finger holds it: each record restarts the blink, so it stays shown.
+    held: bool,
 }
 
 /// How far past its clip a chunk records (Chromium's
@@ -3967,6 +3969,11 @@ impl Painter {
         self.window_inactive = !active;
     }
 
+    /// Whether a finger holds the caret, read at the next record.
+    pub(crate) fn hold_caret(&mut self, held: bool) {
+        self.caret.held = held;
+    }
+
     /// Restart the blink, shown, when the window gained or lost the focus
     /// (both, between two records, included) or a focused input's text,
     /// caret or selection changed since the last record (focus moved to
@@ -3974,7 +3981,8 @@ impl Painter {
     fn follow_caret(&mut self, frame: &Frame) {
         let active = !self.window_inactive;
         let marks = &self.caret.marks;
-        let same = active == self.caret.clock.active
+        let same = !self.caret.held
+            && active == self.caret.clock.active
             && self.activations == self.caret.activation
             && marks.len() == self.blinkers.len()
             && self

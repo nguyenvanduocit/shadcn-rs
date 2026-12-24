@@ -1,5 +1,6 @@
-//! The iOS backend: UIKit's on-screen keyboard ([`crate::keyboard`]) and the
-//! tick of a selection that changed ([`crate::selection_haptic`]).
+//! The iOS backend: UIKit's on-screen keyboard ([`crate::keyboard`]), the
+//! tick of a selection that changed ([`crate::selection_haptic`]) and the
+//! magnifier over it ([`crate::Loupe`]).
 //!
 //! UIKit posts its keyboard notifications on the main thread; the block
 //! observing them reads the keyboard's final frame from the notification
@@ -13,10 +14,13 @@ use block2::RcBlock;
 use crate::KeyboardFrame;
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
-use objc2_foundation::{NSNotification, NSNotificationCenter, NSNotificationName, NSString, NSValue};
+use objc2::runtime::{AnyClass, AnyObject, NSObjectProtocol, ProtocolObject};
+use objc2_foundation::{
+    NSNotification, NSNotificationCenter, NSNotificationName, NSPoint, NSRect, NSSize, NSString, NSValue,
+};
 use objc2_ui_kit::{
-    UIKeyboardFrameEndUserInfoKey, UIKeyboardWillChangeFrameNotification, UISelectionFeedbackGenerator,
+    UIApplication, UIKeyboardFrameEndUserInfoKey, UIKeyboardWillChangeFrameNotification, UISceneActivationState,
+    UISelectionFeedbackGenerator, UITextLoupeSession, UIWindow, UIWindowScene,
 };
 
 /// The keyboard observer: removed from the notification centre on drop.
@@ -64,6 +68,53 @@ fn end_frame(note: &NSNotification) -> Option<KeyboardFrame> {
 pub(crate) fn selection_haptic() {
     let Some(mtm) = MainThreadMarker::new() else { return };
     UISelectionFeedbackGenerator::new(mtm).selectionChanged();
+}
+
+/// The key window of the scene in the foreground.
+pub(crate) fn key_window(mtm: MainThreadMarker) -> Option<Retained<UIWindow>> {
+    let app = UIApplication::sharedApplication(mtm);
+    app.connectedScenes()
+        .allObjects()
+        .iter()
+        .filter(|scene| scene.activationState() == UISceneActivationState::ForegroundActive)
+        .filter_map(|scene| scene.downcast::<UIWindowScene>().ok())
+        .find_map(|scene| scene.windows().iter().find(|w| w.isKeyWindow()))
+        .or_else(|| {
+            #[expect(deprecated, reason = "an app without scenes has only the application's key window")]
+            app.keyWindow()
+        })
+}
+
+/// UIKit's text loupe ([`crate::Loupe`]): gone from the screen on drop.
+#[derive(Debug)]
+pub(crate) struct Loupe(Retained<UITextLoupeSession>);
+
+impl Loupe {
+    pub(crate) fn begin((x, y): (f64, f64)) -> Option<Self> {
+        let mtm = MainThreadMarker::new()?;
+        // The class came with iOS 17: naming it on an older one would panic.
+        AnyClass::get(c"UITextLoupeSession")?;
+        let view = key_window(mtm)?.rootViewController()?.view()?;
+        UITextLoupeSession::beginLoupeSessionAtPoint_fromSelectionWidgetView_inView(NSPoint { x, y }, None, &view)
+            .map(Self)
+    }
+
+    pub(crate) fn follow(&self, (x, y): (f64, f64), caret: Option<[f64; 4]>) {
+        let rect = |[x, y, width, height]: [f64; 4]| NSRect {
+            origin: NSPoint { x, y },
+            size: NSSize { width, height },
+        };
+        // `CGRectNull`: no caret shows.
+        let none = [f64::INFINITY, f64::INFINITY, 0.0, 0.0];
+        self.0
+            .moveToPoint_withCaretRect_trackingCaret(NSPoint { x, y }, rect(caret.unwrap_or(none)), false);
+    }
+}
+
+impl Drop for Loupe {
+    fn drop(&mut self) {
+        self.0.invalidate();
+    }
 }
 
 /// A notification the block observing it is handed, as a reference for the call.

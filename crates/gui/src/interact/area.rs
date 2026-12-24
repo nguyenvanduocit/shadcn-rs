@@ -972,7 +972,7 @@ pub(super) fn within(rect: Bounds, area: &Bounds) -> Bounds {
 }
 
 impl super::shown::ShownParagraph<'_> {
-    fn paragraph(&self) -> Paragraph<'_> {
+    pub(super) fn paragraph(&self) -> Paragraph<'_> {
         Paragraph {
             content: self.content,
             runs: self.runs,

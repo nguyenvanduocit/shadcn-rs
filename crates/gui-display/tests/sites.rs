@@ -9,7 +9,7 @@
 /// declarations (extern blocks, impls, functions) it may hold. Each of them
 /// is lifted by one `#[expect(unsafe_code, …)]` on its own function or
 /// extern block, so the count of those is the sum.
-const SITES: [(&str, &str, usize, usize); 15] = [
+const SITES: [(&str, &str, usize, usize); 16] = [
     ("lib.rs", include_str!("../src/lib.rs"), 0, 0),
     ("app.rs", include_str!("../src/app.rs"), 0, 0),
     // Site 21: the thread_selfcounts declaration.
@@ -19,6 +19,7 @@ const SITES: [(&str, &str, usize, usize); 15] = [
     ("edid.rs", include_str!("../src/edid.rs"), 0, 0),
     ("scroll.rs", include_str!("../src/scroll.rs"), 0, 0),
     ("keyboard.rs", include_str!("../src/keyboard.rs"), 0, 0),
+    ("loupe.rs", include_str!("../src/loupe.rs"), 0, 0),
     // Sites 29–33: the notification a keyboard block is handed, UIKit's keyboard notification name and frame key,
     // and the observer's registration and removal. (Site 34 is retired: `NSValue::get_rect` unboxes the frame
     // safely, checking the boxed type.)

@@ -133,6 +133,25 @@ fn a_finger_held_in_an_input_that_takes_edits_holds_the_caret() {
     assert_eq!((p.caret(), p.menu()), (16, None));
 }
 
+/// Seen through the magnifier it would come and go as it is placed.
+#[test]
+fn a_caret_held_does_not_blink() {
+    // What shows now, and each quarter second for two.
+    let steady = |p: &mut Page| {
+        let first = p.s.shot(false).expect("a picture");
+        (0..8).all(|_| {
+            p.s.wait(Duration::from_millis(250));
+            p.s.settle().expect("settled");
+            p.s.shot(false).expect("a picture") == first
+        })
+    };
+    let mut p = plain("alpha beta gamma");
+    p.hold((55.0, 8.0));
+    assert!(steady(&mut p), "held");
+    p.finger(TouchPhase::Ended, (55.0, 8.0));
+    assert!(!steady(&mut p), "and blinks again once let go");
+}
+
 /// People hold an empty input to paste into it.
 #[test]
 fn a_finger_held_in_an_empty_input_opens_the_menu() {

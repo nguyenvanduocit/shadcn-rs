@@ -85,7 +85,7 @@ harness = false
 objc2 = "0.6"
 block2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-core-foundation", "NSArray", "NSData", "NSDictionary", "NSEnumerator", "NSError", "NSGeometry", "NSItemProvider", "NSNotification", "NSObject", "NSOperation", "NSProgress", "NSSet", "NSString", "NSURL", "NSValue"] }
-objc2-ui-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-core-foundation", "objc2-uniform-type-identifiers", "UIApplication", "UIDocumentPickerViewController", "UIFeedbackGenerator", "UIPasteboard", "UIResponder", "UIScene", "UISceneDefinitions", "UISelectionFeedbackGenerator", "UIView", "UIViewController", "UIWindow", "UIWindowScene"] }
+objc2-ui-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-core-foundation", "objc2-uniform-type-identifiers", "UIApplication", "UIDocumentPickerViewController", "UIFeedbackGenerator", "UIPasteboard", "UIResponder", "UIScene", "UISceneDefinitions", "UISelectionFeedbackGenerator", "UITextLoupeSession", "UIView", "UIViewController", "UIWindow", "UIWindowScene"] }
 # The attach choosers (`pick.rs`): Files' document picker takes content types; PhotosUI is linked for its
 # picker, whose classes `pick.rs` declares (the crate declares the picker for macOS only).
 objc2-uniform-type-identifiers = { version = "0.3", default-features = false, features = ["std", "UTType"] }

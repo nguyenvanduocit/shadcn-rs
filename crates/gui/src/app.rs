@@ -776,6 +776,13 @@ impl Pipeline {
             .flatten()
     }
 
+    /// What the system's magnifier shows as a finger selects, after the last
+    /// frame ([`crate::interact::Loupe`]).
+    pub fn loupe(&mut self) -> Option<crate::interact::Loupe> {
+        self.turn(|p| p.input_state.loupe(p.tree.frame(), &mut p.text))
+            .flatten()
+    }
+
     /// Route `input`, which arrived while `presented` was on screen, to
     /// what it shows (ADR-0015): a node the compositor has scrolled or moved
     /// since its commit is hit where the screen showed it. The screen is
@@ -1495,6 +1502,7 @@ impl Pipeline {
         commit.reach.clear();
         commit.pulled = begin.taken.deltas;
         commit.pulled.clear();
+        self.painter.hold_caret(self.input_state.holds_caret());
         let (painter, text, frame, paint) = (
             &mut self.painter,
             &mut self.text,
@@ -2731,6 +2739,10 @@ impl WindowHandler for Live {
             return a.comments.ime_target();
         }
         self.pipeline.ime_target()
+    }
+
+    fn loupe(&mut self) -> Option<crate::interact::Loupe> {
+        self.pipeline.loupe()
     }
 
     fn access_update(&mut self, scale: f32, title: &str) -> accesskit::TreeUpdate {
@@ -3974,6 +3986,11 @@ impl Scenario {
     /// Where an input method may type now ([`Pipeline::ime_target`]).
     pub fn ime_target(&mut self) -> Option<ImeTarget> {
         self.pipeline.ime_target()
+    }
+
+    /// What the system's magnifier shows now ([`Pipeline::loupe`]).
+    pub fn loupe(&mut self) -> Option<crate::interact::Loupe> {
+        self.pipeline.loupe()
     }
 
     /// The layers open, bottom first, by the path of each one's node in

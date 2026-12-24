@@ -52,7 +52,7 @@ use crate::convert::{f64_to_f32, u32_to_f32};
 use crate::events::{ImeEvent, KeyEvent, Modifiers, TouchEvent};
 use crate::gpu::GpuRenderer;
 use crate::image::Pixels;
-use crate::interact::ImeTarget;
+use crate::interact::{ImeTarget, Loupe};
 use crate::priority::{self, Applied, ThreadType};
 use crate::scene::{Drawn, Held, Scene};
 use crate::style::Cursor;
@@ -246,6 +246,11 @@ pub trait WindowHandler {
     /// Where an input method may type, after the last frame; `None` turns
     /// the input method off.
     fn ime_target(&mut self) -> Option<ImeTarget>;
+    /// What the system's magnifier shows as a finger selects text, after the
+    /// last frame; `None` while none does.
+    fn loupe(&mut self) -> Option<Loupe> {
+        None
+    }
     /// What a screen reader must be told of the last frame, at `scale`:
     /// what changed since the last update, the whole tree after a reset.
     fn access_update(&mut self, scale: f32, title: &str) -> accesskit::TreeUpdate;
@@ -403,6 +408,8 @@ pub(crate) enum ToPlatform {
     Pick(u64, crate::pick::Source),
     /// Play the tick of a selection that changed ([`crate::haptic`]).
     SelectionHaptic,
+    /// Show the system's magnifier there, or put it away.
+    Loupe(Option<Loupe>),
 }
 
 /// What reaches the event loop from elsewhere: the accessibility adapter,
@@ -819,6 +826,8 @@ fn run_turns(
     let mut edge = None;
     // Where the input method was last told it may type.
     let mut ime: Option<Option<ImeTarget>> = None;
+    // What the magnifier was last told to show.
+    let mut loupe: Option<Loupe> = None;
     // Hand on what the decorations asked, and show the cursor (the edge's,
     // or what the app shows there) and the input method's area: each a
     // value of the frame on screen (ADR-0015, one reader of what was
@@ -828,7 +837,8 @@ fn run_turns(
     let follow = |handler: &mut dyn WindowHandler,
                   edge: Option<Edge>,
                   cursor: &mut Option<CursorIcon>,
-                  ime: &mut Option<Option<ImeTarget>>| {
+                  ime: &mut Option<Option<ImeTarget>>,
+                  loupe: &mut Option<Loupe>| {
         for action in handler.window_actions() {
             platform(ToPlatform::Window(action));
         }
@@ -851,6 +861,11 @@ fn run_turns(
             *ime = Some(target);
             platform(ToPlatform::Ime(target));
         }
+        let magnified = handler.loupe();
+        if *loupe != magnified {
+            *loupe = magnified;
+            platform(ToPlatform::Loupe(magnified));
+        }
     };
     loop {
         let wake = handler.idle(link, turn_clock);
@@ -869,7 +884,7 @@ fn run_turns(
         // timer at a frame's vblank, a frame entered): the cursor follows
         // it with no input, as Blink's fake mouse move updates hover and
         // the cursor after layout (`local_frame_view.cc:2146-2150`).
-        follow(window, edge, &mut cursor, &mut ime);
+        follow(window, edge, &mut cursor, &mut ime, &mut loupe);
         wants |= wake.redraw || wake.animating;
         if wants && !asked && size.0 > 0 && size.1 > 0 {
             match &mut own {
@@ -1023,7 +1038,7 @@ fn run_turns(
                 // and the field profile (ADR-0051 §4.3).
                 let _numbered = crate::observe::routing(seq, clock::nanos(at));
                 wants |= handler.input(input, &timeline.resolve(presented));
-                follow(handler, edge, &mut cursor, &mut ime);
+                follow(handler, edge, &mut cursor, &mut ime, &mut loupe);
             }
             ToUi::Frame(token, stamp) => {
                 let (_turn, at) = start_ui_turn(handler, &mut wants, turn_clock);
@@ -1047,7 +1062,7 @@ fn run_turns(
                     handler.frame(link, token, size, scale);
                     None
                 };
-                follow(handler, edge, &mut cursor, &mut ime);
+                follow(handler, edge, &mut cursor, &mut ime, &mut loupe);
                 let mut access_nodes = 0;
                 let update = if access && !field {
                     Some(handler.access_update(scale, title))
@@ -1082,7 +1097,7 @@ fn run_turns(
                 wants |= handler.take_scroll(pulled);
                 let _numbered = crate::observe::routing(seq, clock::nanos(at));
                 wants |= handler.input(input, &timeline.resolve(under));
-                follow(handler, edge, &mut cursor, &mut ime);
+                follow(handler, edge, &mut cursor, &mut ime, &mut loupe);
             }
             // A scroll gesture ended, its frames shown: the observer hears
             // of it once (ADR-0051 §7).
@@ -1257,7 +1272,7 @@ fn run_turns(
                 }
                 wants |= handler.take_scroll(pulled);
                 wants |= handler.mail(at);
-                follow(handler, edge, &mut cursor, &mut ime);
+                follow(handler, edge, &mut cursor, &mut ime, &mut loupe);
             }
             ToUi::MailEnded(at, stamp) => {
                 let _turn = handler
@@ -1283,7 +1298,7 @@ fn run_turns(
                     wants |= send_move(handler, last);
                 }
                 crate::open::answered(id, opened);
-                follow(handler, edge, &mut cursor, &mut ime);
+                follow(handler, edge, &mut cursor, &mut ime, &mut loupe);
             }
             // As an open's answer: a turn of its own, in order with the input.
             ToUi::Picked(id, picked) => {
@@ -1294,7 +1309,7 @@ fn run_turns(
                     wants |= send_move(handler, last);
                 }
                 crate::pick::answered(id, picked);
-                follow(handler, edge, &mut cursor, &mut ime);
+                follow(handler, edge, &mut cursor, &mut ime, &mut loupe);
             }
             ToUi::Record(at, line) => crate::field::record(at, line),
             ToUi::RecordEvent(event) => crate::field::record_event(event),
@@ -2012,6 +2027,8 @@ struct Platform {
     field: Option<crate::field::FieldConfig>,
     /// Where the input method was last told it may type.
     ime: Option<ImeTarget>,
+    /// The system's magnifier, while a finger selects.
+    loupe: Option<gui_display::Loupe>,
     proxy: EventLoopProxy<UserEvent>,
     /// What the adapter last said: whether a screen reader listens.
     listening: bool,
@@ -2143,6 +2160,7 @@ pub(crate) fn run_field_until_closed_with(
         recording: false,
         field,
         ime: None,
+        loupe: None,
         proxy: event_loop.create_proxy(),
         listening: false,
         failed: false,
@@ -3112,6 +3130,21 @@ impl Platform {
         }
     }
 
+    /// Show the system's magnifier for `at`, or put it away.
+    fn magnify(&mut self, at: Option<Loupe>) {
+        let Some(at) = at else {
+            self.loupe = None;
+            return;
+        };
+        let finger = (f64::from(at.at.0), f64::from(at.at.1));
+        if self.loupe.is_none() {
+            self.loupe = gui_display::Loupe::begin(finger);
+        }
+        if let Some(loupe) = &self.loupe {
+            loupe.follow(finger, at.caret.map(|b| [b.x, b.y, b.width, b.height].map(f64::from)));
+        }
+    }
+
     /// Tell the platform's input method where it may type: on while an
     /// input that takes composed text has focus, its candidates at the
     /// caret, and started afresh when focus moves to another input, or the
@@ -3472,6 +3505,7 @@ impl ApplicationHandler<UserEvent> for Platform {
             UserEvent::Ui(ToPlatform::Window(action)) => self.act(event_loop, action),
             UserEvent::Ui(ToPlatform::Ime(target)) => self.follow_ime(target),
             UserEvent::Ui(ToPlatform::SelectionHaptic) => gui_display::selection_haptic(),
+            UserEvent::Ui(ToPlatform::Loupe(at)) => self.magnify(at),
             // With the window gone, no one waits for the answer.
             UserEvent::Ui(ToPlatform::OpenUrl(id, url)) => {
                 if let Some(s) = &self.state {
