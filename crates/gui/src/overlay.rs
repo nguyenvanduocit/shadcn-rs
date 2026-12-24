@@ -236,11 +236,11 @@ pub(crate) fn record_comment(
         }
     }
     let keys = if view.typed.is_some() {
-        "Enter sends, Esc drops it"
+        "Enter saves, Esc drops it"
     } else {
         "click a node, Esc ends"
     };
-    let help = format!("Commenting  {keys}  {} sent", view.sent);
+    let help = format!("Commenting  {keys}  {} saved", view.sent);
     chip(
         &mut target,
         text,

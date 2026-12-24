@@ -3032,7 +3032,9 @@ where
     // the window closes.
     let mut attached = attaching.then(|| pipeline.turn(|_| attach()).flatten()).flatten();
     if let Some(local) = &options.devtools {
-        let inbox = std::rc::Rc::clone(&attached.get_or_insert_with(Attached::default).inbox);
+        let attached = attached.get_or_insert_with(Attached::default);
+        attached.comments.tell(local.clone());
+        let inbox = std::rc::Rc::clone(&attached.inbox);
         let to_ui = pipeline
             .turn(|_| crate::mailbox::mailbox(move |req: crate::devtools::Request| inbox.borrow_mut().push_back(req)));
         if let Some(to_ui) = to_ui {

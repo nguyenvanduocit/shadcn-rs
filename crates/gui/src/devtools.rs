@@ -37,6 +37,7 @@ use crate::random::Rng;
 use crate::reactive;
 use crate::window::Input;
 
+pub use comment::Comment;
 pub(crate) use comment::{Comments, Taken};
 
 /// The devtools' reader of laid-out geometry ([`crate::layout::Sight`]):
@@ -2795,6 +2796,7 @@ fn connect(socket: &Path) -> std::io::Result<std::net::TcpStream> {
 #[derive(Clone, Default)]
 pub struct Local {
     to_ui: std::sync::Arc<std::sync::Mutex<Option<crate::mailbox::Sender<Request>>>>,
+    comments: std::sync::Arc<std::sync::Mutex<Option<crate::mailbox::Sender<Comment>>>>,
 }
 
 impl Local {
@@ -2822,6 +2824,25 @@ impl Local {
             drop(tx.send(format!("error: no window answers `{line}`")));
         }
         rx
+    }
+
+    /// Sends each comment made on the window from now on (Shift+F12, a node, the text, Enter) to `to`, a mailbox of
+    /// the app's; the one given last gets them. `comments` answers with them all the same.
+    pub fn on_comment(&self, to: crate::mailbox::Sender<Comment>) {
+        *self.comments.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(to);
+    }
+
+    /// Hands `comment` to the app, if it asked for them.
+    fn commented(&self, comment: Comment) {
+        let to = self
+            .comments
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        if let Some(to) = to {
+            // The app's mailbox may have ended before the window: `comments` still has it.
+            to.send(comment).ok();
+        }
     }
 
     /// The window's request mailbox, made in its turn.

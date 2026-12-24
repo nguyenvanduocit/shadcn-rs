@@ -1,14 +1,14 @@
 //! Commenting on a live window (`gui::devtools`, `comments`): input sent as
 //! the platform sends it, read back as an agent reads it.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use gui::app::RunOptions;
 use gui::compositor::input_log::Event;
-use gui::devtools::{ANSWER_WITHIN, Local};
+use gui::devtools::{ANSWER_WITHIN, Comment, Local};
 use gui::edit::Preedit;
 use gui::element::text;
 use gui::image::Pixels;
@@ -49,8 +49,13 @@ fn a_person_points_at_a_node_and_an_agent_reads_what_they_said_of_it() {
     let (clicked, keyed) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
     let (clicks, keys) = (Arc::clone(&clicked), Arc::clone(&keyed));
     let local = Local::new();
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let (handle, tells) = (local.clone(), Arc::clone(&told));
     let mut w = gui::offscreen(
         move || {
+            handle.on_comment(gui::mailbox(move |c: Comment| {
+                tells.lock().expect("no panic held it").push(c);
+            }));
             move || {
                 div()
                     .size(pct(100.0))
@@ -118,6 +123,14 @@ fn a_person_points_at_a_node_and_an_agent_reads_what_they_said_of_it() {
         .and_then(|(_, rest)| rest.split_once(" (the node"))
         .map(|(path, _)| path)
         .expect("a screenshot");
+    ask("focus");
+    let heard = told.lock().expect("no panic held it").clone();
+    let [one] = heard.as_slice() else {
+        panic!("the app is told of it once: {heard:?}");
+    };
+    assert_eq!((one.number, one.text.as_str()), (1, "too tight, đệm"));
+    assert_eq!(one.screenshot.as_deref(), Some(std::path::Path::new(path)));
+    assert_eq!(one.to_string(), said);
     let picture = Pixels::load_png(path).expect("the screenshot");
     assert_eq!((picture.width(), picture.height()), (480, 240));
     let outlined = |p: &Pixels| p.data().chunks(4).any(|c| c == [0xf9, 0x73, 0x16, 0xff]);

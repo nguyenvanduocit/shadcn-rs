@@ -65,7 +65,8 @@ Option 3. The user asked for it: "only the CLI, as complete as possible, so an a
   window's clock is not the devtools' to step, so `strip` is headless only.
 - **A person points and says** (D497). On an attached window Shift+F12 outlines the node under the pointer, a click
   picks it, and what is typed is a comment on it. `comments [--after=N]` answers with the text, the node, those it sits
-  in, what takes a click there, and a screenshot taken as the node was picked. Each is also written to stderr. The
+  in, what takes a click there, and a screenshot taken as the node was picked. Each is also written to stderr, and
+  an app that asks its `devtools::Local` for them (`on_comment`) is handed each as it is made. The
   outline and the box are drawn over the frame, not mounted in the app's tree. The app gets no key or press
   meanwhile, so its focus, open menus and hover stay as they are to be commented on. It is not the inspector panel
   option 1 turned down: it shows no state, and only takes what a person has to say. The box edits at the end of its

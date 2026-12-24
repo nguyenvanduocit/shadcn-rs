@@ -12,7 +12,7 @@
 
 use std::path::PathBuf;
 
-use super::{SIGHT, clicked_for, label, node_detail, save, shown_rect};
+use super::{Local, SIGHT, clicked_for, label, node_detail, save, shown_rect};
 use crate::compositor::Presented;
 use crate::edit::TextEdit;
 use crate::events::{ImeEvent, Key, KeyEvent, NamedKey};
@@ -37,6 +37,8 @@ pub(crate) struct Comments {
     under: Option<(Bounds, String)>,
     draft: Option<Draft>,
     sent: Vec<Comment>,
+    /// The app's handle, told of each as it is sent.
+    to: Option<Local>,
     /// What is drawn over the frame is out of date.
     changed: bool,
     /// The size of the frame it was drawn over, physical pixels.
@@ -67,11 +69,20 @@ enum Shot {
     Failed,
 }
 
-/// A comment sent: what `comments` answers for it.
-struct Comment {
-    number: usize,
-    text: String,
-    about: String,
+/// What the person at a window said of a node in it. Its `Display` is what
+/// `comments` answers for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Comment {
+    /// Which it is of those made on the window, from 1.
+    pub number: usize,
+    /// What was typed.
+    pub text: String,
+    /// The node, those it sits in, and where the screenshot is, in lines.
+    pub about: String,
+    /// The frame as the node was picked, with it outlined (a PNG); `None`
+    /// when it could not be read back or written.
+    pub screenshot: Option<PathBuf>,
 }
 
 /// What a window does with an input after [`Comments::input`].
@@ -86,6 +97,11 @@ pub(crate) enum Taken {
 }
 
 impl Comments {
+    /// Tell the app of each comment through its handle.
+    pub(crate) fn tell(&mut self, to: Local) {
+        self.to = Some(to);
+    }
+
     /// Whether they are on: the app is given no pointer or key.
     pub(crate) fn on(&self) -> bool {
         self.on
@@ -244,23 +260,30 @@ impl Comments {
             return;
         };
         let number = self.sent.len().saturating_add(1);
-        let shot = match &d.shot {
+        let (shot, screenshot) = match &d.shot {
             Shot::Taken(p) => {
                 let path = shots_dir().join(format!("{number}.png"));
                 match save(p, &path) {
-                    Ok(()) => format!("screenshot {} (the node is outlined)", path.display()),
-                    Err(e) => format!("screenshot not written to {}: {e}", path.display()),
+                    Ok(()) => (
+                        format!("screenshot {} (the node is outlined)", path.display()),
+                        Some(path),
+                    ),
+                    Err(e) => (format!("screenshot not written to {}: {e}", path.display()), None),
                 }
             }
-            Shot::Due | Shot::Failed => "no screenshot: the frame could not be read back".to_owned(),
+            Shot::Due | Shot::Failed => ("no screenshot: the frame could not be read back".to_owned(), None),
         };
         let comment = Comment {
             number,
             text: d.text.text().trim().to_owned(),
             about: format!("{}\n{shot}", d.about),
+            screenshot,
         };
         // Whoever started the app hears of it with nothing asked.
         eprintln!("devtools: {comment}\n");
+        if let Some(to) = &self.to {
+            to.commented(comment.clone());
+        }
         self.sent.push(comment);
     }
 
