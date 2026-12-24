@@ -1,4 +1,5 @@
-//! The iOS backend: UIKit's on-screen keyboard ([`crate::keyboard`]).
+//! The iOS backend: UIKit's on-screen keyboard ([`crate::keyboard`]) and the
+//! tick of a selection that changed ([`crate::selection_haptic`]).
 //!
 //! UIKit posts its keyboard notifications on the main thread; the block
 //! observing them reads the keyboard's final frame from the notification
@@ -14,7 +15,9 @@ use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
 use objc2_foundation::{NSNotification, NSNotificationCenter, NSNotificationName, NSString, NSValue};
-use objc2_ui_kit::{UIKeyboardFrameEndUserInfoKey, UIKeyboardWillChangeFrameNotification};
+use objc2_ui_kit::{
+    UIKeyboardFrameEndUserInfoKey, UIKeyboardWillChangeFrameNotification, UISelectionFeedbackGenerator,
+};
 
 /// The keyboard observer: removed from the notification centre on drop.
 pub(crate) struct Keyboard {
@@ -55,6 +58,12 @@ fn end_frame(note: &NSNotification) -> Option<KeyboardFrame> {
         right: frame.origin.x + frame.size.width,
         bottom: frame.origin.y + frame.size.height,
     })
+}
+
+/// Play the tick of a selection that changed. Nothing off the main thread.
+pub(crate) fn selection_haptic() {
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    UISelectionFeedbackGenerator::new(mtm).selectionChanged();
 }
 
 /// A notification the block observing it is handed, as a reference for the call.

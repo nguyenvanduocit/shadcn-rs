@@ -58,6 +58,13 @@ pub fn double_click_time() -> Option<std::time::Duration> {
     }
 }
 
+/// Play the device's tick for a selection that changed (iOS:
+/// `UISelectionFeedbackGenerator`), on the main thread. Nothing elsewhere.
+pub fn selection_haptic() {
+    #[cfg(target_os = "ios")]
+    crate::ios::selection_haptic();
+}
+
 /// Tell `on` each time the application becomes active (`true`) or stops
 /// being active (`false`), on the main thread, while the returned value
 /// lives. `None` where there is nothing to watch (as [`app_active`]).

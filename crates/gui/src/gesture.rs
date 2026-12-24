@@ -9,8 +9,7 @@
 //! - A press is a **tap** when it is released having moved no further than
 //!   [`SLOP`] from where it went down, and it was not a long press.
 //! - A touch or pen press held [`LONG_PRESS`] without moving further than
-//!   [`SLOP`] is a **long press** (reka's context menu's `pressOpenDelay`);
-//!   it is then no tap. A mouse has its secondary button instead.
+//!   [`SLOP`] is a **long press**; it is then no tap. A mouse has its secondary button instead.
 //! - A press that moves further than [`SLOP`] is a **pan** (a scroll or a
 //!   drag) from then on: neither a tap nor a long press.
 //! - A contact that goes down while another is down makes neither a tap
@@ -23,9 +22,18 @@ use std::time::Duration;
 
 use crate::layer::PointerKind;
 
-/// How long a touch or pen press is held to be a long press
-/// (`ContextMenu/ContextMenuRoot.vue:41`).
-pub const LONG_PRESS: Duration = Duration::from_millis(700);
+/// How long a touch or pen press is held to be a long press: what iOS and
+/// Android take (UIKit's `minimumPressDuration`, Flutter's
+/// `kLongPressTimeout`).
+pub const LONG_PRESS: Duration = Duration::from_millis(500);
+
+/// How soon after a tap lifts the next goes down to be its second, and how
+/// far from it, in logical pixels: a finger is no mouse, and lands beside
+/// where it was (Flutter's `kDoubleTapTimeout`; half its `kDoubleTapSlop`,
+/// about a finger's own width).
+pub const DOUBLE_TAP: Duration = Duration::from_millis(300);
+/// See [`DOUBLE_TAP`].
+pub const DOUBLE_TAP_RADIUS: f32 = 50.0;
 
 /// How far a press may move and stay a tap or a long press, in logical
 /// pixels: the distance after which reka's NumberField stops repeating a
@@ -234,9 +242,9 @@ mod tests {
     }
 
     #[test]
-    fn a_touch_held_700_ms_is_a_long_press_once_and_then_no_tap() {
+    fn a_touch_held_500_ms_is_a_long_press_once_and_then_no_tap() {
         let mut p = Press::down(PointerKind::Touch, 10.0, 20.0, T0);
-        assert_eq!(p.due(Duration::from_millis(699)), None);
+        assert_eq!(p.due(Duration::from_millis(499)), None);
         assert!(p.waiting());
         assert_eq!(p.due(LONG_PRESS), Some(Gesture::LongPress { x: 10.0, y: 20.0 }));
         assert_eq!(p.due(Duration::from_secs(2)), None, "told once");

@@ -248,6 +248,8 @@ const MACOS_CALLS: &[(&str, (u32, u32))] = &[
     // The application's activity and its reopen Apple Event (NSApplication, NSAppleEventManager).
     ("isActive", (10, 0)),
     ("sharedAppleEventManager", (10, 0)),
+    // The time of a double click (NSEvent).
+    ("doubleClickInterval", (10, 6)),
     ("windows", (10, 0)),
     ("window", (10, 0)),
     ("locationInWindow", (10, 0)),

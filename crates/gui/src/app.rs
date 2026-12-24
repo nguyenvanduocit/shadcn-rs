@@ -4061,6 +4061,13 @@ impl Scenario {
         self.pipeline.set_window_active(active);
     }
 
+    /// Whether the phone was to tick, as a finger's selection changed, since
+    /// this was last asked.
+    pub fn take_haptic(&mut self) -> bool {
+        // A closed window asks for none.
+        self.pipeline.read(crate::haptic::take_pending).unwrap_or(false)
+    }
+
     /// The user set how soon a press follows the last to be a double click,
     /// as the platform tells it; [`crate::gesture::MULTI_CLICK`] until then.
     pub fn set_double_click_time(&mut self, time: Duration) {

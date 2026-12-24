@@ -2,7 +2,7 @@
 //! "Group 4"): the menu engine's keyboard table, its highlight as focus,
 //! submenus' 100 ms and the 300 ms grace area, picking and its veto,
 //! checkbox and radio requests; the dropdown's trigger and focus return;
-//! the context menu's point, its 700 ms long press and its keys; the
+//! the context menu's point, its 500 ms long press and its keys; the
 //! menubar's one Tab stop and its moves between menus; the navigation
 //! menu's 200 / 150 / 300 ms and its keys; the toolbar's arrows. Each has
 //! what a screen reader is told as a snapshot.
@@ -1048,14 +1048,14 @@ fn a_context_menu_with_no_room_below_opens_above_the_point() {
 }
 
 #[test]
-fn a_context_menu_opens_on_a_700_ms_long_press() {
+fn a_context_menu_opens_on_a_500_ms_long_press() {
     let (mut s, c) = context_menu();
     let touch = |phase, x, y| Input::Touch(TouchEvent::for_test(1, PointerKind::Touch, phase, x, y));
     s.send(touch(TouchPhase::Started, 150.0, 150.0));
-    wait(&mut s, 650);
-    assert!(!c.open.get_untracked(), "not before 700 ms");
+    wait(&mut s, 450);
+    assert!(!c.open.get_untracked(), "not before 500 ms");
     wait(&mut s, 60);
-    assert!(c.open.get_untracked(), "a touch held 700 ms opens it");
+    assert!(c.open.get_untracked(), "a touch held 500 ms opens it");
     s.send(touch(TouchPhase::Ended, 150.0, 150.0));
     s.settle().expect("settled");
 

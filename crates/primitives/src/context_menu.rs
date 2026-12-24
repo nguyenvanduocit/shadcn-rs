@@ -5,7 +5,7 @@
 //!   its own. A secondary press in it opens the menu at the pointer (the
 //!   platform's menu does not show: `gui` has none); a touch or pen held
 //!   [`ContextMenu::press_open_delay`] ([`gui::gesture::LONG_PRESS`],
-//!   700 ms, unless the caller sets another, reka's `pressOpenDelay`)
+//!   500 ms, unless the caller sets another, reka's `pressOpenDelay`)
 //!   without moving past [`gui::gesture::SLOP`] does too (the engine's long
 //!   press, ADR-0024); lifting that contact over an item picks it.
 //!   The context-menu key, or Shift+F10, with focus inside the area opens

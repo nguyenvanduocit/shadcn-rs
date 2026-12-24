@@ -641,7 +641,7 @@ fn contact(s: &mut Scenario, kind: PointerKind, phase: TouchPhase, (x, y): (f32,
 }
 
 #[test]
-fn a_touch_is_a_tap_within_10_px_and_a_long_press_at_700_ms() {
+fn a_touch_is_a_tap_within_10_px_and_a_long_press_at_500_ms() {
     let (taps, longs) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
     let open = Signal::new(false);
     let log: Log = Rc::default();
@@ -698,12 +698,12 @@ fn a_touch_is_a_tap_within_10_px_and_a_long_press_at_700_ms() {
 
     let t0 = gui::clock::current_seconds();
     touch(&mut s, TouchPhase::Started, (x, y));
-    s.at(t0 + 0.69);
+    s.at(t0 + 0.49);
     s.settle().expect("settled");
     assert_eq!(longs.get(), 0, "not yet");
-    s.at(t0 + 0.71);
+    s.at(t0 + 0.51);
     s.settle().expect("settled");
-    assert_eq!(longs.get(), 1, "held 700 ms");
+    assert_eq!(longs.get(), 1, "held 500 ms");
     touch(&mut s, TouchPhase::Ended, (x, y));
     assert_eq!(taps.get(), 1, "a long press is no tap");
 

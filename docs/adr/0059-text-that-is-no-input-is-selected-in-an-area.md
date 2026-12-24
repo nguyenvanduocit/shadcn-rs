@@ -49,6 +49,10 @@ What can be built on already exists: `TextRef` geometry and `TextMark` fills (D2
    double click by the time the user set for the system. The pointer is an I-beam over the text and while it selects.
    A press that does not move still opens a link. A control under the press keeps it. A box that takes focus only for
    its keys to scroll it, as a code block's, is no control: its text is selected with the text around it.
+   A finger is held 500 ms, and the phone ticks as the word is selected. Its taps count as presses do, so two select a
+   word and three a paragraph; a link or a control under them takes them itself. A tap on what is selected keeps it
+   and closes or opens the menu, and so does one at an input's caret. The menu is away while the text scrolls and
+   comes back once it rests (D504).
 5. **The menu is the one that exists.** `TextMenu` is for a field or for an area. An area is never editable, so
    the menu has Copy and Select all (D500). An app adds its commands to the bar of a touch with
    `area.actions(|selected| vec![TextAction::new("Add to chat", run)])`, as UIKit's edit menu and Flutter's

@@ -287,10 +287,11 @@ impl InputState {
     }
 
     /// Contact `id`, held on `h` at `at` on screen into a long press, selects
-    /// the word there. Its moves extend it by the word ([`Self::area_moved`])
-    /// and its lift opens the menu. `None` where there is no word, or for a
-    /// press that is another node's. What has focus keeps it: a phone's
-    /// keyboard going down would move the text from under the finger.
+    /// the `unit` there (a word, or a paragraph). Its moves extend it by that
+    /// ([`Self::area_moved`]) and its lift opens the menu. `None` where there
+    /// is no word, or for a press that is another node's. What has focus
+    /// keeps it: a phone's keyboard going down would move the text from under
+    /// the finger.
     pub(super) fn hold_area(
         &mut self,
         frame: &Frame,
@@ -298,21 +299,50 @@ impl InputState {
         h: usize,
         id: PointerId,
         at: (f32, f32),
+        unit: Unit,
     ) -> Option<Outcome> {
         let area = area_of(frame, h, |h| {
             h.long_press.is_some() || h.secondary_click.is_some() || h.drag_after_long_press
         })?;
         let i = frame.ancestors(h).find(|&i| text_in(frame, i).is_some())?;
         let word = self.word_of(frame, text, i, at)?;
+        let range = if unit == Unit::Word {
+            word
+        } else {
+            let (_, place) = self.nearest_text(frame, text, area, Some(h), at)?;
+            around(frame, i, unit, place)
+        };
         crate::text_menu::set(None);
         self.leave_area(Some(area));
-        self.start_area(frame, area, (i, Grain::new(Unit::Word, word)), Some(id));
+        self.start_area(frame, area, (i, Grain::new(unit, range)), Some(id));
         Some(Outcome::by(format!(
             "long press ({:.0},{:.0}) selects in {}",
             at.0,
             at.1,
             label(frame, i)
         )))
+    }
+
+    /// Whether a tap on `h` at `at` on screen is one on text an area has
+    /// selected. A link or another control there takes its tap itself.
+    pub(super) fn tap_is_on_selection(
+        &self,
+        frame: &Frame,
+        text: &mut TextSystem,
+        h: usize,
+        at: (f32, f32),
+    ) -> Option<SelectionArea> {
+        let area = area_of(frame, h, |h| h.click.is_some())?;
+        frame.ancestors(h).find(|&i| text_in(frame, i).is_some())?;
+        let (i, Place { caret, .. }) = self.nearest_text(frame, text, area, Some(h), at)?;
+        let id = frame.node(i)?.id;
+        let parts = area.parts();
+        let n = parts.iter().position(|p| p.id == id && p.from < p.to)?;
+        let part = parts.get(n)?;
+        // At an end of it, a tap is beside it.
+        let after = part.from < caret || (n > 0 && part.from == caret);
+        let before = caret < part.to || (n.saturating_add(1) < parts.len() && caret == part.to);
+        (after && before).then_some(area)
     }
 
     /// A contact that was held on an area's text ([`Self::hold_area`]) moved:

@@ -401,6 +401,8 @@ pub(crate) enum ToPlatform {
     /// thread as AppKit and UIKit ask; what it gave comes back as
     /// [`ToUi::Picked`] under the id.
     Pick(u64, crate::pick::Source),
+    /// Play the tick of a selection that changed ([`crate::haptic`]).
+    SelectionHaptic,
 }
 
 /// What reaches the event loop from elsewhere: the accessibility adapter,
@@ -835,6 +837,9 @@ fn run_turns(
         }
         for (id, source) in crate::pick::take_pending() {
             platform(ToPlatform::Pick(id, source));
+        }
+        if crate::haptic::take_pending() {
+            platform(ToPlatform::SelectionHaptic);
         }
         let c = edge.map_or_else(|| cursor_icon(handler.cursor()), Edge::cursor);
         if *cursor != Some(c) {
@@ -3449,6 +3454,7 @@ impl ApplicationHandler<UserEvent> for Platform {
             }
             UserEvent::Ui(ToPlatform::Window(action)) => self.act(event_loop, action),
             UserEvent::Ui(ToPlatform::Ime(target)) => self.follow_ime(target),
+            UserEvent::Ui(ToPlatform::SelectionHaptic) => gui_display::selection_haptic(),
             // With the window gone, no one waits for the answer.
             UserEvent::Ui(ToPlatform::OpenUrl(id, url)) => {
                 if let Some(s) = &self.state {

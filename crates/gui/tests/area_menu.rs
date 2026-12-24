@@ -220,7 +220,7 @@ fn select_all_keeps_the_bar_for_all_of_it_and_a_tap_clears() {
 }
 
 #[test]
-fn a_finger_that_moves_first_scrolls_and_a_scroll_closes_the_bar() {
+fn a_finger_that_moves_first_scrolls_and_the_bar_waits_a_scroll_out() {
     let mut p = page();
     let y = p.line("other message");
     p.swipe((55.0, 90.0), 40.0);
@@ -234,6 +234,9 @@ fn a_finger_that_moves_first_scrolls_and_a_scroll_closes_the_bar() {
     p.swipe((150.0, 90.0), 40.0);
     assert!(p.menu().is_none(), "the text moved from under the bar");
     assert_eq!(p.selected().as_deref(), Some("other"), "and is selected still");
+    p.s.wait(HELD);
+    p.s.settle().expect("rested");
+    assert!(p.menu().is_some(), "it comes back once the scroll rests");
 }
 
 #[test]

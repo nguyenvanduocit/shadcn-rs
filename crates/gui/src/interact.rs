@@ -1031,6 +1031,8 @@ struct Pointer {
     raw: Option<Grip<TouchEvent>>,
     /// A contact's tap, long press and pan, being recognized.
     gesture: Option<crate::gesture::Press>,
+    /// A text menu was open, or away for a scroll, as a contact went down.
+    menu: bool,
     /// A contact pans: its moves scroll.
     panning: bool,
     /// A contact held into a long press that ran a handler (`on_long_press`,
@@ -1072,6 +1074,7 @@ impl Pointer {
             claimed: false,
             raw: None,
             gesture: None,
+            menu: false,
             panning: false,
             long: false,
             latch: crate::compositor::WheelGesture::default(),
@@ -1294,7 +1297,17 @@ pub struct InputState {
     /// How soon a press follows the last to go on with that run, once the
     /// platform has said ([`crate::gesture::MULTI_CLICK`] until then).
     double_click_time: Option<std::time::Duration>,
+    /// The last tap: when it lifted, where, and its count in a run of taps.
+    tapped: Option<(std::time::Duration, (f32, f32), u32)>,
+    /// The menu put away while what its text is in scrolls, and when that
+    /// last moved: it comes back once that rests
+    /// ([`Self::settle_text_menu`]).
+    away: Option<(crate::text_menu::TextMenu, std::time::Duration)>,
 }
+
+/// How long what a text is in has not scrolled for its menu to come back:
+/// longer than from one step of a fling to the next.
+const MENU_RESTS: std::time::Duration = std::time::Duration::from_millis(150);
 
 /// Nodes of a frame a flag was written on, by index, and the frame they
 /// index: the [`Frame::epoch`] it had then.
@@ -2599,14 +2612,20 @@ impl InputState {
             .filter(|e| e.spec.policy.scroll && e.owner.is_some_and(|o| Self::within(frame, o, i)))
             .map(|e| std::rc::Rc::clone(&e.spec))
             .collect();
-        // So does the menu of a text in it, or the input's own.
-        if let Some(menu) = crate::text_menu::open() {
+        // So does the menu of a text in it, or the input's own: a right
+        // click's for good, a bar until the scroll rests.
+        if let Some(menu) = crate::text_menu::open().or(self.away.map(|(menu, _)| menu)) {
             let text = match menu.of {
                 MenuOf::Field(f) => focused_node(frame, f.field.focus.id()),
                 MenuOf::Area(a) => self.area_text(frame, a.area),
             };
             if text.is_none_or(|t| Self::within(frame, t, i)) {
                 menu.close();
+                self.away = menu.pointer.is_none().then(|| (menu, clock_now()));
+                if self.away.is_some() {
+                    // Wake the frame clock for it.
+                    crate::clock::after(MENU_RESTS, || {});
+                }
             }
         }
         let mut out = Outcome::default();
@@ -3952,6 +3971,7 @@ impl InputState {
         if let Some(g) = &raw {
             (g.handler)(ev);
         }
+        let menu = crate::text_menu::open().is_some() || self.away.is_some();
         // A pen dismisses as it goes down, as a mouse does; a finger only
         // once it is a tap (a pan or a long press does not).
         let outside = if ev.kind == PointerKind::Pen {
@@ -3989,6 +4009,7 @@ impl InputState {
         }
         p.raw = raw;
         p.gesture = Some(gesture);
+        p.menu = menu;
         self.pointers.push(p);
         self.write_pressed(frame);
         Outcome::redraw().merge(outside)
@@ -4016,17 +4037,18 @@ impl InputState {
     }
 
     /// Pointer `k`, held on `h` at `at` on screen into a long press, selects
-    /// the word there in the text input `i`, or puts the caret there where
-    /// there is none. Its moves extend it by the word ([`Self::held_moved`])
-    /// and its lift opens the menu ([`crate::text_menu`]). A password is one
-    /// word, so where its words end is not told. `None` when the input does
-    /// not take focus.
+    /// the `unit` there (a word, or a paragraph) in the text input `i`, or
+    /// puts the caret there where there is no word. Its moves extend it by
+    /// that ([`Self::held_moved`]) and its lift opens the menu
+    /// ([`crate::text_menu`]). A password is one word, so where its words end
+    /// is not told. `None` when the input does not take focus.
     fn hold_text(
         &mut self,
         frame: &Frame,
         text: &mut TextSystem,
         (k, h, i): (usize, usize, usize),
         at: (f32, f32),
+        unit: Unit,
     ) -> Option<Outcome> {
         let field = frame.behaviour(i)?.field?;
         crate::text_menu::set(None);
@@ -4038,10 +4060,18 @@ impl InputState {
         self.leave_area(None);
         let shown = self.shown(frame);
         let (x, y) = shown.to_node(i, at);
-        let secret = Self::is_secret(frame, i);
+        let unit = if Self::is_secret(frame, i) {
+            Unit::Paragraph
+        } else {
+            unit
+        };
+        let whole = (unit == Unit::Paragraph)
+            .then(|| self.place_at(frame, text, i, x, y))
+            .flatten();
         let word = shown.field(i).and_then(|f| {
-            if secret {
-                return Some((0, field.edit.with_untracked(|e| e.text().len())));
+            if let Some(at) = whole {
+                let range = field.edit.with_untracked(|e| unit.around(e.text(), at));
+                return Some((range.start, range.end));
             }
             let it = input_text(text, &f.content, &f.text, f.area, f.multiline, f.focused, f.scrolled);
             let (from, to) = text.word_at(&f.content, &it.t, it.width, x - it.origin.0, y - it.origin.1)?;
@@ -4051,10 +4081,7 @@ impl InputState {
             })
         });
         match word.filter(|(from, to)| from < to) {
-            Some((from, to)) => {
-                let unit = if secret { Unit::Paragraph } else { Unit::Word };
-                field.edit.update(|e| e.begin(unit, from..to));
-            }
+            Some((from, to)) => field.edit.update(|e| e.begin(unit, from..to)),
             None => self.place_caret(frame, text, i, x, y),
         }
         let p = self.pointers.get_mut(k)?;
@@ -4142,9 +4169,20 @@ impl InputState {
     /// Keep the menu open where its selection is laid out, and close it once
     /// the value or the selection it is for is another; whether it changed.
     /// A Select all asked of an area is done first, and the menu is for it.
+    /// One put away by a scroll opens again once that rests, no finger on it.
     fn settle_text_menu(&mut self, frame: &Frame, text: &mut TextSystem) -> bool {
         let all = self.select_all_asked(frame);
-        let Some(menu) = crate::text_menu::open() else {
+        let open = crate::text_menu::open();
+        if open.is_some() {
+            self.away = None;
+        }
+        let touched = self.pointers.iter().any(|p| p.id != PointerId::Mouse);
+        let rests = |since| !touched && clock_now().saturating_sub(since) >= MENU_RESTS;
+        let back = self.away.filter(|&(_, since)| rests(since)).map(|(menu, _)| menu);
+        if back.is_some() {
+            self.away = None;
+        }
+        let Some(menu) = open.or(back) else {
             return all;
         };
         let now = match menu.of {
@@ -4158,7 +4196,7 @@ impl InputState {
                 by_mouse: menu.by_mouse,
                 ..m
             });
-        if now == Some(menu) {
+        if now == open {
             return false;
         }
         crate::text_menu::set(now);
@@ -4395,13 +4433,28 @@ impl InputState {
         if !on_its_own {
             return Outcome::redraw();
         }
+        let id = PointerId::Contact(ev.id);
+        let count = self.count_tap(contact, (x, y));
+        let selected = h.and_then(|h| self.menu_of_tapped(frame, text, h, (x, y)));
         // A pen was asked as it went down.
         let outside = if ev.kind == PointerKind::Pen {
             Outcome::default()
         } else {
             self.dismiss_outside(frame, h, self.outside_at(x, y, ev.kind, PointerButton::Primary))
         };
-        let id = PointerId::Contact(ev.id);
+        if count > 1
+            && let Some(h) = h
+            && let Some(out) = self.select_tapped(frame, text, h, (id, ev.kind), (x, y), Unit::of_clicks(count))
+        {
+            return out.merge(outside);
+        }
+        // A tap on what is selected leaves it, and shows its menu or puts
+        // that away.
+        if let Some(menu) = selected {
+            self.away = None;
+            crate::text_menu::set((!contact.menu).then_some(menu));
+            return Outcome::by(format!("tap ({x:.0},{y:.0}) on the selection")).merge(outside);
+        }
         self.pointers.push(Pointer::new(id, ev.kind, (x, y)));
         let pressed = self.press_primary(frame, text, id, x, y);
         // Its click is the contact's: from where it went down, while that
@@ -4414,6 +4467,84 @@ impl InputState {
         }
         let up = self.release(frame, id, x, y);
         up.merge(outside).merge(pressed)
+    }
+
+    /// The count of `contact`'s tap at `at` in a run of taps
+    /// ([`crate::gesture::DOUBLE_TAP`]).
+    fn count_tap(&mut self, contact: &Pointer, at: (f32, f32)) -> u32 {
+        use crate::gesture::{DOUBLE_TAP, DOUBLE_TAP_RADIUS};
+        let count = match (self.tapped, contact.gesture) {
+            (Some((lifted, was, count)), Some(g))
+                if g.since.saturating_sub(lifted) <= DOUBLE_TAP
+                    && (at.0 - was.0).hypot(at.1 - was.1) <= DOUBLE_TAP_RADIUS =>
+            {
+                count.saturating_add(1)
+            }
+            _ => 1,
+        };
+        self.tapped = Some((clock_now(), at, count));
+        count
+    }
+
+    /// The menu for what is selected, when a tap on node `h` at `at` on
+    /// screen is on that: inside the selection of a text input that has the
+    /// focus or of an area, or at the input's caret.
+    fn menu_of_tapped(
+        &self,
+        frame: &Frame,
+        text: &mut TextSystem,
+        h: usize,
+        at: (f32, f32),
+    ) -> Option<crate::text_menu::TextMenu> {
+        let Some(i) = Self::held_input(frame, h) else {
+            let area = self.tap_is_on_selection(frame, text, h, at)?;
+            return self.area_menu(frame, text, area);
+        };
+        let field = frame.behaviour(i)?.field?;
+        if focus::focused() != Some(field.focus.id()) {
+            return None;
+        }
+        let (x, y) = self.shown(frame).to_node(i, at);
+        let caret = self.place_at(frame, text, i, x, y)?.caret;
+        let (from, to) = field.edit.with_untracked(crate::edit::TextEdit::selection);
+        let on = (from < caret && caret < to) || (from == to && caret == from);
+        on.then(|| self.text_menu_of(frame, text, field)).flatten()
+    }
+
+    /// A second tap in a run, on node `h` at `at` on screen, selects the word
+    /// there and a third the paragraph, in a text input or an area, and the
+    /// menu opens. `None` where the tap is a control's or there is no text.
+    fn select_tapped(
+        &mut self,
+        frame: &Frame,
+        text: &mut TextSystem,
+        h: usize,
+        (id, kind): (PointerId, PointerKind),
+        at: (f32, f32),
+        unit: Unit,
+    ) -> Option<Outcome> {
+        if let Some(i) = Self::held_input(frame, h) {
+            let field = frame.behaviour(i)?.field?;
+            let k = self.pointers.len();
+            self.pointers.push(Pointer::new(id, kind, at));
+            let held = self.hold_text(frame, text, (k, h, i), at, unit);
+            self.pointers.retain(|p| p.id != id);
+            held?;
+            crate::text_menu::set(self.text_menu_of(frame, text, field));
+        } else {
+            let clicks = frame
+                .ancestors(h)
+                .filter_map(|i| frame.behaviour(i))
+                .any(|b| b.handlers.click.is_some());
+            if clicks {
+                return None;
+            }
+            self.hold_area(frame, text, h, id, at, unit)?;
+            let area = self.selecting_area(id)?;
+            self.end_area_press(id);
+            crate::text_menu::set(self.area_menu(frame, text, area));
+        }
+        Some(Outcome::by(format!("tap ({:.0},{:.0}) selects a {unit:?}", at.0, at.1)))
     }
 
     /// The system took a contact away: its raw phase, and what it dragged
@@ -4509,14 +4640,16 @@ impl InputState {
             let h = hit.filter(|&h| !self.layers.blocked(frame, h));
             if let Some(h) = h
                 && let Some(i) = Self::held_input(frame, h)
-                && let Some(held) = self.hold_text(frame, text, (k, h, i), (x, y))
+                && let Some(held) = self.hold_text(frame, text, (k, h, i), (x, y), Unit::Word)
             {
+                crate::haptic::selection();
                 out = out.merge(held);
                 continue;
             }
             if let Some(h) = h
-                && let Some(held) = self.hold_area(frame, text, h, id, (x, y))
+                && let Some(held) = self.hold_area(frame, text, h, id, (x, y), Unit::Word)
             {
+                crate::haptic::selection();
                 out = out.merge(held);
                 continue;
             }

@@ -4,9 +4,12 @@
 //! menu at [`TextMenu::pointer`] for a right click.
 //!
 //! A contact held on an input selects the word there, and moving it extends
-//! the selection (`interact.rs`, `hold_text`). As it lifts the menu opens. It
-//! stands for one selection of one value: it closes once either is another,
-//! the input loses focus or goes, or the user scrolls what the input is in.
+//! the selection by the word (`interact.rs`, `hold_text`). Two taps select a
+//! word and three a paragraph. As the contact lifts the menu opens; a tap on
+//! what is selected, or at an input's caret, closes and opens it. It stands
+//! for one selection of one value: it closes once either is another, or the
+//! input loses focus or goes. While the user scrolls what the text is in it is
+//! away, and it comes back once the scroll rests; a right click's stays closed.
 //!
 //! A secondary press on an input opens it at once (`interact.rs`,
 //! `press_text_menu`), after selecting as the platform's own fields do: on

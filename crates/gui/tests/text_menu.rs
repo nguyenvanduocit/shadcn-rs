@@ -172,7 +172,7 @@ fn select_all_keeps_the_menu_for_all_of_it() {
 }
 
 #[test]
-fn a_scroll_of_what_the_input_is_in_closes_the_menu() {
+fn a_scroll_of_what_the_input_is_in_puts_the_menu_away_until_it_rests() {
     let mut p = Page::new("alpha beta gamma", |page, input| {
         page.child(
             div()
@@ -189,6 +189,9 @@ fn a_scroll_of_what_the_input_is_in_closes_the_menu() {
     p.s.send(Input::Wheel { dx: 0.0, dy: 30.0 });
     p.s.settle().expect("settled");
     assert_eq!(p.menu(), None);
+    p.s.wait(HELD);
+    p.s.settle().expect("rested");
+    assert!(p.menu().is_some());
 }
 
 #[test]

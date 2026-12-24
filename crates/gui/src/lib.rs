@@ -75,6 +75,7 @@ pub mod geometry;
 pub mod gesture;
 pub mod gpu;
 pub mod grid;
+mod haptic;
 pub mod hash;
 pub mod heap;
 pub mod holder;
