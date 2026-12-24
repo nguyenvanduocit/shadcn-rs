@@ -2105,7 +2105,12 @@ impl TextSystem {
         let (piece, top) = laid.get(index)?;
         let s = self.shaped.get(&piece.hash)?;
         let local = y - top;
-        let row = s.rows.iter().rposition(|r| r.top <= local).or(Some(0)).and_then(|i| s.rows.get(i))?;
+        let row = s
+            .rows
+            .iter()
+            .rposition(|r| r.top <= local)
+            .or(Some(0))
+            .and_then(|i| s.rows.get(i))?;
         let word = Selection::word_from_point(&s.layout, x - s.shift, row.parley(local));
         // Parley gives the nearest word for a point beside or below the text.
         // A finger may miss a short word by half a line, not by more.
@@ -2124,7 +2129,11 @@ impl TextSystem {
         if shown.get(from..to).is_none_or(|w| w.trim().is_empty()) {
             return None;
         }
-        Some(display.as_ref().map_or((from, to), |d| (d.source(from, false), d.source(to, true))))
+        Some(
+            display
+                .as_ref()
+                .map_or((from, to), |d| (d.source(from, false), d.source(to, true))),
+        )
     }
 
     /// [`Self::hit`] on line cut short `c` at `x`: in the kept prefix a
