@@ -147,6 +147,7 @@ pub mod text {
     #[cfg(not(any(test, feature = "testing")))]
     pub(crate) use crate::text_engine::*;
 }
+pub mod text_menu;
 pub mod value;
 pub mod window;
 
@@ -207,6 +208,7 @@ pub use style::{
 };
 pub use styled::{Fluent, Styled};
 pub use text::{ColorRun, LineBox, LineColors, RangeRect, TextRef};
+pub use text_menu::{TextMenu, text_menu};
 pub use value::Preset;
 
 /// The traits a component file needs in scope, and the values its setters take.

@@ -946,6 +946,13 @@ impl TextField {
         }
     }
 
+    /// [`TextEdit::replace`], as an edit by hand: its caret is brought into
+    /// view.
+    pub fn replace(&self, range: Range<usize>, with: &str, anchor: usize, caret: usize) {
+        self.edit.update(|e| e.replace(range, with, anchor, caret));
+        self.reveal();
+    }
+
     /// Whether [`Self::undo`] has an edit to take back (reactive).
     #[must_use]
     pub fn can_undo(&self) -> bool {

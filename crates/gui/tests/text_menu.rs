@@ -1,0 +1,387 @@
+//! A finger held on a text input selects there, and as it lifts the input's
+//! menu opens (`gui::text_menu`).
+#![expect(clippy::expect_used, reason = "a scenario that cannot run is a failed test")]
+
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::Duration;
+
+use gui::prelude::*;
+use gui::window::Input;
+use gui::{
+    Div, ImeEvent, InputType, Modifiers, NamedKey, PointerKind, Scenario, Signal, TextField, TextMenu, TouchEvent,
+    TouchPhase, div, text_input, text_menu,
+};
+
+/// Longer than a press is held to be long.
+const HELD: Duration = Duration::from_millis(800);
+
+struct Page {
+    s: Scenario,
+    field: TextField,
+}
+
+impl Page {
+    /// `field`'s input, 200 wide and 60 tall in its page's corner, as `make`
+    /// has it, and one more input below.
+    fn new(value: &str, make: impl Fn(Div, gui::TextInput) -> Div + Clone + 'static) -> Self {
+        let value = value.to_owned();
+        let got: Rc<Cell<Option<TextField>>> = Rc::default();
+        let give = Rc::clone(&got);
+        let mut s = Scenario::measuring(
+            move || {
+                let (field, other) = (TextField::new(value.clone()), TextField::new("other"));
+                give.set(Some(field));
+                let input = text_input(&field).width(200.0).height(60.0);
+                make(div().size(pct(100.0)), input)
+                    .child(text_input(&other).width(200.0).height(20.0))
+                    .into_element()
+            },
+            400,
+            300,
+            1.0,
+        )
+        .expect("a scenario");
+        s.settle().expect("a first frame");
+        let field = got.get().expect("the input is made");
+        Self { s, field }
+    }
+
+    fn finger(&mut self, phase: TouchPhase, at: (f32, f32)) {
+        self.s.send(Input::Touch(TouchEvent::for_test(
+            1,
+            PointerKind::Touch,
+            phase,
+            at.0,
+            at.1,
+        )));
+        self.s.settle().expect("settled");
+    }
+
+    /// The finger down at `at`, held into a long press.
+    fn hold(&mut self, at: (f32, f32)) {
+        self.finger(TouchPhase::Started, at);
+        self.s.wait(HELD);
+        self.s.settle().expect("held");
+    }
+
+    fn selected(&mut self) -> String {
+        let field = self.field;
+        self.s.read(|| field.edit.with(|e| e.selected_text().to_owned()))
+    }
+
+    fn menu(&mut self) -> Option<TextMenu> {
+        self.s.read(text_menu)
+    }
+
+    /// The menu for the word at `at`, the finger lifted.
+    fn open(&mut self, at: (f32, f32)) -> TextMenu {
+        self.hold(at);
+        self.finger(TouchPhase::Ended, at);
+        self.menu().expect("the menu opened as the finger lifted")
+    }
+}
+
+fn plain(value: &str) -> Page {
+    Page::new(value, |page, input| page.child(input.multiline()))
+}
+
+#[test]
+fn a_held_finger_selects_the_word_and_its_moves_extend_from_it() {
+    let mut p = plain("alpha beta gamma\nsecond line");
+    let beta = p.s.locate("alpha beta gamma\nsecond line").expect("the input").1;
+    assert!(beta > 0.0);
+    // On "beta", whose start is about 40 in: nothing until it is long.
+    let at = (55.0, 8.0);
+    p.finger(TouchPhase::Started, at);
+    assert_eq!(p.selected(), "");
+    p.s.wait(HELD);
+    p.s.settle().expect("held");
+    assert_eq!(p.selected(), "beta");
+    assert_eq!(p.menu(), None, "no menu under the finger");
+    // Trembling in the word keeps all of it.
+    p.finger(TouchPhase::Moved, (52.0, 8.0));
+    assert_eq!(p.selected(), "beta");
+    // To the left the word stays, whole.
+    p.finger(TouchPhase::Moved, (0.0, 8.0));
+    assert_eq!(p.selected(), "alpha beta");
+    // And to the right, onto the next line.
+    p.finger(TouchPhase::Moved, (199.0, 30.0));
+    assert_eq!(p.selected(), "beta gamma\nsecond line");
+    p.finger(TouchPhase::Moved, (0.0, 8.0));
+    p.finger(TouchPhase::Ended, (0.0, 8.0));
+    assert_eq!(p.selected(), "alpha beta");
+    let menu = p.menu().expect("a menu as it lifts");
+    assert!(menu.has_selection() && menu.editable() && menu.copyable() && menu.can_select_all());
+    let b = menu.bounds();
+    assert!(
+        b.x.abs() < 1.0 && b.width > 40.0 && b.width < 120.0 && b.y >= 0.0 && b.bottom() < 30.0,
+        "{b:?}"
+    );
+    assert!(p.s.read(|| p.field.focus.is_focused()));
+}
+
+#[test]
+fn a_finger_that_moves_first_selects_nothing() {
+    let mut p = plain("alpha beta gamma");
+    p.finger(TouchPhase::Started, (55.0, 8.0));
+    p.finger(TouchPhase::Moved, (55.0, 40.0));
+    p.s.wait(HELD);
+    p.s.settle().expect("held");
+    p.finger(TouchPhase::Ended, (55.0, 40.0));
+    assert_eq!((p.selected().as_str(), p.menu()), ("", None));
+}
+
+#[test]
+fn the_menu_closes_once_its_selection_is_another() {
+    let word = (55.0, 8.0);
+    let closes = |what: &str, act: &dyn Fn(&mut Page)| {
+        let mut p = plain("alpha beta gamma");
+        p.open(word);
+        act(&mut p);
+        p.s.settle().expect("settled");
+        assert_eq!(p.menu(), None, "{what}");
+    };
+    closes("typing", &|p| p.s.type_text("x"));
+    closes("an arrow", &|p| p.s.press(NamedKey::ArrowLeft, Modifiers::default()));
+    closes("a tap in it", &|p| {
+        p.finger(TouchPhase::Started, (5.0, 8.0));
+        p.finger(TouchPhase::Ended, (5.0, 8.0));
+    });
+    closes("focus elsewhere", &|p| {
+        p.finger(TouchPhase::Started, (5.0, 70.0));
+        p.finger(TouchPhase::Ended, (5.0, 70.0));
+    });
+    closes("another long press", &|p| p.hold(word));
+    closes("the app's own write", &|p| {
+        let field = p.field;
+        p.s.act("write", move || field.set_text("new"));
+    });
+}
+
+#[test]
+fn select_all_keeps_the_menu_for_all_of_it() {
+    let mut p = plain("alpha beta gamma");
+    let menu = p.open((55.0, 8.0));
+    p.s.act("select all", move || menu.select_all());
+    p.s.settle().expect("settled");
+    assert_eq!(p.selected(), "alpha beta gamma");
+    let menu = p.menu().expect("still open");
+    assert!(menu.has_selection() && !menu.can_select_all());
+    assert!(menu.bounds().x.abs() < 1.0, "over all of it: {:?}", menu.bounds());
+}
+
+#[test]
+fn a_scroll_of_what_the_input_is_in_closes_the_menu() {
+    let mut p = Page::new("alpha beta gamma", |page, input| {
+        page.child(
+            div()
+                .height(100.0)
+                .overflow_y(Overflow::Scroll)
+                .child(input.multiline())
+                .child(div().height(400.0)),
+        )
+    });
+    p.open((55.0, 8.0));
+    p.s.send(Input::PointerMoved { x: 100.0, y: 80.0 });
+    p.s.settle().expect("settled");
+    assert!(p.menu().is_some());
+    p.s.send(Input::Wheel { dx: 0.0, dy: 30.0 });
+    p.s.settle().expect("settled");
+    assert_eq!(p.menu(), None);
+}
+
+#[test]
+fn the_menu_follows_an_input_that_moves() {
+    let top = Signal::new(0.0_f32);
+    let mut p = Page::new("alpha beta gamma", move |page, input| {
+        page.child(div().height(move || px(top.get()))).child(input.multiline())
+    });
+    let before = p.open((55.0, 8.0)).bounds();
+    p.s.act("push it down", move || top.set(100.0));
+    p.s.settle().expect("settled");
+    let after = p.menu().expect("still open").bounds();
+    assert!(
+        (after.y - before.y - 100.0).abs() < 0.5 && (after.x - before.x).abs() < 0.5,
+        "{before:?} {after:?}"
+    );
+}
+
+#[test]
+fn where_there_is_no_word_the_caret_goes_there() {
+    for value in ["", "alpha\n\nbeta"] {
+        let mut p = plain(value);
+        let menu = p.open((30.0, if value.is_empty() { 8.0 } else { 28.0 }));
+        assert!(!menu.has_selection() && menu.editable(), "{value:?}");
+    }
+}
+
+#[test]
+fn beside_and_below_the_text_there_is_no_word() {
+    for at in [(185.0, 8.0), (30.0, 55.0)] {
+        let mut p = plain("alpha beta");
+        let menu = p.open(at);
+        assert!(!menu.has_selection(), "{at:?} selected {:?}", p.selected());
+    }
+}
+
+/// The held word is a range of the value it was held in: text the app puts
+/// there meanwhile is not selected in its place.
+#[test]
+fn a_value_replaced_under_the_finger_ends_the_selection() {
+    let mut p = plain("alpha beta");
+    p.hold((55.0, 8.0));
+    assert_eq!(p.selected(), "beta");
+    let field = p.field;
+    p.s.act("write", move || {
+        field.set_text("123456789012345");
+        field.edit.update(|e| e.place(0, false));
+    });
+    p.s.settle().expect("settled");
+    p.finger(TouchPhase::Moved, (60.0, 8.0));
+    p.finger(TouchPhase::Ended, (60.0, 8.0));
+    assert_eq!((p.selected().as_str(), p.menu()), ("", None));
+}
+
+#[test]
+fn a_password_is_one_word_that_is_not_copied() {
+    let mut p = Page::new("two words", |page, input| {
+        page.child(input.input_type(InputType::Password))
+    });
+    let menu = p.open((10.0, 30.0));
+    assert_eq!(p.selected(), "two words");
+    assert!(menu.has_selection() && !menu.copyable() && menu.editable());
+}
+
+#[test]
+fn a_read_only_input_is_selected_but_not_edited() {
+    let mut p = Page::new("alpha beta gamma", |page, input| {
+        page.child(input.multiline().read_only(true))
+    });
+    let menu = p.open((55.0, 8.0));
+    assert_eq!(p.selected(), "beta");
+    assert!(menu.copyable() && !menu.editable());
+    p.s.act("cut and paste", move || {
+        menu.cut();
+        menu.paste();
+    });
+    assert_eq!(p.s.read(|| p.field.text()), "alpha beta gamma");
+}
+
+#[test]
+fn a_long_press_of_its_own_nearer_than_the_input_wins() {
+    let ran = Rc::new(Cell::new(0));
+    // On the input itself: its handler runs. Around it: the input selects.
+    for (own, secondary) in [(true, false), (true, true), (false, false), (false, true)] {
+        ran.set(0);
+        let count = Rc::clone(&ran);
+        let mut p = Page::new("alpha beta gamma", move |page, input| {
+            let input = input.multiline();
+            let count = Rc::clone(&count);
+            let press = move |_: &gui::ClickEvent| count.set(count.get() + 1);
+            match (own, secondary) {
+                (true, false) => page.child(input.on_long_press(press)),
+                (true, true) => page.child(input.on_secondary_click(press)),
+                (false, false) => page.child(div().on_long_press(press).child(input)),
+                (false, true) => page.child(div().on_secondary_click(press).child(input)),
+            }
+        });
+        p.hold((55.0, 8.0));
+        p.finger(TouchPhase::Ended, (55.0, 8.0));
+        let expected = if own { (1, "") } else { (0, "beta") };
+        assert_eq!(
+            (ran.get(), p.selected().as_str()),
+            expected,
+            "own {own}, secondary {secondary}"
+        );
+    }
+}
+
+/// What an input method composes takes the place of a selection, so a word
+/// selected under it would go with the next commit.
+#[test]
+fn a_finger_held_while_composing_selects_no_word() {
+    let mut p = plain("alpha beta gamma");
+    p.finger(TouchPhase::Started, (150.0, 8.0));
+    p.finger(TouchPhase::Ended, (150.0, 8.0));
+    p.s.send(Input::Ime(ImeEvent::Preedit(
+        gui::Preedit::default().text("ni".to_owned()).cursor(Some((2, 2))),
+    )));
+    p.s.settle().expect("composing");
+    p.hold((10.0, 8.0));
+    p.finger(TouchPhase::Ended, (10.0, 8.0));
+    assert_eq!(p.menu(), None);
+    p.s.send(Input::Ime(ImeEvent::Commit("N".to_owned())));
+    p.s.settle().expect("committed");
+    let field = p.field;
+    let value = p.s.read(|| field.text());
+    assert_eq!(value.replacen('N', "", 1), "alpha beta gamma");
+}
+
+/// Failure class 3: the input goes while a finger is held on it, or while
+/// its menu is open.
+#[test]
+fn an_input_that_goes_takes_its_menu_with_it() {
+    for lifted in [false, true] {
+        let shown = Signal::new(true);
+        let there: Rc<Cell<Option<TextField>>> = Rc::default();
+        let give = Rc::clone(&there);
+        let mut p = Page::new("outer", move |page, _| {
+            let give = Rc::clone(&give);
+            page.child(gui::component::show(
+                move || shown.get(),
+                move || {
+                    let field = TextField::new("alpha beta gamma");
+                    give.set(Some(field));
+                    text_input(&field).width(200.0).height(60.0)
+                },
+            ))
+        });
+        p.hold((55.0, 30.0));
+        let field = there.get().expect("made");
+        assert_eq!(p.s.read(|| field.edit.with(|e| e.selected_text().to_owned())), "beta");
+        if lifted {
+            p.finger(TouchPhase::Ended, (55.0, 30.0));
+        }
+        let menu = p.menu();
+        assert_eq!(menu.is_some(), lifted);
+        p.s.act("it goes", move || shown.set(false));
+        p.s.settle().expect("settled");
+        if !lifted {
+            p.finger(TouchPhase::Moved, (90.0, 30.0));
+            p.finger(TouchPhase::Ended, (90.0, 30.0));
+        }
+        assert_eq!(p.menu(), None);
+        // A command kept from before does nothing.
+        if let Some(menu) = menu {
+            p.s.act("late", move || {
+                menu.select_all();
+                menu.paste();
+                menu.cut();
+            });
+            p.s.settle().expect("settled");
+        }
+        assert_eq!(p.menu(), None);
+    }
+}
+
+#[test]
+fn a_held_finger_past_the_edge_scrolls_the_input() {
+    let lines: Vec<String> = (0..40).map(|n| format!("line {n}")).collect();
+    let mut p = plain(&lines.join("\n"));
+    p.hold((10.0, 8.0));
+    p.finger(TouchPhase::Moved, (20.0, 110.0));
+    let first = p.selected().len();
+    for _ in 0..60 {
+        p.s.wait(Duration::from_millis(16));
+        p.s.settle().expect("settled");
+    }
+    let then = p.selected().len();
+    assert!(then > first + 20, "{first} then {then}");
+    p.finger(TouchPhase::Ended, (20.0, 110.0));
+    p.s.wait(Duration::from_millis(200));
+    p.s.settle().expect("settled");
+    assert_eq!(p.selected().len(), then, "it stops as the finger lifts");
+    let b = p.menu().expect("a menu").bounds();
+    assert!(b.y >= 0.0 && b.bottom() <= 60.5, "inside the input: {b:?}");
+}

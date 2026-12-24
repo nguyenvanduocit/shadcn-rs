@@ -32,7 +32,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use parley::{
-    Affinity, Alignment, AlignmentOptions, BaseDirection, BreakLines, BreakReason, BreakerState,
+    Affinity, Alignment, AlignmentOptions, BaseDirection, BoundingBox, BreakLines, BreakReason, BreakerState,
     Cursor as ParleyCursor, FontFamily as ParleyFamily, FontFeature, FontStyle, FontVariation, FontWeight, InlineBox,
     InlineBoxKind, Layout, LineHeight, LineMetrics, OverflowWrap, PositionedLayoutItem, Selection, StyleProperty,
     VerticalAlign, YieldData,
@@ -2086,6 +2086,45 @@ impl TextSystem {
         let local = s.rows.get(line).map_or(local, |r| r.parley(local));
         let cursor = ParleyCursor::from_point(&s.layout, x - s.shift, local);
         piece.start.saturating_add(cursor.index()).min(piece.end)
+    }
+
+    /// The byte range of the word at `(x, y)`, relative to the text box;
+    /// `None` away from any word.
+    pub fn word_at(
+        &mut self,
+        content: &str,
+        t: &ResolvedText,
+        width: Option<f32>,
+        x: f32,
+        y: f32,
+    ) -> Option<(usize, usize)> {
+        let display = self.cases.get(content.into(), t.case, self.frame);
+        let shown = display.as_ref().map_or(content, |d| d.content.as_str());
+        let laid = self.laid_out_whole(shown.into(), t, width);
+        let index = laid.iter().rposition(|(_, top)| *top <= y).unwrap_or(0);
+        let (piece, top) = laid.get(index)?;
+        let s = self.shaped.get(&piece.hash)?;
+        let local = y - top;
+        let row = s.rows.iter().rposition(|r| r.top <= local).or(Some(0)).and_then(|i| s.rows.get(i))?;
+        let word = Selection::word_from_point(&s.layout, x - s.shift, row.parley(local));
+        // Parley gives the nearest word for a point beside or below the text.
+        // A finger may miss a short word by half a line, not by more.
+        let miss = t.line_height / 2.0;
+        let near = |b: &BoundingBox| {
+            let (x0, x1) = (crate::convert::f64_to_f32(b.x0), crate::convert::f64_to_f32(b.x1));
+            (x0 - miss..=x1 + miss).contains(&(x - s.shift))
+        };
+        let on_row = (row.top - miss..=row.top + row.height + miss).contains(&local);
+        if !on_row || !word.geometry(&s.layout).iter().any(|(b, _)| near(b)) {
+            return None;
+        }
+        let range = word.text_range();
+        let from = piece.start.saturating_add(range.start).min(piece.end);
+        let to = piece.start.saturating_add(range.end).min(piece.end);
+        if shown.get(from..to).is_none_or(|w| w.trim().is_empty()) {
+            return None;
+        }
+        Some(display.as_ref().map_or((from, to), |d| (d.source(from, false), d.source(to, true))))
     }
 
     /// [`Self::hit`] on line cut short `c` at `x`: in the kept prefix a

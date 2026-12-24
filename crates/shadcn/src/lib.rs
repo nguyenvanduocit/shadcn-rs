@@ -720,6 +720,16 @@ pub mod tags_input;
 /// # use gui::prelude::*;
 /// # use shadcn::*;
 /// # let mut scene = gui::Scenario::measuring(|| {
+/// let view = gui::div().child(input()).child(text_menu_bar());
+/// # view
+/// # }, 480, 320, 1.0).expect("headless example");
+/// # scene.frame("example").expect("mount and draw");
+/// ```
+pub mod text_menu;
+/// ```rust
+/// # use gui::prelude::*;
+/// # use shadcn::*;
+/// # let mut scene = gui::Scenario::measuring(|| {
 /// let view = textarea().placeholder("Type your message here.");
 /// # view
 /// # }, 480, 320, 1.0).expect("headless example");
@@ -835,6 +845,7 @@ pub use switch::*;
 pub use table::*;
 pub use tabs::*;
 pub use tags_input::*;
+pub use text_menu::text_menu_bar;
 pub use textarea::*;
 pub use theme::{Colors, Scheme, Theme, ThemeHandle, install, theme, use_theme, with_theme};
 pub use toggle::*;

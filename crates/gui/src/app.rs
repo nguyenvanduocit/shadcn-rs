@@ -1218,7 +1218,7 @@ impl Pipeline {
                 let posted = crate::component::run_post();
                 #[cfg(feature = "testing")]
                 crate::testing::phase::mark("hook_settle");
-                let settled = self.input_state.settle(&self.tree);
+                let settled = self.input_state.settle(&self.tree, &mut self.text);
                 #[cfg(feature = "testing")]
                 crate::testing::phase::mark("hook_exits");
                 (

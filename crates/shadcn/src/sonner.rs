@@ -28,11 +28,9 @@ use gui::layout::engine::{Anchor, Edge, Offset};
 use gui::prelude::*;
 use gui::style::Calc;
 use gui::{Animation, Div, Easing, Element, Icon, Positioning, Properties, deferred, div, icon};
-use primitives::toast::{
-    Announcement, Hotkey, Lifetime, Sensitivity, ShowOptions, Spoken, ToastStatus, Toaster, ToasterOptions,
-};
+use primitives::toast::{Announcement, Hotkey, Sensitivity, ShowOptions, Spoken, ToastStatus, Toaster, ToasterOptions};
 
-pub use primitives::toast::ToastId;
+pub use primitives::toast::{Lifetime, ToastId};
 
 use crate::spinner::spinner;
 use crate::theme::{ColorRole, use_theme};
@@ -121,12 +119,15 @@ pub struct Toast {
     pub action: Option<ToastAction>,
     /// Optional transformation applied to the toast node.
     pub class: Option<ToastClass>,
+    /// How long it stays (sonner's `duration`); a loading one stays whatever this says.
+    pub lifetime: Lifetime,
 }
 
 impl Toast {
     setters!(
         kind: ToastKind,
         title: String,
+        lifetime: Lifetime,
     );
 }
 
@@ -140,6 +141,7 @@ impl Toast {
             description: None,
             action: None,
             class: None,
+            lifetime: Lifetime::Toaster,
         }
     }
 
@@ -205,7 +207,7 @@ impl Toast {
         }
         ShowOptions::default()
             .sensitivity(Sensitivity::Background)
-            .lifetime(Lifetime::Toaster)
+            .lifetime(self.lifetime)
             .status(match self.kind {
                 ToastKind::Loading => ToastStatus::Loading,
                 ToastKind::Success => ToastStatus::Success,
