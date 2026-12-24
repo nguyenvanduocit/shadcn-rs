@@ -216,7 +216,7 @@ impl<C: 'static> engine::Lay<C, Entry> {
     #[track_caller]
     pub fn dynamic_view<K>(&mut self, which: impl Fn() -> K + 'static, view: impl Fn(&mut Self, &K) + 'static)
     where
-        K: Clone + Eq + Debug + 'static,
+        K: crate::component::Choice,
     {
         let range = crate::component::dynamic_view(which, move |k| {
             let mut lay = Self::new();

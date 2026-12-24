@@ -16,6 +16,8 @@ enum Progress {
     Pending,
 }
 
+impl gui::component::Choice for Progress {}
+
 impl Progress {
     /// Step `index` when `current` steps are done.
     fn of(index: usize, current: usize) -> Self {

@@ -514,7 +514,7 @@ impl Rows {
                 let look = self.clone();
                 let disabled =
                     gui::Computed::new(move || flat.with(|f| row.item(f.rows()).is_none_or(|item| item.disabled)));
-                let body = gui::component::dynamic_view(
+                let body = gui::component::redraw(
                     move || flat.with(|f| row.item(f.rows()).cloned().map(ItemBody)),
                     move |body| {
                         let Some(ItemBody(item)) = body else {

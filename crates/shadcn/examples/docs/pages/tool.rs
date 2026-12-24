@@ -166,6 +166,8 @@ enum Approval {
     Denied,
 }
 
+impl gui::component::Choice for Approval {}
+
 const CLEANUP_QUESTION: &str = "Clean up the build folder.";
 const CLEANUP_REASONING: &str =
     "The build output lives in dist. Deleting it cannot be undone, so I should ask before I run the command.";

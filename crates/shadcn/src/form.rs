@@ -284,7 +284,7 @@ pub fn form_message<M>(error: impl gui::value::IntoValue<Option<String>, M>) -> 
     match error.into_value() {
         gui::value::Value::Fixed(error) => message(error.as_deref()).into_element(),
         gui::value::Value::Bound(read) => {
-            gui::component::dynamic_view(move || read(), |e| message(e.as_deref())).into_element()
+            gui::component::redraw(move || read(), |e| message(e.as_deref())).into_element()
         }
     }
 }

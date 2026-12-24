@@ -313,7 +313,7 @@ pub fn render() -> Render {
                 .text_size(move || theme.text(design.text().description).size)
                 .line_height(LineHeight::Relative(1.5))
                 .font_weight(400)
-                .child(gui::component::dynamic_view(
+                .child(gui::component::redraw(
                     move || price.with(|values| values.iter().map(f64::to_string).collect::<Vec<_>>()),
                     |range| {
                         gui::text("Set your budget range ($")

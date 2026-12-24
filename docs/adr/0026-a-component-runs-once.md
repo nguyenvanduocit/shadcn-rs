@@ -85,7 +85,7 @@ pub fn show(when: impl Fn() -> bool + 'static, view: impl Fn() -> Element + 'sta
 pub fn each<T: Clone + PartialEq + 'static, K: Clone + Eq + Hash + Debug + 'static>(
     items: impl Fn() -> Vec<T> + 'static, key: impl Fn(&T) -> K + 'static,
     view: impl Fn(Row<T, K>) -> Element + 'static) -> Each;
-pub fn dynamic_view<K: Clone + PartialEq + Debug + 'static>(
+pub fn dynamic_view<K: Choice>(
     which: impl Fn() -> K + 'static, view: impl Fn(&K) -> Element + 'static) -> Dynamic;
 
 // Under a typed container (ADR-0027), rows that take slots of their own: the same three as methods of the
@@ -234,17 +234,18 @@ are kept in signals.
 - **`show`** mounts `view` while `when` is true; `.or_else` gives the other branch. **`dynamic_view`** mounts
   `view(&k)` and replaces it when `which()` gives a `k` that is not equal. Both follow "Leaving" below.
 
-### Which view, and what it shows (D506)
+### Which view, and what it shows (D506, D511)
 
 What the engine keeps for a view (scroll offset, focus, hover, a drag) goes when the view goes. So the value that says
 *which* view shows and the data it *shows* are two things
 ([research](../research-2026-12-24-keyed-view.md)):
 
-- **`dynamic_view(which, view)`** chooses a view.
-- **`keyed(value, key, view)`** shows data in a view that stays: an `each` of at most one row. `view` runs once per key
-  and reads the data from its `Row`. `None` unmounts it. The key is a `Choice`: a type that names something (`bool`,
-  integers, `char`, strings, `Option` and tuples of those, an app's enum by an `impl`). Collections and shared pointers
-  are none, and the compiler's message names the calls to use.
+- **`dynamic_view(which, view)`** chooses a view, by a `Choice`: a type that names something (`bool`, integers, `char`,
+  strings, `Option` and tuples of those, an app's enum by an `impl`). Collections and shared pointers are none, and the
+  compiler's message names the calls to use. `present`, `Lay::dynamic_view`, a popover's `anchor_by` and a navigation
+  item's `content_view` choose the same way.
+- **`keyed(value, key, view)`** shows data in a view that stays: an `each` of at most one row. `view` runs once per key,
+  a `Choice` too, and reads the data from its `Row`. `None` unmounts it.
 - **`redraw(value, view)`** throws its view away for every new value: for a small piece made whole from its data. When
   the old view held a scrolled container, the focus or a drag, the window's next frame report says so
   (`FrameReport::lost_state`, `component/lost.rs`), in every build, as the view is replaced and not as its exit ends.

@@ -38,6 +38,8 @@ pub enum Route {
     Page(usize),
 }
 
+impl gui::component::Choice for Route {}
+
 /// The pages and their order.
 pub struct Catalog {
     /// One per [`pages::ALL`], at its index.

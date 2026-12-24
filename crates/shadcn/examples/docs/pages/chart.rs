@@ -61,7 +61,7 @@ fn themed_artwork<const N: usize>(
     draw: impl Fn(&[ChartSeries]) -> gui::Div + 'static,
 ) -> gui::Element {
     let theme = shadcn::use_theme();
-    gui::component::dynamic_view(
+    gui::component::redraw(
         move || {
             roles.map(|role| {
                 let c = theme.color(role);

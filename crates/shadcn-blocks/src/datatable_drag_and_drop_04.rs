@@ -143,6 +143,12 @@ struct Drag {
     target: Option<Line>,
 }
 
+/// The names the assignee menu lists. A menu's rows are fixed when it is made, so other names are another menu.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Names(BTreeSet<String>);
+
+impl gui::component::Choice for Names {}
+
 #[derive(Clone, Copy)]
 struct Board {
     tasks: Signal<Vec<Task>>,
@@ -378,16 +384,10 @@ impl Board {
 
         let assignees = gui::component::dynamic_view(
             move || {
-                self.tasks.with(|tasks| {
-                    tasks
-                        .iter()
-                        .map(|task| task.assignee.clone())
-                        .collect::<BTreeSet<_>>()
-                        .into_iter()
-                        .collect::<Vec<_>>()
-                })
+                self.tasks
+                    .with(|tasks| Names(tasks.iter().map(|task| task.assignee.clone()).collect()))
             },
-            move |names| {
+            move |Names(names)| {
                 let options = names.iter().cloned().map(|name| {
                     let checked_name = name.clone();
                     dropdown_menu_checkbox_item(&name, false)

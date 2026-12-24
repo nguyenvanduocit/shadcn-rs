@@ -94,7 +94,7 @@ impl Chat {
             |m| m.id.clone(),
             move |row| {
                 let render = render.clone();
-                gui::component::dynamic_view(move || (row.item(), busy.get()), move |(m, _)| render(m))
+                gui::component::redraw(move || (row.item(), busy.get()), move |(m, _)| render(m))
             },
         )
         .into_element()

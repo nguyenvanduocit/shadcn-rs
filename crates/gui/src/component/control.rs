@@ -241,7 +241,7 @@ pub fn show<E: IntoElement>(when: impl Fn() -> bool + 'static, view: impl Fn() -
     }
 }
 
-/// What may say *which* view shows (the key of [`keyed`]): a small value
+/// What may say *which* view shows (to [`dynamic_view`] or [`keyed`]): a value
 /// that names something and is equal only to itself. A view goes with its
 /// scroll offset, focus and drags when its choice changes, so data has no
 /// place here: collections and shared pointers are not choices.
@@ -310,18 +310,17 @@ impl IntoElement for Dynamic {
 /// by the node alone.
 ///
 /// The value says which view shows, and the old one's scroll offset, focus
-/// and drags go with it. Data shown by a view that stays goes to [`keyed`].
-///
-/// `K` is `Eq`, as a key of [`each`] is:
+/// and drags go with it. Data shown by a view that stays goes to [`keyed`],
+/// so data does not compile here ([`Choice`]):
 ///
 /// ```compile_fail,E0277
 /// use gui::component::dynamic_view;
-/// let _ = dynamic_view(|| 0.5_f32, |_| gui::text("half"));
+/// let _ = dynamic_view(|| vec![1], |rows| gui::text(format!("{rows:?}")));
 /// ```
 #[track_caller]
 pub fn dynamic_view<K, E>(which: impl Fn() -> K + 'static, view: impl Fn(&K) -> E + 'static) -> Dynamic
 where
-    K: Clone + Eq + Debug + 'static,
+    K: Choice,
     E: IntoElement,
 {
     chosen("dynamic_view", Location::caller(), which, view)

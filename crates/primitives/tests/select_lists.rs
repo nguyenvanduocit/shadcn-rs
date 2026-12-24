@@ -871,7 +871,7 @@ fn placed_select(props: PlacedProps) -> Element {
             let list = if aligned {
                 list
             } else {
-                list.child(gui::component::dynamic_view(
+                list.child(gui::component::redraw(
                     move || {
                         placed.with(|p| {
                             p.as_ref()

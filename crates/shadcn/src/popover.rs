@@ -144,7 +144,7 @@ impl PopoverRoot {
     }
 
     /// Replace the explicit anchor when its key changes while retaining the panel.
-    pub fn anchor_by<K: Clone + Eq + std::fmt::Debug + 'static>(
+    pub fn anchor_by<K: gui::component::Choice>(
         mut self,
         key: impl Fn() -> K + 'static,
         anchor: impl Fn(&K) -> Div + 'static,

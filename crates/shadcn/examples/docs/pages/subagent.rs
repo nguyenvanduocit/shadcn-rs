@@ -142,7 +142,8 @@ impl Research {
         self.script.play(steps);
     }
 
-    fn row(&self, agent: Agent) -> Div {
+    /// The subagent's line, and once it is past `started`, its commands under it as they come.
+    fn row(&self, started: bool) -> Div {
         let current = self.agent;
         let script = self.script.clone();
         let status = move || {
@@ -168,7 +169,7 @@ impl Research {
             };
             line(state, mark(state), &format!("{verb} the research subagent"))
         });
-        if agent == Agent::Started {
+        if started {
             return trace().child(head);
         }
         let ran = move || match current.get() {
@@ -250,8 +251,8 @@ impl Research {
                     let rows = rows.clone();
                     assistant_turn([
                         gui::component::dynamic_view(
-                            move || agent.get(),
-                            move |current| current.map_or(Element::Empty, |a| rows.row(a).into_element()),
+                            move || agent.get().map(|a| a == Agent::Started),
+                            move |started| started.map_or(Element::Empty, |s| rows.row(s).into_element()),
                         )
                         .into_element(),
                         super::thread::said_bound(move || answer.get()),

@@ -27,6 +27,8 @@ pub enum TraceStatus {
     Pending,
 }
 
+impl gui::component::Choice for TraceStatus {}
+
 /// A column of steps.
 #[must_use]
 pub fn trace() -> Div {

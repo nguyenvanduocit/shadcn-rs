@@ -17,9 +17,7 @@
 //!   focus scope and dismissal) is a part of the page, not of the window:
 //!   Escape reaches it only while focus is inside it (ADR-0024's Escape).
 
-use std::fmt::Debug;
-
-use super::control::dynamic_view;
+use super::control::{Choice, dynamic_view};
 use crate::element::{Div, IntoElement, div};
 use crate::style::{Display, FlexDirection, Position, pct};
 use crate::styled::Styled;
@@ -36,7 +34,7 @@ pub fn present<K, E>(
     view: impl Fn(&K) -> E + 'static,
 ) -> Div
 where
-    K: Clone + Eq + Debug + 'static,
+    K: Choice,
     E: IntoElement,
 {
     let presenting = {

@@ -386,6 +386,8 @@ struct LabelCase {
     observe_label: Option<bool>,
 }
 
+impl gui::component::Choice for LabelCase {}
+
 struct ClickScene {
     scenario: Scenario,
     case: Signal<LabelCase>,

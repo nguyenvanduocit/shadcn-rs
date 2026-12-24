@@ -4835,7 +4835,7 @@ mod tests {
                 move || {
                     div()
                         .child(div().track_focus(reset).height(12.0))
-                        .child(crate::component::dynamic_view(
+                        .child(crate::component::redraw(
                             move || order.get(),
                             move |keys| {
                                 keys.iter()

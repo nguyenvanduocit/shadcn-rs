@@ -143,6 +143,8 @@ enum Step {
     Failed,
 }
 
+impl gui::component::Choice for Step {}
+
 #[derive(Clone, Debug, PartialEq)]
 struct Turn {
     reset: Option<Step>,

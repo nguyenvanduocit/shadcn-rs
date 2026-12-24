@@ -61,6 +61,8 @@ pub enum CalendarLayout {
     YearOnly,
 }
 
+impl gui::component::Choice for CalendarLayout {}
+
 type HeadingBuilder = Rc<dyn for<'s> Fn(CalendarHeadingCx<'s>) -> Div>;
 
 /// Stores heading and focus options for single-date selection.

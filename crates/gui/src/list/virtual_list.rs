@@ -1435,6 +1435,9 @@ impl EndJump {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ListState(SlabId);
 
+/// It names the list whose rows show.
+impl crate::component::Choice for ListState {}
+
 impl fmt::Debug for ListState {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         // Quiet: a disposed list prints as one, it is no bug to print it.

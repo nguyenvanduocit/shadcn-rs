@@ -2877,6 +2877,8 @@ fn navigation_with_viewport() -> (
 
     impl Eq for PanelItem {}
 
+    impl gui::component::Choice for PanelItem {}
+
     let value = Signal::new(None);
     let triggers = Signal::new(Vec::new());
     let links = [(); 4].map(|()| FocusHandle::new());

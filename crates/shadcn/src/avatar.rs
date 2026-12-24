@@ -1,7 +1,7 @@
 //! Avatar shows a decoded picture, or its fallback while the picture is missing.
 use std::time::Duration;
 
-use gui::component::{dynamic_view, once, show};
+use gui::component::{once, redraw, show};
 use gui::layout::engine::typed::{Anchor, Edge, Offset};
 use gui::prelude::*;
 use gui::{Div, Element, IconElement, Image, ImageSource, div, image, row, stack};
@@ -113,7 +113,7 @@ impl AvatarParts<'_> {
                     return Element::Empty;
                 };
                 let part = avatar.image(load, on_status);
-                dynamic_view(
+                redraw(
                     move || Picture(part.source()),
                     move |key| {
                         key.0.clone().map(|source| {

@@ -64,6 +64,8 @@ pub enum StepState {
     Inactive,
 }
 
+impl gui::component::Choice for StepState {}
+
 /// The state of `step` while `current` is the current one, `completed`
 /// its item's own flag.
 #[must_use]

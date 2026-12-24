@@ -9,10 +9,9 @@
 //! closes the active panel. The primitive owns hover timing and dismissal.
 
 use std::collections::BTreeMap;
-use std::fmt::Debug;
 use std::rc::Rc;
 
-use gui::component::{dynamic_view, once, show};
+use gui::component::{Choice, dynamic_view, once, show};
 use gui::prelude::*;
 use gui::style::Calc;
 use gui::{
@@ -169,7 +168,7 @@ impl NavigationItem {
     }
 
     /// Replace this item's complete panel when its content key changes.
-    pub fn content_view<K: Clone + Eq + Debug + 'static>(
+    pub fn content_view<K: Choice>(
         self,
         which: impl Fn() -> K + Clone + 'static,
         content: impl Fn(&K) -> NavigationContent + Clone + 'static,

@@ -491,7 +491,7 @@ impl FieldDescription {
             let (prefix, links) = words();
             el.child(paragraph(&prefix, &links))
         } else {
-            el.child(gui::component::dynamic_view(words, move |(prefix, links)| {
+            el.child(gui::component::redraw(words, move |(prefix, links)| {
                 paragraph(prefix, links)
             }))
         }
@@ -634,7 +634,7 @@ impl FieldError {
         match self.0.0 {
             gui::value::Value::Fixed(errors) => error_list(errors).into_element(),
             gui::value::Value::Bound(read) => {
-                gui::component::dynamic_view(move || read(), |errors| error_list(errors.clone())).into_element()
+                gui::component::redraw(move || read(), |errors| error_list(errors.clone())).into_element()
             }
         }
     }

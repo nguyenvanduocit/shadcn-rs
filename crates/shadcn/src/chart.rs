@@ -111,6 +111,8 @@ struct PlotShape {
     crosshair: bool,
 }
 
+impl gui::component::Choice for PlotShape {}
+
 impl ChartXy {
     fn kind(&self) -> MarkKind {
         match self.mark {
@@ -640,7 +642,7 @@ fn xy(
             (!indices.is_empty()).then_some((i, indices, c.crosshair?))
         })
     };
-    let dots = dynamic_view(hovered, move |hit| {
+    let dots = gui::component::redraw(hovered, move |hit| {
         hit.as_ref().map(|(i, indices, _)| {
             let i = *i;
             let ys = Computed::new(move || g.with(|g| g.dot_positions(i)));
@@ -669,7 +671,7 @@ fn xy(
                 }))
         })
     });
-    let tooltip = dynamic_view(hovered, move |hit| {
+    let tooltip = gui::component::redraw(hovered, move |hit| {
         hit.as_ref()
             .map(|(i, series, crosshair)| category(g, chart, *i, series, *crosshair))
     });
