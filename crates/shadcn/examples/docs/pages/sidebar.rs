@@ -577,6 +577,7 @@ pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {
     s.frame("collapsed to icons")?;
     let (x, y) = centre(s, Some("Models"), "sidebar-menu-button")?;
     s.hover(x, y);
+    s.wait(std::time::Duration::from_millis(500));
     s.frame("collapsed tooltip")?;
     s.shortcut(
         'b',

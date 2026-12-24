@@ -55,11 +55,11 @@
 //!   disabled when a step could not give a larger (smaller) value; with no
 //!   value both are enabled (`NumberFieldRoot.vue:106-117`). Assistive
 //!   technology's press steps once.
-//! - **Wheel** ([`NumberConfig::wheel`], `NumberFieldInput.vue:69-89`): on
-//!   the focused input only, one step per event whatever its size, none
-//!   when it moves more across than up or down; down steps up unless
-//!   inverted. Consumed then (read-only too, stepping nothing); otherwise
-//!   it scrolls what is under the field.
+//! - **Wheel** ([`NumberConfig::wheel`], `NumberFieldInput.vue:69-89`): it
+//!   scrolls what is under the field, as over a native one, unless the
+//!   field asks for steps: then on the focused input only, one step per
+//!   event whatever its size, none when it moves more across than up or
+//!   down. Consumed then (read-only too, stepping nothing).
 //! - **ARIA.** The root is a `group`; the input a `spinbutton` with the raw
 //!   value (none while empty) and the bounds (none told without one),
 //!   described as a "Number
@@ -176,10 +176,11 @@ impl Default for NumberNames {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 #[non_exhaustive]
 pub enum WheelSteps {
-    /// It scrolls past the field.
+    /// It scrolls past the field: a trackpad's flick sends dozens of events,
+    /// each a step the user did not mean.
+    #[default]
     Off,
     /// A turn down (towards the user) steps up, as reka's.
-    #[default]
     DownIncreases,
     /// A turn down steps down (`invertWheelChange`).
     DownDecreases,
@@ -206,7 +207,8 @@ impl WheelSteps {
 /// cancelled, logical pixels (`NumberField/utils.ts:10`).
 pub const TOUCH_TOLERANCE: f32 = gui::gesture::SLOP;
 
-/// A number field's settings (reka's props; defaults as reka's).
+/// A number field's settings (reka's props; defaults as reka's, but the
+/// wheel's).
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct NumberConfig {
@@ -227,7 +229,7 @@ pub struct NumberConfig {
     /// What a step from no value starts at (`startingValue`; none: min, or 0).
     pub start: Option<f64>,
     /// What the wheel does on the focused input (`disableWheelChange`,
-    /// `invertWheelChange`; down steps up by default).
+    /// `invertWheelChange`; it scrolls past by default).
     pub wheel: WheelSteps,
     /// Determines how the field displays and parses its value.
     pub format: NumberFormat,
@@ -267,7 +269,7 @@ impl Default for NumberConfig {
             keep_unparsable: false,
             focus_on_change: true,
             start: None,
-            wheel: WheelSteps::DownIncreases,
+            wheel: WheelSteps::Off,
             format: NumberFormat::default(),
             availability: Availability::Enabled,
             read_only: false,

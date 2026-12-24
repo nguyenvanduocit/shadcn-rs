@@ -321,6 +321,7 @@ pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {
     s.frame("suggestion toasts")?;
     let (x, y) = s.locate("Yes, removed it from the registry.")?;
     s.hover(x + 80.0, y + 40.0);
+    s.wait(std::time::Duration::from_millis(500));
     s.frame("read receipt tooltip")?;
     Ok(())
 }

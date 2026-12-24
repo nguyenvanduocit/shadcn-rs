@@ -342,9 +342,9 @@ held back by its group's limit, an unbounded field) and each module's unit tests
    (`REPEAT_AFTER`, `REPEAT_EVERY`, reka's), and lets go at the end of the range; the click after a press steps no
    more, and AT's press steps once. A touch or pen steps nothing as it goes down: its tap steps once on release,
    held still 400 ms it steps and repeats, moved past 10 px (`TOUCH_TOLERANCE`, the engine's `gesture::SLOP`) or
-   cancelled by the platform it stops, and a long hold opens no context menu. The wheel steps the focused input
-   once per event (down steps up; `WheelSteps` turns it off or inverts it), not when it moves more across than up
-   or down; an idle field passes the wheel on, so a page scrolls under it. With no bound, none is told to AT.
+   cancelled by the platform it stops, and a long hold opens no context menu. The wheel scrolls
+   past the field unless `WheelSteps` asks for steps (D508); then it steps the focused input once per event, not
+   when it moves more across than up or down, and an idle field passes it on. With no bound, none is told to AT.
 7. **NumberFormat** (`primitives::number_format`) is `Intl.NumberFormat` by CLDR, through ICU4X: separators,
    digits of the locale's numbering system, group sizes and signs from `icu_decimal`; the percent, currency (by
    its ISO code, accounting or not, with the currency's own decimals) and unit patterns from `icu_experimental`'s
@@ -468,7 +468,7 @@ Tests: `crates/primitives/tests/overlays.rs` (behaviour and seven AT snapshots) 
    - A press on the trigger closes it (`closing_trigger`), and so does a click. Content over another trigger
      closes it.
    - A tooltip outside any provider uses the window's (`TooltipProvider::window`), where reka throws. shadcn's
-     window provider has its 0 ms delay.
+     tooltips wait 500 ms and open on focus from the keyboard only (D508).
    - The content node itself is the `tooltip`, and the trigger is described by it. reka also renders a visually
      hidden copy for this, which gui does not need.
 7. **Drawer** (reka's vaul port).

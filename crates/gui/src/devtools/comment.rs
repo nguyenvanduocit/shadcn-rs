@@ -339,6 +339,8 @@ impl Comments {
         Some(ImeTarget {
             field: d.field.id(),
             area: d.area?,
+            composes: true,
+            run: 0,
         })
     }
 

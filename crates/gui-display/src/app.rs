@@ -58,6 +58,14 @@ pub fn double_click_time() -> Option<std::time::Duration> {
     }
 }
 
+/// Tell the input method to let go of what it is composing, on the main
+/// thread (macOS: `NSTextInputContext.discardMarkedText`): the app typed or
+/// dropped it itself. Nothing elsewhere.
+pub fn discard_marked_text() {
+    #[cfg(target_os = "macos")]
+    crate::macos::discard_marked_text();
+}
+
 /// Play the device's tick for a selection that changed (iOS:
 /// `UISelectionFeedbackGenerator`), on the main thread. Nothing elsewhere.
 pub fn selection_haptic() {

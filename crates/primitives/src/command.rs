@@ -970,8 +970,10 @@ impl Command {
         let (list, mut picked, hovered) = (list.clone(), item.clone(), item.value.clone());
         picked.disabled = false;
         let flat = list.flat;
-        d.on_hover(move |inside| {
-            if inside && !disabled.get_untracked() {
+        // As the mouse moves: a row that comes under one at rest is not
+        // chosen by it.
+        d.on_pointer_move(move |_| {
+            if !disabled.get_untracked() {
                 let rows = flat.get_untracked();
                 // Found by its place, never by a walk of a million rows.
                 let at = rows

@@ -3126,6 +3126,35 @@ fn a_command_walks_a_virtual_list_by_data_and_picks() {
     assert_eq!(picked.borrow().len(), 1, "nothing to pick");
 }
 
+/// A mouse at rest chooses nothing: the rows that come under it as the user
+/// types leave the highlight, and Enter, to the first.
+#[test]
+fn rows_that_come_under_a_resting_mouse_are_not_highlighted() {
+    #[expect(clippy::disallowed_types, reason = "test-local state read back by the fixture")]
+    let picked: Rc<RefCell<Vec<String>>> = Rc::default();
+    let (mut s, cmd, search) = command_scenario(Rc::clone(&picked));
+    s.act("focus", || search.focus.focus());
+    let over = |s: &mut Scenario, y: f32| {
+        s.send(gui::window::Input::PointerMoved { x: 50.0, y });
+        s.settle().expect("settled");
+    };
+    over(&mut s, 135.0);
+    typed(&mut s, "number 1");
+    let second = s.locate("number 10").expect("the row").1;
+    assert!((second - 135.0).abs() < 13.0, "it is under the mouse: {second}");
+    assert_eq!(cmd.highlighted().as_deref(), Some("number 1"));
+    over(&mut s, 137.0);
+    assert_eq!(cmd.highlighted().as_deref(), Some("number 10"), "it moved");
+    // Back to the keys, then the mouse again, within the same row.
+    plain(&mut s, NamedKey::ArrowDown);
+    assert_eq!(cmd.highlighted().as_deref(), Some("number 11"));
+    over(&mut s, 135.0);
+    assert_eq!(cmd.highlighted().as_deref(), Some("number 10"));
+    typed(&mut s, "2");
+    plain(&mut s, NamedKey::Enter);
+    assert_eq!(*picked.borrow(), ["number 12"]);
+}
+
 #[test]
 fn a_composing_input_method_keeps_the_command_keys() {
     #[expect(clippy::disallowed_types, reason = "test-local state read back by the fixture")]

@@ -1264,6 +1264,8 @@ pub struct InputState {
     ime_text: Option<ImeText>,
     /// Where an input method was last told to type ([`Self::ime_target`]).
     ime_told: Option<ImeTarget>,
+    /// [`ImeTarget::run`].
+    ime_run: u64,
     /// The scroll container the wheel's gesture under way latched to, by
     /// the compositor's rules ([`crate::compositor::WheelGesture`]); a
     /// contact's pan keeps its own ([`Pointer::latch`]).
@@ -1420,6 +1422,12 @@ pub struct ImeTarget {
     pub field: FocusId,
     /// Composition or caret bounds in window coordinates for positioning the candidate window.
     pub area: Bounds,
+    /// Whether it takes composed text. A password takes only keys: it gets
+    /// no input method, but a phone's keyboard comes up for it all the same.
+    pub composes: bool,
+    /// Counts the compositions the app ended itself ([`InputState::finish_composition`]):
+    /// the input method starts afresh when it is another.
+    pub(crate) run: u64,
 }
 
 /// Identity to revalidate after a click or focus callback changes the frame.
@@ -2801,6 +2809,7 @@ impl InputState {
                 .is_some_and(|span| span.mark.is_some())
                 && frame.behaviour(i).is_some_and(|b| b.handlers.click.is_some())
         });
+        self.finish_composition();
         self.apply_press_focus(frame, &chain);
         let Some(p) = self.pointers.iter_mut().find(|p| p.id == id) else {
             return out;
@@ -3214,11 +3223,7 @@ impl InputState {
         self.leave_area(None);
         // What is being composed is typed: the menu is for a selection, and
         // a composition stands in for one. The value is then the text shown.
-        let composed = field.edit.with_untracked(|e| e.preedit().map(|p| p.text.clone()));
-        if let Some(typed) = &composed {
-            field.edit.update(|e| e.commit(typed));
-            self.composing = None;
-        }
+        self.finish_composition();
         let shown = self.shown(frame);
         let (x, y) = shown.to_node(i, at);
         let mut line = None;
@@ -3239,11 +3244,9 @@ impl InputState {
                 ));
             }
             let value = |at| {
-                if composed.is_some() {
-                    at
-                } else {
-                    field.edit.with_untracked(|e| f.offsets.value_offset(e.text(), at))
-                }
+                field
+                    .edit
+                    .with_untracked(|e| offsets_now(e, &f).value_offset(e.text(), at))
             };
             let hit = value(hit);
             let (from, to) = field.edit.with_untracked(crate::edit::TextEdit::selection);
@@ -5116,7 +5119,11 @@ impl InputState {
         );
         let content = shown.content.as_ref();
         let at = text.place_in(content.into(), &it.t, it.width, x - it.origin.0, y - it.origin.1);
-        Some(field.edit.with_untracked(|e| value_place(e, shown.offsets, at)))
+        Some(
+            field
+                .edit
+                .with_untracked(|e| value_place(e, offsets_now(e, &shown), at)),
+        )
     }
 
     // For unit fixtures with an already laid-out frame. Production keys
@@ -5528,10 +5535,10 @@ impl InputState {
         Outcome::by(format!("ime -> edit {}", label(frame, i)))
     }
 
-    /// Where an input method may type now: the focused input's caret when
-    /// that input takes composed text. A composition left in an input that
-    /// lost focus is dropped, as a browser ends it on blur. While a contact
-    /// is held on an input that took focus by it, the answer stays the last
+    /// Where the user types now: the focused input's caret, unless it is
+    /// read-only ([`ImeTarget::composes`] says whether an input method may
+    /// type there, or only keys). A composition left in an input that
+    /// lost focus is typed there. While a contact is held on an input that took focus by it, the answer stays the last
     /// one: a phone's keyboard comes up as the finger lifts, not under it,
     /// where it would move the text being selected.
     pub fn ime_target(&mut self, frame: &Frame, text: &mut TextSystem) -> Option<ImeTarget> {
@@ -5545,13 +5552,11 @@ impl InputState {
 
     fn ime_target_now(&mut self, frame: &Frame, text: &mut TextSystem) -> Option<ImeTarget> {
         let focused = focus::focused();
-        // A field gone (its scope disposed) is dropped, never touched.
-        if let Some(field) = self
+        if self
             .composing
-            .take_if(|f| !f.is_alive() || Some(f.focus.id()) != focused)
-            && field.is_alive()
+            .is_some_and(|f| !f.is_alive() || Some(f.focus.id()) != focused)
         {
-            field.edit.update(crate::edit::TextEdit::end_composition);
+            self.finish_composition();
         }
         if self.layers.takes_keys().is_some() {
             return None;
@@ -5569,11 +5574,17 @@ impl InputState {
                 Some(f) => shown.rect_on_screen(at, f(shown.bounds(at))),
                 None => shown.rect_on_screen(i, shown.bounds(i)),
             };
-            return Some(ImeTarget { field: id, area });
+            return Some(ImeTarget {
+                field: id,
+                area,
+                composes: true,
+                run: self.ime_run,
+            });
         };
-        if !mode.composes() {
+        if mode.read_only {
             return None;
         }
+        let composes = mode.composes();
         // The caret the frame on screen shows, in its text as it shows it,
         // scrolled as it shows (the compositor's scroll included): the
         // candidate window goes where the caret is drawn, and moves when a
@@ -5581,7 +5592,12 @@ impl InputState {
         // which showed none of its text, has it by the field's box.
         let Some(field) = shown.field(i) else {
             let area = shown.rect_on_screen(i, shown.bounds(i));
-            return Some(ImeTarget { field: id, area });
+            return Some(ImeTarget {
+                field: id,
+                area,
+                composes,
+                run: self.ime_run,
+            });
         };
         let area = field.area;
         // What its text alone decides (where the text sits in the box,
@@ -5619,7 +5635,25 @@ impl InputState {
         Some(ImeTarget {
             field: id,
             area: shown.rect_on_screen(i, laid),
+            composes,
+            run: self.ime_run,
         })
+    }
+
+    /// Type what is being composed, where it stands: the user pressed
+    /// somewhere, or focus left the input. The input method lets go of it
+    /// too ([`ImeTarget::run`]).
+    fn finish_composition(&mut self) {
+        // A field gone (its scope disposed) is dropped, never touched.
+        let Some(field) = self.composing.take().filter(|f| f.is_alive()) else {
+            return;
+        };
+        if field.edit.with_untracked(|e| e.preedit().is_some()) {
+            field.edit.update(|e| {
+                e.finish_composition();
+            });
+            self.ime_run = self.ime_run.wrapping_add(1);
+        }
     }
 
     /// The nearest `on_ime` of the focused node `i` (itself first).
@@ -5637,7 +5671,18 @@ impl InputState {
         };
         focus::set_focus(Some(id), true);
         self.state.focused = Some(id);
-        let at = focused_node(frame, id).map(|i| label(frame, i)).unwrap_or_default();
+        let node = focused_node(frame, id);
+        // Tab into a field of one line selects its text, to be typed over.
+        if let Some(i) = node
+            && Self::input_mode(frame, i).is_some_and(|(_, multiline)| !multiline)
+            && let Some(field) = frame.behaviour(i).and_then(|b| b.field)
+            && field
+                .edit
+                .with_untracked(|e| e.anchor != 0 || e.caret != e.text().len())
+        {
+            field.edit.update(crate::edit::TextEdit::select_all);
+        }
+        let at = node.map(|i| label(frame, i)).unwrap_or_default();
         Outcome::by(format!("tab -> focus {at}"))
     }
 
@@ -5667,6 +5712,8 @@ impl InputState {
     fn edit(&mut self, frame: &Frame, text: &mut TextSystem, i: usize, ev: &KeyEvent) -> Option<Outcome> {
         let field = frame.behaviour(i).and_then(|b| b.field)?;
         let (content, t, area, caret_at, mode, multiline) = Self::input_geometry(frame, i)?;
+        let named = control_key(ev).and_then(|c| named_by_control(ev, c));
+        let ev = named.as_ref().unwrap_or(ev);
         let shift = ev.modifiers.shift;
         if mode.read_only && Self::changes_value(ev, multiline) {
             return None;
@@ -5742,6 +5789,14 @@ impl InputState {
                 Key::Named(NamedKey::ArrowUp) if multiline => EditOp::Place(to(Step::Up), shift),
                 Key::Named(NamedKey::ArrowDown) if multiline => EditOp::Place(to(Step::Down), shift),
                 Key::Named(NamedKey::Enter) if multiline => EditOp::Insert(Cow::Borrowed("\n")),
+                _ if control_key(ev) == Some('a') => EditOp::Place(e.paragraph().0, shift),
+                _ if control_key(ev) == Some('e') => EditOp::Place(e.paragraph().1, shift),
+                _ if control_key(ev) == Some('k') && e.has_selection() => EditOp::Insert(Cow::Borrowed("")),
+                _ if control_key(ev) == Some('k') => {
+                    let end = e.paragraph().1;
+                    // At the end of its paragraph, the line break goes.
+                    EditOp::DeleteTo(if end == e.caret { to(Step::DeleteForward) } else { end })
+                }
                 Key::Character(c) if ev.modifiers.primary() && c.eq_ignore_ascii_case("a") => EditOp::SelectAll,
                 Key::Character(c) if ev.modifiers.primary() && c.eq_ignore_ascii_case("c") => {
                     copies = Some(false);
@@ -5806,7 +5861,7 @@ impl InputState {
             Key::Character(c) if ev.modifiers.primary() => {
                 c.eq_ignore_ascii_case("x") || c.eq_ignore_ascii_case("v") || undoes(ev).is_some()
             }
-            _ => typed(ev).is_some(),
+            _ => typed(ev).is_some() || control_key(ev) == Some('k'),
         }
     }
 }
@@ -5817,7 +5872,58 @@ fn moves_back(ev: &KeyEvent) -> Option<bool> {
     match ev.key {
         Key::Named(NamedKey::ArrowLeft | NamedKey::ArrowUp | NamedKey::Home) => Some(true),
         Key::Named(NamedKey::ArrowRight | NamedKey::ArrowDown | NamedKey::End) => Some(false),
-        _ => None,
+        _ => match control_key(ev)? {
+            'a' => Some(true),
+            'e' => Some(false),
+            _ => None,
+        },
+    }
+}
+
+/// The letter `ev` types with Control alone (and Shift) held on a Mac, in
+/// lowercase: the editing keys every text field has there, as AppKit's
+/// `StandardKeyBinding.dict` lists them.
+fn control_key(ev: &KeyEvent) -> Option<char> {
+    let m = ev.modifiers;
+    if !cfg!(target_os = "macos") || !m.control || m.command || m.alt {
+        return None;
+    }
+    let Key::Character(c) = &ev.key else { return None };
+    let mut chars = c.chars();
+    let one = chars.next().filter(|_| chars.next().is_none())?;
+    Some(one.to_ascii_lowercase())
+}
+
+/// The key that does what Control and `c` do (⌃B is the left arrow), if one
+/// does.
+fn named_by_control(ev: &KeyEvent, c: char) -> Option<KeyEvent> {
+    let key = match c {
+        'b' => NamedKey::ArrowLeft,
+        'f' => NamedKey::ArrowRight,
+        'p' => NamedKey::ArrowUp,
+        'n' => NamedKey::ArrowDown,
+        'h' => NamedKey::Backspace,
+        'd' => NamedKey::Delete,
+        _ => return None,
+    };
+    Some(KeyEvent {
+        key: Key::Named(key),
+        text: None,
+        modifiers: Modifiers {
+            control: false,
+            ..ev.modifiers
+        },
+        ..ev.clone()
+    })
+}
+
+/// How an offset in what `shown` shows falls in the value now: a composition
+/// it showed and that was typed since is the value's own text.
+fn offsets_now(e: &crate::edit::TextEdit, shown: &ShownField) -> crate::edit::Offsets {
+    use crate::edit::Offsets;
+    match shown.offsets {
+        Offsets::Composed { .. } if e.preedit().is_none() && e.text() == &*shown.content => Offsets::Plain,
+        offsets => offsets,
     }
 }
 
@@ -10059,9 +10165,9 @@ mod tests {
         assert_eq!(
             field.edit.with(|e| e.preedit().cloned()),
             None,
-            "focus leaving drops the composition"
+            "focus leaving ends the composition"
         );
-        assert_eq!(field.text(), "xin chào việt");
+        assert_eq!(field.text(), "xin chào việtnam", "typed where it was");
     }
 
     /// The focus rules settle a frame once (by its epoch and change count):

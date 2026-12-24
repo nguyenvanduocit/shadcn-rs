@@ -156,6 +156,212 @@ fn class_10_switch_ends_composition_with_original_selection() {
     }
 }
 
+/// Typing Vietnamese composes nearly always: whatever the user does next,
+/// what is composed is typed where it stands, once.
+#[test]
+fn what_is_composed_is_typed_where_it_stands_by_a_press_or_a_move_of_focus() {
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Then {
+        ClickBefore,
+        ClickOther,
+        ClickButton,
+        Tab,
+        TapBefore,
+    }
+    use Then::{ClickBefore, ClickButton, ClickOther, Tab, TapBefore};
+    for then in [ClickBefore, ClickOther, ClickButton, Tab, TapBefore] {
+        // Something selected takes the composition's place.
+        for (from, before) in [(7, "toi la "), (4, "toi ")] {
+            let (field, other) = (TextField::new("toi la "), TextField::new("other"));
+            let mut s = Scenario::measuring(
+                move || {
+                    div()
+                        .child(text_input(&field).width(200.0).height(20.0))
+                        .child(text_input(&other).width(200.0).height(20.0))
+                        .child(div().width(200.0).height(20.0).on_click(|_| {}))
+                        .into_element()
+                },
+                300,
+                100,
+                1.0,
+            )
+            .expect("scenario");
+            s.settle().expect("mount");
+            s.act("caret", || {
+                field.focus.focus();
+                field.edit.update(|e| {
+                    e.place(from, false);
+                    e.place(7, true);
+                });
+            });
+            s.settle().expect("focused");
+            s.compose("việt");
+            s.settle().expect("composing");
+            let run = s.ime_target().expect("a target");
+            match then {
+                ClickBefore => {
+                    s.click(1.0, 10.0);
+                }
+                ClickOther => {
+                    s.click(1.0, 30.0);
+                }
+                ClickButton => {
+                    s.click(1.0, 50.0);
+                }
+                Tab => {
+                    s.press(gui::NamedKey::Tab, gui::Modifiers::default());
+                }
+                TapBefore => {
+                    for phase in [gui::TouchPhase::Started, gui::TouchPhase::Ended] {
+                        s.send(gui::window::Input::Touch(gui::TouchEvent::for_test(
+                            1,
+                            gui::PointerKind::Touch,
+                            phase,
+                            1.0,
+                            10.0,
+                        )));
+                    }
+                }
+            }
+            s.settle().expect("settled");
+            let now = s.ime_target();
+            let (value, caret, composing) = s.read(|| {
+                field
+                    .edit
+                    .with(|e| (e.text().to_owned(), e.caret, e.preedit().is_some()))
+            });
+            assert_eq!(value, format!("{before}việt"), "{then:?}");
+            assert!(!composing, "{then:?}");
+            if matches!(then, ClickBefore | TapBefore) {
+                assert_eq!(caret, 0, "{then:?}: the caret goes to the press");
+                assert_ne!(now, Some(run), "the input method starts afresh");
+            }
+            assert_eq!(s.read(|| other.text()), "other");
+            s.act("undo", || {
+                field.edit.update(|e| {
+                    e.undo();
+                });
+            });
+            assert_eq!(field.text(), "toi la ", "{then:?}: undone at once");
+        }
+    }
+}
+
+/// The keys every text field of a Mac takes with Control held.
+#[cfg(target_os = "macos")]
+#[test]
+fn controls_editing_keys_work_as_in_a_macs_fields() {
+    const TEXT: &str = "one two\nthree four\nfive";
+    let field = TextField::new(TEXT);
+    let mut s = Scenario::measuring(
+        move || text_input(&field).multiline().width(300.0).height(90.0).into_element(),
+        320,
+        100,
+        1.0,
+    )
+    .expect("scenario");
+    s.settle().expect("mount");
+    s.act("focus", || field.focus.focus());
+    let control = |shift| gui::Modifiers::default().control(true).shift(shift);
+    // The caret at the "e" of "three", then the key.
+    let mut after = |c: char, shift: bool| {
+        s.act("caret", || {
+            field.set_text(TEXT);
+            field.edit.update(|e| e.place(11, false));
+        });
+        s.settle().expect("placed");
+        s.shortcut(c, control(shift));
+        s.settle().expect("typed");
+        s.read(|| field.edit.with(|e| (e.text().to_owned(), e.anchor, e.caret)))
+    };
+    let moved = |to: usize| (TEXT.to_owned(), to, to);
+    assert_eq!(after('a', false), moved(8), "to the paragraph's start");
+    assert_eq!(after('e', false), moved(18), "to its end");
+    assert_eq!(after('b', false), moved(10));
+    assert_eq!(after('f', false), moved(12));
+    assert_eq!(after('A', true), (TEXT.to_owned(), 11, 8), "with Shift, selecting");
+    assert_eq!(after('h', false).0, "one two\nthee four\nfive");
+    assert_eq!(after('d', false).0, "one two\nthre four\nfive");
+    assert_eq!(after('k', false).0, "one two\nthr\nfive", "to the paragraph's end");
+    s.shortcut('k', control(false));
+    s.settle().expect("typed");
+    assert_eq!(field.text(), "one two\nthrfive", "then the line break");
+    s.act("up", || field.edit.update(|e| e.place(9, false)));
+    s.settle().expect("placed");
+    s.shortcut('p', control(false));
+    s.settle().expect("typed");
+    assert!(s.read(|| field.edit.with(|e| e.caret)) <= 7, "a line up");
+    s.shortcut('n', control(false));
+    s.settle().expect("typed");
+    assert!(s.read(|| field.edit.with(|e| e.caret)) >= 8, "and down");
+}
+
+/// Tab into a one-line field selects its text; a press or the app's own
+/// focus leaves the caret alone, and so does Tab into a text area.
+#[test]
+fn tab_into_a_field_selects_its_text() {
+    let (first, line, area) = (TextField::new(""), TextField::new("hello"), TextField::new("a\nb"));
+    let mut s = Scenario::measuring(
+        move || {
+            div()
+                .child(text_input(&first).width(200.0).height(20.0))
+                .child(text_input(&line).width(200.0).height(20.0))
+                .child(text_input(&area).multiline().width(200.0).height(40.0))
+                .into_element()
+        },
+        300,
+        100,
+        1.0,
+    )
+    .expect("scenario");
+    s.settle().expect("mount");
+    let selected = |s: &mut Scenario, f: TextField| s.read(|| f.edit.with(|e| e.selection()));
+    s.act("focus", || line.focus.focus());
+    s.settle().expect("focused");
+    let (from, to) = selected(&mut s, line);
+    assert_eq!(from, to, "the app gave it focus");
+    s.act("focus", || first.focus.focus());
+    s.settle().expect("focused");
+    s.press(gui::NamedKey::Tab, gui::Modifiers::default());
+    s.settle().expect("tabbed");
+    assert_eq!(selected(&mut s, line), (0, 5));
+    s.type_text("x");
+    s.settle().expect("typed");
+    assert_eq!(line.text(), "x", "typed over");
+    s.press(gui::NamedKey::Tab, gui::Modifiers::default());
+    s.settle().expect("tabbed");
+    let (from, to) = selected(&mut s, area);
+    assert_eq!(from, to, "a text area keeps its caret");
+}
+
+/// A password is typed by keys alone, so it takes no input method, yet a
+/// phone must know to bring up its keyboard; a read-only one brings none.
+#[test]
+fn a_password_wants_a_keyboard_and_no_input_method() {
+    let field = TextField::new("");
+    let read_only = Signal::new(false);
+    let mut s = Scenario::measuring(
+        move || {
+            text_input(&field)
+                .input_type(InputType::Password)
+                .read_only(move || read_only.get())
+                .into_element()
+        },
+        320,
+        100,
+        1.0,
+    )
+    .expect("scenario");
+    s.settle().expect("mount");
+    assert!(s.ime_target().is_none(), "nothing has focus");
+    s.act("focus", || field.focus.focus());
+    s.settle().expect("focused");
+    assert_eq!(s.ime_target().map(|t| t.composes), Some(false));
+    s.act("lock", || read_only.set(true));
+    s.settle().expect("locked");
+    assert!(s.ime_target().is_none());
+}
+
 #[test]
 fn generated_mode_and_key_dispatch_match_the_text_model() {
     gui::testing::run_seeded(4, &[], mode_steps);

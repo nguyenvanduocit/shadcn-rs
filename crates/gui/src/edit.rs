@@ -775,9 +775,19 @@ impl TextEdit {
         }
     }
 
-    /// End the composition with nothing typed (focus left it).
+    /// End the composition with nothing typed (what the input is changed
+    /// under it: made read-only, its selection set by a screen reader).
     pub fn end_composition(&mut self) {
         self.preedit = None;
+    }
+
+    /// End the composition with what it shows typed, as the platform's own
+    /// fields do when the user clicks or goes elsewhere. Whether there was
+    /// one.
+    pub fn finish_composition(&mut self) -> bool {
+        let Some(p) = self.preedit.take() else { return false };
+        self.paste(&p.text);
+        true
     }
 
     /// End the composition with `s`, undone at once; with none, `s` is typed
@@ -905,6 +915,17 @@ impl TextEdit {
             && grain.unit != Unit::Character
             && self.selection() == (grain.from, grain.to)
             && back != (self.caret < self.anchor)
+    }
+
+    /// The bounds of the caret's paragraph, between two line breaks.
+    pub(crate) fn paragraph(&self) -> (usize, usize) {
+        let (before, after) = self.text.split_at_checked(self.caret).unwrap_or((&self.text, ""));
+        (
+            before.rfind('\n').map_or(0, |i| i.saturating_add(1)),
+            after
+                .find('\n')
+                .map_or(self.text.len(), |i| self.caret.saturating_add(i)),
+        )
     }
 
     /// Move the fixed end of the selection from here on.

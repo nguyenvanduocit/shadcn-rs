@@ -1,6 +1,6 @@
-//! Tooltip (`ui/tooltip`): a short label that shows while the pointer rests
-//! on its trigger, or while the trigger holds focus, with an arrow pointing
-//! at it.
+//! Tooltip (`ui/tooltip`): a short label that shows once the pointer has
+//! rested half a second on its trigger, or at once while the trigger holds
+//! focus the keyboard gave it, with an arrow pointing at it.
 //!
 //! The root owns its trigger and floating content. The provider supplies the delay.
 
@@ -17,9 +17,14 @@ use gui::style::Origin;
 use crate::motion::popper;
 use crate::theme::{ColorRole, use_theme};
 
-/// shadcn's `TooltipProvider` defaults: reka's, with no delay.
+/// How long the pointer rests on a trigger before its tooltip opens: long
+/// enough that a pointer crossing a toolbar shows nothing (D508).
+const DELAY: Duration = Duration::from_millis(500);
+
+/// What every tooltip does unless its provider or itself says otherwise.
+/// Focus a press or a closing menu gives back opens none.
 fn provider_options() -> TooltipOptions {
-    TooltipOptions::default().delay(Duration::ZERO)
+    TooltipOptions::default().delay(DELAY).keyboard_focus_only(true)
 }
 
 /// What [`tooltip_provider`] is given.
@@ -44,16 +49,17 @@ impl Default for TooltipProviderProps {
     }
 }
 
-/// The tooltips inside share its delays (`TooltipProvider`; shadcn's
-/// opens at once): a plain `div` its caller lays out. One tooltip is open
-/// in the window whatever its provider.
+/// The tooltips inside share its delays (`TooltipProvider`): a plain `div`
+/// its caller lays out. One tooltip is open in the window whatever its
+/// provider.
 #[must_use]
 pub fn tooltip_provider() -> TooltipProviderProps {
     TooltipProviderProps::default()
 }
 
 impl TooltipProviderProps {
-    /// How long the pointer rests before a tooltip opens (`:delay-duration`).
+    /// How long the pointer rests before a tooltip opens (`:delay-duration`,
+    /// 500ms).
     #[must_use]
     pub fn delay_duration(mut self, delay: Duration) -> Self {
         self.options.delay = delay;

@@ -1,9 +1,10 @@
 //! A menu opened by a button (reka's `DropdownMenu`; research §8,
 //! "DropdownMenu"), on the [`Menu`] engine.
 //!
-//! - **Trigger** (`DropdownMenuTrigger`): a click (on release, the primary
-//!   button, not with Control: Control and a click is the secondary button
-//!   on macOS) toggles the menu, opened with no item highlighted; Enter and
+//! - **Trigger** (`DropdownMenuTrigger`): a press (as it goes down, the
+//!   primary button, not with Control: Control and a click is the secondary
+//!   button on macOS; a finger's tap as it lifts) toggles the menu, opened
+//!   with no item highlighted; so does a screen reader's click. Enter and
 //!   Space toggle it, opened on its first item; ArrowDown opens it on its
 //!   first item and never closes it; ArrowUp does nothing. It says
 //!   `aria-haspopup=menu` and `aria-expanded`, and controls the content
@@ -19,12 +20,13 @@
 //!   one that is not modal keeps focus where any press outside put it.
 //!   This is reka's `hasInteractedOutside` table (research §8, the
 //!   wrapper table).
-//! - Opened by a click, it opens on release, so pressing the trigger and
-//!   releasing on an item picks nothing (reka's).
-//! - A press on the trigger while the menu is open closes it, once: reka
-//!   keeps the press from counting as outside and lets the click toggle;
-//!   here the page below a modal menu takes no press (ADR-0024), so the
-//!   press closes it as outside and no click follows.
+//! - Pressing the trigger, dragging to an item and releasing picks it, as in
+//!   a Mac's menus. Released within [`crate::select::PRESS_SLOP`] of where
+//!   it went down, the press only opened the menu, whatever item came under
+//!   it.
+//! - A press on the trigger while the menu is open closes it, once. The
+//!   page below a modal menu takes no press (ADR-0024), so there the press
+//!   closes it as outside.
 //! - **Filter** ([`DropdownMenuFilter`], reka's `DropdownMenuFilter`; shadcn
 //!   uses none): a search field in a content, a `searchbox` naming the
 //!   highlighted item as its active descendant. While it holds focus the
@@ -42,7 +44,7 @@
 //!   mount).
 
 use gui::element::Node;
-use gui::{Div, HasPopup, KeyEvent, NamedKey, Role, TextField};
+use gui::{Div, HasPopup, KeyEvent, NamedKey, Role, Signal, TextField};
 
 use crate::availability::Availability;
 use crate::menu::{Menu, MenuOptions, OpenFocus, OpenModel};
@@ -51,6 +53,9 @@ use crate::menu::{Menu, MenuOptions, OpenFocus, OpenModel};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DropdownMenu {
     menu: Menu,
+    /// The trigger's press went down and did its work: the click it ends
+    /// in, if it does, does nothing more.
+    pressed: Signal<bool>,
 }
 
 impl DropdownMenu {
@@ -61,6 +66,7 @@ impl DropdownMenu {
     pub fn new(open: impl OpenModel + 'static, options: MenuOptions) -> Self {
         Self {
             menu: Menu::new(open, options),
+            pressed: Signal::labeled("dropdown menu pressed", false),
         }
     }
 
@@ -115,10 +121,25 @@ impl DropdownMenu {
         if !availability.actionable() {
             return d;
         }
-        d.on_click(move |ev| {
-            if !ev.modifiers.control {
-                self.toggle(OpenFocus::Content);
+        d.on_mouse_down(move |ev| {
+            if ev.modifiers.control {
+                return;
             }
+            self.toggle(OpenFocus::Content);
+            // The page under an open modal menu gets no click later on.
+            self.pressed.set(!self.menu.covers_page());
+        })
+        .on_click(move |ev| {
+            let pressed = self.pressed.get_untracked();
+            if pressed {
+                self.pressed.set(false);
+            }
+            // A click its own press already served: one still told of it,
+            // or let go before the modal menu it opened was on screen.
+            if ev.modifiers.control || (ev.count > 0 && (pressed || self.menu.covers_page())) {
+                return;
+            }
+            self.toggle(OpenFocus::Content);
         })
         .on_key_down(move |ev| self.key(ev))
     }

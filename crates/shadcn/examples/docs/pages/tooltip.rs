@@ -60,17 +60,24 @@ pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {
     motion_frames(s, "opening", &MOTION_MS, |s| {
         let (x, y) = s.locate("Hover")?;
         s.hover(x, y);
+        wait(s, 500);
         Ok(())
     })?;
     motion_frames(s, "closing", &MOTION_MS, |s| {
         s.press(NamedKey::Escape, Modifiers::default());
         Ok(())
     })?;
+    s.hover(800.0, 600.0);
+    wait(s, 400);
     let (x, y) = s.locate("Hover")?;
     s.hover(x, y);
-    s.frame("hover shows it at once")?;
+    wait(s, 400);
+    s.frame("hovered 400ms: hidden")?;
+    wait(s, 100);
+    s.frame("hovered 500ms: shown")?;
     s.press(NamedKey::Escape, Modifiers::default());
     s.frame("escape hides it")?;
+    // Within the skip delay of the last one, each opens at once.
     for (name, _) in SIDES {
         let (x, y) = s.locate(name)?;
         s.hover(x, y);
@@ -78,6 +85,8 @@ pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {
     }
     s.hover(800.0, 600.0);
     s.frame("pointer left")?;
+    // Past the skip delay.
+    wait(s, 400);
     let (x, y) = s.locate("Wait for it")?;
     s.hover(x, y);
     wait(s, 200);

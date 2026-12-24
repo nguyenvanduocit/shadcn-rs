@@ -368,6 +368,89 @@ fn the_highlight_is_focus_and_the_pointer_moves_it() {
     assert!(d.open.get_untracked(), "the next click opens it");
 }
 
+/// The mouse goes down at `from`, a frame passes, it moves to `to` and lets
+/// go there.
+fn press_and_drag(s: &mut Scenario, from: (f32, f32), to: (f32, f32)) {
+    s.send(gui::window::Input::PointerMoved { x: from.0, y: from.1 });
+    s.send(gui::window::Input::MouseDown { x: from.0, y: from.1 });
+    s.settle().expect("settled");
+    s.send(gui::window::Input::PointerMoved { x: to.0, y: to.1 });
+    s.settle().expect("settled");
+    s.send(gui::window::Input::MouseUp { x: to.0, y: to.1 });
+    s.settle().expect("settled");
+}
+
+/// A dropdown opens as the press goes down, as every menu on a Mac does,
+/// and one press can go on to an item and pick it. A press that stays put
+/// picks nothing, even where an item came under it.
+#[test]
+fn a_dropdown_opens_as_the_press_goes_down() {
+    for modal in [true, false] {
+        let (mut s, d) = dropdown(MenuOptions::DEFAULT.modal(modal), false, Availability::Enabled);
+        let trigger = at(&s, "Open");
+        s.send(gui::window::Input::PointerMoved {
+            x: trigger.0,
+            y: trigger.1,
+        });
+        s.send(gui::window::Input::MouseDown {
+            x: trigger.0,
+            y: trigger.1,
+        });
+        s.settle().expect("settled");
+        assert!(d.open.get_untracked(), "open while still held (modal {modal})");
+        s.send(gui::window::Input::MouseUp {
+            x: trigger.0,
+            y: trigger.1,
+        });
+        s.settle().expect("settled");
+        assert!(d.open.get_untracked(), "let go, it stays (modal {modal})");
+        click(&mut s, "Open");
+        assert!(!d.open.get_untracked(), "the next press closes it (modal {modal})");
+
+        s.act("open", || d.open.set(true));
+        s.settle().expect("settled");
+        let banana = at(&s, "Banana");
+        s.act("close", || d.open.set(false));
+        s.settle().expect("settled");
+        press_and_drag(&mut s, trigger, banana);
+        assert_eq!(*d.picked.borrow(), ["Banana"], "one press picks (modal {modal})");
+        assert!(!d.open.get_untracked());
+
+        // A press at the trigger's edge that slips onto the first item.
+        press_and_drag(&mut s, (trigger.0, 28.0), (trigger.0, 36.0));
+        assert!(focused(&mut s, d.foci[0]), "the first item is under it (modal {modal})");
+        assert!(d.open.get_untracked(), "it only opened (modal {modal})");
+        assert_eq!(d.picked.borrow().len(), 1, "and picked nothing (modal {modal})");
+    }
+}
+
+/// A screen reader's click has no press before it: it opens the menu, also
+/// after a press that ended away from the trigger.
+#[test]
+fn a_screen_readers_click_opens_a_dropdown() {
+    let (mut s, d) = dropdown(MenuOptions::DEFAULT.modal(false), false, Availability::Enabled);
+    let trigger = at(&s, "Open");
+    press_and_drag(&mut s, trigger, (trigger.0 + 300.0, trigger.1));
+    s.act("close", || d.open.set(false));
+    s.settle().expect("settled");
+    let mut ts = gui::text::TextSystem::new();
+    let tree = access_tree(&mut s, &mut ts);
+    let target_node = tree
+        .nodes
+        .iter()
+        .find(|(_, n)| n.has_popup() == Some(accesskit::HasPopup::Menu))
+        .map(|(id, _)| *id)
+        .expect("the trigger");
+    s.send(Input::Act(accesskit::ActionRequest {
+        action: accesskit::Action::Click,
+        target_tree: accesskit::TreeId::ROOT,
+        target_node,
+        data: None,
+    }));
+    s.settle().expect("settled");
+    assert!(d.open.get_untracked());
+}
+
 #[test]
 fn an_item_can_keep_the_menu_open() {
     let (mut s, d) = dropdown(MenuOptions::DEFAULT, true, Availability::Enabled);

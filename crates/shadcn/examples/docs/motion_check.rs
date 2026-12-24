@@ -65,6 +65,9 @@ fn walk(page: &Page, seed: u64) -> Result<(), Box<dyn std::error::Error>> {
                 };
                 let (x, y) = s.locate(trigger)?;
                 s.hover(x, y);
+                if page.name == "tooltip" {
+                    s.wait(std::time::Duration::from_millis(500));
+                }
             }
             "sonner" => hover_sonner(&mut s, seed)?,
             "switch" | "carousel" => {

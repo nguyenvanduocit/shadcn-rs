@@ -1789,6 +1789,16 @@ fn tokens(line: &str) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
+/// `key` by its name where the platform gives only the character it types:
+/// Return and Tab of an iPhone's keyboard come as `\n` and `\t`.
+fn named(key: Key) -> Key {
+    match &key {
+        Key::Character(c) if matches!(c.as_str(), "\n" | "\r") => Key::Named(NamedKey::Enter),
+        Key::Character(c) if c == "\t" => Key::Named(NamedKey::Tab),
+        _ => key,
+    }
+}
+
 /// The input in a winit window event at `scale` (physical pixels per
 /// logical pixel), as the platform thread logs and routes it; `None` for
 /// what is not input (or input `gui` takes no notice of: the release of a
@@ -1856,11 +1866,13 @@ pub fn from_winit(event: winit::event::WindowEvent, scale: f32) -> Option<Event>
         }
         WindowEvent::KeyboardInput { event, .. } => match event.state {
             ElementState::Pressed => Event::Key {
-                key: event.logical_key,
+                key: named(event.logical_key),
                 text: event.text.map(|t| t.to_string()),
                 repeat: event.repeat,
             },
-            ElementState::Released => Event::KeyUp { key: event.logical_key },
+            ElementState::Released => Event::KeyUp {
+                key: named(event.logical_key),
+            },
         },
         WindowEvent::Ime(Ime::Preedit(text, cursor)) => Event::Preedit(Preedit { text, cursor }),
         WindowEvent::Ime(Ime::Commit(text)) => Event::Commit(text),
@@ -2386,6 +2398,18 @@ impl Route {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An iPhone's Return adds a line to a text area and submits a field,
+    /// as the named key does.
+    #[test]
+    fn a_phones_return_and_tab_are_the_named_keys() {
+        let typed = |c: &str| named(Key::Character(c.into()));
+        assert_eq!(typed("\n"), Key::Named(NamedKey::Enter));
+        assert_eq!(typed("\r"), Key::Named(NamedKey::Enter));
+        assert_eq!(typed("\t"), Key::Named(NamedKey::Tab));
+        assert_eq!(typed("n"), Key::Character("n".into()));
+        assert_eq!(named(Key::Named(NamedKey::Space)), Key::Named(NamedKey::Space));
+    }
 
     /// Found by ephyra (issue 439): a source of several lines read back
     /// joined with spaces, its lines trimmed and its empty lines gone.

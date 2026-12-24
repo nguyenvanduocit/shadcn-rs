@@ -374,6 +374,7 @@ pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {
         .reduce(|a, b| if (b.y, -b.x) > (a.y, -a.x) { b } else { a })
         .ok_or_else(|| ScenarioError::TextNotFound("MessagePatternDemo.vue's actions".to_owned()))?;
     s.hover(action.x + action.width / 2.0, action.y + action.height / 2.0);
+    s.wait(std::time::Duration::from_millis(500));
     s.frame("hover an action")?;
     Ok(())
 }

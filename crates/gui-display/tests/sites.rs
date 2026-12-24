@@ -250,6 +250,9 @@ const MACOS_CALLS: &[(&str, (u32, u32))] = &[
     ("sharedAppleEventManager", (10, 0)),
     // The time of a double click (NSEvent).
     ("doubleClickInterval", (10, 6)),
+    // The input method lets go of what it composes (NSTextInputContext).
+    ("currentInputContext", (10, 6)),
+    ("discardMarkedText", (10, 6)),
     ("windows", (10, 0)),
     ("window", (10, 0)),
     ("locationInWindow", (10, 0)),

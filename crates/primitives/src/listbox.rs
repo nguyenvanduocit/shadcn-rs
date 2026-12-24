@@ -1012,11 +1012,9 @@ impl<T: Clone + Eq + std::hash::Hash + 'static> ListCore<T> {
         let hovered = value.clone();
         let hover = self.config().hover;
         d.when(hover, |d| {
-            d.on_hover(move |inside| {
-                if inside {
-                    me.highlight_at(index, hovered.clone());
-                }
-            })
+            // As the mouse moves: a row that comes under one at rest is not
+            // chosen by it.
+            d.on_pointer_move(move |_| me.highlight_at(index, hovered.clone()))
         })
         .on_click(move |_| choose())
     }
@@ -1520,8 +1518,8 @@ impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Listbox<T, M> {
         let hover = self.core.config().hover;
         let hovered = value;
         d.when(hover, |d| {
-            d.on_hover(move |inside| {
-                if inside && gui::untracked(avail).actionable() {
+            d.on_pointer_move(move |_| {
+                if gui::untracked(avail).actionable() {
                     let items = me.items();
                     if let Some(i) = items.index_of(id) {
                         me.core.highlight_at(i, hovered.clone());

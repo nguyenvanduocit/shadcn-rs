@@ -27,7 +27,7 @@ use primitives::checkbox::{self, CheckboxGroup, CheckedState};
 use primitives::form::{Checks, FormField, OnChange, form_data, form_reset, form_submit};
 use primitives::input_otp::{Otp, OtpConfig, OtpPattern};
 use primitives::label::{Label, LabelFor};
-use primitives::number_field::{NumberConfig, NumberField, REPEAT_AFTER, REPEAT_EVERY, StepDirection};
+use primitives::number_field::{NumberConfig, NumberField, REPEAT_AFTER, REPEAT_EVERY, StepDirection, WheelSteps};
 use primitives::pin_input::{PinCode, PinConfig, PinInput, PinKind};
 use primitives::progress::{DEFAULT_MAX, Progress, ProgressText};
 use primitives::radio_group::RadioGroup;
@@ -1020,9 +1020,22 @@ fn a_press_with_no_click_after_it_leaves_no_mark_on_the_next_at_press() {
 }
 
 #[test]
-fn the_wheel_steps_a_focused_field_once_per_event_and_passes_an_idle_one_by() {
+fn the_wheel_scrolls_past_a_focused_field() {
     let value = Signal::new(5.0);
     let (mut s, n) = number(value, NumberConfig::default());
+    let b = s.locate("5").expect("the input");
+    focus(&mut s, n.field().focus);
+    s.send(gui::window::Input::PointerMoved { x: b.0, y: b.1 });
+    let out = s.send(gui::window::Input::Wheel { dx: 0.0, dy: 40.0 });
+    s.settle().expect("settled");
+    assert_eq!(value.get_untracked(), 5.0);
+    assert!(out.handled_by.is_none(), "it goes on to what scrolls");
+}
+
+#[test]
+fn a_field_that_steps_by_the_wheel_steps_once_per_event_and_only_focused() {
+    let value = Signal::new(5.0);
+    let (mut s, n) = number(value, NumberConfig::default().wheel(WheelSteps::DownIncreases));
     let b = s.locate("5").expect("the input");
     s.send(gui::window::Input::PointerMoved { x: b.0, y: b.1 });
     let out = s.send(gui::window::Input::Wheel { dx: 0.0, dy: 40.0 });

@@ -1234,9 +1234,26 @@ impl DateField {
             }
             return true;
         }
-        let Some(text) = ev.text.as_deref() else {
-            return false;
-        };
+        ev.text.as_deref().is_some_and(|text| self.type_text(s, text))
+    }
+
+    /// What an input method commits in segment `s` is typed there: a phone's
+    /// keyboard comes up for a node that takes one, and one that composes
+    /// digits (Japanese) reaches the segments too.
+    fn ime(self, s: Segment, ev: &gui::ImeEvent) {
+        let writable = gui::untracked(|| {
+            self.options
+                .with(|o| o.availability == Availability::Enabled && !o.readonly)
+        });
+        if let gui::ImeEvent::Commit(text) = ev
+            && writable
+        {
+            self.type_text(s, text);
+        }
+    }
+
+    /// `text` typed in segment `s`; whether it was the segment's to take.
+    fn type_text(self, s: Segment, text: &str) -> bool {
         if s == Segment::DayPeriod {
             let locale = gui::untracked(|| self.options.with(|o| o.locale));
             let [am, pm] = locale.day_periods();
@@ -1341,6 +1358,7 @@ impl DateField {
             .aria_invalid(move || self.invalid())
             .aria_readonly(move || self.options.with(|o| o.readonly))
             .on_key_down(move |ev| self.key(s, ev))
+            .on_ime(move |ev| self.ime(s, ev))
     }
 
     /// Segment `s`'s range as it is typed and read (the hour on its clock;

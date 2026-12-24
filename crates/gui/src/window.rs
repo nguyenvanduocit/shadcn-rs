@@ -3114,8 +3114,8 @@ impl Platform {
 
     /// Tell the platform's input method where it may type: on while an
     /// input that takes composed text has focus, its candidates at the
-    /// caret, and started afresh when focus moves to another input so a
-    /// composition never carries over.
+    /// caret, and started afresh when focus moves to another input, or the
+    /// app ended a composition itself, so one never carries over.
     fn follow_ime(&mut self, target: Option<ImeTarget>) {
         let Some(state) = self.state.as_ref() else { return };
         if target == self.ime {
@@ -3126,11 +3126,22 @@ impl Platform {
         {
             on_typing(target.is_some());
         }
-        let moved = target.map(|t| t.field) != self.ime.map(|t| t.field);
-        if moved && self.ime.is_some() {
+        let on = target.filter(takes_input_method);
+        let was = self.ime.filter(takes_input_method);
+        let moved = on.map(|t| (t.field, t.run)) != was.map(|t| (t.field, t.run));
+        // A phone's keyboard keeps no composition to end, and turned off
+        // and on it would go down and up again.
+        let moved = if cfg!(target_os = "ios") {
+            on.map(|t| t.field) != was.map(|t| t.field)
+        } else {
+            moved
+        };
+        if moved && was.is_some() {
             state.window.set_ime_allowed(false);
+            // winit forgets the marked text; the input method does too.
+            gui_display::discard_marked_text();
         }
-        if let Some(t) = target {
+        if let Some(t) = on {
             if moved {
                 state.window.set_ime_allowed(true);
             }
@@ -3141,6 +3152,12 @@ impl Platform {
         }
         self.ime = target;
     }
+}
+
+/// Whether the platform's input method is on for what is typed at `target`.
+/// On a phone it is also the keyboard, the only way to type a password.
+fn takes_input_method(target: &ImeTarget) -> bool {
+    target.composes || cfg!(any(target_os = "ios", target_os = "android"))
 }
 
 impl ApplicationHandler<UserEvent> for Platform {
@@ -5231,6 +5248,8 @@ mod tests {
                     width: 2.0,
                     height: 16.0,
                 },
+                composes: true,
+                run: 0,
             })
         }
         #[expect(clippy::unreachable, reason = "no screen reader connects in the test")]

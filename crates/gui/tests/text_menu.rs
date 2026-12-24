@@ -318,7 +318,8 @@ fn a_finger_held_while_composing_selects_no_word() {
     p.s.settle().expect("committed");
     let field = p.field;
     let value = p.s.read(|| field.text());
-    assert_eq!(value.replacen('N', "", 1), "alpha beta gamma");
+    // The lift is a tap, which typed what was composed.
+    assert_eq!(value.replacen('N', "", 1), "alpha beta gammani");
 }
 
 /// Failure class 3: the input goes while a finger is held on it, or while

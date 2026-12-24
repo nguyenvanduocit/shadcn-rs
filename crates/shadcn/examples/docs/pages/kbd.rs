@@ -126,6 +126,7 @@ pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {
     s.frame("default")?;
     let (x, y) = s.locate("Print")?;
     s.hover(x, y);
+    s.wait(std::time::Duration::from_millis(500));
     s.settle()?;
     s.frame("print tooltip with its keys")?;
     Ok(())

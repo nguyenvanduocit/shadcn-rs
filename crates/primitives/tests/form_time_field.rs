@@ -117,6 +117,32 @@ fn a_form_reset_empties_a_partly_typed_time_field() {
     assert_eq!(field.value().value(), "10:30:00");
 }
 
+/// A segment is typed into: a phone's keyboard comes up for it, and what an
+/// input method commits runs through the segments as keys do.
+#[test]
+fn an_input_method_types_a_time() {
+    let empty = Time::empty(Precision::Second);
+    let usable = Signal::new((Availability::Enabled, false));
+    let (mut s, field, _) = time_form(Signal::new(empty), usable);
+    assert!(s.ime_target().is_none());
+    s.act("focus the hour", || {
+        field.focus_segment(Some(Segment::Hour));
+    });
+    s.settle().expect("settled");
+    assert!(s.ime_target().is_some());
+    s.compose("０９");
+    s.settle().expect("settled");
+    assert_eq!(field.value(), empty, "nothing before it commits");
+    s.commit("０９３０");
+    s.settle().expect("settled");
+    assert_eq!(field.value().hour(), Some(9));
+    assert_eq!(field.value(), Time::parse("09:30:--"));
+    s.act("lock", || usable.set((Availability::Enabled, true)));
+    s.commit("15");
+    s.settle().expect("settled");
+    assert_eq!(field.value(), Time::parse("09:30:--"), "read-only");
+}
+
 #[test]
 fn time_segments_are_spin_buttons_stepped_by_assistive_technology() {
     let model = Signal::new(Time::parse("09:--:--"));

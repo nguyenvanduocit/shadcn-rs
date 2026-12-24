@@ -248,6 +248,84 @@ fn mounted_drawer_tracks_modality() -> Result<(), ScenarioError> {
     })
 }
 
+/// How long the pointer rests before a tooltip opens.
+const TOOLTIP_DELAY: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// A pointer crossing a toolbar shows nothing, one resting on a button
+/// shows its tooltip half a second later, and the next button's follows at
+/// once.
+#[test]
+fn a_tooltip_waits_for_the_pointer_to_rest() -> Result<(), ScenarioError> {
+    let ms = std::time::Duration::from_millis;
+    let names = ["Bold", "Italic", "Strike"];
+    let mut s = Scenario::measuring(
+        move || {
+            gui::row(|bar| {
+                for (name, tip) in names.into_iter().zip(["Make bold", "Make italic", "Strike out"]) {
+                    bar.hug(shadcn::tooltip(div().width(80.0).height(40.0).child(name), tip));
+                }
+            })
+            .into_element()
+        },
+        640,
+        480,
+        1.0,
+    )?;
+    s.settle()?;
+    let shown = |s: &Scenario| s.last().walk().any(|n| n.name == Some("tooltip-content"));
+    for name in names {
+        let (x, y) = s.locate(name)?;
+        s.hover(x, y);
+        s.wait(ms(200));
+        s.settle()?;
+        assert!(!shown(&s), "the pointer only crosses {name}");
+    }
+    s.wait(ms(250));
+    s.settle()?;
+    assert!(!shown(&s), "450 ms on the last one");
+    s.wait(ms(50));
+    s.settle()?;
+    s.locate("Strike out")?;
+    let (x, y) = s.locate("Italic")?;
+    s.hover(x, y);
+    s.settle()?;
+    s.locate("Make italic")?;
+    Ok(())
+}
+
+/// Focus the keyboard moves shows a tooltip; focus the app or a pointer
+/// gives (a menu closing after a click) does not.
+#[test]
+fn a_tooltip_opens_on_focus_the_keyboard_gave() -> Result<(), ScenarioError> {
+    let mut s = Scenario::measuring(
+        || {
+            let button = |name| div().width(80.0).height(40.0).focusable().child(name);
+            div()
+                .child(shadcn::tooltip(button("Help"), "Details"))
+                .child(button("Outside"))
+                .into_element()
+        },
+        640,
+        480,
+        1.0,
+    )?;
+    s.settle()?;
+    s.press(NamedKey::Tab, Modifiers::default());
+    s.settle()?;
+    s.locate("Details")?;
+    let help = s.read(gui::focus::focused);
+    let (x, y) = s.locate("Outside")?;
+    s.click(x, y);
+    s.settle()?;
+    assert!(s.locate("Details").is_err());
+    assert_ne!(s.read(gui::focus::focused), help);
+    s.act("focus given back", || gui::focus::set_focus(help, false));
+    s.settle()?;
+    assert_eq!(s.read(gui::focus::focused), help);
+    assert!(s.locate("Details").is_err(), "focus nobody typed for");
+    Ok(())
+}
+
 #[test]
 fn reenable_after_focus_left_keeps_tooltip_closed() -> Result<(), ScenarioError> {
     let enabled = Signal::new(true);
@@ -303,12 +381,14 @@ fn reenable_after_pointer_left_keeps_tooltip_closed() -> Result<(), ScenarioErro
     s.settle()?;
     let (x, y) = s.locate("Help")?;
     s.hover(x, y);
+    s.wait(TOOLTIP_DELAY);
     s.settle()?;
     s.locate("Details")?;
     s.act("disable while hovered", || enabled.set(false));
     s.settle()?;
     assert!(s.locate("Details").is_err());
     s.act("enable while still hovered", || enabled.set(true));
+    s.wait(TOOLTIP_DELAY);
     s.settle()?;
     s.locate("Details")?;
     s.act("disable again", || enabled.set(false));

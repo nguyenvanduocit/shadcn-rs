@@ -36,10 +36,12 @@
 //!   | Tab | modal: nothing (no item is a Tab stop); not modal: focus leaves and the menu closes |
 //!
 //! - **A press elsewhere released on an item picks it** (reka's
-//!   `pointerup`, through [`gui::Div::on_release`]): a menubar trigger
-//!   pressed, dragged to an item and released; a press on one item
-//!   released on another; a context menu's long press lifted on an item.
-//!   A press and release on the item itself is its click.
+//!   `pointerup`, through [`gui::Div::on_release`]): a trigger pressed,
+//!   dragged to an item and released; a press on one item released on
+//!   another; a context menu's long press lifted on an item. Let go within
+//!   [`PRESS_SLOP`] of where the pointer was as the menu opened, it picks
+//!   nothing: an item only came under it. A press and release on the item
+//!   itself is its click.
 //! - **A filter** ([`Menu::use_filter`], [`Menu::filter_key`]; the part is
 //!   [`crate::dropdown_menu::DropdownMenuFilter`]): while it holds focus,
 //!   the highlight is the level's own, not focus ([`Menu::is_highlighted`]
@@ -115,6 +117,7 @@ use crate::direction::{ReadDirection, use_direction};
 use crate::keymap::{Intent, Keymap, Wrap, activates};
 use crate::presence::Presence;
 use crate::relation::{Linked, Points};
+use crate::select::PRESS_SLOP;
 use crate::typeahead::Typeahead;
 
 /// How long the mouse moves on a sub trigger before its submenu opens
@@ -318,6 +321,8 @@ struct Level {
     /// The pointer over this content: where it last moved, which way along
     /// x, and what it was over.
     pointer: WorldCell<(f32, f32)>,
+    /// Where the pointer was as this level opened, on screen.
+    opened_at: WorldCell<Option<(f32, f32)>>,
     heading: WorldCell<Option<Side>>,
     hit: WorldCell<Option<Hit>>,
     over: WorldCell<Option<FocusId>>,
@@ -470,6 +475,7 @@ impl Menu {
                 owner_is_trigger: WorldCell::new("whether a menu level's owner is its trigger", true),
                 placed: Signal::labeled("menu placed", None),
                 pointer: WorldCell::new("a menu level's pointer", (0.0, 0.0)),
+                opened_at: WorldCell::new("where the pointer was as a menu level opened", None),
                 heading: WorldCell::new("a menu level's pointer heading", None),
                 hit: WorldCell::new("a menu level's hit", None),
                 over: WorldCell::new("the item a menu level's pointer is over", None),
@@ -575,6 +581,12 @@ impl Menu {
         }
         let open = self.with(|l| Rc::clone(&l.open));
         open.get_untracked()
+    }
+
+    /// Whether it is open and modal, the page below taking no press (not
+    /// tracked).
+    pub(crate) fn covers_page(self) -> bool {
+        self.with(|l| l.options.modal) && self.is_open_untracked()
     }
 
     /// Where its content is (tracked): open, kept mounted while closed, or
@@ -805,6 +817,15 @@ impl Menu {
         }
     }
 
+    /// Whether `at` (on screen) is where the pointer was as the menu opened,
+    /// give or take [`PRESS_SLOP`]: the press that opened it, let go there,
+    /// picks nothing, whatever item came under it.
+    fn opened_near(self, at: (f32, f32)) -> bool {
+        self.root()
+            .with(|l| l.opened_at.get())
+            .is_some_and(|from| (at.0 - from.0).abs() <= PRESS_SLOP && (at.1 - from.1).abs() <= PRESS_SLOP)
+    }
+
     /// Open this level, focus left where it is (a submenu opened by the
     /// pointer keeps it on its trigger).
     fn show(self) -> bool {
@@ -812,10 +833,14 @@ impl Menu {
             return false;
         }
         // The pointer resting where it is as the content opens is no move.
-        if let Some(at) = gui::untracked(gui::interact::pointer_position) {
-            self.with(|l| l.pointer.set(at));
-        }
-        let open = self.with(|l| Rc::clone(&l.open));
+        let at = gui::untracked(gui::interact::pointer_position);
+        let open = self.with(|l| {
+            if let Some(at) = at {
+                l.pointer.set(at);
+            }
+            l.opened_at.set(at);
+            Rc::clone(&l.open)
+        });
         open.set(true);
         self.is_open_untracked()
     }
@@ -1401,9 +1426,9 @@ impl Menu {
             .item(d, item)
             .tab_stop(false)
             // A press elsewhere released on it picks it (reka's
-            // `pointerup`): a menubar trigger pressed and dragged to it.
-            .on_release(move |_| {
-                if usable {
+            // `pointerup`): a trigger pressed and dragged to it.
+            .on_release(move |ev| {
+                if usable && !self.opened_near(ev.window_position) {
                     self.pick(&released, false);
                 }
             })

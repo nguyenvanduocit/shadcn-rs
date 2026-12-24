@@ -1129,14 +1129,20 @@ impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Select<T, M> {
             .disabled(move || availability() == Availability::Disabled)
             .unavailable(move || availability() == Availability::Unavailable)
             .aria_selected(move || self.holds(&value))
-            .on_hover(move |inside| {
+            // As the mouse moves: a row that comes under one at rest is not
+            // chosen by it.
+            .on_pointer_move(move |_| {
                 if let Some(o) = self.options()
                     && let Some(i) = item_at(&*o, row.index_untracked())
-                    && inside
-                    && availability().focusable()
+                    && gui::untracked(availability).focusable()
                 {
                     self.list.highlight(&*o, i, false);
-                } else if inside || self.list.is_highlighted_untracked(&hovered) {
+                } else {
+                    self.list.clear();
+                }
+            })
+            .on_hover(move |inside| {
+                if !inside && self.list.is_highlighted_untracked(&hovered) {
                     self.list.clear();
                 }
             })

@@ -53,8 +53,8 @@ use objc2::{MainThreadMarker, available};
 use objc2_app_kit::{
     NSApplication, NSApplicationDidBecomeActiveNotification, NSApplicationDidChangeScreenParametersNotification,
     NSApplicationDidResignActiveNotification, NSEvent, NSEventMask, NSEventModifierFlags, NSEventPhase, NSEventType,
-    NSScreen, NSScreenColorSpaceDidChangeNotification, NSToolbar, NSView, NSWindow, NSWindowButton, NSWindowStyleMask,
-    NSWindowToolbarStyle,
+    NSScreen, NSScreenColorSpaceDidChangeNotification, NSTextInputContext, NSToolbar, NSView, NSWindow, NSWindowButton,
+    NSWindowStyleMask, NSWindowToolbarStyle,
 };
 use objc2_core_foundation::{CFRetained, CFUUID};
 use objc2_core_graphics::{CGDirectDisplayID, CGDisplayCopyDisplayMode, CGDisplayMode};
@@ -1873,6 +1873,15 @@ pub(crate) fn app_active() -> Option<bool> {
 /// The user's double click time ([`crate::double_click_time`]).
 pub(crate) fn double_click_time() -> Option<std::time::Duration> {
     std::time::Duration::try_from_secs_f64(NSEvent::doubleClickInterval()).ok()
+}
+
+/// Discard the marked text of the current input method
+/// ([`crate::discard_marked_text`]).
+pub(crate) fn discard_marked_text() {
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    if let Some(context) = NSTextInputContext::currentInputContext(mtm) {
+        context.discardMarkedText();
+    }
 }
 
 /// The observers of the application's activity ([`crate::AppActivity`]),
