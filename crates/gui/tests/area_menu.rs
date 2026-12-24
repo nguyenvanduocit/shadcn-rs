@@ -207,7 +207,8 @@ fn select_all_keeps_the_bar_for_all_of_it_and_a_tap_clears() {
     p.finger(TouchPhase::Ended, (55.0, y));
     let menu = p.menu().expect("a bar");
     let word = menu.bounds();
-    assert!(word.x > 20.0 && word.width < 60.0 && word.height < 30.0, "{word:?}");
+    // A line and the handles at its ends.
+    assert!(word.x > 20.0 && word.width < 60.0 && word.height < 50.0, "{word:?}");
     p.s.act("Select all", move || menu.select_all());
     p.s.settle().expect("settled");
     assert_eq!(p.selected().as_deref(), Some("alpha beta gamma\n\nsecond line"));

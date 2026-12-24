@@ -10,6 +10,7 @@ use crate::events::{Key, KeyEvent, NamedKey, PointerId, TouchEvent};
 use crate::geometry::{Bounds, NodeId};
 use crate::layout::{Content, Frame};
 use crate::selection::{InArea, Part, SelectionArea, SelectionGroup};
+use crate::text::handle::with_knobs;
 use crate::text::unit::{Grain, Place, Unit};
 use crate::text::{Caret, Paragraph, Step, TextSystem};
 use crate::text_menu::{AreaMenu, MenuOf, TextMenu};
@@ -172,6 +173,7 @@ impl InputState {
             if let Some(press) = &mut self.area_press {
                 press.by = Some(id);
             }
+            area.give_handles(false);
             if APPLE {
                 self.keep_far_end(frame, text, at);
             }
@@ -262,6 +264,7 @@ impl InputState {
     fn start_area(&mut self, frame: &Frame, area: SelectionArea, (i, grain): (usize, Grain), by: Option<PointerId>) {
         let Some(node) = frame.node(i) else { return };
         let parts = part(frame, i, grain.from, Some(grain.to)).into_iter().collect();
+        area.give_handles(matches!(by, Some(PointerId::Contact(_))));
         select(frame, area, parts, by.is_none());
         self.area_press = Some(AreaPress {
             area,
@@ -479,7 +482,14 @@ impl InputState {
                 revision: area.revision(),
                 more: *parts != *whole,
             }),
-            bounds: within(bounds?, &laid_viewport(frame)),
+            bounds: within(
+                if area.has_handles() {
+                    with_knobs(bounds?)
+                } else {
+                    bounds?
+                },
+                &laid_viewport(frame),
+            ),
             pointer: None,
             by_mouse: false,
         })
@@ -516,13 +526,43 @@ impl InputState {
             return;
         };
         let (area, unit) = (press.area, press.grain.unit);
+        let (fixed, by) = ((press.text, press.grain.from), press.by);
+        let grab = self.pointers.iter().find(|p| Some(p.id) == by).and_then(|p| p.grab);
+        let at = grab.map_or(at, |g| g.moves_to(at));
         let hit = self.locate(frame, at.0, at.1).0;
         let Some((i, place)) = self.nearest_text(frame, text, area, hit, at) else {
             return;
         };
+        // A handle leaves something selected: at the other end it stays.
+        if grab.is_some() && frame.node(i).map(|n| (n.id, place.caret)) == Some(fixed) {
+            return;
+        }
+        let was = area.revision();
         if let Some(press) = &mut self.area_press {
             press.reach(frame, i, &around(frame, i, unit, place), false);
         }
+        if matches!(by, Some(PointerId::Contact(_))) && area.revision() != was {
+            crate::haptic::selection();
+        }
+    }
+
+    /// The area whose selection has handles and that no pointer selects in.
+    pub(super) fn area_at_rest(&self) -> Option<SelectionArea> {
+        let press = self.area_press.as_ref().filter(|p| p.by.is_none())?;
+        (press.area.is_alive() && press.area.has_handles()).then_some(press.area)
+    }
+
+    /// Pointer `by` selects by the character from `far`, a text and a byte of
+    /// it, from here on; whether that text is still there.
+    pub(super) fn select_from(&mut self, frame: &Frame, far: (NodeId, usize), by: PointerId) -> bool {
+        let Some(press) = self.area_press.as_mut().filter(|_| frame.index_of(far.0).is_some()) else {
+            return false;
+        };
+        press.text = far.0;
+        press.grain = Grain::new(Unit::Character, far.1..far.1);
+        press.end = None;
+        press.by = Some(by);
+        true
     }
 
     /// Pointer `id` came up or was lost: what it selected stays.
@@ -890,7 +930,7 @@ fn around(frame: &Frame, i: usize, unit: Unit, place: Place) -> Range<usize> {
 /// The part of text `i` on screen that what it scrolls in shows, `None` for
 /// one scrolled out of it: a row a list keeps built out of sight is nowhere
 /// a pointer can be near.
-fn in_sight(frame: &Frame, shown: &Shown<'_>, i: usize) -> Option<Bounds> {
+pub(super) fn in_sight(frame: &Frame, shown: &Shown<'_>, i: usize) -> Option<Bounds> {
     let own = shown.rect_on_screen(i, shown.bounds(i));
     let seen = frame
         .ancestors(i)

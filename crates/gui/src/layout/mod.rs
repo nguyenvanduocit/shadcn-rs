@@ -208,6 +208,8 @@ struct PendingInput {
     shown: crate::edit::Shown,
     /// The byte range of `shown`'s text an input method is composing.
     preedit: Option<(usize, usize)>,
+    /// A finger selected what is selected: its ends have handles.
+    handles: bool,
     placeholder: Arc<str>,
     placeholder_color: Option<Color>,
     selection_color: Option<Color>,

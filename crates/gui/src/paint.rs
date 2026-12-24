@@ -818,10 +818,13 @@ fn bare_in_space(node: &FrameNode) -> FrameNode {
     node.in_space(look)
 }
 
-/// Whether the caret of a text input shows now, its blink as `caret` says.
+/// Whether the caret of a text input shows now, its blink as `caret` says:
+/// none while anything is selected, as macOS, iOS and browsers have it.
 fn caret_on(node: &FrameNode, caret: CaretClock) -> bool {
     match &node.content {
-        Content::Input { focused, mode, .. } => *focused && !mode.read_only && caret.shows(clock::frame_nanos()),
+        Content::Input {
+            focused, mode, edit, ..
+        } => *focused && !mode.read_only && !edit.has_selection() && caret.shows(clock::frame_nanos()),
         _ => false,
     }
 }
@@ -3533,6 +3536,8 @@ impl Painter {
         {
             // A text input's box chunk draws none of its content (its
             // overlay chunk does): a keystroke or a blink keeps it.
+            // The handles of what is selected in it are the box's: they hang
+            // out of the field its content is clipped to.
             let boxed = !overlay && matches!(node.content, Content::Input { .. });
             let same = was.space(SIGHT) == node.space(SIGHT)
                 && was.space_content(SIGHT) == node.space_content(SIGHT)
@@ -3540,7 +3545,10 @@ impl Painter {
                 && (boxed || *c == caret)
                 && *k == scale
                 && *g == generation
-                && (boxed || (was.content == node.content && was.text_marks == node.text_marks))
+                && match boxed {
+                    true => handles(was).eq(handles(node)),
+                    false => was.content == node.content && was.text_marks == node.text_marks,
+                }
                 && was.span == node.span
                 && same_look(&was.look, &node.look);
             let needed = if interest.is_some() { band } else { visible };
@@ -4026,9 +4034,15 @@ fn record_node(node: &FrameNode, target: &mut Target<'_>, text: &mut TextSystem,
     }
     record_box(target, node, text);
     // A text input's content is its overlay chunk's, clipped ([`Placed::field`]).
-    if !matches!(node.content, Content::Input { .. }) {
-        record_content(target, node, text, caret);
+    match node.content {
+        Content::Input { .. } => record_handles(target, node, node.content_box(SIGHT)),
+        _ => record_content(target, node, text, caret),
     }
+}
+
+/// The handles of what is selected in `node`.
+fn handles(node: &FrameNode) -> impl Iterator<Item = &crate::text::handle::Handle> {
+    node.text_marks.iter().flat_map(|m| &m.handles)
 }
 
 fn record_box(target: &mut Target<'_>, node: &FrameNode, text: &mut TextSystem) {
@@ -4571,6 +4585,7 @@ fn record_content(target: &mut Target<'_>, node: &FrameNode, text: &mut TextSyst
                     None,
                 );
             }
+            record_handles(target, node, *area);
         }
         Content::Icon {
             icon,
@@ -4735,6 +4750,24 @@ fn record_mark_fills(target: &mut Target<'_>, marks: &[crate::text::MarkFragment
             MARK_FILLS.with(|count| count.set(count.get().saturating_add(1)));
             target.fill_rect(mark.rect.bounds.translated(area.x, area.y), color);
         }
+    }
+}
+
+/// The handles of what is selected in a node whose text's box is `area`: over
+/// the text of a paragraph, under that of an input.
+fn record_handles(target: &mut Target<'_>, node: &FrameNode, area: Bounds) {
+    use crate::text::handle::{knob, line};
+    for h in handles(node) {
+        let at = h.at.translated(area.x, area.y);
+        target.fill_rect(line(at), h.color);
+        let knob = knob(h.end, at);
+        fill(
+            target,
+            knob,
+            Corners::all(knob.width / 2.0),
+            crate::shape::ROUND,
+            h.color,
+        );
     }
 }
 

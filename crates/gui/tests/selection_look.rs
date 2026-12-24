@@ -118,6 +118,33 @@ fn it_is_grey_in_a_window_without_the_keyboard() {
 }
 
 #[test]
+fn an_input_draws_no_caret_beside_what_is_selected() {
+    let mut s = scenario(|| {
+        text_input(&TextField::new("xx xx"))
+            .width(pct(100.0))
+            .height(LINE)
+            .into_element()
+    });
+    // A letter this low has no stem as tall as the caret.
+    let caret = |s: &mut Scenario| {
+        s.settle().expect("settled");
+        let shot = s.shot(false).expect("a shot");
+        let dark = |x, y| {
+            shot.pixel(x, y)
+                .is_some_and(|[r, _, b, _]| b < 200 && b.abs_diff(r) < 40)
+        };
+        (0..WIDTH).any(|x| (5..15).all(|y| dark(x, y)))
+    };
+    s.click(200.0, 10.0);
+    assert!(caret(&mut s));
+    s.drag((200.0, 10.0), (2.0, 10.0));
+    assert!(!caret(&mut s));
+    // Elsewhere: no second press of a double click.
+    s.click(100.0, 10.0);
+    assert!(caret(&mut s), "and back");
+}
+
+#[test]
 fn an_input_and_an_area_have_one_colour_and_one_selection_at_a_time() {
     let mut s = scenario(|| {
         let area = SelectionArea::new();

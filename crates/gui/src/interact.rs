@@ -25,6 +25,7 @@ use crate::layout::{Behaviour, Content, Frame, LayoutTree, UiState, input_text};
 use crate::reactive::Signal;
 use crate::scroll::ScrollHandle;
 use crate::style::{Cursor, ResolvedText};
+use crate::text::handle::with_knobs;
 use crate::text::unit::{Place, Unit};
 use crate::text::{Step, TextSystem};
 use crate::text_menu::{FieldMenu, MenuOf};
@@ -1046,6 +1047,8 @@ struct Pointer {
     raw: Option<Grip<TouchEvent>>,
     /// A contact's tap, long press and pan, being recognized.
     gesture: Option<crate::gesture::Press>,
+    /// The handle of a selection a contact went down on ([`handle`]).
+    grab: Option<handle::Grab>,
     /// A text menu was open, or away for a scroll, as a contact went down.
     menu: bool,
     /// A contact past the slop that still presses the control it went down
@@ -1097,6 +1100,7 @@ impl Pointer {
             claimed: false,
             raw: None,
             gesture: None,
+            grab: None,
             menu: false,
             slides: false,
             over: None,
@@ -1119,6 +1123,12 @@ impl Pointer {
             .word
             .is_none_or(|w| w == field.edit.with_untracked(crate::edit::TextEdit::revision));
         same.then_some((i, field))
+    }
+
+    /// Where a contact selects to: where it is, or, holding a handle, where
+    /// that end is by it.
+    fn selects_at(&self) -> (f32, f32) {
+        self.grab.map_or(self.last, |g| g.moves_to(self.last))
     }
 
     /// What its pan starts from in `frame`: the node it went down on, or,
@@ -1538,6 +1548,7 @@ enum ScrollFor {
 
 mod area;
 mod glide;
+mod handle;
 mod in_view;
 pub(crate) mod shown;
 mod touch;
@@ -3810,6 +3821,7 @@ impl InputState {
             TouchPhase::Moved => match self
                 .held_moved(frame, text, ev)
                 .or_else(|| self.area_moved(frame, text, ev))
+                .or_else(|| self.handle_moved(frame, text, ev))
             {
                 Some(out) => out,
                 None => self.contact_moved(frame, ev),
@@ -4108,6 +4120,7 @@ impl InputState {
         p.hit = h.and_then(|h| Held::of(frame, h));
         p.down = p.hit.as_ref().map(|h| std::rc::Rc::clone(&h.above));
         p.pans = p.down.clone().or_else(|| Some(Held::of(frame, pans?)?.above));
+        p.grab = self.handle_at(frame, h, (x, y));
         p.pressing = !caught;
         if pans.is_none() && ev.kind == PointerKind::Touch {
             p.outside_modal = self.modal_id(frame);
@@ -4186,7 +4199,10 @@ impl InputState {
             })
         });
         match word.filter(|(from, to)| from < to) {
-            Some((from, to)) => field.edit.update(|e| e.begin(unit, from..to)),
+            Some((from, to)) => field.edit.update(|e| {
+                e.begin(unit, from..to);
+                e.give_handles();
+            }),
             None => self.place_caret(frame, text, i, x, y),
         }
         let p = self.pointers.get_mut(k)?;
@@ -4200,8 +4216,9 @@ impl InputState {
         )))
     }
 
-    /// A contact that was held on a text input ([`Self::hold_text`]) moved:
-    /// the selection follows it. `None` for any other contact.
+    /// A contact that was held on a text input ([`Self::hold_text`]) or took
+    /// a handle there moved: the selection follows it. `None` for any other
+    /// contact.
     fn held_moved(&mut self, frame: &Frame, text: &mut TextSystem, ev: &TouchEvent) -> Option<Outcome> {
         let id = PointerId::Contact(ev.id);
         let p = self.pointers.iter_mut().find(|p| p.id == id)?;
@@ -4214,10 +4231,12 @@ impl InputState {
             .pointers
             .iter()
             .find(|p| p.id == id)
-            .and_then(|p| p.selects_in(frame));
-        if let Some((i, _)) = input {
-            let at = self.shown(frame).to_node(i, (ev.x, ev.y));
-            self.extend_field(frame, text, i, at);
+            .and_then(|p| Some((p.selects_in(frame)?, p.selects_at(), p.grab.is_some())));
+        if let Some(((i, field), at, by_end)) = input {
+            let (x, y) = self.shown(frame).to_node(i, at);
+            if let Some(at) = self.place_at(frame, text, i, x, y) {
+                reach_held(field, by_end, |_| at);
+            }
         }
         Some(Outcome::redraw())
     }
@@ -4265,7 +4284,10 @@ impl InputState {
                 revision,
                 selection,
             }),
-            bounds: laid_painted_rect(frame, i, seen),
+            bounds: match field.edit.with_untracked(crate::edit::TextEdit::has_handles) {
+                true => with_knobs(laid_painted_rect(frame, i, seen)),
+                false => laid_painted_rect(frame, i, seen),
+            },
             pointer: None,
             by_mouse: false,
         })
@@ -4527,7 +4549,11 @@ impl InputState {
                 _ => Outcome::redraw(),
             }
         } else if let Some(Gesture::Tap { x, y }) = gesture {
-            self.tap(frame, text, ev, (x, y), &p)
+            let h = self.locate(frame, x, y).0;
+            match self.tap_handle(frame, text, h, (p.grab, p.menu)) {
+                Some(out) => out,
+                None => self.tap(frame, text, ev, (x, y), &p),
+            }
         } else if p.slides && self.presses(frame, &p, (x, y)) {
             self.tap(frame, text, ev, p.start, &p)
         } else if p.panning {
@@ -4782,6 +4808,12 @@ impl InputState {
             };
             let (id, kind) = (p.id, p.kind);
             let hit = p.hit.as_ref().and_then(|h| h.find(frame));
+            // Held on a handle, it moves that end from here on.
+            if self.take_handle(frame, k) {
+                crate::haptic::selection();
+                out = out.merge(Outcome::by("long press on a selection's handle".to_owned()));
+                continue;
+            }
             // The node it went down on, as the frame has it now: gone
             // since, or below a modal layer opened since, nothing runs,
             // and its lift is no release (an item of that modal layer
@@ -5006,11 +5038,12 @@ impl InputState {
         let held = self.pointers.iter().find_map(|p| {
             let at = match p.id {
                 PointerId::Mouse => self.pointer.filter(|_| p.pressing),
-                PointerId::Contact(_) => p.word.map(|_| p.last),
+                PointerId::Contact(_) => p.word.map(|_| p.selects_at()),
             }?;
-            Some((p.selects_in(frame)?.0, at))
+            let by_end = matches!(p.id, PointerId::Contact(_)).then(|| p.grab.is_some());
+            Some((p.selects_in(frame)?.0, at, by_end))
         });
-        let Some((i, (x, y))) = held else {
+        let Some((i, (x, y), by_end)) = held else {
             self.stop_autoscroll();
             return false;
         };
@@ -5084,10 +5117,13 @@ impl InputState {
         let Some(f) = frame.behaviour(i).and_then(|b| b.field) else {
             return true;
         };
-        f.edit.update(|e| {
-            let at = value_place(e, offsets, at);
-            e.reach(at);
-        });
+        match by_end {
+            Some(by_end) => reach_held(f, by_end, |e| value_place(e, offsets, at)),
+            None => f.edit.update(|e| {
+                let at = value_place(e, offsets, at);
+                e.reach(at);
+            }),
+        }
         true
     }
 
@@ -5980,6 +6016,19 @@ fn value_place(e: &crate::edit::TextEdit, offsets: crate::edit::Offsets, at: Pla
     Place {
         caret: offsets.value_offset(e.text(), at.caret),
         on: offsets.value_offset(e.text(), at.on),
+    }
+}
+
+/// Extend what a contact selects in `field` to `at`, held by an end or not
+/// (`by_end`); the phone ticks as it changes.
+fn reach_held(field: TextField, by_end: bool, at: impl FnOnce(&crate::edit::TextEdit) -> Place) {
+    let mut changed = false;
+    field.edit.update(|e| {
+        let at = at(e);
+        changed = e.reach_held(at, by_end);
+    });
+    if changed {
+        crate::haptic::selection();
     }
 }
 

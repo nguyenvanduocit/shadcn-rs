@@ -21,6 +21,7 @@ mod color_glyph;
 mod colors;
 mod fonts;
 pub mod gamma;
+pub(crate) mod handle;
 mod handover;
 mod ink;
 mod ranges;

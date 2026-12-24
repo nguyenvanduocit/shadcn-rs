@@ -8,7 +8,8 @@ use crate::scroll::{ScrollChild, ScrollLayout};
 use crate::selection::Highlight;
 use crate::style::{Corners, Direction, Edges, Overflow, Position, ResolvedText};
 use crate::text::band::{Band, Lines, behind};
-use crate::text::{InlineSlot, Paragraph, PlacedMarks, RangeGeometry, Run, TextMount, TextSystem};
+use crate::text::handle::{End, Handle};
+use crate::text::{InlineSlot, Paragraph, PlacedMarks, RangeGeometry, RangeRect, Run, TextMount, TextSystem};
 
 use super::write::Write;
 use super::{
@@ -384,6 +385,11 @@ impl LayoutTree {
             }
             if let Some(selected) = selected {
                 highlight(&mut fresh, selected, text);
+            }
+            if let Pending::Input(input) = &ex.content
+                && input.handles
+            {
+                input_handles(&mut fresh, text);
             }
             if ex.measures {
                 motion.natural(ex.id, fresh.bounds.height);
@@ -1114,18 +1120,38 @@ impl LayoutTree {
     }
 }
 
-/// Paint the part of a paragraph that is selected, under its other marks.
-fn highlight(node: &mut FrameNode, Highlight { band, color, active }: Highlight, text: &mut TextSystem) {
+/// Paint the part of a paragraph that is selected, under its other marks, and
+/// the handles of the selection's ends that lie in it.
+fn highlight(node: &mut FrameNode, Highlight { shows, color, active }: Highlight, text: &mut TextSystem) {
     let Some(input) = TextGeometryInput::new(node, text) else {
         return;
     };
+    let band = shows.band.unwrap_or_default();
     let Band { from, to, .. } = band;
     // The geometry counts bytes without the paragraph's inline objects.
     let readable = |at: usize| {
         let objects = input.boxes.iter().filter(|b| b.at < at).count();
         at.saturating_sub(objects.saturating_mul(crate::text::OBJECT.len_utf8()))
     };
-    let mut rects = input.geometry(text).rects(readable(from)..readable(to));
+    let geometry = input.geometry(text);
+    let mut rects = match shows.band {
+        Some(_) => geometry.rects(readable(from)..readable(to)),
+        None => Vec::new(),
+    };
+    let ends = [(End::First, shows.first), (End::Last, shows.last)];
+    let ends: Vec<(End, Bounds)> = ends
+        .into_iter()
+        .filter_map(|(end, at)| {
+            let at = readable(at?);
+            // Beside what is selected; alone where that is in other texts.
+            let place = if from < to {
+                end_of(&rects, end)?
+            } else {
+                side(geometry.rects(at..at).first()?, false)
+            };
+            Some((end, place))
+        })
+        .collect();
     band.fill(
         rects.iter_mut().map(|r| &mut r.bounds),
         Lines {
@@ -1147,6 +1173,66 @@ fn highlight(node: &mut FrameNode, Highlight { band, color, active }: Highlight,
     );
     marks.sort_by_line();
     marks.selected = (from < to).then_some((from, to));
+    if let Some(fill) = fill {
+        let color = Color { a: 1.0, ..fill };
+        marks.handles = ends.into_iter().map(|(end, at)| Handle { end, at, color }).collect();
+    }
+    node.text_marks = Some(Rc::new(marks));
+}
+
+/// The side of `r` its text starts at, or ends at (`after`): no width.
+fn side(r: &RangeRect, after: bool) -> Bounds {
+    let x = if after == r.rtl { r.bounds.x } else { r.bounds.right() };
+    Bounds {
+        x,
+        width: 0.0,
+        ..r.bounds
+    }
+}
+
+/// Where `end` of what `rects` cover, in reading order, lies.
+fn end_of(rects: &[RangeRect], end: End) -> Option<Bounds> {
+    match end {
+        End::First => rects.first().map(|r| side(r, false)),
+        End::Last => rects.last().map(|r| side(r, true)),
+    }
+}
+
+/// Place the handles of what a finger selected in the input that has the
+/// focus, where its text is scrolled to: none for an end scrolled out of the
+/// input's box.
+fn input_handles(node: &mut FrameNode, text: &mut TextSystem) {
+    let Content::Input {
+        edit,
+        selection_color,
+        focused: true,
+        ..
+    } = &node.content
+    else {
+        return;
+    };
+    let color = Color {
+        a: 1.0,
+        ..*selection_color
+    };
+    let (from, to) = edit.selection();
+    let Some(input) = TextGeometryInput::new(node, text).filter(|_| from < to) else {
+        return;
+    };
+    let rects = input.geometry(text).rects(from..to);
+    let (dx, dy) = node.scroll.map_or((0.0, 0.0), |s| s.applied);
+    let field = crate::clip::clip_box(node).translated(-node.content_box.x, -node.content_box.y);
+    let handles = [End::First, End::Last]
+        .into_iter()
+        .filter_map(|end| {
+            let at = end_of(&rects, end)?.translated(dx, dy);
+            let middle = at.y + at.height / 2.0;
+            let seen = (field.x..=field.right()).contains(&at.x) && (field.y..=field.bottom()).contains(&middle);
+            seen.then_some(Handle { end, at, color })
+        })
+        .collect();
+    let mut marks = node.text_marks.as_deref().cloned().unwrap_or_default();
+    marks.handles = handles;
     node.text_marks = Some(Rc::new(marks));
 }
 

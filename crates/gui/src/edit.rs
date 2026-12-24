@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use crate::focus::FocusHandle;
 use crate::reactive::Signal;
+use crate::text::handle::End;
 use crate::text::unit::{Grain, Place, Unit};
 use history::{History, Kind};
 
@@ -235,6 +236,9 @@ pub struct TextEdit {
     /// What its selection was begun with, and its text's revision then
     /// ([`Self::grain`]).
     begun: Option<(Grain, u64)>,
+    /// The selection a finger made, its two ends and its text's revision: any
+    /// other selection has no handles ([`Self::has_handles`]).
+    held: Option<(usize, usize, u64)>,
 }
 
 impl Clone for TextEdit {
@@ -249,6 +253,7 @@ impl Clone for TextEdit {
             composition: self.composition,
             history: self.history.clone(),
             begun: self.begun,
+            held: self.held,
         }
     }
 }
@@ -261,6 +266,7 @@ impl PartialEq for TextEdit {
             && self.anchor == other.anchor
             && self.composition == other.composition
             && self.preedit == other.preedit
+            && self.has_handles() == other.has_handles()
     }
 }
 
@@ -493,6 +499,7 @@ impl TextEdit {
             composition: 0,
             history: None,
             begun: None,
+            held: None,
         }
     }
 
@@ -868,6 +875,7 @@ impl TextEdit {
         self.place(range.start, false);
         self.place(range.end, true);
         self.begun = Some((Grain::new(unit, self.anchor..self.caret), self.rev));
+        self.held = None;
     }
 
     /// What its selection was begun with, while its fixed end is still an end
@@ -884,6 +892,41 @@ impl TextEdit {
     pub(crate) fn reach(&mut self, at: Place) {
         let grain = self.grain();
         (self.anchor, self.caret) = grain.reach(&grain.unit.around(&self.text, at));
+    }
+
+    /// Give the ends of what is selected handles: a finger selected it.
+    pub(crate) fn give_handles(&mut self) {
+        self.held = Some((self.anchor, self.caret, self.rev));
+    }
+
+    /// Whether what is selected has handles at its ends.
+    pub(crate) fn has_handles(&self) -> bool {
+        self.has_selection() && self.preedit.is_none() && self.held == Some((self.anchor, self.caret, self.rev))
+    }
+
+    /// Hold the selection by its `end`, which moves by the character from
+    /// here on ([`Self::reach_held`]); the other stays.
+    pub(crate) fn hold_end(&mut self, end: End) {
+        let (from, to) = self.selection();
+        (self.anchor, self.caret) = match end {
+            End::First => (to, from),
+            End::Last => (from, to),
+        };
+        self.begun = Some((Grain::new(Unit::Character, self.anchor..self.anchor), self.rev));
+        self.give_handles();
+    }
+
+    /// Extend the selection to `at` under a finger. One held by an end
+    /// (`by_end`) leaves something selected: at the other end it stays as it is.
+    /// Whether it is another now.
+    pub(crate) fn reach_held(&mut self, at: Place, by_end: bool) -> bool {
+        let was = (self.anchor, self.caret);
+        self.reach(at);
+        if by_end && !self.has_selection() {
+            (self.anchor, self.caret) = was;
+        }
+        self.give_handles();
+        (self.anchor, self.caret) != was
     }
 
     /// Extend the selection to `at` as a Shift press there does. On macOS and

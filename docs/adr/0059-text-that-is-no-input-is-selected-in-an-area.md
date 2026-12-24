@@ -72,11 +72,21 @@ What can be built on already exists: `TextRef` geometry and `TextMark` fills (D2
     alone. In an area the space between two paragraphs of one group is filled too; between groups it is not. What is
     painted is one blue for every text, light under dark text and deep under light text, or the colour the app names.
     In a window without the keyboard it is the grey of that. The accent colour the user set for the system is not read.
-    A window has one selection: a press in an input ends the area's.
+    A window has one selection: a press in an input ends the area's. An input draws no caret while anything in it is
+    selected.
+11. **What a finger selects has handles**, in an area and in an input alike (`text/handle.rs`, `interact/handle.rs`,
+    D513). They are UIKit's: a line at each end, a knob above the first and below the last. A finger that goes down
+    within 44 px of one and moves, or holds, moves that end by the character, however the selection was begun. The end
+    keeps its distance from the finger, may pass the other end, and never leaves nothing selected. The phone ticks as
+    it moves, and the bar waits for the lift. A tap on a knob is a tap on the selection. A mouse or a key that selects
+    gives none. The engine paints them with the text, so they move with every scroll of what the text is in; an app
+    places nothing. In an input they hang out of its box, and an end scrolled out of it has none. The bar is put
+    beside the handles too.
 
 ## Not in it
 
-Selection handles and the magnifier (inputs have none either), rich text on the clipboard, Look Up and Share.
+The magnifier, rich text on the clipboard, Look Up and Share. In an input of several lines the next line's letters are
+drawn over a knob: it is painted with the input's box, which is not cut to the field as its text is.
 
 ## What stays in cove
 

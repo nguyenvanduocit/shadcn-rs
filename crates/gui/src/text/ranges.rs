@@ -406,6 +406,8 @@ pub(crate) struct PlacedMarks {
     /// The bytes of the paragraph its area has selected, whose fragments are
     /// the highlight.
     pub(crate) selected: Option<(usize, usize)>,
+    /// The handles of the ends of a selection that lie in it.
+    pub(crate) handles: Vec<super::handle::Handle>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -420,7 +422,8 @@ impl PartialEq for PlacedMarks {
             || (self.fragments == other.fragments
                 && self.attributes == other.attributes
                 && self.actions == other.actions
-                && self.selected == other.selected)
+                && self.selected == other.selected
+                && self.handles == other.handles)
     }
 }
 

@@ -1589,6 +1589,7 @@ impl LayoutTree {
                 } else {
                     Default::default()
                 };
+                let handles = alive && n.kind.field.edit.with_untracked(crate::edit::TextEdit::has_handles);
                 let placeholder: Arc<str> = placeholder.into();
                 // An empty multiline field is as tall as the lines of its
                 // placeholder, which it shows in place of text.
@@ -1602,6 +1603,7 @@ impl LayoutTree {
                         field: n.kind.field,
                         shown,
                         preedit,
+                        handles,
                         placeholder,
                         placeholder_color: style.placeholder_color,
                         selection_color: style.selection_color,

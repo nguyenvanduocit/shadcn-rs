@@ -93,9 +93,37 @@ struct Held {
     revision: u64,
     /// Select all was asked for, and no layout has done it yet.
     all_asked: bool,
+    /// A finger selects: its ends have handles.
+    handles: bool,
+}
+
+/// What a text shows of its area's selection.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(crate) struct Shows {
+    pub(crate) band: Option<Band>,
+    /// The bytes of the selection's ends that lie in it, where they have
+    /// handles.
+    pub(crate) first: Option<usize>,
+    pub(crate) last: Option<usize>,
 }
 
 impl Held {
+    fn shows(&self, id: NodeId) -> Option<Shows> {
+        let mut shows = Shows {
+            band: self.bands.get(&id).copied(),
+            ..Shows::default()
+        };
+        if self.handles && !self.is_empty() {
+            shows.first = self.parts.first().filter(|p| p.id == id).map(|p| p.from);
+            shows.last = self.parts.last().filter(|p| p.id == id).map(|p| p.to);
+        }
+        (shows != Shows::default()).then_some(shows)
+    }
+
+    fn is_empty(&self) -> bool {
+        self.parts.iter().all(|p| p.from == p.to)
+    }
+
     /// The text Copy writes: a group selected whole gives what it says it
     /// copies.
     fn copied(&self) -> String {
@@ -267,17 +295,28 @@ impl SelectionArea {
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.held
-            .with_untracked(|held| held.parts.iter().all(|p| p.from == p.to))
+        self.held.with_untracked(Held::is_empty)
+    }
+
+    /// Whether what is selected has handles at its ends.
+    pub(crate) fn has_handles(&self) -> bool {
+        self.held.with_untracked(|held| held.handles && !held.is_empty())
+    }
+
+    /// Give what is selected here handles (`true`: a finger selects), or none.
+    pub(crate) fn give_handles(&self, handles: bool) {
+        if self.held.with_untracked(|held| held.handles != handles) {
+            self.held.update(|held| held.handles = handles);
+        }
     }
 
     /// Select `parts`, in reading order, with the `gap` there is from one to
     /// the next below it; `whole_group`: they are all of one group.
     pub(crate) fn select(&self, parts: Vec<Part>, gap: impl Fn(&Part, &Part) -> f32, whole_group: bool, settled: bool) {
         let bands = bands(&parts, gap);
-        let (same, revision) = self.held.with_untracked(|held| {
+        let (same, revision, handles) = self.held.with_untracked(|held| {
             let same = *held.parts == *parts && held.whole_group == whole_group;
-            (same, held.revision)
+            (same, held.revision, held.handles)
         });
         if same
             && self
@@ -293,6 +332,7 @@ impl SelectionArea {
             settled,
             revision: if same { revision } else { revision.wrapping_add(1) },
             all_asked: false,
+            handles,
         });
     }
 
@@ -403,13 +443,13 @@ pub(crate) struct TextPart(crate::engine::Ends<Mounted>);
 
 struct Mounted {
     area: SelectionArea,
-    band: Computed<Option<Band>>,
+    shows: Computed<Option<Shows>>,
 }
 
 /// How a text shows what is selected of it.
 #[derive(Clone, Copy)]
 pub(crate) struct Highlight {
-    pub(crate) band: Band,
+    pub(crate) shows: Shows,
     /// What the app says is painted behind it.
     pub(crate) color: Option<Color>,
     /// Whether the window has the keyboard.
@@ -418,9 +458,8 @@ pub(crate) struct Highlight {
 
 impl TextPart {
     pub(crate) fn mount(area: SelectionArea, id: NodeId) -> Self {
-        let band =
-            crate::reactive::detached(|| Computed::new(move || area.held.with(|held| held.bands.get(&id).copied())));
-        Self(crate::engine::Ends::new(Mounted { area, band }))
+        let shows = crate::reactive::detached(|| Computed::new(move || area.held.with(|held| held.shows(id))));
+        Self(crate::engine::Ends::new(Mounted { area, shows }))
     }
 
     pub(crate) fn is_of(&self, area: SelectionArea) -> bool {
@@ -431,7 +470,7 @@ impl TextPart {
     pub(crate) fn selected(&self) -> Option<Highlight> {
         let area = Some(self.0.area).filter(SelectionArea::is_alive)?;
         Some(Highlight {
-            band: self.0.band.get()?,
+            shows: self.0.shows.get()?,
             color: area.color.get(),
             active: crate::interact::window_active(),
         })
@@ -440,8 +479,8 @@ impl TextPart {
 
 impl crate::engine::Ending for Mounted {
     fn end(self) {
-        if self.band.is_alive() {
-            self.band.dispose();
+        if self.shows.is_alive() {
+            self.shows.dispose();
         }
     }
 }

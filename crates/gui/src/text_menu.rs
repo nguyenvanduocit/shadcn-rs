@@ -110,7 +110,8 @@ pub(crate) fn set(menu: Option<TextMenu>) {
 
 impl TextMenu {
     /// The selection, or the caret, as the window shows it: the part of it
-    /// inside the input's box, or inside what the area's text scrolls in.
+    /// inside the input's box, or inside what the area's text scrolls in. With
+    /// the handles a finger's selection has at its ends.
     #[must_use]
     pub fn bounds(&self) -> Bounds {
         self.bounds
@@ -282,7 +283,12 @@ impl TextMenu {
         let stays = self.pointer.is_none();
         match self.of {
             MenuOf::Field(f) if f.field.is_alive() => {
-                f.field.edit.update(crate::edit::TextEdit::select_all);
+                f.field.edit.update(|e| {
+                    e.select_all();
+                    if stays {
+                        e.give_handles();
+                    }
+                });
                 let selection = f.field.edit.with_untracked(crate::edit::TextEdit::selection);
                 set(stays.then_some(Self {
                     of: MenuOf::Field(FieldMenu { selection, ..f }),
