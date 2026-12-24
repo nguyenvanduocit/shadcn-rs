@@ -1470,6 +1470,8 @@ impl Pipeline {
         }
         self.input_state.sync_focus(&self.tree);
         self.input_state.set_scale(scale);
+        self.input_state
+            .set_safe_area(crate::untracked(crate::environment::safe_area).unwrap_or_default());
         self.stale = false;
         #[cfg(feature = "testing")]
         crate::testing::phase::mark("layout");
@@ -2790,6 +2792,8 @@ impl WindowHandler for Live {
                 bottom: (f(bottom) - keyboard).max(0.0),
                 left: f(left),
             });
+            // Layers are placed inside it, whatever reads it.
+            p.dirty |= crate::untracked(crate::environment::safe_area) != safe;
             crate::environment::put_safe_area(t, safe);
             crate::environment::put_keyboard_inset(t, keyboard);
             if keyboard != p.keyboard {
@@ -3843,6 +3847,7 @@ impl Scenario {
             bottom: (e.bottom - keyboard).max(0.0),
             ..e
         });
+        self.pipeline.dirty = true;
         crate::engine::turn(&window, |t| {
             crate::environment::put_safe_area(t, edges);
             crate::environment::put_keyboard_inset(t, keyboard);

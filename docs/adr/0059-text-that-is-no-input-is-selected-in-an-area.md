@@ -86,6 +86,8 @@ What can be built on already exists: `TextRef` geometry and `TextMark` fills (D2
     it: the caret goes where the finger is and with it, by the character, and nothing is selected. Its lift opens the
     menu only in an empty input, to paste. Two taps select the word, and a tap at the caret has Select on its bar
     (`TextMenu::select`). Elsewhere, and in text that is only read, a finger held selects the word.
+13. **The bar is there while its words are** (D516): none of the selection in sight (scrolled out, in a row no list
+    has built, or under what the system draws over the window) puts it away, and it is back once some of it is.
 
 ## Not in it
 

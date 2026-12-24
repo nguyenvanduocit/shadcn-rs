@@ -240,14 +240,14 @@ fn the_menu_waits_out_a_scroll_and_comes_back_where_the_text_is() {
         let mut p = page(within);
         p.select(BETA);
         let before = p.menu().expect("a bar").bounds();
-        // A finger scrolls the page.
+        // A finger scrolls the page, and some of the line stays in sight.
         p.finger(TouchPhase::Started, (150.0, 240.0));
-        p.finger(TouchPhase::Moved, (150.0, 225.0));
-        p.finger(TouchPhase::Moved, (150.0, 220.0));
+        p.finger(TouchPhase::Moved, (150.0, 228.0));
+        p.finger(TouchPhase::Moved, (150.0, 226.0));
         assert!(p.menu().is_none(), "out of the way, {within:?}");
         p.wait(400);
         assert!(p.menu().is_none(), "while the finger is down, {within:?}");
-        p.finger(TouchPhase::Ended, (150.0, 220.0));
+        p.finger(TouchPhase::Ended, (150.0, 226.0));
         p.wait(400);
         assert_eq!(p.selected(), "beta", "{within:?}");
         let after = p.menu().expect("back again").bounds();

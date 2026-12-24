@@ -241,6 +241,42 @@ fn a_finger_that_moves_first_scrolls_and_the_bar_waits_a_scroll_out() {
 }
 
 #[test]
+fn the_bar_is_away_while_its_words_are_out_of_sight() {
+    let mut p = page();
+    let y = p.line("alpha beta gamma");
+    p.hold((20.0, y));
+    p.finger(TouchPhase::Ended, (20.0, y));
+    assert!(p.menu().is_some());
+    let rest = |p: &mut Page| {
+        p.s.wait(HELD);
+        p.s.settle().expect("rested");
+        p.menu()
+    };
+    p.swipe((150.0, 90.0), 80.0);
+    assert!(p.line("alpha beta gamma") < -10.0, "scrolled out of the list");
+    assert_eq!(rest(&mut p), None);
+    assert_eq!(p.selected().as_deref(), Some("alpha"), "it is selected still");
+    p.swipe((150.0, 10.0), -80.0);
+    let back = rest(&mut p).expect("back with its words").bounds();
+    assert!(back.y < y && back.bottom() > y, "{back:?} on {y}");
+    // What the system draws over them hides them as well.
+    let insets = |p: &mut Page, top: f32| {
+        p.s.insets(
+            Some(gui::Edges {
+                top,
+                ..gui::Edges::default()
+            }),
+            0.0,
+        );
+        p.s.settle().expect("settled");
+    };
+    insets(&mut p, 50.0);
+    assert_eq!(p.menu(), None);
+    insets(&mut p, 0.0);
+    assert!(rest(&mut p).is_some());
+}
+
+#[test]
 fn a_mouse_drag_opens_the_apps_own_commands() {
     let mut p = page();
     let y = p.line("alpha beta gamma");

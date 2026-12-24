@@ -2130,6 +2130,11 @@ impl InputState {
         self.state.scale = scale;
     }
 
+    /// What the system draws over each edge of the next frame's window.
+    pub(crate) fn set_safe_area(&mut self, edges: crate::Edges<f32>) {
+        self.state.safe_area = edges;
+    }
+
     /// The platform told how soon a press follows the last to be a double
     /// click.
     pub(crate) fn set_double_click_time(&mut self, time: std::time::Duration) {
@@ -4280,16 +4285,17 @@ impl InputState {
             (f.area.x, f.area.right())
         };
         let (top, bottom) = (it.origin.1 + from.y, it.origin.1 + to.y + to.height);
-        let (x, y) = (
-            left.clamp(f.area.x, f.area.right()),
-            top.clamp(f.area.y, f.area.bottom()),
-        );
-        let seen = Bounds {
-            x,
-            y,
-            width: right.clamp(x, f.area.right().max(x)) - x,
-            height: bottom.clamp(y, f.area.bottom().max(y)) - y,
+        let selected = Bounds {
+            x: left,
+            y: top,
+            width: right - left,
+            height: bottom - top,
         };
+        let window = self.sight(frame);
+        let clip = frame.node(i).and_then(|node| frame.window_clip(node));
+        let sight = clip.map_or(window, |clip| window.intersect(&clip));
+        let seen = area::seen_in(selected, &f.area).and_then(|r| area::seen_in(laid_painted_rect(frame, i, r), &sight));
+        let bounds = seen.unwrap_or_default();
         let (revision, selection) = field.edit.with_untracked(|e| (e.revision(), e.selection()));
         Some(crate::text_menu::TextMenu {
             of: MenuOf::Field(FieldMenu {
@@ -4300,14 +4306,12 @@ impl InputState {
                 selection,
             }),
             bounds: match field.edit.with_untracked(crate::edit::TextEdit::has_handles) {
-                true => area::within(
-                    with_knobs(laid_painted_rect(frame, i, seen)),
-                    &shown::laid_viewport(frame),
-                ),
-                false => laid_painted_rect(frame, i, seen),
+                true => area::within(with_knobs(bounds), &window),
+                false => bounds,
             },
             pointer: None,
             by_mouse: false,
+            in_sight: seen.is_some(),
         })
     }
 
@@ -4315,6 +4319,7 @@ impl InputState {
     /// the value or the selection it is for is another; whether it changed.
     /// A Select all asked of an area is done first, and the menu is for it.
     /// One put away by a scroll opens again once that rests, no finger on it.
+    /// While none of the selection is in sight it is away too, as UIKit's is.
     fn settle_text_menu(&mut self, frame: &Frame, text: &mut TextSystem) -> bool {
         let all = self.select_all_asked(frame);
         let open = crate::text_menu::open();
@@ -4323,11 +4328,11 @@ impl InputState {
         }
         let touched = self.pointers.iter().any(|p| p.id != PointerId::Mouse);
         let rests = |since| !touched && clock_now().saturating_sub(since) >= MENU_RESTS;
-        let back = self.away.filter(|&(_, since)| rests(since)).map(|(menu, _)| menu);
+        let back = self.away.filter(|&(_, since)| rests(since));
         if back.is_some() {
             self.away = None;
         }
-        let Some(menu) = open.or(back) else {
+        let Some((menu, since)) = open.map(|menu| (menu, clock_now())).or(back) else {
             return all;
         };
         let now = match menu.of {
@@ -4341,6 +4346,10 @@ impl InputState {
                 by_mouse: menu.by_mouse,
                 ..m
             });
+        // A right click's is where the pointer was, whatever shows.
+        let hidden = |m: &crate::text_menu::TextMenu| !m.in_sight && m.pointer.is_none();
+        self.away = now.filter(hidden).map(|m| (m, since));
+        let now = now.filter(|m| !hidden(m));
         if now == open {
             return false;
         }

@@ -261,12 +261,15 @@ fn a_scroll_of_what_the_input_is_in_puts_the_menu_away_until_it_rests() {
     p.s.send(Input::PointerMoved { x: 100.0, y: 80.0 });
     p.s.settle().expect("settled");
     assert!(p.menu().is_some());
-    p.s.send(Input::Wheel { dx: 0.0, dy: 30.0 });
-    p.s.settle().expect("settled");
-    assert_eq!(p.menu(), None);
-    p.s.wait(HELD);
-    p.s.settle().expect("rested");
-    assert!(p.menu().is_some());
+    // Still in sight, out of it, and back.
+    for (dy, back) in [(6.0, true), (30.0, false), (-30.0, true)] {
+        p.s.send(Input::Wheel { dx: 0.0, dy });
+        p.s.settle().expect("settled");
+        assert_eq!(p.menu(), None);
+        p.s.wait(HELD);
+        p.s.settle().expect("rested");
+        assert_eq!(p.menu().is_some(), back, "scrolled by {dy}");
+    }
 }
 
 #[test]

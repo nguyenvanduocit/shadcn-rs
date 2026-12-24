@@ -108,7 +108,7 @@ fn flip(side: Side, offset: f32, anchor: Bounds, size: (f32, f32), viewport: Bou
 /// Whether a layer `height` tall opened at `y` ([`Positioning::OpenAt`]) goes
 /// up from it: it does not fit below, and does above.
 fn opens_up(y: f32, height: f32, viewport: Bounds) -> bool {
-    y + height > viewport.height - EDGE_MARGIN && y - height >= EDGE_MARGIN
+    y + height > viewport.bottom() - EDGE_MARGIN && y - height >= viewport.y + EDGE_MARGIN
 }
 
 /// How tall a layer of `size` placed by `placement` may be, when it is less
@@ -147,14 +147,17 @@ pub(crate) fn position(
     viewport: Bounds,
 ) -> (f32, f32) {
     let (w, h) = size;
-    let clamp = |v: f32, len: f32, max: f32| v.min(max - len - EDGE_MARGIN).max(EDGE_MARGIN);
+    let clamp = |v: f32, len: f32, min: f32, max: f32| v.min(max - len - EDGE_MARGIN).max(min + EDGE_MARGIN);
+    let inside = |x: f32, y: f32| {
+        (
+            clamp(x, w, viewport.x, viewport.right()),
+            clamp(y, h, viewport.y, viewport.bottom()),
+        )
+    };
     match placement {
         Positioning::InFlow | Positioning::Fill | Positioning::Over { .. } => (0.0, 0.0),
-        Positioning::At { x, y } => (clamp(x, w, viewport.width), clamp(y, h, viewport.height)),
-        Positioning::OpenAt { x, y } => {
-            let top = if opens_up(y, h, viewport) { y - h } else { y };
-            (clamp(x, w, viewport.width), clamp(top, h, viewport.height))
-        }
+        Positioning::At { x, y } => inside(x, y),
+        Positioning::OpenAt { x, y } => inside(x, if opens_up(y, h, viewport) { y - h } else { y }),
         Positioning::Anchored {
             side, align, offset, ..
         } => {
@@ -170,8 +173,22 @@ pub(crate) fn position(
                 Side::Right => (a.right() + offset, cross(a.y, a.height, h)),
                 Side::Left => (a.x - offset - w, cross(a.y, a.height, h)),
             };
-            (clamp(x, w, viewport.width), clamp(y, h, viewport.height))
+            inside(x, y)
         }
+    }
+}
+
+/// Where a layer placed by `placement` may go in a window: all of it for one
+/// that fills it or stays in flow, and for one beside an anchor, over one or at
+/// a point what the system draws nothing over (`safe`: a phone's status bar,
+/// notch and home indicator), as UIKit keeps its popovers and menus.
+pub(crate) fn room_for(placement: Positioning, window: Bounds, safe: crate::Edges<f32>) -> Bounds {
+    match placement {
+        Positioning::InFlow | Positioning::Fill => window,
+        Positioning::At { .. }
+        | Positioning::OpenAt { .. }
+        | Positioning::Anchored { .. }
+        | Positioning::Over { .. } => window.inset(safe.top, safe.right, safe.bottom, safe.left),
     }
 }
 
@@ -371,6 +388,50 @@ pub(crate) fn over(
         },
         part_y: crate::convert::f64_to_f32(part_y),
     }
+}
+
+#[cfg(test)]
+#[test]
+fn a_layer_beside_an_anchor_or_at_a_point_keeps_out_of_the_status_bar() {
+    let window = Bounds {
+        width: 390.0,
+        height: 800.0,
+        ..Bounds::default()
+    };
+    let safe = crate::Edges {
+        top: 59.0,
+        bottom: 34.0,
+        ..crate::Edges::default()
+    };
+    let above = Positioning::Anchored {
+        side: Side::Top,
+        align: SideAlign::Center,
+        offset: 8.0,
+        match_width: false,
+        fit_height: false,
+    };
+    let at = |placement, y| {
+        let anchor = Bounds {
+            x: 100.0,
+            y,
+            width: 60.0,
+            height: 20.0,
+        };
+        position(
+            placement,
+            Some(anchor),
+            (200.0, 40.0),
+            room_for(placement, window, safe),
+        )
+        .1
+    };
+    // Room for 40 and both gaps ends at 59 + 8 + 40 + 8 = 115.
+    assert_eq!((at(above, 115.0), at(above, 114.0)), (67.0, 142.0));
+    let point = |y| Positioning::At { x: 10.0, y };
+    assert_eq!((at(point(0.0), 0.0), at(point(790.0), 0.0)), (67.0, 718.0));
+    let opened = Positioning::OpenAt { x: 10.0, y: 730.0 };
+    assert_eq!(at(opened, 0.0), 690.0, "up from the home indicator");
+    assert_eq!(room_for(Positioning::Fill, window, safe), window);
 }
 
 #[cfg(test)]

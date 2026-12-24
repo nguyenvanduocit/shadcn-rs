@@ -11,7 +11,8 @@
 //! what is selected, or at an input's caret, closes and opens it. It stands
 //! for one selection of one value: it closes once either is another, or the
 //! input loses focus or goes. While the user scrolls what the text is in it is
-//! away, and it comes back once the scroll rests; a right click's stays closed.
+//! away, and it comes back once the scroll rests with some of the selection in
+//! sight; a right click's stays closed.
 //!
 //! A secondary press on an input opens it at once (`interact.rs`,
 //! `press_text_menu`), after selecting as the platform's own fields do: on
@@ -35,6 +36,9 @@ pub struct TextMenu {
     pub(crate) bounds: Bounds,
     pub(crate) pointer: Option<Bounds>,
     pub(crate) by_mouse: bool,
+    /// Some of what it is for is in sight. One for what is not waits
+    /// (`interact.rs`, `settle_text_menu`), its bounds no place at all.
+    pub(crate) in_sight: bool,
 }
 
 /// The selection a menu is for.

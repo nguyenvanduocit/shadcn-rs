@@ -442,16 +442,32 @@ impl InputState {
         })
     }
 
+    /// What of the window the frame laid out shows of its own: all but what
+    /// the system draws over (a phone's status bar).
+    pub(super) fn sight(&self, frame: &Frame) -> Bounds {
+        let safe = self.state.safe_area;
+        laid_viewport(frame).inset(safe.top, safe.right, safe.bottom, safe.left)
+    }
+
     /// The menu for what `area` has selected, where the frame laid out has
-    /// it; `None` once that is cleared or not in the frame.
+    /// it; `None` once that is cleared. A text in no row a list has built is
+    /// out of sight.
     pub(super) fn area_menu(&self, frame: &Frame, text: &mut TextSystem, area: SelectionArea) -> Option<TextMenu> {
         let press = self.area_press.as_ref().filter(|p| p.area == area && area.is_alive())?;
         let parts = area.parts();
+        // One with a place and nothing selected has a menu, as a right click
+        // beside the text opens it.
+        if parts.is_empty() {
+            return None;
+        }
         let laid = Shown::new(frame, None, &self.hit_keys);
+        let window = self.sight(frame);
         let mut bounds: Option<Bounds> = None;
         for (n, part) in parts.iter().enumerate() {
-            let i = frame.index_of(part.id)?;
-            let (node, p) = (frame.node(i)?, laid.paragraph(i)?);
+            let shown = frame
+                .index_of(part.id)
+                .and_then(|i| Some((i, frame.node(i)?, laid.paragraph(i)?)));
+            let Some((i, node, p)) = shown else { continue };
             let mut caret = |at| -> Caret { text.caret_in_paragraph(p.paragraph(), &p.text, p.width, at) };
             let ends = (n == 0).then(|| caret(part.from));
             let to = (n.saturating_add(1) == parts.len()).then(|| caret(part.to));
@@ -469,12 +485,13 @@ impl InputState {
                 width: right - left,
                 height: bottom - top,
             };
-            let mut seen = laid_painted_rect(frame, i, rect);
-            if let Some(clip) = frame.window_clip(node) {
-                seen = within(seen, &clip);
+            let sight = frame.window_clip(node).map_or(window, |clip| window.intersect(&clip));
+            if let Some(seen) = seen_in(laid_painted_rect(frame, i, rect), &sight) {
+                bounds = Some(bounds.map_or(seen, |b| b.union(&seen)));
             }
-            bounds = Some(bounds.map_or(seen, |b| b.union(&seen)));
         }
+        let in_sight = bounds.is_some();
+        let bounds = bounds.unwrap_or_default();
         let whole = whole(frame, area, press.group.as_ref());
         Some(TextMenu {
             of: MenuOf::Area(AreaMenu {
@@ -482,16 +499,10 @@ impl InputState {
                 revision: area.revision(),
                 more: *parts != *whole,
             }),
-            bounds: within(
-                if area.has_handles() {
-                    with_knobs(bounds?)
-                } else {
-                    bounds?
-                },
-                &laid_viewport(frame),
-            ),
+            bounds: within(if area.has_handles() { with_knobs(bounds) } else { bounds }, &window),
             pointer: None,
             by_mouse: false,
+            in_sight,
         })
     }
 
@@ -937,6 +948,14 @@ pub(super) fn in_sight(frame: &Frame, shown: &Shown<'_>, i: usize) -> Option<Bou
         .filter(|&c| frame.node(c).and_then(laid_scroll).is_some())
         .fold(own, |seen, c| seen.intersect(&shown.rect_on_screen(c, shown.bounds(c))));
     (seen.height > 0.0 && seen.width > 0.0).then_some(seen)
+}
+
+/// The part of `rect` inside `sight`, `None` for one all outside it. A caret,
+/// which has no width, is in sight at its sides too.
+pub(super) fn seen_in(rect: Bounds, sight: &Bounds) -> Option<Bounds> {
+    let down = rect.bottom() > sight.y && rect.y < sight.bottom();
+    let across = rect.right() >= sight.x && rect.x <= sight.right();
+    (down && across && !sight.is_empty()).then(|| within(rect, sight))
 }
 
 /// `rect` moved and cut to lie within `area`: empty at the nearest edge for

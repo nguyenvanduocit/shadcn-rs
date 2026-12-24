@@ -310,6 +310,42 @@ fn the_bar_over_an_areas_text_has_the_apps_commands_too() {
     assert!(s.read(gui::text_menu).is_none());
 }
 
+/// The clock is over the top 130: the bar has no room above the words, which
+/// start at 160, and goes below them.
+#[test]
+fn the_bar_keeps_out_of_the_status_bar() {
+    let (mut s, _) = reply();
+    let y = s.locate("alpha beta gamma delta").expect("shown").1;
+    let mut bar_with = |top: f32| {
+        s.insets(
+            Some(gui::Edges {
+                top,
+                ..gui::Edges::default()
+            }),
+            0.0,
+        );
+        s.settle().expect("settled");
+        for phase in [TouchPhase::Started, TouchPhase::Ended] {
+            s.send(Input::Touch(TouchEvent::for_test(
+                1,
+                PointerKind::Touch,
+                phase,
+                90.0,
+                y,
+            )));
+            s.settle().expect("settled");
+            if phase == TouchPhase::Started {
+                s.wait(std::time::Duration::from_millis(800));
+                s.settle().expect("held");
+            }
+        }
+        picture(&mut s, "area-bar-safe.png");
+        s.locate("Copy").expect("on the bar").1
+    };
+    assert!(bar_with(0.0) < y);
+    assert!(bar_with(130.0) > y);
+}
+
 #[test]
 fn a_right_click_on_an_areas_text_has_copy_and_select_all_alone() {
     let (mut s, _) = reply();

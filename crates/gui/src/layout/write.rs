@@ -699,6 +699,7 @@ impl LayoutTree {
                     }
                     _ => (None, None),
                 };
+                let room = crate::placement::room_for(placement, viewport, state.safe_area);
                 let reuse = memo.filter(|m| {
                     had && change == engine::Change::None
                         && (!matches!(placement, Positioning::Over { .. })
@@ -710,7 +711,7 @@ impl LayoutTree {
                         && m.anchor == anchor
                         && m.part == part_at
                         && m.layer_part == layer_part
-                        && m.viewport == (width, height)
+                        && m.room == room
                 });
                 let mut over_budget = memo.and_then(|m| m.over_budget);
                 let (origin, opened, extending) = match reuse {
@@ -721,7 +722,7 @@ impl LayoutTree {
                             placement,
                             anchor,
                             (part_at, layer_part, &mut over_budget),
-                            viewport,
+                            room,
                             text,
                         );
                         let extending = matches!(scroll, Some(super::layers::LayerScroll::Extend { .. }));
@@ -817,7 +818,7 @@ impl LayoutTree {
                     anchor,
                     part: part_at,
                     layer_part,
-                    viewport: (width, height),
+                    room,
                     origin,
                     placed: opened,
                     over_budget,

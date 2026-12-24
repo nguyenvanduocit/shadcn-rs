@@ -134,6 +134,9 @@ pub struct UiState {
     /// Device pixels per logical pixel: scroll offsets move content by
     /// whole device pixels (ADR-0020). Zero leaves them as they are.
     pub scale: f32,
+    /// What the system draws over each edge of the window
+    /// ([`crate::environment::safe_area`]): no anchored layer goes there.
+    pub(crate) safe_area: crate::Edges<f32>,
 }
 
 /// Where the focused node lies ([`UiState::focus_at`]): its id and its
@@ -812,7 +815,7 @@ struct LayerMemo {
     part: Option<Bounds>,
     /// The layer part can only answer if an earlier layer has not claimed its name.
     layer_part: Option<crate::NodeRef>,
-    viewport: (f32, f32),
+    room: Bounds,
     origin: (f32, f32),
     placed: Option<crate::placement::Placement>,
     over_budget: Option<layers::OverBudget>,

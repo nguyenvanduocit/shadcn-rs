@@ -167,6 +167,36 @@ fn a_held_finger_past_the_edge_scrolls_too() {
     assert!(from == 1005 && reached > 1015, "{from} to {reached}");
     finger(&mut p, TouchPhase::Ended, 390.0, 280.0);
     let menu = p.s.read(gui::text_menu).expect("a bar");
+    // The list shows 50 to 250, and the handles stand a little over its edge.
     let b = menu.bounds();
-    assert!(b.y >= 50.0 && b.bottom() <= 250.5, "over the part in sight: {b:?}");
+    assert!(b.y >= 35.0 && b.bottom() <= 265.0, "over the part in sight: {b:?}");
+}
+
+#[test]
+fn the_bar_is_back_with_rows_built_again() {
+    let mut p = page();
+    let y = p.line(1003);
+    let finger = |p: &mut Page, phase| {
+        p.s.send(Input::Touch(TouchEvent::for_test(
+            1,
+            PointerKind::Touch,
+            phase,
+            10.0,
+            y,
+        )));
+        p.s.settle().expect("settled");
+    };
+    finger(&mut p, TouchPhase::Started);
+    p.s.wait(Duration::from_millis(800));
+    p.s.settle().expect("held");
+    finger(&mut p, TouchPhase::Ended);
+    assert!(p.s.read(gui::text_menu).is_some());
+    let list = p.list;
+    for (row, open) in [(300, false), (0, true)] {
+        p.s.act("jump", move || list.scroll_to_row(row));
+        p.s.wait(Duration::from_millis(800));
+        p.s.settle().expect("rested");
+        assert_eq!(p.s.read(gui::text_menu).is_some(), open, "at row {row}");
+        assert_eq!(p.area.selected().map(|s| s.text).as_deref(), Some("message"));
+    }
 }
