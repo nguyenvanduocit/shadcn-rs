@@ -58,19 +58,3 @@ inherits = "release"
 lto = "thin"
 codegen-units = 1
 strip = true
-
-# wgpu 31.0.1 plus SurfaceTexture::as_hal and the Metal drawable (D487), which gui-display needs for a
-# frame's presented time (D488). Upstream as gfx-rs/wgpu#11511; drop these lines for the first release with it.
-[patch.crates-io]
-wgpu = { git = "https://github.com/nguyenvanduocit/wgpu", rev = "900344f936c9f9c1800d7b5c226d2f97e84489e0" }
-wgpu-core = { git = "https://github.com/nguyenvanduocit/wgpu", rev = "900344f936c9f9c1800d7b5c226d2f97e84489e0" }
-wgpu-core-deps-apple = { git = "https://github.com/nguyenvanduocit/wgpu", rev = "900344f936c9f9c1800d7b5c226d2f97e84489e0" }
-wgpu-core-deps-emscripten = { git = "https://github.com/nguyenvanduocit/wgpu", rev = "900344f936c9f9c1800d7b5c226d2f97e84489e0" }
-wgpu-core-deps-windows = { git = "https://github.com/nguyenvanduocit/wgpu", rev = "900344f936c9f9c1800d7b5c226d2f97e84489e0" }
-wgpu-core-deps-linux-android-bsd = { git = "https://github.com/nguyenvanduocit/wgpu", rev = "900344f936c9f9c1800d7b5c226d2f97e84489e0" }
-wgpu-hal = { git = "https://github.com/nguyenvanduocit/wgpu", rev = "900344f936c9f9c1800d7b5c226d2f97e84489e0" }
-wgpu-types = { git = "https://github.com/nguyenvanduocit/wgpu", rev = "900344f936c9f9c1800d7b5c226d2f97e84489e0" }
-wgpu-sync = { git = "https://github.com/nguyenvanduocit/wgpu", rev = "900344f936c9f9c1800d7b5c226d2f97e84489e0" }
-naga = { git = "https://github.com/nguyenvanduocit/wgpu", rev = "900344f936c9f9c1800d7b5c226d2f97e84489e0" }
-naga-types = { git = "https://github.com/nguyenvanduocit/wgpu", rev = "900344f936c9f9c1800d7b5c226d2f97e84489e0" }
-wgpu-naga-bridge = { git = "https://github.com/nguyenvanduocit/wgpu", rev = "900344f936c9f9c1800d7b5c226d2f97e84489e0" }

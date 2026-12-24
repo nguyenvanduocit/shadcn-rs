@@ -63,7 +63,10 @@ objc2-core-video = { version = "0.3", default-features = false, features = ["std
 objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "CALayer", "CAMetalLayer", "CATransaction", "objc2-core-foundation"] }
 # When a frame reached the screen (D488): the drawable of a wgpu surface texture
 # (SurfaceTexture::as_hal, D487) and Metal's presented handler on it.
-wgpu = "31"
+# The fork is 31.0.1 plus SurfaceTexture::as_hal and the Metal drawable (D487; upstream as gfx-rs/wgpu#11511), and
+# starts on the iOS Simulator. A direct dependency, not a [patch]: a patch would have to be repeated by every app.
+# gui names the same revision. Return to crates.io with the first release that has both.
+wgpu = { git = "https://github.com/nguyenvanduocit/wgpu", rev = "cc31fb49c3b40cbcda810a0e31c75ba2d21f4136" }
 objc2-metal = { version = "0.3", default-features = false, features = ["std", "MTLDrawable", "block2", "objc2-core-foundation"] }
 
 # X11: RandR through the toolkit's own connection (adopted through XCB, which

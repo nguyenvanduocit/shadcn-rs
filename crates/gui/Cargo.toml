@@ -60,7 +60,7 @@ gdt-cpus = "0.2606"
 # The GPU renderer: wgpu (Metal on macOS, Vulkan on Linux, Vulkan then DX12 on Windows;
 # no OpenGL: compute is required, ADR-0016), etagere to pack glyphs and icons into atlas pages as GPUI does,
 # pollster to wait on the adapter and on read-backs.
-wgpu = "31"
+wgpu = { git = "https://github.com/nguyenvanduocit/wgpu", rev = "cc31fb49c3b40cbcda810a0e31c75ba2d21f4136" }
 etagere = "0.3"
 # Instance records are plain `u32` words, cast to bytes for upload without copying (ADR-0016).
 bytemuck = { version = "1", features = ["derive"] }
@@ -117,10 +117,10 @@ fontique = { version = "0.13", features = ["fontconfig-dlopen"] }
 gui = { path = ".", features = ["testing"] }
 # The assembled shaders parsed and validated against the Rust side (V3,
 # `gpu/contract/`). The version wgpu 31 builds, so no second copy is compiled.
-naga = { version = "=31.0.1", default-features = false, features = ["wgsl-in"] }
+naga = { git = "https://github.com/nguyenvanduocit/wgpu", rev = "cc31fb49c3b40cbcda810a0e31c75ba2d21f4136", default-features = false, features = ["wgsl-in"] }
 # Turns the device's features and downlevel flags into naga's capabilities,
 # as wgpu does when it validates a module.
-wgpu-naga-bridge = "=31.0.1"
+wgpu-naga-bridge = { git = "https://github.com/nguyenvanduocit/wgpu", rev = "cc31fb49c3b40cbcda810a0e31c75ba2d21f4136" }
 # The tree a platform adapter keeps, to check that incremental updates keep
 # AccessKit's contract and equal the whole tree (ADR-0021).
 accesskit_consumer = "0.39"
