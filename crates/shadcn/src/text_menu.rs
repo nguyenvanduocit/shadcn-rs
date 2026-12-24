@@ -8,8 +8,9 @@
 //! - **By a right click**: a menu that also has Undo, Redo and Delete, as a
 //!   desktop's own fields have it, below the line pressed, above it when there
 //!   is no room. What cannot be done now is greyed out, so each command keeps
-//!   its place. The arrows, Home, End, Enter and Escape work it; a press
-//!   outside only closes it; a shortcut (⌘C) closes it and runs.
+//!   its place; text that is only read has Copy and Select all alone. The
+//!   arrows, Home, End, Enter and Escape work it; a press outside only closes
+//!   it; a shortcut (⌘C) closes it and runs.
 //!
 //! Neither takes focus, so the input keeps its own (what it does on blur does
 //! not run, its selection shows) and a phone its keyboard, and a press in
@@ -94,6 +95,14 @@ impl Command {
         })
     }
 
+    /// Whether it changes the text, so text that is only read never has it.
+    fn edits(self) -> bool {
+        match self {
+            Self::Undo | Self::Redo | Self::Cut | Self::Paste | Self::Delete => true,
+            Self::Copy | Self::SelectAll => false,
+        }
+    }
+
     /// Whether `menu` can do it now.
     fn offered(self, menu: &TextMenu) -> bool {
         match self {
@@ -125,6 +134,21 @@ fn bar_commands(menu: &TextMenu) -> Vec<Command> {
     [Command::Cut, Command::Copy, Command::Paste, Command::SelectAll]
         .into_iter()
         .filter(|c| c.offered(menu))
+        .collect()
+}
+
+/// The groups of the menu of `menu`, those with no command for it left out.
+fn menu_groups(menu: &TextMenu) -> Vec<Vec<Command>> {
+    GROUPS
+        .into_iter()
+        .map(|group| {
+            group
+                .iter()
+                .copied()
+                .filter(|c| menu.editable() || !c.edits())
+                .collect()
+        })
+        .filter(|group: &Vec<Command>| !group.is_empty())
         .collect()
 }
 
@@ -199,14 +223,9 @@ fn pointer_menu() -> Element {
             // stands as long as it does.
             let menu = gui::untrack(gui::text_menu);
             let at = menu.and_then(|m| m.pointer()).unwrap_or_default();
-            let offered: Vec<Command> = menu.map_or_default(|m| {
-                GROUPS
-                    .into_iter()
-                    .flatten()
-                    .copied()
-                    .filter(|c| c.offered(&m))
-                    .collect()
-            });
+            let groups = menu.map_or_default(|m| menu_groups(&m));
+            let offered: Vec<Command> =
+                menu.map_or_default(|m| groups.iter().flatten().copied().filter(|c| c.offered(&m)).collect());
             let lit = Signal::new(None);
             div()
                 .pass_through()
@@ -217,7 +236,7 @@ fn pointer_menu() -> Element {
                     Side::Bottom,
                     SideAlign::Start,
                     LINE_GAP,
-                    panel(offered, lit),
+                    panel(groups, offered, lit),
                 ))
         },
     )
@@ -236,7 +255,7 @@ fn outside() -> Div {
         .layer(Layer::new().branch().dismiss(DismissPolicy::NONE))
 }
 
-fn panel(offered: Vec<Command>, lit: Signal<Option<Command>>) -> Div {
+fn panel(groups: Vec<Vec<Command>>, offered: Vec<Command>, lit: Signal<Option<Command>>) -> Div {
     let t = use_theme();
     let design = crate::use_design();
     let mut panel = popper_in(
@@ -253,11 +272,11 @@ fn panel(offered: Vec<Command>, lit: Signal<Option<Command>>) -> Div {
     // A press beside its rows is on the menu, not behind it.
     .on_mouse_down(|_| {})
     .on_secondary_click(|_| {});
-    for (n, group) in GROUPS.into_iter().enumerate() {
+    for (n, group) in groups.into_iter().enumerate() {
         if n > 0 {
             panel = panel.child(menu_item_separator(t));
         }
-        for &command in group {
+        for command in group {
             panel = panel.child(row(command, offered.contains(&command), lit));
         }
     }
@@ -348,7 +367,9 @@ fn bar() -> Div {
         .text_color(move || t.color(ColorRole::PopoverForeground))
         .text_size(14.0)
         .line_height(20.0)
+        // Its buttons touch, so it alone has corners and cuts theirs.
         .radius(11.0)
+        .overflow(Overflow::Hidden)
         .border(1.0)
         .border_color(move || t.color(ColorRole::Border))
         .layer(
@@ -373,7 +394,6 @@ fn button(command: Command) -> Element {
         .cursor(gui::Cursor::Pointer)
         .padding_x(12.0)
         .padding_y(9.0)
-        .radius(9.0)
         .on_hover(move |on| hovered.set(on))
         .background(move || hovered.get().then(|| t.color(ColorRole::Accent)))
         .child(command.label())

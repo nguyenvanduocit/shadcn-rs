@@ -51,7 +51,7 @@ each project's main branch on 2026-12-24. Wine stands for the classic Windows ed
 | Press on a space or past the text | Selects the space, or the last word | Unchanged | macOS: the caret goes there |
 | Input without focus | Takes it, then selects the word | Takes it; Flutter places the caret | The same |
 | Password | Nothing selected; no cut nor copy | The same | The same |
-| What cannot be done | Greyed out | Greyed out; WinUI hides it | Greyed out |
+| What cannot be done | Greyed out | Greyed out; WinUI hides it | Greyed out; read-only text has Copy and Select all alone |
 | Undo, Select all in the menu | No (they are in the Edit menu) | Yes (Qt, Chromium's own fields, WinUI) | Yes: there is no Edit menu |
 
 Sources: Flutter `text_selection.dart` `onSecondaryTap`; Blink `selection_controller.cc`

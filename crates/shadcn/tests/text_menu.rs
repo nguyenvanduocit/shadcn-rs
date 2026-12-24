@@ -15,6 +15,10 @@ struct Page {
 
 /// A composer at the bottom of a 640×460 window, or at its top.
 fn page(value: &'static str, bottom: bool) -> Page {
+    page_of(value, bottom, false)
+}
+
+fn page_of(value: &'static str, bottom: bool, read_only: bool) -> Page {
     let got: Rc<Cell<Option<TextField>>> = Rc::default();
     let entered: Rc<Cell<u32>> = Rc::default();
     let (give, count) = (Rc::clone(&got), Rc::clone(&entered));
@@ -28,6 +32,7 @@ fn page(value: &'static str, bottom: bool) -> Page {
                 let count = Rc::clone(&count);
                 let input = text_input(&field)
                     .multiline()
+                    .read_only(read_only)
                     .width(400.0)
                     .height(60.0)
                     .on_key_down(move |ev| {
@@ -155,4 +160,23 @@ fn a_press_picks_a_row_or_closes_it() {
     p.right_click(395.0, 50.0);
     p.key(NamedKey::Escape);
     assert!(!p.open() && p.focused());
+}
+
+#[test]
+fn text_that_is_only_read_has_copy_and_select_all_alone() {
+    let mut p = page_of("alpha beta gamma", false, true);
+    p.right_click(55.0, 8.0);
+    for edit in ["Undo", "Redo", "Cut", "Paste", "Delete"] {
+        assert!(p.s.locate(edit).is_err(), "{edit} is not for it");
+    }
+    assert!(p.at("Copy").1 < p.at("Select all").1);
+    // Copy, then Select all.
+    p.key(NamedKey::ArrowDown);
+    p.key(NamedKey::ArrowDown);
+    p.key(NamedKey::Enter);
+    let field = p.field;
+    assert_eq!(
+        p.s.read(move || field.edit.with(|e| e.selected_text().to_owned())),
+        "alpha beta gamma"
+    );
 }
