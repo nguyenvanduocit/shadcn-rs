@@ -9,9 +9,10 @@
 //!
 //! Each toast leaves after 4 seconds (a loading toast stays until it is
 //! updated); the countdowns pause together while the pointer is over the
-//! stack (which spreads it out), while focus is in it, or while a toast is
-//! pressed, or while the window is not focused, and resume from the time
-//! they had left. Escape on a toast, or a swipe right, takes it away;
+//! stack (which spreads it out), while the keyboard's focus is in it, or
+//! while a toast is pressed, or while the window is not focused, and resume
+//! from the time they had left. Escape on a toast, or a swipe toward the edge
+//! the toaster is at ([`ToasterPosition`]), takes it away;
 //! Alt+T focuses the stack (vue-sonner's hotkey). The store and its countdowns are `primitives::toast`'s
 //! (`Toaster`): unmounted, the toaster cancels them. This module draws them.
 
@@ -28,7 +29,9 @@ use gui::layout::engine::{Anchor, Edge, Offset};
 use gui::prelude::*;
 use gui::style::Calc;
 use gui::{Animation, Div, Easing, Element, Icon, Positioning, Properties, deferred, div, icon};
-use primitives::toast::{Announcement, Hotkey, Sensitivity, ShowOptions, Spoken, ToastStatus, Toaster, ToasterOptions};
+use primitives::toast::{
+    Announcement, Hotkey, Sensitivity, ShowOptions, Spoken, SwipeWay, ToastStatus, Toaster, ToasterOptions,
+};
 
 pub use primitives::toast::{Lifetime, ToastId};
 
@@ -372,6 +375,8 @@ fn fresh_id() -> ToastId {
 /// Where the toaster holds its toasts (`<Toaster position="…" />`).
 /// At the top, the newest toast is the topmost, the ones behind peek out
 /// below it and toasts come in from above; at the bottom, the other way up.
+/// A toast is swiped away toward the edge it is at: in the middle up or down,
+/// in a corner to its side.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum ToasterPosition {
     /// The window's top-left corner.
@@ -393,6 +398,16 @@ impl ToasterPosition {
     /// Whether the toasts hang from the window's top edge.
     fn top(self) -> bool {
         matches!(self, Self::TopLeft | Self::TopCenter | Self::TopRight)
+    }
+
+    /// The way its toasts are swiped away.
+    fn swipe(self) -> SwipeWay {
+        match self {
+            Self::TopCenter => SwipeWay::Up,
+            Self::BottomCenter => SwipeWay::Down,
+            Self::TopLeft | Self::BottomLeft => SwipeWay::Left,
+            Self::TopRight | Self::BottomRight => SwipeWay::Right,
+        }
     }
 
     /// The overlay anchor, `OFFSET` in from the edges it touches.
@@ -431,11 +446,14 @@ pub fn toaster_at(position: ToasterPosition) -> Element {
         move || {
             let store = Store {
                 toasts: Toaster::new(
-                    ToasterOptions::default().duration(Some(LIFETIME)).hotkey(
-                        Hotkey::default()
-                            .key(Key::Character("t".into()))
-                            .modifiers(Modifiers::default().alt(true)),
-                    ),
+                    ToasterOptions::default()
+                        .duration(Some(LIFETIME))
+                        .swipe(position.swipe())
+                        .hotkey(
+                            Hotkey::default()
+                                .key(Key::Character("t".into()))
+                                .modifiers(Modifiers::default().alt(true)),
+                        ),
                 ),
                 rows: gui::Signal::labeled("toast rows mounted", 0),
             };
@@ -541,9 +559,12 @@ fn stack(store: Store, position: ToasterPosition) -> Element {
                 } else {
                     0.0
                 };
-                let style = toast_style(theme, design, store, id, away)
+                let swiped = store.toasts.swipe_offset(id);
+                let (x, y) = swiped.unwrap_or_default();
+                let style = toast_style(theme, design, swiped, away)
                     .top(away * slot_offset)
-                    .translate_y(Calc::px(away * GAP * depth()))
+                    .translate_x(Calc::px(x))
+                    .translate_y(Calc::px(away * GAP * depth() + y))
                     .scale(1.0 - SHRINK * depth());
                 match row.with_item(|item| item.content.class.clone()) {
                     Some(class) => class(style),
@@ -631,15 +652,30 @@ fn stack(store: Store, position: ToasterPosition) -> Element {
 }
 
 /// The surface every toast has; it comes in from, and goes out to, the
-/// edge it hangs from (`away` points from that edge into the window).
+/// edge it hangs from (`away` points from that edge into the window). One
+/// `swiped` by a pointer is where the pointer has it, and let go it leaves by
+/// its own size from there (sonner's `swipe-out-*`).
 fn toast_style(
     t: crate::theme::ThemeHandle,
     design: crate::DesignHandle,
-    store: Store,
-    id: ToastId,
+    swiped: Option<(f32, f32)>,
     away: f32,
 ) -> gui::Style {
-    let swipe = store.toasts.swipe_offset(id);
+    let on_by_its_size = |px: f32| Calc {
+        fraction: px.signum(),
+        ..Calc::px(px)
+    };
+    let out = match swiped {
+        Some((x, _)) if x != 0.0 => Slide::X(on_by_its_size(x)),
+        Some((_, y)) if y != 0.0 => Slide::Y(on_by_its_size(y)),
+        _ => Slide::Y(Calc::fraction(-away)),
+    };
+    // The duration stays while it is held: its exit takes it too.
+    let moves = if swiped.is_some() {
+        Properties::NONE
+    } else {
+        Properties::TRANSFORM
+    };
     gui::Style::default()
         .background(t.color(ColorRole::Popover))
         .text_color(t.color(ColorRole::PopoverForeground))
@@ -647,17 +683,11 @@ fn toast_style(
         .border_color(t.color(ColorRole::Border))
         .radius(t.corner(design.toast().corner))
         .shadow(t.shadow(design.elevation().popup.shadow))
-        .translate_x(Calc::px(swipe.map_or(0.0, |o| o.0)))
-        .transition(Properties::TRANSFORM | Properties::OPACITY | Properties::HEIGHT | Properties::INSET)
-        .duration_ms(if swipe.is_some() { 0.0 } else { 400.0 })
+        .transition(moves | Properties::OPACITY | Properties::HEIGHT | Properties::INSET)
+        .duration_ms(400.0)
         .ease(Easing::EASE)
         .animation(Animation::enter().slide(Slide::Y(Calc::fraction(-away))).fade(0.0))
-        .exit_animation(
-            Animation::exit()
-                .slide(Slide::Y(Calc::fraction(-away)))
-                .fade(0.0)
-                .iterations(Some(0.5)),
-        )
+        .exit_animation(Animation::exit().slide(out).fade(0.0).iterations(Some(0.5)))
         .inset(0.0)
         .width(WIDTH)
         .display(Display::Flex)
@@ -885,6 +915,73 @@ mod tests {
         assert_eq!(front.y, OFFSET);
         assert_eq!(front.x + front.width / 2.0, 320.0);
         assert_eq!(back.y - front.y, GAP);
+        Ok(())
+    }
+
+    /// A finger's swipe toward the edge takes a toast away, a flick short of 50 px too; it leaves from where it was
+    /// let go, and a tap does not keep it past its time.
+    #[test]
+    fn a_finger_swipes_a_top_center_toast_up_and_a_tap_does_not_hold_it() -> Result<(), gui::ScenarioError> {
+        use gui::window::Input;
+        use gui::{PointerKind, TouchEvent, TouchPhase};
+        let card = |s: &gui::Scenario| {
+            s.last()
+                .walk()
+                .find(|n| n.name == Some("toast"))
+                .map(|n| gui::testing::window_bounds(s.last(), n).y)
+        };
+        // Each finger goes from the toast by these steps, 16 ms apart, and lifts.
+        let swiped = |steps: &[(f32, f32)]| -> Result<gui::Scenario, gui::ScenarioError> {
+            let mut scene = gui::Scenario::measuring(|| toaster_at(ToasterPosition::TopCenter), 390, 844, 1.0)?;
+            scene.play_motion();
+            scene.settle()?;
+            scene.act("notify", || {
+                toast::error("Could not open the file");
+            });
+            scene.settle()?;
+            scene.wait(Duration::from_millis(500));
+            scene.settle()?;
+            let (mut x, mut y) = (195.0, OFFSET + 26.0);
+            let touch = |scene: &mut gui::Scenario, phase, x, y| {
+                scene.send(Input::Touch(TouchEvent::for_test(1, PointerKind::Touch, phase, x, y)));
+                scene.settle()
+            };
+            touch(&mut scene, TouchPhase::Started, x, y)?;
+            for (dx, dy) in steps {
+                (x, y) = (x + dx, y + dy);
+                scene.wait(Duration::from_millis(16));
+                touch(&mut scene, TouchPhase::Moved, x, y)?;
+            }
+            touch(&mut scene, TouchPhase::Ended, x, y)?;
+            Ok(scene)
+        };
+        for steps in [3_u8, 7] {
+            let mut scene = swiped(&vec![(0.0, -10.0); usize::from(steps)])?;
+            let let_go = OFFSET - 10.0 * f32::from(steps);
+            assert_eq!(card(&scene), Some(let_go), "it is where the finger left it");
+            scene.wait(Duration::from_millis(100));
+            scene.settle()?;
+            let leaving = card(&scene);
+            assert!(
+                leaving.is_some_and(|y| y < let_go),
+                "it goes on up from {let_go} as it leaves: {leaving:?}"
+            );
+            scene.wait(Duration::from_millis(150));
+            scene.settle()?;
+            scene.settle()?;
+            assert_eq!(card(&scene), None);
+        }
+        let mut sideways = swiped(&[(10.0, 0.0); 7])?;
+        sideways.wait(Duration::from_millis(300));
+        sideways.settle()?;
+        assert_eq!(card(&sideways), Some(OFFSET), "sideways is no way out");
+        let mut tapped = swiped(&[])?;
+        tapped.wait(LIFETIME);
+        tapped.settle()?;
+        tapped.wait(Duration::from_millis(250));
+        tapped.settle()?;
+        tapped.settle()?;
+        assert_eq!(card(&tapped), None, "a tap does not hold it");
         Ok(())
     }
 

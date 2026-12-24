@@ -488,13 +488,13 @@ Tests: `crates/primitives/tests/overlays.rs` (behaviour and seven AT snapshots) 
    - Snap points, nesting, the swipe area and the provider: see "Group 3: review fixes" below.
 8. **Toast.**
    - Countdowns: 5000 ms by default; shadcn's sonner uses 4000 ms and keeps a loading toast. They pause together
-     while the region is hovered (`pause_on_hover`), focused within, pressed, or held by the caller. They resume
-     from the time each had left.
+     while the region is hovered (`pause_on_hover`), focused within by keyboard, pressed, or held by the caller.
+     Focus a tap or a click gave does not pause them (D501). They resume from the time each had left.
    - Showing an id that is already shown updates it in place and restarts its countdown.
    - Each toast is a `status`: `assertive` when `Sensitivity::Foreground`, `polite` when `Background`.
    - The region is a named `region` ("Notifications").
-   - Swipe-away: 50 px (`SWIPE_THRESHOLD`); it starts after 2 px with a mouse and 10 px with touch
-     (`ToastSwipe`).
+   - Swipe-away: 50 px (`SWIPE_THRESHOLD`), or a flick past 10 px (`SWIPE_VELOCITY`, D501); it starts after 2 px
+     with a mouse and 10 px with touch (`ToastSwipe`). shadcn's toaster swipes toward the edge it is at.
    - The region's flags are watched from the first frame (`on_mounted`): a node's flags read while setup renders
      are not subscribed to.
 9. **Open state.** Every root takes a `UseModel<P, bool>`, so open is controlled or uncontrolled by the same

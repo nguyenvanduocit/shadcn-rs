@@ -11,9 +11,11 @@
 //!   none, or a zero one, stays until dismissed, as a loading toast always
 //!   does). Every countdown pauses and resumes together, from the time it
 //!   had left: while the pointer is over the toasts, while the window is not
-//!   focused (each unless turned off), while focus is in them (always,
-//!   whatever else is turned off), while one is pressed. A toast added
-//!   while paused waits for the resume.
+//!   focused (each unless turned off), while focus the keyboard moved is in
+//!   them (always, whatever else is turned off), while one is pressed.
+//!   Focus a tap or a click gave pauses nothing: a finger has no way to
+//!   take it back, and the toast would stay for good. A toast added while
+//!   paused waits for the resume.
 //! - **A promise** ([`Toaster::promise`], reka's `toastManager.promise`): a
 //!   loading toast that the work's result, sent from any thread, turns into
 //!   a success or an error toast in place.
@@ -33,9 +35,10 @@
 //!   the keyboard does in reka. Recorded in ADR-0025.
 //! - **Swipe** ([`ToastSwipe`], on every toast): toward the swipe way only
 //!   (clamped), starting past 2 px (a mouse) or 10 px (a touch); a start the
-//!   wrong way gives the press up; let go past 50 px, it closes (unless the
-//!   caller refuses), else it slides back. No speed counts. The click that
-//!   ends a swipe presses nothing.
+//!   wrong way gives the press up; let go past 50 px, or past 10 px in a
+//!   flick (sonner's 0.11 px/ms over the press), it closes (unless the
+//!   caller refuses), else it slides back. The click that ends a swipe
+//!   presses nothing.
 //! - **A branch.** The region is a branch of every layer (reka's
 //!   `DismissableLayerBranch`): pressing or focusing a toast closes no open
 //!   popover or dialog that is not modal.
@@ -76,6 +79,11 @@ pub const SWIPE_THRESHOLD: f32 = 50.0;
 pub const SWIPE_START_MOUSE: f32 = 2.0;
 /// How far a touch moves before a swipe starts.
 pub const SWIPE_START_TOUCH: f32 = 10.0;
+/// How fast a swipe is, over the whole press in px/ms, to close the toast
+/// short of [`SWIPE_THRESHOLD`] (sonner's `velocity > 0.11`).
+pub const SWIPE_VELOCITY: f32 = 0.11;
+/// How far a flick goes at least, so a click whose pointer slipped is none.
+pub const FLICK_DISTANCE: f32 = 10.0;
 /// Where an anchored toast goes (reka's `ToastPositioner` defaults): above
 /// its anchor, its arrow kept 5 px from its corners. reka's collision
 /// padding (5 px) has no counterpart: layout keeps the toast on screen.
@@ -506,7 +514,7 @@ impl<T: Clone + 'static> Toaster<T> {
                         let any = |f: fn(Interaction) -> bool| f(region) || anchors.iter().any(|&a| f(a));
                         (
                             any(Interaction::hovered),
-                            any(Interaction::focus_within),
+                            any(Interaction::focus_within) && gui::focus::focus_visible(),
                             any(Interaction::pressed),
                         )
                     },
@@ -750,10 +758,9 @@ impl<T: Clone + 'static> Toaster<T> {
     /// `region` named `label` (reka: "Notifications (F8)"), focusable for
     /// the focus a closed toast gives back and for the hotkey, which
     /// focuses it from anywhere; pausing every countdown while hovered,
-    /// focused within or pressed; a branch of every layer; Tab visiting its
-    /// children last first. Give it its toasts oldest first (the newest
-    /// painted on top). Its
-    /// node's [`Interaction`] is the toaster's.
+    /// focused within by keyboard or pressed; a branch of every layer; Tab
+    /// visiting its children last first. Give it its toasts oldest first (the
+    /// newest painted on top). Its node's [`Interaction`] is the toaster's.
     #[must_use]
     pub fn region(self, d: Div, label: &str) -> Div {
         d.interaction(self.region)
@@ -832,7 +839,7 @@ impl<T: Clone + 'static> Toaster<T> {
             DragPhase::Start => {
                 self.swallow.set(false);
                 let way = self.options.with_untracked(|o| o.swipe);
-                let swipe = ToastSwipe::new(way, (e.x, e.y), e.kind == PointerKind::Touch);
+                let swipe = ToastSwipe::new(way, (e.x, e.y), e.kind == PointerKind::Touch, clock::current_time());
                 self.swiping.set(Some(Swiping {
                     id,
                     swipe,
@@ -860,7 +867,7 @@ impl<T: Clone + 'static> Toaster<T> {
                 if s.offset.is_some() {
                     self.swallow.set(true);
                 }
-                if s.swipe.release() {
+                if s.swipe.release(clock::current_time()) {
                     let veto = self.options.with_untracked(|o| o.veto_swipe.clone());
                     if veto.is_none_or(|v| v.call(id) != Some(Dismiss::Veto)) {
                         self.dismiss(id);
@@ -952,17 +959,20 @@ pub struct ToastSwipe {
     start: Option<(f32, f32)>,
     delta: Option<(f32, f32)>,
     buffer: f32,
+    /// When it went down.
+    began: Duration,
 }
 
 impl ToastSwipe {
-    /// A press at `start`, by touch or not.
+    /// A press at `start`, by touch or not, at `time` on the frame clock.
     #[must_use]
-    pub fn new(way: SwipeWay, start: (f32, f32), touch: bool) -> Self {
+    pub fn new(way: SwipeWay, start: (f32, f32), touch: bool, time: Duration) -> Self {
         Self {
             way,
             start: Some(start),
             delta: None,
             buffer: if touch { SWIPE_START_TOUCH } else { SWIPE_START_MOUSE },
+            began: time,
         }
     }
 
@@ -997,16 +1007,23 @@ impl ToastSwipe {
         }
     }
 
-    /// Let go: whether the toast closes (past 50 px the swipe's way).
+    /// Let go at `time`: whether the toast closes (past 50 px the swipe's
+    /// way, or past 10 px in a flick).
     #[must_use]
-    pub fn release(self) -> bool {
-        self.delta.is_some_and(|d| Self::toward(self.way, d, SWIPE_THRESHOLD))
+    pub fn release(self, time: Duration) -> bool {
+        let held = time.saturating_sub(self.began).as_secs_f32() * 1000.0;
+        self.delta.is_some_and(|d| {
+            let flicked = held > 0.0 && Self::toward(self.way, d, FLICK_DISTANCE.max(SWIPE_VELOCITY * held));
+            flicked || Self::toward(self.way, d, SWIPE_THRESHOLD)
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use gui::events::{Key, KeyEvent, Modifiers, NamedKey};
+
+    use std::time::Duration;
 
     use super::{Announcement, Hotkey, Spoken, SwipeStep, SwipeWay, ToastSwipe};
 
@@ -1037,7 +1054,7 @@ mod tests {
 
     #[test]
     fn a_swipe_starts_past_its_buffer_and_closes_past_fifty_pixels() {
-        let mut s = ToastSwipe::new(SwipeWay::Right, (0.0, 0.0), false);
+        let mut s = ToastSwipe::new(SwipeWay::Right, (0.0, 0.0), false, Duration::ZERO);
         assert_eq!(s.moved((2.0, 0.0)), SwipeStep::Idle, "2 px is not past a mouse's 2");
         assert_eq!(s.moved((3.0, 1.0)), SwipeStep::Moved((3.0, 0.0)));
         assert_eq!(
@@ -1045,10 +1062,10 @@ mod tests {
             SwipeStep::Moved((0.0, 0.0)),
             "clamped: no way back"
         );
-        assert!(!s.release());
+        assert!(!s.release(Duration::from_secs(1)));
         assert_eq!(s.moved((51.0, 0.0)), SwipeStep::Moved((51.0, 0.0)));
-        assert!(s.release());
-        let mut touch = ToastSwipe::new(SwipeWay::Right, (0.0, 0.0), true);
+        assert!(s.release(Duration::from_secs(1)));
+        let mut touch = ToastSwipe::new(SwipeWay::Right, (0.0, 0.0), true, Duration::ZERO);
         assert_eq!(touch.moved((8.0, 0.0)), SwipeStep::Idle, "a touch's buffer is 10 px");
     }
 
@@ -1071,9 +1088,9 @@ mod tests {
 
     #[test]
     fn a_start_the_wrong_way_gives_the_press_up() {
-        let mut s = ToastSwipe::new(SwipeWay::Right, (0.0, 0.0), false);
+        let mut s = ToastSwipe::new(SwipeWay::Right, (0.0, 0.0), false, Duration::ZERO);
         assert_eq!(s.moved((0.0, 5.0)), SwipeStep::Idle);
         assert_eq!(s.moved((60.0, 0.0)), SwipeStep::Idle, "given up for this press");
-        assert!(!s.release());
+        assert!(!s.release(Duration::from_secs(1)));
     }
 }
