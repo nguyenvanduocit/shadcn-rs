@@ -2861,7 +2861,9 @@ impl InputState {
             });
             out = out.merge(Outcome::by(format!("mouse down -> {}", label(frame, i))));
         }
+        // A finger's press here is a tap: no drag where one starts by holding.
         if let Some(i) = gesture(drags_anywhere)
+            && !(kind == PointerKind::Touch && drags_after_long_press(frame, i))
             && !self.captured(frame, i, id)
             && let Some(grip) = Grip::of(frame, &self.shown(frame), i, drag_of)
         {

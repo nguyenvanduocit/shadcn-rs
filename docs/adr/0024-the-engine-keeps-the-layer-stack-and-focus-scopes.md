@@ -203,6 +203,8 @@ and its secondary button stands for the long press.
   a touch or pen press.
 - A press that moves past `SLOP` is a pan: a drag if a drag handler is under it, otherwise a scroll from where it went
   down. A drag declared along one axis (`Div::drag_along`) leaves a pan across it to what scrolls.
+- A tap is also a drag's start and end where it lifts, so a slider jumps to it; not on a node a finger drags only by
+  holding it (`Div::drag_after_long_press`).
 - On a control, where nothing scrolls or drags the way the finger goes, it still presses the control: within 70 px of
   it and on no other control, it lifts as a tap. 70 px is Flutter's figure for iOS, not yet tried beside a native app.
 - A scroll goes to what scrolls along its larger axis first (`compositor::main_way`), a trackpad's as a finger's.

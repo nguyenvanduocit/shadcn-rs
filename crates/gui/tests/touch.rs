@@ -397,3 +397,62 @@ fn a_hold_that_opens_a_menu_under_the_finger_picks_nothing_until_it_slides() {
     touch(&mut s, TouchPhase::Ended, 100.0, 142.0);
     assert_eq!(*picked.borrow(), ["over", "second"]);
 }
+
+type Told = Rc<RefCell<Vec<(DragPhase, u32)>>>;
+
+/// Text an app selects itself, by a drag a finger starts by holding: what its
+/// drag was told.
+fn held_text() -> (Scenario, Told, Clicks) {
+    let (told, clicks) = (Told::default(), Clicks::default());
+    let (tell, click) = (Rc::clone(&told), clicks.clone());
+    let view = move || -> Element {
+        let (tell, c) = (Rc::clone(&tell), count(&click));
+        div()
+            .size(pct(100.0))
+            .drag_after_long_press()
+            .on_drag(move |e| tell.borrow_mut().push((e.phase, e.count)))
+            .on_click(move |_| c())
+            .child(text("some words"))
+            .into_element()
+    };
+    let mut s = Scenario::measuring(view, 300, 400, 1.0).expect("a scenario");
+    s.check_cold(true);
+    s.settle().expect("a first frame");
+    (s, told, clicks)
+}
+
+#[test]
+fn a_tap_is_no_drag_where_a_finger_drags_by_holding() {
+    let (mut s, told, clicks) = held_text();
+    let at = (20.0, 10.0);
+    let finger = |s: &mut Scenario, phase| {
+        s.send(Input::Touch(TouchEvent::for_test(
+            1,
+            PointerKind::Touch,
+            phase,
+            at.0,
+            at.1,
+        )));
+        s.settle().expect("settled");
+    };
+    // One tap, then two more at once: clicks, and nothing dragged.
+    for _ in 0..3 {
+        finger(&mut s, TouchPhase::Started);
+        finger(&mut s, TouchPhase::Ended);
+    }
+    assert_eq!(told.borrow().as_slice(), &[], "a tap drags nothing");
+    assert_eq!(clicks.get(), 3);
+    // Held, it drags until it lifts, and is no click.
+    finger(&mut s, TouchPhase::Started);
+    s.wait(Duration::from_millis(600));
+    s.settle().expect("held");
+    finger(&mut s, TouchPhase::Ended);
+    let phases: Vec<_> = told.take().into_iter().map(|(phase, _)| phase).collect();
+    assert_eq!(phases.first(), Some(&DragPhase::Start));
+    assert_eq!(phases.last(), Some(&DragPhase::End));
+    assert_eq!(clicks.get(), 3);
+    // A mouse drags as it presses.
+    s.send(Input::PointerMoved { x: at.0, y: at.1 });
+    s.send(Input::MouseDown { x: at.0, y: at.1 });
+    assert_eq!(told.borrow().as_slice(), &[(DragPhase::Start, 1)]);
+}
