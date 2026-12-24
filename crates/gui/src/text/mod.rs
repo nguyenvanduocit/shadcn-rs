@@ -3540,6 +3540,13 @@ impl GlyphUpdate {
     pub fn is_empty(&self) -> bool {
         self.faces.is_empty() && self.axes.is_empty() && self.settings.is_none()
     }
+
+    /// Add what `later`, made after this one, has.
+    pub(crate) fn append(&mut self, later: Self) {
+        self.faces.extend(later.faces);
+        self.axes.extend(later.axes);
+        self.settings = later.settings.or(self.settings.take());
+    }
 }
 
 /// The settings glyphs are drawn with, as of a generation.

@@ -56,7 +56,7 @@ use crate::interact::ImeTarget;
 use crate::priority::{self, Applied, ThreadType};
 use crate::scene::{Drawn, Held, Scene};
 use crate::style::Cursor;
-use crate::text::Glyphs;
+use crate::text::{GlyphUpdate, Glyphs};
 
 /// Input the window passes to its [`WindowHandler`], in logical pixels.
 #[derive(Clone, Debug, PartialEq)]
@@ -471,6 +471,10 @@ impl Compose for RenderLink {
 
     fn spare(&mut self) -> Option<Box<Commit>> {
         self.spare.take()
+    }
+
+    fn glyphs(&mut self, update: GlyphUpdate) {
+        self.tx.send(ToRender::Glyphs(update)).ok();
     }
 
     fn overlay(&mut self, overlay: Option<Scene>) {

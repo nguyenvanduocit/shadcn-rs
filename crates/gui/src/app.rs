@@ -2048,13 +2048,28 @@ impl Pipeline {
         let (size, scale) = (self.painter.scene().size, self.painter.scene().scale);
         self.hud = Some(record_hud(size, scale, &mut self.text, lines, times));
         let overlay = self.overlays(size, scale);
+        self.send_glyphs(target);
         target.overlay(overlay);
+    }
+
+    /// Send `target` what the text recorded since the last commit needs, for
+    /// what is drawn over the frame with no commit. A commit of everything,
+    /// when one is due, brings it all.
+    fn send_glyphs(&mut self, target: &mut dyn Compose) {
+        if self.commits == 0 || self.resend {
+            return;
+        }
+        let update = self.text.glyph_update(false);
+        if !update.is_empty() {
+            target.glyphs(update);
+        }
     }
 
     /// The last frame read back from `target`, the overlay over it when asked.
     fn capture(&mut self, target: &mut dyn Compose, overlay: bool) -> Option<Pixels> {
         let (size, scale) = (self.painter.scene().size, self.painter.scene().scale);
         let over = overlay.then(|| self.overlay_scene(size, scale));
+        self.send_glyphs(target);
         target.capture(over)
     }
 
@@ -2585,6 +2600,7 @@ impl WindowHandler for Live {
             self.pipeline.render_hud(target, &lines, &times);
         } else if self.pipeline.hud.take().is_some() {
             let overlay = self.pipeline.overlays(size, scale);
+            self.pipeline.send_glyphs(target);
             target.overlay(overlay);
         }
         update
@@ -5753,6 +5769,9 @@ mod tests {
         fn spare(&mut self) -> Option<Box<crate::compositor::Commit>> {
             Compose::spare(self.inner)
         }
+        fn glyphs(&mut self, update: crate::text::GlyphUpdate) {
+            Compose::glyphs(self.inner, update);
+        }
         fn overlay(&mut self, overlay: Option<Scene>) {
             Compose::overlay(self.inner, overlay);
         }
@@ -6498,6 +6517,52 @@ mod tests {
                 .collect()
         };
         assert_eq!(boxes(s.pipeline.last_diff()), boxes(&whole));
+    }
+
+    /// The debug overlay's labels are in a face the page never draws, so the
+    /// first screenshot with it brings the face, and the text a later frame
+    /// lays out in another face is still drawn in its own.
+    #[test]
+    fn the_first_screenshot_with_the_overlay_has_readable_labels() -> Result<(), ScenarioError> {
+        let hovered = |overlay: bool| -> Result<(Pixels, Pixels), ScenarioError> {
+            let more = crate::reactive::Signal::labeled("more", false);
+            let mut s = Scenario::measuring(
+                move || {
+                    crate::div()
+                        .size(pct(100.0))
+                        .padding(24.0)
+                        .background(crate::Color::WHITE)
+                        .child(crate::element::text("Order total"))
+                        .child(crate::element::text_bound(move || {
+                            if more.get() {
+                                "đơn hàng 注文".to_owned()
+                            } else {
+                                String::new()
+                            }
+                        }))
+                        .into_element()
+                },
+                480,
+                240,
+                2.0,
+            )?;
+            s.settle()?;
+            s.hover(40.0, 34.0);
+            s.settle()?;
+            let first = s.shot(overlay)?;
+            more.set(true);
+            s.settle()?;
+            Ok((first, s.shot(false)?))
+        };
+        let (labelled, after) = hovered(true)?;
+        let label = |p: &Pixels| p.data().chunks(4).filter(|c| *c == [0xcd, 0xd6, 0xf4, 0xff]).count();
+        assert!(
+            label(&labelled) > 50,
+            "{} pixels in the labels' colour",
+            label(&labelled)
+        );
+        assert_eq!(after.data(), hovered(false)?.1.data(), "the page's text after it");
+        Ok(())
     }
 
     /// The box a comment is typed in is drawn over the frame, beside the node

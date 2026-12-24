@@ -49,7 +49,7 @@ use crate::image::Pixels;
 #[cfg(test)]
 use crate::profile::record::PresentRecord;
 use crate::scene::{Drawn, Held, Renderer, Scene};
-use crate::text::Glyphs;
+use crate::text::{GlyphUpdate, Glyphs};
 use crate::window::{Input, UserEvent};
 
 /// What the render thread is told.
@@ -61,6 +61,9 @@ pub(crate) enum ToRender {
     Commit(Box<Commit>, Option<Scene>),
     /// Replace what is drawn over the frames.
     Overlay(Option<Scene>),
+    /// What text drawn over a frame, with no commit of its own, needs to be
+    /// drawn with.
+    Glyphs(GlyphUpdate),
     /// The UI has a frame to run: grant it a [`MainFrame`].
     NeedsFrame,
     /// The wheel at `point` (logical window pixels) moved `delta` at `at`:
@@ -1756,6 +1759,13 @@ impl RenderThread {
             ToRender::Overlay(o) => {
                 self.compositor.set_overlay(o);
                 self.dirty = true;
+            }
+            // Taken in as it comes, in the order sent. After a panic the
+            // tables are empty, and the full commit brings all of them.
+            ToRender::Glyphs(update) => {
+                if !self.awaiting_full {
+                    self.compositor.glyphs().apply(update);
+                }
             }
             ToRender::NeedsFrame => {
                 let serves_resize = self.resize.as_ref().and_then(|resize| resize.grant);

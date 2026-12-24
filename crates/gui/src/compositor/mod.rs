@@ -2765,6 +2765,9 @@ pub trait Compose {
     /// A commit the renderer applied and gave back, emptied, for the next
     /// frame to write into: commits go round, not one made per frame.
     fn spare(&mut self) -> Option<Box<Commit>>;
+    /// Take in what text drawn over the frames between commits needs, ahead
+    /// of [`Self::overlay`] or [`Self::capture`].
+    fn glyphs(&mut self, update: GlyphUpdate);
     /// Replace what is drawn over the frames (the HUD, after its frame).
     fn overlay(&mut self, overlay: Option<Scene>);
     /// What the renderer holds across frames, as last known.
@@ -3001,6 +3004,14 @@ impl Compose for Headless {
 
     fn spare(&mut self) -> Option<Box<Commit>> {
         self.spare.take()
+    }
+
+    fn glyphs(&mut self, update: GlyphUpdate) {
+        // After those of a commit still held: the tables go by order.
+        match &mut self.held {
+            Some((commit, _)) => commit.glyphs.append(update),
+            None => self.compositor.glyphs().apply(update),
+        }
     }
 
     fn overlay(&mut self, overlay: Option<Scene>) {
