@@ -339,7 +339,6 @@ impl TagsInputInput {
             .named("tags-input-input")
             .placeholder(self.placeholder)
             .placeholder_color(move || t.colors().muted_foreground)
-            .selection_color(move || t.colors().primary.opacity(0.35))
             .text_color(move || t.colors().foreground)
             .text_size(14.0)
             .line_height(20.0)

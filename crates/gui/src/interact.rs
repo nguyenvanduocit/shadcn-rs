@@ -2778,6 +2778,7 @@ impl InputState {
                 .find(|&i| frame.behaviour(i).is_some_and(|b| b.field.is_some()))
         {
             let at = self.shown(frame).to_node(i, (x, y));
+            self.leave_area(None);
             self.press_field(frame, text, i, at, self.clicks_of(id));
             if let Some(p) = self.pointers.iter_mut().find(|p| p.id == id) {
                 p.selecting = Held::of(frame, i);
@@ -3167,6 +3168,7 @@ impl InputState {
         if focus::focused() != Some(field.focus.id()) {
             return None;
         }
+        self.leave_area(None);
         // What is being composed is typed: the menu is for a selection, and
         // a composition stands in for one. The value is then the text shown.
         let composed = field.edit.with_untracked(|e| e.preedit().map(|p| p.text.clone()));
@@ -4033,6 +4035,7 @@ impl InputState {
         if focus::focused() != Some(field.focus.id()) {
             return None;
         }
+        self.leave_area(None);
         let shown = self.shown(frame);
         let (x, y) = shown.to_node(i, at);
         let secret = Self::is_secret(frame, i);

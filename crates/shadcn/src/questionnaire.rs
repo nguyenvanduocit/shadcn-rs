@@ -1362,7 +1362,6 @@ impl IntoElement for QuestionnaireInput {
                 .named("questionnaire-input")
                 .transition(Properties::COLOR | Properties::SHADOW | Properties::BACKGROUND)
                 .when_some(props.placeholder, crate::input::Input::placeholder)
-                .map(move |el| el.selection_color(move || t.color(crate::theme::ColorRole::Primary)))
                 .into_element()
                 .restyle(move |mut style| {
                     if q.invalid(i) {

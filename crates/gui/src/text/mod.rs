@@ -13,6 +13,7 @@
 //! keystroke in a long text reshapes the one piece it changed.
 
 mod access;
+pub(crate) mod band;
 mod case;
 use case::DisplayText;
 pub(crate) mod cells;
@@ -2476,8 +2477,9 @@ impl TextSystem {
                 .saturating_add(s.key.lead);
             let b = to.min(piece.end).saturating_sub(piece.start).saturating_add(s.key.lead);
             if s.layout.is_empty() || a == b {
-                // An empty line inside the selection shows a sliver.
-                if from < piece.start || (from <= piece.start && to > piece.end) {
+                // An empty line inside the selection shows a sliver; one it
+                // ends before, past a line break, none.
+                if from <= piece.start && to > piece.end {
                     boxes.push(Bounds {
                         x: s.shift,
                         y: *top,

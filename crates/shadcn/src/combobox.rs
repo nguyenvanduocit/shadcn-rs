@@ -337,7 +337,6 @@ fn search_box(field: TextField, list: Command, placeholder: Prop<String>) -> Div
         .named("command-input")
         .placeholder(placeholder)
         .placeholder_color(move || t.colors().muted_foreground)
-        .selection_color(move || t.colors().primary.opacity(0.35))
         .height(40.0)
         .width(pct(100.0))
         .radius(8.0)

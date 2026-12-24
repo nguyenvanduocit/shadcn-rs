@@ -63,6 +63,12 @@ What can be built on already exists: `TextRef` geometry and `TextMark` fills (D2
    selection in inputs alone.
 9. **After a mouse drag** the app's commands open on the same bar, alone: Copy and Select all are the right click's
    and the keys'. An area says what is painted behind its selection (`area.color`).
+10. **It looks as the system's own text does**, in an input of several lines and in an area alike (`text/band.rs`). A
+    line the selection goes on past is filled to the edge of its box, so a blank line shows, and so does a line break
+    alone. In an area the space between two paragraphs of one group is filled too; between groups it is not. What is
+    painted is one blue for every text, light under dark text and deep under light text, or the colour the app names.
+    In a window without the keyboard it is the grey of that. The accent colour the user set for the system is not read.
+    A window has one selection: a press in an input ends the area's.
 
 ## Not in it
 

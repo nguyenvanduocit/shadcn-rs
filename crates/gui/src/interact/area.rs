@@ -14,7 +14,7 @@ use crate::text::unit::{Grain, Place, Unit};
 use crate::text::{Caret, Paragraph, Step, TextSystem};
 use crate::text_menu::{AreaMenu, MenuOf, TextMenu};
 
-use super::shown::{Shown, laid_content_box, laid_painted_rect, laid_scroll, laid_viewport};
+use super::shown::{Shown, laid_content_box, laid_local_point, laid_painted_rect, laid_scroll, laid_viewport};
 use super::{InputState, Outcome, interactive, label, moves_back, past, pulls};
 
 /// The press an area's selection started from: kept once it ends, for a
@@ -129,8 +129,22 @@ fn select(frame: &Frame, area: SelectionArea, parts: Vec<Part>, settled: bool) {
             .filter(|&i| text_in(frame, i).is_some_and(|t| t.group == group))
             .count()
             == parts.len();
-    area.select(parts, whole, settled);
+    area.select(parts, |a, b| space(frame, a, b), whole, settled);
     note_ends(frame, Some(area));
+}
+
+/// The space between part `a` and `b`, the one after it, that is selected
+/// with them: how far below `a`'s text `b`'s starts, in `a`'s own space. 0
+/// for a text beside or above it, or of another group.
+fn space(frame: &Frame, a: &Part, b: &Part) -> f32 {
+    let below = || {
+        let (i, next) = (frame.index_of(a.id)?, frame.index_of(b.id)?);
+        let end = laid_content_box(frame.node(i)?).bottom();
+        let next = laid_painted_rect(frame, next, laid_content_box(frame.node(next)?));
+        let (_, start) = laid_local_point(frame, i, (next.x, next.y))?;
+        Some((start - end).max(0.0))
+    };
+    (a.group == b.group).then(below).flatten().unwrap_or_default()
 }
 
 impl InputState {
@@ -223,7 +237,7 @@ impl InputState {
 
     /// Clear what is selected, unless it is in `area`: a window has one
     /// selection at a time.
-    fn leave_area(&mut self, area: Option<SelectionArea>) {
+    pub(super) fn leave_area(&mut self, area: Option<SelectionArea>) {
         if let Some(old) = self.area_press.as_ref().filter(|p| Some(p.area) != area) {
             if old.area.is_alive() {
                 old.area.clear();
@@ -532,6 +546,8 @@ impl InputState {
                 select(frame, press.area, now, press.area.is_settled());
             }
         }
+        // The same parts can lie further apart now.
+        press.area.space(|a, b| space(frame, a, b));
         note_ends(frame, Some(press.area));
     }
 

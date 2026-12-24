@@ -5,7 +5,9 @@ use crate::color::Color;
 use crate::geometry::Bounds;
 use crate::motion::Motion;
 use crate::scroll::{ScrollChild, ScrollLayout};
+use crate::selection::Highlight;
 use crate::style::{Corners, Direction, Edges, Overflow, Position, ResolvedText};
+use crate::text::band::{Band, Lines, behind};
 use crate::text::{InlineSlot, Paragraph, PlacedMarks, RangeGeometry, Run, TextMount, TextSystem};
 
 use super::write::Write;
@@ -13,11 +15,6 @@ use super::{
     Changed, Content, Extra, FieldSettled, Frame, FrameNode, LayoutTree, Leaf, Look, Moving, Node, Pending, Scroll,
     UiState, caret_reveal, field_reach, keep_spare, leaf, need, text_width,
 };
-
-/// What selected text is painted on, where an app names no colour.
-fn selection_color() -> Color {
-    Color::hex(0x0003_66d6).opacity(0.3)
-}
 
 /// Where a placed node puts its children.
 #[derive(Clone, Copy, PartialEq)]
@@ -1004,18 +1001,24 @@ impl LayoutTree {
                 source: source.clone(),
                 radius: ex.style.shape.used(bounds.width, bounds.height),
             },
-            Pending::Input(input) => Content::Input {
-                edit: input.shown.clone(),
-                preedit: input.preedit,
-                placeholder: input.placeholder.clone(),
-                placeholder_color: input.placeholder_color.unwrap_or(ex.text.color.opacity(0.5)),
-                selection_color: input.selection_color.unwrap_or_else(selection_color),
-                line_colors: input.line_colors.clone(),
-                text: ex.text.clone(),
-                focused: ex.focus_id.is_some() && ex.focus_id == state.focused,
-                multiline: input.multiline,
-                mode: input.mode,
-            },
+            Pending::Input(input) => {
+                let focused = ex.focus_id.is_some() && ex.focus_id == state.focused;
+                // Read only where it shows: a window losing the focus places
+                // no other input again.
+                let active = !(focused && input.shown.has_selection()) || crate::interact::window_active();
+                Content::Input {
+                    edit: input.shown.clone(),
+                    preedit: input.preedit,
+                    placeholder: input.placeholder.clone(),
+                    placeholder_color: input.placeholder_color.unwrap_or(ex.text.color.opacity(0.5)),
+                    selection_color: behind(input.selection_color, ex.text.color, active),
+                    line_colors: input.line_colors.clone(),
+                    text: ex.text.clone(),
+                    focused,
+                    multiline: input.multiline,
+                    mode: input.mode,
+                }
+            }
         };
         let seg = ex.seg();
         // The test fault (h): a keyed node written at another place.
@@ -1111,28 +1114,39 @@ impl LayoutTree {
     }
 }
 
-/// Paint bytes `from..to` of a paragraph as selected, under its other marks.
-fn highlight(node: &mut FrameNode, ((from, to), color): ((usize, usize), Option<Color>), text: &mut TextSystem) {
+/// Paint the part of a paragraph that is selected, under its other marks.
+fn highlight(node: &mut FrameNode, Highlight { band, color, active }: Highlight, text: &mut TextSystem) {
     let Some(input) = TextGeometryInput::new(node, text) else {
         return;
     };
+    let Band { from, to, .. } = band;
     // The geometry counts bytes without the paragraph's inline objects.
     let readable = |at: usize| {
         let objects = input.boxes.iter().filter(|b| b.at < at).count();
         at.saturating_sub(objects.saturating_mul(crate::text::OBJECT.len_utf8()))
     };
-    let rects = input.geometry(text).rects(readable(from)..readable(to));
+    let mut rects = input.geometry(text).rects(readable(from)..readable(to));
+    band.fill(
+        rects.iter_mut().map(|r| &mut r.bounds),
+        Lines {
+            width: node.content_box.width,
+            height: node.content_box.height,
+            rtl: input.text.direction == Direction::Rtl,
+        },
+    );
+    let fill = match &node.content {
+        Content::Text { text, .. } => Some(behind(color, text.color, active)),
+        _ => None,
+    };
     let mut marks = node.text_marks.as_deref().cloned().unwrap_or_default();
     marks.fragments.splice(
         0..0,
-        rects.into_iter().map(|rect| crate::text::MarkFragment {
-            rect,
-            fill: Some(color.unwrap_or_else(selection_color)),
-            line: None,
-        }),
+        rects
+            .into_iter()
+            .map(|rect| crate::text::MarkFragment { rect, fill, line: None }),
     );
     marks.sort_by_line();
-    marks.selected = Some((from, to));
+    marks.selected = (from < to).then_some((from, to));
     node.text_marks = Some(Rc::new(marks));
 }
 

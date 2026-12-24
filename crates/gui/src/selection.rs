@@ -17,6 +17,7 @@ use crate::element::ElementKey;
 use crate::geometry::NodeId;
 use crate::hash::Map;
 use crate::reactive::{Computed, Signal};
+use crate::text::band::Band;
 
 /// One selection over the texts of a subtree ([`crate::Div::selection_area`]).
 /// A `Copy` handle, owned by the scope it is made in.
@@ -82,8 +83,8 @@ impl std::fmt::Debug for TextAction {
 #[derive(Clone, Default, PartialEq)]
 struct Held {
     parts: Rc<[Part]>,
-    /// The bytes selected of each text with any: each text asks for its own.
-    ranges: Rc<Map<NodeId, (usize, usize)>>,
+    /// What is painted as selected of each text: each asks for its own.
+    bands: Rc<Map<NodeId, Band>>,
     /// They are one group, all of it.
     whole_group: bool,
     /// The press that selects has ended.
@@ -250,7 +251,7 @@ impl SelectionArea {
 
     /// Select nothing.
     pub fn clear(&self) {
-        self.select(Vec::new(), false, true);
+        self.select(Vec::new(), |_, _| 0.0, false, true);
     }
 
     /// Put what is selected on the clipboard, as ⌘C does.
@@ -270,9 +271,10 @@ impl SelectionArea {
             .with_untracked(|held| held.parts.iter().all(|p| p.from == p.to))
     }
 
-    /// Select `parts`, in reading order; `whole_group`: they are all of one
-    /// group.
-    pub(crate) fn select(&self, parts: Vec<Part>, whole_group: bool, settled: bool) {
+    /// Select `parts`, in reading order, with the `gap` there is from one to
+    /// the next below it; `whole_group`: they are all of one group.
+    pub(crate) fn select(&self, parts: Vec<Part>, gap: impl Fn(&Part, &Part) -> f32, whole_group: bool, settled: bool) {
+        let bands = bands(&parts, gap);
         let (same, revision) = self.held.with_untracked(|held| {
             let same = *held.parts == *parts && held.whole_group == whole_group;
             (same, held.revision)
@@ -280,23 +282,27 @@ impl SelectionArea {
         if same
             && self
                 .held
-                .with_untracked(|held| held.settled == settled && !held.all_asked)
+                .with_untracked(|held| held.settled == settled && !held.all_asked && *held.bands == bands)
         {
             return;
         }
-        let ranges = parts
-            .iter()
-            .filter(|p| p.from < p.to)
-            .map(|p| (p.id, (p.from, p.to)))
-            .collect();
         self.held.set(Held {
             parts: parts.into(),
-            ranges: Rc::new(ranges),
+            bands: Rc::new(bands),
             whole_group,
             settled,
             revision: if same { revision } else { revision.wrapping_add(1) },
             all_asked: false,
         });
+    }
+
+    /// Take the `gap` there is now from one part to the next: the selection
+    /// stays the one it is.
+    pub(crate) fn space(&self, gap: impl Fn(&Part, &Part) -> f32) {
+        let bands = bands(&self.parts(), gap);
+        if self.held.with_untracked(|held| *held.bands != bands) {
+            self.held.update(|held| held.bands = Rc::new(bands));
+        }
     }
 
     /// The parts selected, one with no bytes for a place alone (not tracked).
@@ -339,6 +345,29 @@ impl SelectionArea {
     }
 }
 
+/// What is painted as selected of each of `parts`.
+fn bands(parts: &[Part], gap: impl Fn(&Part, &Part) -> f32) -> Map<NodeId, Band> {
+    let mut bands = Map::default();
+    for (n, part) in parts.iter().enumerate() {
+        let next = parts.get(n.saturating_add(1));
+        let breaks = || part.content.get(part.from..part.to).is_some_and(|t| t.ends_with('\n'));
+        let band = Band {
+            from: part.from,
+            to: part.to,
+            before: n > 0,
+            after: next.is_some() || breaks(),
+            gap: next
+                .filter(|next| next.from < next.to)
+                .map_or(0.0, |next| gap(part, next)),
+        };
+        // From the end of a text into the next, its end alone is selected.
+        if part.from < part.to || next.is_some() {
+            bands.insert(part.id, band);
+        }
+    }
+    bands
+}
+
 /// The text of `parts` as it shows: paragraphs a blank line apart, the lines
 /// of one text ([`crate::Div::selection_lines`]) a line apart.
 fn joined(parts: &[Part]) -> String {
@@ -374,32 +403,45 @@ pub(crate) struct TextPart(crate::engine::Ends<Mounted>);
 
 struct Mounted {
     area: SelectionArea,
-    range: Computed<Option<(usize, usize)>>,
+    band: Computed<Option<Band>>,
+}
+
+/// How a text shows what is selected of it.
+#[derive(Clone, Copy)]
+pub(crate) struct Highlight {
+    pub(crate) band: Band,
+    /// What the app says is painted behind it.
+    pub(crate) color: Option<Color>,
+    /// Whether the window has the keyboard.
+    pub(crate) active: bool,
 }
 
 impl TextPart {
     pub(crate) fn mount(area: SelectionArea, id: NodeId) -> Self {
-        let range =
-            crate::reactive::detached(|| Computed::new(move || area.held.with(|held| held.ranges.get(&id).copied())));
-        Self(crate::engine::Ends::new(Mounted { area, range }))
+        let band =
+            crate::reactive::detached(|| Computed::new(move || area.held.with(|held| held.bands.get(&id).copied())));
+        Self(crate::engine::Ends::new(Mounted { area, band }))
     }
 
     pub(crate) fn is_of(&self, area: SelectionArea) -> bool {
         self.0.area == area
     }
 
-    /// The bytes selected, and what is painted behind them if the app says so
-    /// (tracked).
-    pub(crate) fn selected(&self) -> Option<((usize, usize), Option<Color>)> {
+    /// What shows as selected of it (tracked).
+    pub(crate) fn selected(&self) -> Option<Highlight> {
         let area = Some(self.0.area).filter(SelectionArea::is_alive)?;
-        Some((self.0.range.get()?, area.color.get()))
+        Some(Highlight {
+            band: self.0.band.get()?,
+            color: area.color.get(),
+            active: crate::interact::window_active(),
+        })
     }
 }
 
 impl crate::engine::Ending for Mounted {
     fn end(self) {
-        if self.range.is_alive() {
-            self.range.dispose();
+        if self.band.is_alive() {
+            self.band.dispose();
         }
     }
 }

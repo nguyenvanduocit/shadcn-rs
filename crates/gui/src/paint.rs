@@ -38,7 +38,8 @@ use crate::scene::{
     Chunk, ChunkId, Clip, ClipNode, Display, EffectNode, Gradient, GroupTransform, Item, Properties, Scene, State,
     TransformNode,
 };
-use crate::style::{BackgroundClip, BorderStyle, Corners, Edges, ResolvedText};
+use crate::style::{BackgroundClip, BorderStyle, Corners, Direction, Edges, ResolvedText};
+use crate::text::band::{Band, Lines};
 use crate::text::{Paragraph, Target, TextSystem, physical, physical_pos};
 
 /// Paint's reader of laid-out geometry ([`crate::layout::Sight`]).
@@ -4608,7 +4609,39 @@ fn record_content(target: &mut Target<'_>, node: &FrameNode, text: &mut TextSyst
             record_mark_fills(target, marks, *area);
             if *focused && edit.has_selection() {
                 let (from, to) = edit.selection();
-                for r in text.selection(&*edit.text, &line_t, width, from, to) {
+                let mut boxes = text.selection(&*edit.text, &line_t, width, from, to);
+                if *multiline {
+                    let breaks = |part: Option<&str>, at: fn(&str) -> bool| part.is_some_and(at);
+                    // From the end of a line, its line break is the first
+                    // thing selected.
+                    if breaks(edit.text.get(from..to), |t| t.starts_with('\n'))
+                        && !breaks(edit.text.get(..from), |t| t.is_empty() || t.ends_with('\n'))
+                    {
+                        let end = text.caret(&edit.text, &line_t, width, from);
+                        boxes.insert(
+                            0,
+                            Bounds {
+                                x: end.x,
+                                y: end.y,
+                                width: 0.0,
+                                height: end.height,
+                            },
+                        );
+                    }
+                    let band = Band {
+                        after: breaks(edit.text.get(..to), |t| t.ends_with('\n')),
+                        ..Band::default()
+                    };
+                    band.fill(
+                        &mut boxes,
+                        Lines {
+                            width: area.width,
+                            height: area.height,
+                            rtl: line_t.direction == Direction::Rtl,
+                        },
+                    );
+                }
+                for r in boxes {
                     let b = Bounds {
                         x: origin.0 + r.x,
                         y: origin.1 + r.y,

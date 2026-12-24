@@ -185,7 +185,6 @@ impl Input {
             .named(self.name)
             .placeholder(self.placeholder.clone())
             .placeholder_color(move || t.color(ColorRole::MutedForeground))
-            .selection_color(move || t.color(ColorRole::Primary).opacity(0.35))
             .input_type(self.input_type.clone())
             .when(self.multiline, TextInput::multiline)
             .read_only(self.read_only.clone())

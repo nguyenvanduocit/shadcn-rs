@@ -297,7 +297,6 @@ pub fn command_input(placeholder: &str) -> gui::ComponentElement {
             .provide_content(t.bind_text(move || design.text().field))
             .placeholder(placeholder)
             .placeholder_color(move || t.colors().muted_foreground)
-            .selection_color(move || t.colors().primary.opacity(0.35))
             .display(Display::Flex)
             .flex(Flex::grow(1.0))
             .min_width(0.0)

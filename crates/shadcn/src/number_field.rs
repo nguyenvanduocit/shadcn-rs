@@ -211,7 +211,6 @@ fn number_input(field: NumberField) -> gui::TextInput {
         .shadow(move || t.shadow(design.elevation().control))
         .named("number-field-input")
         .placeholder_color(move || t.colors().muted_foreground)
-        .selection_color(move || t.colors().primary.opacity(0.35))
         .text_color(move || t.colors().foreground)
         .display(Display::Flex)
         .height(move || design.size().default_size)
