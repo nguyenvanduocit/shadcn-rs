@@ -7,7 +7,7 @@ Asked by the user on 2026-12-24, after the same study of text selection
 Built since: iPhone 1 to 4, the carousel's and the slider's swipe across their axis, and sliding over a context menu's
 items after the hold (D505, ADR-0024 "Gestures"); iPhone 6 and 7 and Mac 1 and 8 without Page Up and Down (D507);
 Mac 2, 5, 6 and 7, and the tooltip that opened as a menu gave focus back (D508); toasts clear of the notch and the
-home bar.
+home bar; iPhone 5 and Mac 3 (D510), at once and not yet with the keyboard's own curve.
 
 ## How it was found, and how sure it is
 

@@ -193,6 +193,16 @@ cycling, `AutoFocus::First`, restoring, and an owner that is a trigger.
   with it. As `:focus-visible` after a key, code focusing a node while the user is at the keyboard shows the
   ring.
 
+### Focus in view
+
+- What has the focus scrolls into view, by as little as shows it with 4 px around it for its ring (D510):
+  - a text field, as it gets the focus, as a phone's keyboard comes up over it, and as it is typed in;
+  - any other node, as the focus moves to it with the modality `Keyboard`.
+- A field longer than what shows of its page, or typed in, is brought to its caret's line.
+- Only what the user can scroll moves: a box that clips stays. While a pointer is down nothing moves, so a mouse
+  press on a field that shows in part leaves the page where it is.
+- It is asked once per move, keyboard or edit: a user who scrolls away stays there until the next one.
+
 ### Gestures
 
 `gui::gesture` holds one state machine per touch or pen contact. A mouse does not go through it: its press is a

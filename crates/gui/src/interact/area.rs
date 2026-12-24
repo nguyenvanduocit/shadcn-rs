@@ -731,7 +731,7 @@ impl InputState {
             width: 1.0,
             height: caret.height,
         };
-        self.scroll_to_show(frame, i, line, false);
+        self.scroll_to_show(frame, i, line, super::ScrollFor::Selection);
     }
 
     /// The text of `area` nearest to `at` on screen, and where that is in

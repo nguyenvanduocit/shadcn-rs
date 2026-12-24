@@ -1295,6 +1295,8 @@ pub struct InputState {
     /// The focus and whether it showed when the nodes' [`Interaction`]s
     /// were last written: focus moved since when it differs.
     shown_focus: Option<(Option<FocusId>, bool)>,
+    /// What was last brought into view for having the focus.
+    in_view: in_view::InView,
     /// How many ids the layout had freed when what gone nodes held was
     /// last let go of ([`LayoutTree::freed`]).
     freed_seen: u64,
@@ -1503,8 +1505,21 @@ fn label(frame: &Frame, i: usize) -> String {
         .unwrap_or_default()
 }
 
+/// What [`InputState::scroll_to_show`] scrolls for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ScrollFor {
+    /// A screen reader's ask: a virtual list moves to the whole row it is in.
+    Reader,
+    /// The end of a selection that moves.
+    Selection,
+    /// What has the focus: only what the user can scroll moves, and not where
+    /// it covers all that shows.
+    Focus,
+}
+
 mod area;
 mod glide;
+mod in_view;
 pub(crate) mod shown;
 mod touch;
 use shown::{HitKeys, Shown, ShownField, laid_bounds, laid_content_box, laid_scroll, painted, shown_node};
@@ -4831,6 +4846,7 @@ impl InputState {
             ran |= spec.ask(&DismissReason::FocusOutside).is_some();
         }
         ran |= self.long_presses(frame, text).redraw;
+        ran |= self.keep_focus_in_view(frame, text);
         ran |= self.settle_text_menu(frame, text);
         // A node disabled by this pass lets go of the drag or the touch it
         // held, now rather than at the next move.
@@ -5448,13 +5464,12 @@ impl InputState {
         let Some(b) = frame.node(i).map(laid_bounds) else {
             return false;
         };
-        self.scroll_to_show(frame, i, b, true)
+        self.scroll_to_show(frame, i, b, ScrollFor::Reader)
     }
 
     /// Scroll the containers around node `i` until `b`, a part of it as laid
-    /// out, shows; with `rows`, a virtual list moves to the whole row it is
-    /// in. Whether anything scrolled.
-    fn scroll_to_show(&mut self, frame: &Frame, i: usize, mut b: Bounds, rows: bool) -> bool {
+    /// out, shows, as far as `why` asks. Whether anything scrolled.
+    fn scroll_to_show(&mut self, frame: &Frame, i: usize, mut b: Bounds, why: ScrollFor) -> bool {
         let mut child = i;
         let mut scrolled = false;
         for a in frame.ancestors(i).skip(1) {
@@ -5464,7 +5479,7 @@ impl InputState {
                 continue;
             };
             let key = frame.node(child).and_then(|c| c.seg.element_key());
-            if rows
+            if why == ScrollFor::Reader
                 && let (Some(h), Some(k)) = (handle, key)
                 && let Some(moved) = h.reveal(k)
             {
@@ -5474,8 +5489,12 @@ impl InputState {
                 continue;
             }
             let c = laid_content_box(node);
-            let delta = |lo: f32, hi: f32, start: f32, end: f32| {
-                if end - start > hi - lo || start < lo {
+            let on = why == ScrollFor::Focus;
+            let users = scroll.user_scroll();
+            let delta = |user: bool, lo: f32, hi: f32, start: f32, end: f32| {
+                if on && (!user || (start <= lo && end >= hi)) {
+                    0.0
+                } else if end - start > hi - lo || start < lo {
                     start - lo
                 } else if end > hi {
                     end - hi
@@ -5487,10 +5506,10 @@ impl InputState {
             // on the grid, so an axis it is not off along does not move.
             let rtl = node.look.text.direction == crate::style::Direction::Rtl;
             let shown = b.translated(scroll.applied.0, scroll.applied.1);
-            let dx = delta(c.x, c.right(), shown.x, shown.right());
+            let dx = delta(users.0, c.x, c.right(), shown.x, shown.right());
             let by = motion::units2((
                 if rtl { -dx } else { dx },
-                delta(c.y, c.bottom(), shown.y, shown.bottom()),
+                delta(users.1, c.y, c.bottom(), shown.y, shown.bottom()),
             ));
             let next = scroll.program_range().clamp(motion::add2(scroll.pos, by));
             b = shown;
