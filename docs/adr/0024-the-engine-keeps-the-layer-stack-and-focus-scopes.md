@@ -212,7 +212,10 @@ and its secondary button stands for the long press.
 - A press released within `SLOP` = **10 px** of where it went down is a tap. 10 px is reka's NumberField distance for
   a touch or pen press.
 - A press that moves past `SLOP` is a pan: a drag if a drag handler is under it, otherwise a scroll from where it went
-  down. A drag declared along one axis (`Div::drag_along`) leaves a pan across it to what scrolls.
+  down. A drag declared along one axis (`Div::drag_along`) leaves a pan across it to what scrolls. What it went down
+  on may be made again meanwhile, as an answer being written is: the pan goes on from the nearest node above it. When
+  what the screen showed there was already made again as the finger came down, nothing is pressed, and the pan (or the
+  wheel) starts from the innermost scroll container it was shown in that is still there.
 - A tap is also a drag's start and end where it lifts, so a slider jumps to it; not on a node a finger drags only by
   holding it (`Div::drag_after_long_press`).
 - On a control, where nothing scrolls or drags the way the finger goes, it still presses the control: within 70 px of

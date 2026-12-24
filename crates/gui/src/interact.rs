@@ -1008,6 +1008,11 @@ struct Pointer {
     /// once that node has gone ([`Self::hit`] is then `None`): a contact's
     /// tap lifting on what is left above it clicks there.
     down: Option<std::rc::Rc<[NodeId]>>,
+    /// What its pan starts from, innermost first: [`Self::down`], or, when
+    /// what the screen showed there was made again before it went down, the
+    /// scroll container it was in and those above that
+    /// ([`Shown::scroller`]). It pans there and presses nothing.
+    pans: Option<std::rc::Rc<[NodeId]>>,
     /// A finger can land on empty space because a modal blocks the tree
     /// below. Only that same modal may receive the resulting outside tap.
     outside_modal: Option<NodeId>,
@@ -1078,6 +1083,7 @@ impl Pointer {
             kind,
             hit: None,
             down: None,
+            pans: None,
             outside_modal: None,
             pressing: false,
             start: at,
@@ -1113,6 +1119,19 @@ impl Pointer {
             .word
             .is_none_or(|w| w == field.edit.with_untracked(crate::edit::TextEdit::revision));
         same.then_some((i, field))
+    }
+
+    /// What its pan starts from in `frame`: the node it went down on, or,
+    /// that gone, the nearest above it still there. Text being written is
+    /// made again under a finger that scrolls it.
+    fn from(&self, frame: &Frame) -> Option<usize> {
+        let hit = self.hit.as_ref().and_then(|h| h.find(frame));
+        hit.or_else(|| {
+            self.pans
+                .iter()
+                .flat_map(|d| d.iter())
+                .find_map(|&id| frame.index_of(id))
+        })
     }
 
     /// The contact id its touch events carry.
@@ -1960,6 +1979,12 @@ impl InputState {
             }
             None => (None, x, y),
         }
+    }
+
+    /// The scroll container the screen showed at `at`, where what it showed
+    /// there is gone ([`Shown::scroller`]).
+    fn scroller_at(&self, frame: &Frame, at: (f32, f32)) -> Option<usize> {
+        self.shown(frame).scroller(self.layers.floor_layer, at)
     }
 
     /// The frame shown, when input is routed through one.
@@ -3380,7 +3405,8 @@ impl InputState {
         let h = target
             .and_then(|t| node_of(frame, t))
             .filter(reaches)
-            .or_else(|| self.locate(frame, x, y).0.filter(reaches));
+            .or_else(|| self.locate(frame, x, y).0.filter(reaches))
+            .or_else(|| self.scroller_at(frame, (x, y)).filter(reaches));
         let Some(h) = h else {
             return Outcome::default();
         };
@@ -4062,7 +4088,8 @@ impl InputState {
             beside = true;
         }
         // One that stops what glided under it is no tap either.
-        let caught = h.is_some_and(|h| self.catch_glide(frame, h));
+        let pans = h.or_else(|| self.scroller_at(frame, (x, y)));
+        let caught = pans.is_some_and(|h| self.catch_glide(frame, h));
         if beside || caught {
             gesture.not_single();
         }
@@ -4080,8 +4107,9 @@ impl InputState {
         let mut p = Pointer::new(id, ev.kind, (x, y));
         p.hit = h.and_then(|h| Held::of(frame, h));
         p.down = p.hit.as_ref().map(|h| std::rc::Rc::clone(&h.above));
+        p.pans = p.down.clone().or_else(|| Some(Held::of(frame, pans?)?.above));
         p.pressing = !caught;
-        if h.is_none() && ev.kind == PointerKind::Touch {
+        if pans.is_none() && ev.kind == PointerKind::Touch {
             p.outside_modal = self.modal_id(frame);
         }
         p.raw = raw;
@@ -4308,8 +4336,7 @@ impl InputState {
             return self.slide(frame, k, (x, y));
         }
         let (start, kind) = (p.start, p.kind);
-        // Where it went down, as the frame has it now.
-        let hit = p.hit.as_ref().and_then(|h| h.find(frame));
+        let hit = p.from(frame);
         let mut out = Outcome::default();
         if began {
             let pan = (start.0 - x, start.1 - y);
@@ -7269,6 +7296,7 @@ mod tests {
         let scene = crate::compositor::resolve_layout_scene(&scene);
         let mut p = crate::compositor::Presented {
             hits: std::sync::Arc::clone(&scene.compositing.hits),
+            scrollers: std::sync::Arc::clone(&scene.compositing.scrollers),
             texts: std::sync::Arc::clone(&scene.compositing.texts),
             properties: scene.properties.clone(),
             scale: scene.scale,
@@ -7816,6 +7844,60 @@ mod tests {
             let now = laid_out(&field(disabled, hidden), &ui, &mut text);
             ui.wheel_at(&now, notched((10.0, 10.0)), (0.0, 40.0), Some(target));
             assert!(taken(&log).is_empty(), "disabled {disabled}, hidden {hidden}: no step");
+        }
+    }
+
+    /// What the screen shows under a finger or a wheel was made again since
+    /// (an answer being written): the page it is in still scrolls, and the
+    /// new words, which nobody has seen, are not clicked.
+    #[test]
+    fn a_page_scrolls_from_what_it_shows_though_that_was_made_again_since() {
+        let log = Log::default();
+        let mut text = TextSystem::new();
+        let page = |n: u64| {
+            let log = log.clone();
+            crate::element::div()
+                .key(1)
+                .width(400.0)
+                .height(100.0)
+                .overflow_y(crate::style::Overflow::Scroll)
+                .on_click({
+                    let log = log.clone();
+                    move |_| log.borrow_mut().push("page".to_owned())
+                })
+                .child(
+                    crate::element::div()
+                        .key(10 + n)
+                        .on_click(move |_| log.borrow_mut().push(format!("words {n}")))
+                        .width(400.0)
+                        .height(500.0),
+                )
+                .into_element()
+        };
+        for wheel in [false, true] {
+            let mut ui = InputState::default();
+            let old = laid_out(&page(0), &ui, &mut text);
+            let shown = presented(&old, &mut text);
+            let now = laid_out(&page(1), &ui, &mut text);
+            ui.show(Some(shown));
+            ui.take_in(&now);
+            assert_eq!(ui.locate(&now, 10.0, 60.0).0, None, "what was shown is gone");
+            assert_eq!(ui.scroller_at(&now, (10.0, 60.0)), Some(keyed(&now, 1)));
+            if wheel {
+                ui.wheel_at(&now, notched((10.0, 60.0)), (0.0, 40.0), None);
+            } else {
+                ui.touch(&now, &mut text, &finger(TouchPhase::Started, 10.0, 60.0));
+                ui.touch(&now, &mut text, &finger(TouchPhase::Ended, 10.0, 60.0));
+                assert!(taken(&log).is_empty(), "a tap there clicks nothing");
+                ui.touch(&now, &mut text, &finger(TouchPhase::Started, 10.0, 60.0));
+                ui.touch(&now, &mut text, &finger(TouchPhase::Moved, 10.0, 20.0));
+            }
+            let page = now.node(keyed(&now, 1)).expect("the page").id;
+            assert_eq!(
+                ui.state.scroll.get(&page).copied(),
+                Some(motion::units2((0.0, 40.0))),
+                "wheel {wheel}"
+            );
         }
     }
 

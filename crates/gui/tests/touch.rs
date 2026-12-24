@@ -12,7 +12,8 @@ use gui::prelude::*;
 use gui::style::Axis;
 use gui::window::Input;
 use gui::{
-    DragPhase, Element, Interaction, PointerKind, Scenario, ScrollHandle, TouchEvent, TouchPhase, deferred, div, text,
+    DragPhase, Element, Interaction, PointerKind, Scenario, ScrollHandle, Signal, TouchEvent, TouchPhase, deferred,
+    div, text,
 };
 
 type Clicks = Rc<Cell<u32>>;
@@ -455,4 +456,62 @@ fn a_tap_is_no_drag_where_a_finger_drags_by_holding() {
     s.send(Input::PointerMoved { x: at.0, y: at.1 });
     s.send(Input::MouseDown { x: at.0, y: at.1 });
     assert_eq!(told.borrow().as_slice(), &[(DragPhase::Start, 1)]);
+}
+
+/// A page 300×400 over a text of 2,000 px made again at each `grow`, as an
+/// answer still being written is.
+fn written() -> (Scenario, ScrollHandle, Signal<u32>) {
+    type Made = Option<(ScrollHandle, Signal<u32>)>;
+    let made: Rc<Cell<Made>> = Rc::default();
+    let give = Rc::clone(&made);
+    let view = move || -> Element {
+        let give = Rc::clone(&give);
+        gui::component::once::component(move || {
+            let (page, pieces) = (ScrollHandle::new(), Signal::new(0));
+            give.set(Some((page, pieces)));
+            div()
+                .width(300.0)
+                .height(400.0)
+                .overflow_y(Overflow::Scroll)
+                .track_scroll(&page)
+                .child(gui::component::redraw(
+                    move || pieces.get(),
+                    |n| div().height(2000.0).child(text(format!("some words {n}"))),
+                ))
+        })
+        .into_element()
+    };
+    let mut s = Scenario::measuring(view, 300, 400, 1.0).expect("a scenario");
+    s.check_cold(true);
+    s.settle().expect("a first frame");
+    let (page, pieces) = made.get().expect("made");
+    (s, page, pieces)
+}
+
+#[test]
+fn a_finger_scrolls_on_while_what_it_went_down_on_is_made_again() {
+    let (mut s, page, pieces) = written();
+    let finger = |s: &mut Scenario, phase, y| {
+        s.send(Input::Touch(TouchEvent::for_test(
+            1,
+            PointerKind::Touch,
+            phase,
+            20.0,
+            y,
+        )));
+        s.settle().expect("settled");
+    };
+    let grow = |s: &mut Scenario| {
+        s.act("grow", move || pieces.update(|n| *n += 1));
+        s.settle().expect("grown");
+    };
+    // On the words. They are made again before it has gone far enough to
+    // scroll, and again as it scrolls.
+    finger(&mut s, TouchPhase::Started, 10.0);
+    grow(&mut s);
+    finger(&mut s, TouchPhase::Moved, -30.0);
+    assert_eq!(s.read(|| page.offset().1), 40.0, "made again before it scrolled");
+    grow(&mut s);
+    finger(&mut s, TouchPhase::Moved, -90.0);
+    assert_eq!(s.read(|| page.offset().1), 100.0, "made again as it scrolls");
 }

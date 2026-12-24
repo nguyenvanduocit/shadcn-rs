@@ -523,6 +523,26 @@ impl<'a> Shown<'a> {
         }
     }
 
+    /// The innermost scroll container the screen showed at `(x, y)` that is
+    /// still in the frame laid out, from `floor` on: where a pan or a wheel
+    /// starts when what it is over was made again since ([`Self::hit`] then
+    /// finds nothing, and nothing there is pressed).
+    pub(super) fn scroller(&self, floor: usize, p: (f32, f32)) -> Option<usize> {
+        let shown = self.presented?;
+        let hit = crate::clip::HitView::of(shown, None).hit(p, |_| true)?;
+        shown
+            .scrollers_from(hit)
+            .filter_map(|s| {
+                let target = HitTarget {
+                    key: s.key,
+                    slot: s.slot,
+                    owner: s.owner,
+                };
+                node_of(self.frame, target)
+            })
+            .find(|&i| self.frame.node(i).is_some_and(|n| self.frame.layer_number(n) >= floor))
+    }
+
     /// `p` on screen where the frame laid out has it for node `i`: the
     /// point from the corner of the box the frame showed the node as, in
     /// that frame's property trees ([`Anchor::local`]), set at the node's

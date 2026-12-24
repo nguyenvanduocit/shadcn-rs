@@ -1284,6 +1284,12 @@ impl Presented {
         Some(node.drawn_pos(self.scroll.get(i)?.pos))
     }
 
+    /// The scroll containers `hit` is in, innermost first.
+    pub(crate) fn scrollers_from(&self, hit: &Hit) -> impl Iterator<Item = &ScrollNode> {
+        let at = |i: Option<u32>| self.scrollers.get(usize::try_from(i?).ok()?);
+        std::iter::successors(at(hit.scroller), move |node| at(node.parent))
+    }
+
     /// The nearest list whose target was held at a built or recorded edge under a press.
     pub(crate) fn held_scroll_at(&self, point: (f32, f32)) -> Option<(&ScrollNode, motion::Exact)> {
         let hit = crate::clip::HitView::of(self, None).hit(point, |hit| !hit.below_modal)?;
