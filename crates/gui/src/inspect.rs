@@ -885,6 +885,9 @@ pub struct FrameReport {
     /// in every build: each reported once while it stays duplicated, at
     /// most 64 a frame ([`crate::component::take_duplicate_keys`]).
     pub duplicate_keys: Vec<crate::component::DuplicateKey>,
+    /// State a [`crate::component::redraw`] threw away with the view it
+    /// replaced this frame (ADR-0026), in every build, at most 64 a frame.
+    pub lost_state: Vec<crate::component::LostState>,
     /// What the renderer drew and uploaded.
     pub drawn: crate::scene::Drawn,
     /// Resources held when the frame completed.
@@ -1067,6 +1070,9 @@ impl fmt::Display for FrameReport {
         }
         for dup in &self.duplicate_keys {
             writeln!(f, "  DUP KEY  {dup}")?;
+        }
+        for lost in &self.lost_state {
+            writeln!(f, "  LOST     {lost}")?;
         }
         write!(f, "  holds    {}", self.footprint)
     }

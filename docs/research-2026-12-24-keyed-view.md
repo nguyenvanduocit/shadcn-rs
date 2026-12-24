@@ -42,10 +42,11 @@ reactively. `each` here already works so: `Row::item()` is a signal the commit w
    the item; `None` unmounts it.
 3. **`redraw(value, view)` draws a small piece again** (a label, an icon) from data, as `dynamic_view` did. It names
    the cost at the call.
-4. **State lost is reported, in every build,** as duplicate keys are (`FrameReport::duplicate_keys`): when a control
-   node replaces a view that held a scrolled container, the focus or a drag, the frame's report names the call site and
-   what was lost. This is what catches a string that is data, a wrong `impl Choice`, and a `redraw` around a list.
-   `each` rows whose item is gone from the source are not a loss: the item went too.
+4. **State lost with a `redraw` is reported, in every build,** as duplicate keys are (`FrameReport::duplicate_keys`):
+   when it replaces a view that held a scrolled container, the focus or a drag, the frame's report
+   (`FrameReport::lost_state`) names the call site and what was lost. Not reported: a view of `dynamic_view` or `keyed`
+   whose choice changed, an `each` row whose item is gone, and state the app holds outside the view (a `ScrollHandle`
+   or `FocusHandle` made above it), which the new view takes up again.
 
 ### Rejected
 
@@ -60,9 +61,10 @@ reactively. `each` here already works so: `Row::item()` is a signal the commit w
 8 (identity across change), 9 (introduced later), 1 and 3 (a panic in `value`, `key` or `view`; disposal under way),
 20 (a report below the noise floor: a page that is left on purpose while scrolled must stay silent).
 
-Class 20 decides one rule: leaving a page is a change of `Choice`, and it is meant to drop its state. So the report
-fires for `redraw`, and for `dynamic_view` only where the new view has a container of the same call site at the same
-place, which is what a rebuild of the same view looks like and a change of page does not.
+Class 20 decides one rule: a change of `Choice` is meant to drop the view's state, so only a `redraw` is reported.
+`dynamic_view(|| session_id, transcript)` moving to another session rebuilds the same containers at the same call site,
+exactly as a list rebuilt by its data does: nothing in the tree tells the two apart, only the type of the choice. The
+cost is one gap: a string that is data passes the bound and goes unreported.
 
 ## Open
 

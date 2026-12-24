@@ -124,6 +124,8 @@ pub struct Pipeline {
     painter: Painter,
     /// What layout did since the last frame report (ADR-0023's phase counters).
     layout_stats: crate::layout::Stats,
+    /// What redrawn views lost since the last frame report (ADR-0026).
+    losses: crate::component::Losses,
     /// What the renderer that painted the last frame holds.
     held: Held,
     /// Commits sent (ADR-0015): the last one's sequence.
@@ -337,6 +339,7 @@ impl Pipeline {
             text: TextSystem::new(),
             painter: Painter::default(),
             layout_stats: crate::layout::Stats::default(),
+            losses: crate::component::Losses::default(),
             held: Held::default(),
             commits: 0,
             resend: false,
@@ -1113,6 +1116,13 @@ impl Pipeline {
     /// next turn's refresh (the root poisoned keeps the frame stale). Should
     /// that pass panic too, the frame stays as the arbiter found it, stale.
     fn lay_out(&mut self) -> Timings {
+        let timings = self.lay_out_or_down();
+        self.losses.settle();
+        timings
+    }
+
+    /// [`Self::lay_out`]: once, or again over a root torn down.
+    fn lay_out_or_down(&mut self) -> Timings {
         match crate::engine::attempt(|| self.lay_out_once()) {
             Ok(timings) => {
                 #[cfg(debug_assertions)]
@@ -1292,7 +1302,9 @@ impl Pipeline {
         // in this resolve, so the frame an exit ends in shows it gone.
         crate::component::publish_exits_play(self.motion.exits_play());
         crate::component::end_exits_due(clock::frame_nanos());
+        drop(crate::component::take_replaced());
         let (root, leaving) = reactive::in_phase(reactive::Phase::Render, false, || self.root.resolve_leaving());
+        let replaced = crate::component::take_replaced();
         // What the instances that left hold captured gets its cancel while
         // they are alive, in the frame that last held their nodes. Freeze
         // them for layout, then dispose in tree order once Motion has
@@ -1301,6 +1313,9 @@ impl Pipeline {
         let froze = crate::component::exits_froze();
         if !leaving.is_empty() || froze {
             let frame = self.tree.frame_for_callbacks();
+            // What a redrawn view held is read while it still holds it.
+            self.losses
+                .note(replaced, frame, |picked| self.input_state.drags_in(picked));
             frame.with_current(|| {
                 self.input_state
                     .release_owned(frame, &|o| leaving.holds(o) || (froze && reactive::is_frozen(o)));
@@ -1636,6 +1651,7 @@ impl Pipeline {
         report.late = reactive::take_late_writes();
         // Bounded where they are kept (64); none on stderr (ADR-0026).
         report.duplicate_keys = crate::component::take_duplicate_keys();
+        report.lost_state = self.losses.take();
         report.drawn = drawn;
         let thread = heap::thread()
             .zip(thread_before)
@@ -1753,6 +1769,7 @@ impl Pipeline {
             painted: Vec::new(),
             late: Vec::new(),
             duplicate_keys: Vec::new(),
+            lost_state: Vec::new(),
             drawn,
             // No UI frame: nothing of the UI's to profile (FIELD-PRESENT's).
             record: crate::profile::Frame::default(),

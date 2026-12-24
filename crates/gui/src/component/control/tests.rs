@@ -1622,6 +1622,10 @@ mod generated {
         Show(usize, bool, Box<Spec>),
         View(usize, bool, Box<Spec>),
         Each(usize, bool, Box<Spec>),
+        /// A [`keyed`] by one field that shows another: `None` while the
+        /// key is 0.
+        Keyed(usize, usize, Box<Spec>),
+        Redraw(usize, Box<Spec>),
         Leaf(usize),
         Watched(usize),
     }
@@ -1631,16 +1635,18 @@ mod generated {
             let field = rng.index(FIELDS);
             let via = rng.chance(0.7);
             let pick = if depth == 0 {
-                rng.below(2).saturating_add(3)
+                rng.below(2).saturating_add(5)
             } else {
-                rng.below(5)
+                rng.below(7)
             };
             let inner = |rng: &mut Rng| Box::new(Self::random(rng, depth.saturating_sub(1)));
             match pick {
                 0 => Self::Show(field, via, inner(rng)),
                 1 => Self::View(field, via, inner(rng)),
                 2 => Self::Each(field, via, inner(rng)),
-                3 => Self::Leaf(field),
+                3 => Self::Keyed(field, rng.index(FIELDS), inner(rng)),
+                4 => Self::Redraw(field, inner(rng)),
+                5 => Self::Leaf(field),
                 _ => Self::Watched(field),
             }
         }
@@ -1662,6 +1668,16 @@ mod generated {
                     for _ in 0..at(f) {
                         row.expect(s, out);
                     }
+                }
+                Self::Keyed(key, data, child) => {
+                    if at(key) > 0 {
+                        out.push(format!("k{} d{}", at(key), at(data)));
+                        child.expect(s, out);
+                    }
+                }
+                Self::Redraw(f, child) => {
+                    out.push(format!("r{}", at(f)));
+                    child.expect(s, out);
                 }
                 Self::Leaf(f) | Self::Watched(f) => out.push(format!("L{}", at(f))),
             }
@@ -1705,6 +1721,23 @@ mod generated {
                         .child(each(move || items(), |i| *i, move |_| row.build(st)))
                         .into_element()
                 }
+                Self::Keyed(key, data, child) => div()
+                    .child(keyed(
+                        move || (read(key)() > 0).then(|| (read(key)(), read(data)())),
+                        |v| v.0,
+                        move |row: Row<(u8, u8), u8>| {
+                            let key = row.key();
+                            div()
+                                .child(redraw(move || row.item().1, move |d| text(format!("k{key} d{d}"))))
+                                .child(child.build(st))
+                        },
+                    ))
+                    .into_element(),
+                Self::Redraw(f, child) => div()
+                    .child(redraw(read(f), move |v: &u8| {
+                        div().child(text(format!("r{v}"))).child(child.build(st))
+                    }))
+                    .into_element(),
                 Self::Leaf(f) => dynamic_view(read(f), |v: &u8| text(format!("L{v}"))).into_element(),
                 Self::Watched(f) => crate::once::component(move || {
                     let seen = Signal::new(crate::reactive::untracked(read(f)));

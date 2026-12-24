@@ -1,5 +1,6 @@
-//! Control nodes (ADR-0026, K4a): [`show`], [`each`] and [`dynamic_view`],
-//! the only places where structure changes after a mount.
+//! Control nodes (ADR-0026, K4a): [`show`], [`each`], [`dynamic_view`],
+//! [`keyed`] and [`redraw`], the only places where structure changes after a
+//! mount.
 //!
 //! A control node has no box: what it holds is a range of its parent's
 //! children, spliced in where it was placed ([`super::resolve_element`]). Each row
@@ -240,7 +241,60 @@ pub fn show<E: IntoElement>(when: impl Fn() -> bool + 'static, view: impl Fn() -
     }
 }
 
-/// A component chosen by a value (see [`dynamic_view`]).
+/// What may say *which* view shows (the key of [`keyed`]): a small value
+/// that names something and is equal only to itself. A view goes with its
+/// scroll offset, focus and drags when its choice changes, so data has no
+/// place here: collections and shared pointers are not choices.
+///
+/// Implement it for an enum of yours that names a view. One whose variants
+/// carry data says two things at once: give its kind here, and show the
+/// data. The key of a [`keyed`] is `Hash` too.
+///
+/// ```compile_fail,E0277
+/// use gui::component::keyed;
+/// let _ = keyed(|| Some(vec![1]), |rows| rows.clone(), |_| gui::text("rows"));
+/// ```
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is data, not a choice of view",
+    label = "a change of this value would throw the view away with its scroll, focus and drags",
+    note = "to show data in a view that stays: `keyed(value, key, view)`, or `each` for a list",
+    note = "to draw a small piece again from its data: `redraw(value, view)`",
+    note = "for an enum of yours that names a view: `impl gui::component::Choice for {Self} {{}}`"
+)]
+pub trait Choice: Clone + Eq + Debug + 'static {}
+
+macro_rules! choices {
+    ($($t:ty),* $(,)?) => { $(impl Choice for $t {})* };
+}
+
+choices!(
+    (),
+    bool,
+    char,
+    u8,
+    u16,
+    u32,
+    u64,
+    u128,
+    usize,
+    i8,
+    i16,
+    i32,
+    i64,
+    i128,
+    isize,
+    &'static str,
+    String,
+    Rc<str>,
+    std::sync::Arc<str>,
+);
+
+impl<T: Choice> Choice for Option<T> {}
+impl<A: Choice, B: Choice> Choice for (A, B) {}
+impl<A: Choice, B: Choice, C: Choice> Choice for (A, B, C) {}
+impl<A: Choice, B: Choice, C: Choice, D: Choice> Choice for (A, B, C, D) {}
+
+/// One view at a time (see [`dynamic_view`], [`keyed`] and [`redraw`]).
 #[must_use]
 pub struct Dynamic(Element);
 
@@ -253,7 +307,12 @@ impl IntoElement for Dynamic {
 /// `view(&k)` for the `k` that `which()` gives, mounted again only when
 /// `which()` gives a value that is not equal: the old one is unmounted, its
 /// scope disposed, and `view` runs once for the new one. `which` is tracked
-/// by the node alone. `K` is `Eq`, as a key of [`each`] is:
+/// by the node alone.
+///
+/// The value says which view shows, and the old one's scroll offset, focus
+/// and drags go with it. Data shown by a view that stays goes to [`keyed`].
+///
+/// `K` is `Eq`, as a key of [`each`] is:
 ///
 /// ```compile_fail,E0277
 /// use gui::component::dynamic_view;
@@ -265,9 +324,96 @@ where
     K: Clone + Eq + Debug + 'static,
     E: IntoElement,
 {
+    chosen("dynamic_view", Location::caller(), which, view)
+}
+
+/// `view` while `value()` gives something, kept for as long as `key` says
+/// it is the same thing: it runs once per key, and reads what it shows from
+/// its [`Row`], which gets each new value. Its scroll offset, focus, drags
+/// and signals stay while its data changes. Another key, or `None`, unmounts
+/// it. It is an [`each`] of at most one row; `value` and `key` are tracked by
+/// the node alone.
+///
+/// ```
+/// use gui::component::{Row, each, keyed};
+/// #[derive(Clone, PartialEq, Eq)]
+/// struct Folder {
+///     id: u64,
+///     files: Vec<String>,
+/// }
+/// let open = gui::Signal::new(None::<Folder>);
+/// let _ = keyed(
+///     move || open.get(),
+///     |folder| folder.id,
+///     |row: Row<Folder, u64>| {
+///         gui::div().child(each(
+///             move || row.with_item(|folder| folder.files.clone()),
+///             String::clone,
+///             |file| gui::text(file.key()),
+///         ))
+///     },
+/// );
+/// ```
+#[track_caller]
+pub fn keyed<T, K, E>(
+    value: impl Fn() -> Option<T> + 'static,
+    key: impl Fn(&T) -> K + 'static,
+    view: impl Fn(Row<T, K>) -> E + 'static,
+) -> Dynamic
+where
+    T: Clone + Eq + 'static,
+    K: Choice + Hash,
+    E: IntoElement,
+{
     Dynamic(node(
-        "dynamic_view",
+        "keyed",
         Location::caller(),
+        Rc::new(move || value().into_iter().collect()),
+        Rc::new(key),
+        Rc::new(move |row| {
+            store_call();
+            view(row).into_element()
+        }),
+    ))
+}
+
+/// `view(&t)` for the `t` that `value()` gives, thrown away and run again
+/// for every value that is not equal: for a small piece made from its data
+/// whole, such as a label of several runs.
+///
+/// Whatever the engine keeps for the old view goes with it. A redraw that
+/// took a scroll offset, the focus or a drag with it is reported
+/// ([`super::LostState`], in the frame's report): show that data with
+/// [`keyed`] or [`each`].
+///
+/// An old view with an exit animation plays it, and a value that comes back
+/// meanwhile brings that view back as it was, as every control node does.
+#[track_caller]
+pub fn redraw<T, E>(value: impl Fn() -> T + 'static, view: impl Fn(&T) -> E + 'static) -> Dynamic
+where
+    T: Clone + Eq + Debug + 'static,
+    E: IntoElement,
+{
+    chosen(REDRAW, Location::caller(), value, view)
+}
+
+/// The name of a [`redraw`]'s node.
+const REDRAW: &str = "redraw";
+
+/// One view at a time, made again for every value that is not equal.
+fn chosen<K, E>(
+    name: &'static str,
+    site: &'static Location<'static>,
+    which: impl Fn() -> K + 'static,
+    view: impl Fn(&K) -> E + 'static,
+) -> Dynamic
+where
+    K: Clone + Eq + Debug + 'static,
+    E: IntoElement,
+{
+    Dynamic(node(
+        name,
+        site,
         Rc::new(move || vec![Chosen(which())]),
         Rc::new(Chosen::clone),
         Rc::new(move |row: Row<Chosen<K>, Chosen<K>>| {
@@ -277,8 +423,8 @@ where
     ))
 }
 
-/// The value of a [`dynamic_view`], as the key of its one row. Hashed to
-/// one value, which a list of one row never minds.
+/// The value of a [`dynamic_view`] or a [`redraw`], as the key of its one
+/// row. Hashed to one value, which a list of one row never minds.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Chosen<K>(K);
 
@@ -359,6 +505,14 @@ struct Desc<T: 'static, K: 'static> {
     view: Rc<dyn Fn(Row<T, K>) -> Element>,
     site: &'static Location<'static>,
     name: &'static str,
+}
+
+impl<T: 'static, K: 'static> Desc<T, K> {
+    /// Where it was made, of a [`redraw`]: what a view it replaces lost is
+    /// reported by.
+    fn redraws_at(&self) -> Option<&'static Location<'static>> {
+        (self.name == REDRAW).then_some(self.site)
+    }
 }
 
 impl<T: 'static, K: 'static> Clone for Desc<T, K> {
@@ -804,6 +958,11 @@ where
             };
             if n == 0 && suppressed(Suppress::DropRecord) {
                 continue;
+            }
+            if let Some(site) = self.desc.redraws_at()
+                && let Some(view) = with_tree(|t| t.get(row.inst).map(|i| i.scope))
+            {
+                super::lost::replaced(site, view);
             }
             let before = next.get(&row.inst).copied().flatten();
             if nominated {

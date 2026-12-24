@@ -428,6 +428,8 @@ struct State {
     /// commit after this frame's shows (ADR-0015): what a virtual list
     /// builds beyond its viewport that way.
     reach: (f32, f32),
+    /// ([`ScrollHandle::made_in`]).
+    made_in: Option<crate::reactive::OwnerId>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -472,6 +474,7 @@ impl crate::engine::Parts for State {
             reveal,
             on_wheel,
             reach,
+            made_in,
         } = self;
         laid.parts(out);
         owner.parts(out);
@@ -498,6 +501,7 @@ impl crate::engine::Parts for State {
             wheels,
             added,
             reach,
+            made_in,
         );
     }
 }
@@ -532,6 +536,7 @@ impl crate::engine::ForkClone for State {
             reveal,
             on_wheel,
             reach,
+            made_in,
         } = self;
         Self {
             outputs: *outputs,
@@ -557,6 +562,7 @@ impl crate::engine::ForkClone for State {
             reveal: reveal.as_ref().map(Rc::clone),
             on_wheel: on_wheel.as_ref().map(Rc::clone),
             reach: *reach,
+            made_in: *made_in,
         }
     }
 }
@@ -619,6 +625,7 @@ impl ScrollHandle {
             reveal: None,
             on_wheel: None,
             reach: (0.0, 0.0),
+            made_in: crate::reactive::field_owner(),
         };
         let me = Self(crate::engine::allocate(&HANDLES, state));
         crate::engine::owned_by_scope(move || me.dispose());
@@ -642,6 +649,11 @@ impl ScrollHandle {
     #[must_use]
     pub fn is_alive(self) -> bool {
         HANDLES.with_borrow(|h| h.contains(self.0))
+    }
+
+    /// The scope it was made in, which it ends with; `None` outside one.
+    pub(crate) fn made_in(self) -> Option<crate::reactive::OwnerId> {
+        self.read(|s| s.made_in).flatten()
     }
 
     /// How many scroll handles this thread holds (tests: what a component

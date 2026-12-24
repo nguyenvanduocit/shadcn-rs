@@ -898,6 +898,16 @@ pub(crate) fn owner_of(frame: &Frame, i: usize) -> Option<crate::reactive::Owner
         .or_else(|| frame.behaviour(i).and_then(|b| b.handlers.owner))
 }
 
+/// Whether node `i` of `frame` is a container away from where it opens: 0 on
+/// each axis, or the start of a list's rows built around another origin.
+pub(crate) fn scrolled_away(frame: &Frame, i: usize) -> bool {
+    let away = |pos: i64, start: i64| pos != 0 && pos != start;
+    frame
+        .node(i)
+        .and_then(shown::laid_scroll)
+        .is_some_and(|s| away(s.pos.0, s.start.0) || away(s.pos.1, s.start.1))
+}
+
 /// A node a gesture captured as it started, its handler of that gesture
 /// and its box: those it had when last found, so a node that went still
 /// gets the cancel that lets it go, with where it last was.
@@ -3858,6 +3868,19 @@ impl InputState {
             }
         }
         out
+    }
+
+    /// Whether a pointer, a finger or a trackpad drags or touches a node of
+    /// the owners `picked` picks.
+    pub(crate) fn drags_in(&self, picked: &dyn Fn(crate::reactive::OwnerId) -> bool) -> bool {
+        let held = |node: &Held| node.owner.is_some_and(picked);
+        self.pointers
+            .iter()
+            .any(|p| p.drag.as_ref().is_some_and(|g| held(&g.node)) || p.raw.as_ref().is_some_and(|g| held(&g.node)))
+            || self
+                .wheel_drag
+                .as_ref()
+                .is_some_and(|w| !w.lifted && held(&w.grip.node))
     }
 
     /// The component instances `leaving` picks are about to be disposed

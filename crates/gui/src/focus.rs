@@ -1906,7 +1906,7 @@ fn tab_order_from(
 }
 
 /// The focus without subscribing to it.
-fn focused_now() -> Option<FocusId> {
+pub(crate) fn focused_now() -> Option<FocusId> {
     current().focused.get_untracked()
 }
 

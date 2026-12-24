@@ -20,9 +20,11 @@ gallery identifiers with React examples and records the shadcn-vue fallbacks.
   `.background(move || …)`, `.text_color(…)`, `text_bound(move || …)`. A
   signal read in a binding invalidates that one phase of that one node.
   Structure that changes goes through `gui::component::show` (a part that
-  comes and goes), `each` (keyed rows) and `dynamic_view` (one of several
-  views by key). A `once::component` is not rebuilt by its parent, so it keeps
-  its state.
+  comes and goes), `each` (keyed rows), `dynamic_view` (one of several views,
+  by a value that names it), `keyed` (data shown by a view that keeps its
+  scroll, focus and drags) and `redraw` (a small piece made again from its
+  data). A `once::component` is not rebuilt by its parent, so it keeps its
+  state.
 - **The look is a typed value, never CSS** (ADR-0022). A component reads
   colours, corners, shadows and type from the `Theme` (`use_theme()`) and
   every size and part choice from the `Design` (`use_design()`), the vega

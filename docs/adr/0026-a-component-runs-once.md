@@ -234,6 +234,23 @@ are kept in signals.
 - **`show`** mounts `view` while `when` is true; `.or_else` gives the other branch. **`dynamic_view`** mounts
   `view(&k)` and replaces it when `which()` gives a `k` that is not equal. Both follow "Leaving" below.
 
+### Which view, and what it shows (D506)
+
+What the engine keeps for a view (scroll offset, focus, hover, a drag) goes when the view goes. So the value that says
+*which* view shows and the data it *shows* are two things
+([research](../research-2026-12-24-keyed-view.md)):
+
+- **`dynamic_view(which, view)`** chooses a view.
+- **`keyed(value, key, view)`** shows data in a view that stays: an `each` of at most one row. `view` runs once per key
+  and reads the data from its `Row`. `None` unmounts it. The key is a `Choice`: a type that names something (`bool`,
+  integers, `char`, strings, `Option` and tuples of those, an app's enum by an `impl`). Collections and shared pointers
+  are none, and the compiler's message names the calls to use.
+- **`redraw(value, view)`** throws its view away for every new value: for a small piece made whole from its data. When
+  the old view held a scrolled container, the focus or a drag, the window's next frame report says so
+  (`FrameReport::lost_state`, `component/lost.rs`), in every build, as the view is replaced and not as its exit ends.
+  State the app made outside the view (a scroll handle, a focus the new view takes up) is not lost with it. A choice
+  that changed is never reported: a page left is meant to lose its state.
+
 ### Lists
 
 - **`each` diffs by key**, skipping the common prefix and suffix, then moving only rows outside the longest

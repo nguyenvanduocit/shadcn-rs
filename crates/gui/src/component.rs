@@ -18,6 +18,7 @@ use crate::reactive::{RenderNode, Scope, Signal, SignalRef};
 
 mod children;
 mod control;
+mod lost;
 pub mod once;
 mod presence;
 mod present;
@@ -33,9 +34,11 @@ pub fn report_ambiguous_key(node: &'static str, site: &'static std::panic::Locat
     control::report_duplicate(DuplicateKey { node, site, key, count });
 }
 pub use control::{
-    DuplicateKey, Dynamic, Each, Row, Show, StructureStats, dynamic_view, each, show, structure_stats,
-    take_duplicate_keys,
+    Choice, DuplicateKey, Dynamic, Each, Row, Show, StructureStats, dynamic_view, each, keyed, redraw, show,
+    structure_stats, take_duplicate_keys,
 };
+pub use lost::LostState;
+pub(crate) use lost::{Losses, take_replaced};
 pub use present::present;
 pub(crate) use control::{end_exits_due, end_hidden_exits, exits_froze, leaving_until, publish_exits_play};
 pub(crate) use presence::leave_style;
