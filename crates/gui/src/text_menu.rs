@@ -4,7 +4,9 @@
 //! menu at [`TextMenu::pointer`] for a right click.
 //!
 //! A contact held on an input selects the word there, and moving it extends
-//! the selection by the word (`interact.rs`, `hold_text`). Two taps select a
+//! the selection by the word (`interact.rs`, `hold_text`). On macOS and iOS
+//! one held on an input that takes edits brings the caret along instead, and
+//! its lift opens the menu only where there is no text. Two taps select a
 //! word and three a paragraph. As the contact lifts the menu opens; a tap on
 //! what is selected, or at an input's caret, closes and opens it. It stands
 //! for one selection of one value: it closes once either is another, or the
@@ -276,6 +278,36 @@ impl TextMenu {
         f.field.reveal();
     }
 
+    /// Whether [`Self::select`] would select a word: in an input with nothing
+    /// selected. A password's words are not told.
+    #[must_use]
+    pub fn can_select(&self) -> bool {
+        self.field().is_some_and(|f| {
+            let word = |e: &crate::edit::TextEdit| e.text().contains(char::is_alphanumeric);
+            !self.has_selection() && copyable(f.mode) && f.field.edit.with_untracked(word)
+        })
+    }
+
+    /// Select the word nearest the caret. The bar of a touch stays, for that.
+    pub fn select(&self) {
+        let field = self.field().filter(|_| self.can_select());
+        if let Some(f) = field {
+            f.field.edit.update(|e| {
+                e.select_word();
+            });
+        }
+        set(field.and_then(|f| self.stays_for(f)));
+    }
+
+    /// This menu for what is selected in its input now, if it is a touch's.
+    fn stays_for(&self, f: FieldMenu) -> Option<Self> {
+        let selection = f.field.edit.with_untracked(crate::edit::TextEdit::selection);
+        self.pointer.is_none().then_some(Self {
+            of: MenuOf::Field(FieldMenu { selection, ..f }),
+            ..*self
+        })
+    }
+
     /// Select the whole value, or the group of an area that was pressed. The
     /// bar of a touch stays, for all of it; the menu of a right click closes,
     /// as each of its commands closes it.
@@ -289,11 +321,7 @@ impl TextMenu {
                         e.give_handles();
                     }
                 });
-                let selection = f.field.edit.with_untracked(crate::edit::TextEdit::selection);
-                set(stays.then_some(Self {
-                    of: MenuOf::Field(FieldMenu { selection, ..f }),
-                    ..*self
-                }));
+                set(self.stays_for(f));
             }
             // Its texts are the frame's: the next layout selects them, and
             // moves the bar that is open to them.

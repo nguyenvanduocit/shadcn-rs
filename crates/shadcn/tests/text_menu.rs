@@ -185,6 +185,36 @@ fn text_that_is_only_read_has_copy_and_select_all_alone() {
     );
 }
 
+#[test]
+fn a_tap_at_the_caret_has_select_on_its_bar() {
+    let mut p = page("alpha beta gamma", true);
+    let y = p.at("alpha beta gamma").1;
+    let tap = |p: &mut Page, x: f32, y: f32| {
+        for phase in [TouchPhase::Started, TouchPhase::Ended] {
+            p.s.send(Input::Touch(TouchEvent::for_test(1, PointerKind::Touch, phase, x, y)));
+            p.s.settle().expect("settled");
+        }
+        // Past the time two taps are one, and what opens has opened.
+        p.s.wait(std::time::Duration::from_millis(800));
+        p.s.settle().expect("settled");
+    };
+    tap(&mut p, 55.0, y);
+    assert!(!p.open(), "the first tap brings the caret alone");
+    tap(&mut p, 55.0, y);
+    picture(&mut p.s, "caret-bar.png");
+    let at = p.at("Select");
+    assert!(p.at("Paste").0 < at.0 && at.0 < p.at("Select all").0);
+    tap(&mut p, at.0, at.1);
+    let field = p.field;
+    assert_eq!(
+        p.s.read(move || field.edit.with(|e| e.selected_text().to_owned())),
+        "beta"
+    );
+    // The bar is for the word now.
+    picture(&mut p.s, "select-bar.png");
+    assert!(p.at("Cut").0 < p.at("Copy").0 && p.s.locate("Select").is_err());
+}
+
 /// A reply that is no input, 340 wide, in a phone's window; what its app's
 /// commands were run for.
 fn reply() -> (Scenario, Rc<Cell<Option<&'static str>>>) {

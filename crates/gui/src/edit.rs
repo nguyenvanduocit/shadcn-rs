@@ -10,7 +10,7 @@ use std::sync::Arc;
 use crate::focus::FocusHandle;
 use crate::reactive::Signal;
 use crate::text::handle::End;
-use crate::text::unit::{Grain, Place, Unit};
+use crate::text::unit::{Grain, Place, Unit, nearest_word};
 use history::{History, Kind};
 
 mod history;
@@ -916,17 +916,31 @@ impl TextEdit {
         self.give_handles();
     }
 
-    /// Extend the selection to `at` under a finger. One held by an end
-    /// (`by_end`) leaves something selected: at the other end it stays as it is.
-    /// Whether it is another now.
-    pub(crate) fn reach_held(&mut self, at: Place, by_end: bool) -> bool {
+    /// Bring what a finger `holds` to `at`. An end it holds leaves something
+    /// selected: at the other end it stays where it is. Whether what is
+    /// selected is another now.
+    pub(crate) fn reach_held(&mut self, at: Place, holds: Holds) -> bool {
+        if holds == Holds::Caret {
+            self.begin(Unit::Character, at.caret..at.caret);
+            return false;
+        }
         let was = (self.anchor, self.caret);
         self.reach(at);
-        if by_end && !self.has_selection() {
+        if holds == Holds::End && !self.has_selection() {
             (self.anchor, self.caret) = was;
         }
         self.give_handles();
         (self.anchor, self.caret) != was
+    }
+
+    /// Select the word nearest the caret, for a finger; whether there is one.
+    pub(crate) fn select_word(&mut self) -> bool {
+        let Some(word) = nearest_word(&self.text, self.caret) else {
+            return false;
+        };
+        self.begin(Unit::Word, word);
+        self.give_handles();
+        true
     }
 
     /// Extend the selection to `at` as a Shift press there does. On macOS and
@@ -975,6 +989,17 @@ impl TextEdit {
     pub(crate) fn flip(&mut self) {
         std::mem::swap(&mut self.anchor, &mut self.caret);
     }
+}
+
+/// What a finger held on a text input moves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Holds {
+    /// The end of what it selected as it was held, by the unit it began with.
+    Selection,
+    /// An end of what was selected before, by its handle.
+    End,
+    /// The caret: nothing is selected.
+    Caret,
 }
 
 /// Whether a selection is made as macOS and iOS have it.

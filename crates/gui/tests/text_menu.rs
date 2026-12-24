@@ -1,5 +1,6 @@
-//! A finger held on a text input selects there, and as it lifts the input's
-//! menu opens (`gui::text_menu`). A right click on it opens the menu at once.
+//! A finger held on a text input selects there, or holds the caret of one that
+//! takes edits; two taps select, and the input's menu opens
+//! (`gui::text_menu`). A right click on it opens the menu at once.
 #![expect(clippy::expect_used, reason = "a scenario that cannot run is a failed test")]
 
 use std::cell::Cell;
@@ -74,11 +75,23 @@ impl Page {
         self.s.read(text_menu)
     }
 
-    /// The menu for the word at `at`, the finger lifted.
+    /// The menu for the word at `at`, tapped twice.
     fn open(&mut self, at: (f32, f32)) -> TextMenu {
-        self.hold(at);
-        self.finger(TouchPhase::Ended, at);
+        for _ in 0..2 {
+            self.finger(TouchPhase::Started, at);
+            self.finger(TouchPhase::Ended, at);
+        }
+        // The next tap is no third of the run.
+        self.s.wait(Duration::from_millis(400));
+        self.s.settle().expect("settled");
         self.menu().expect("the menu opened as the finger lifted")
+    }
+
+    /// Where the caret is, with nothing selected.
+    fn caret(&mut self) -> usize {
+        assert_eq!(self.selected(), "");
+        let field = self.field;
+        self.s.read(|| field.edit.with(|e| e.caret))
     }
 }
 
@@ -86,9 +99,70 @@ fn plain(value: &str) -> Page {
     Page::new(value, |page, input| page.child(input.multiline()))
 }
 
+/// Text that is only read: a finger held on it selects.
+fn read(value: &str) -> Page {
+    Page::new(value, |page, input| page.child(input.multiline().read_only(true)))
+}
+
+/// As UIKit's own fields: to type there, not to select.
+#[test]
+fn a_finger_held_in_an_input_that_takes_edits_holds_the_caret() {
+    let mut p = plain("alpha beta gamma\nsecond line");
+    p.hold((55.0, 8.0));
+    let held = p.caret();
+    assert!((7..10).contains(&held), "in beta: {held}");
+    p.finger(TouchPhase::Moved, (62.0, 8.0));
+    assert_eq!(p.caret(), held + 1, "by the character");
+    p.finger(TouchPhase::Moved, (0.0, 30.0));
+    assert_eq!(p.caret(), 17, "onto the next line");
+    p.finger(TouchPhase::Ended, (0.0, 30.0));
+    assert_eq!(p.menu(), None);
+    assert!(p.s.read(|| p.field.focus.is_focused()));
+    // A tap at the caret has the menu, which selects the word there.
+    p.finger(TouchPhase::Started, (0.0, 30.0));
+    p.finger(TouchPhase::Ended, (0.0, 30.0));
+    let menu = p.menu().expect("the menu");
+    assert!(menu.can_select() && !menu.has_selection());
+    p.s.act("select", move || menu.select());
+    p.s.settle().expect("settled");
+    assert_eq!(p.selected(), "second");
+    let menu = p.menu().expect("still open, for the word");
+    assert!(menu.has_selection() && !menu.can_select());
+    // Held beside its handles, it is selected no more.
+    p.hold((190.0, 8.0));
+    assert_eq!((p.caret(), p.menu()), (16, None));
+}
+
+/// People hold an empty input to paste into it.
+#[test]
+fn a_finger_held_in_an_empty_input_opens_the_menu() {
+    let mut p = plain("");
+    p.hold((30.0, 8.0));
+    assert_eq!(p.menu(), None);
+    p.finger(TouchPhase::Ended, (30.0, 8.0));
+    let menu = p.menu().expect("the menu");
+    assert!(menu.editable() && !menu.can_select() && !menu.can_select_all());
+}
+
+#[test]
+fn a_caret_held_past_the_edge_scrolls_the_input() {
+    let lines: Vec<String> = (0..40).map(|n| format!("line {n}")).collect();
+    let mut p = plain(&lines.join("\n"));
+    p.hold((10.0, 8.0));
+    p.finger(TouchPhase::Moved, (20.0, 110.0));
+    let first = p.caret();
+    for _ in 0..60 {
+        p.s.wait(Duration::from_millis(16));
+        p.s.settle().expect("settled");
+    }
+    let then = p.caret();
+    assert!(then > first + 20, "{first} then {then}");
+    p.finger(TouchPhase::Ended, (20.0, 110.0));
+}
+
 #[test]
 fn a_held_finger_selects_the_word_and_its_moves_extend_from_it() {
-    let mut p = plain("alpha beta gamma\nsecond line");
+    let mut p = read("alpha beta gamma\nsecond line");
     let beta = p.s.locate("alpha beta gamma\nsecond line").expect("the input").1;
     assert!(beta > 0.0);
     // On "beta", whose start is about 40 in: nothing until it is long.
@@ -112,10 +186,11 @@ fn a_held_finger_selects_the_word_and_its_moves_extend_from_it() {
     p.finger(TouchPhase::Ended, (0.0, 8.0));
     assert_eq!(p.selected(), "alpha beta");
     let menu = p.menu().expect("a menu as it lifts");
-    assert!(menu.has_selection() && menu.editable() && menu.copyable() && menu.can_select_all());
+    assert!(menu.has_selection() && !menu.editable() && menu.copyable() && menu.can_select_all());
+    // Its line and the lower handle, inside the window.
     let b = menu.bounds();
     assert!(
-        b.x.abs() < 1.0 && b.width > 40.0 && b.width < 120.0 && b.y >= 0.0 && b.bottom() < 30.0,
+        b.x.abs() < 1.0 && b.width > 40.0 && b.width < 120.0 && b.y >= 0.0 && b.bottom() < 44.0,
         "{b:?}"
     );
     assert!(p.s.read(|| p.field.focus.is_focused()));
@@ -205,7 +280,7 @@ fn the_menu_follows_an_input_that_moves() {
     p.s.settle().expect("settled");
     let after = p.menu().expect("still open").bounds();
     assert!(
-        (after.y - before.y - 100.0).abs() < 0.5 && (after.x - before.x).abs() < 0.5,
+        (after.bottom() - before.bottom() - 100.0).abs() < 0.5 && (after.x - before.x).abs() < 0.5,
         "{before:?} {after:?}"
     );
 }
@@ -232,7 +307,7 @@ fn beside_and_below_the_text_there_is_no_word() {
 /// there meanwhile is not selected in its place.
 #[test]
 fn a_value_replaced_under_the_finger_ends_the_selection() {
-    let mut p = plain("alpha beta");
+    let mut p = read("alpha beta");
     p.hold((55.0, 8.0));
     assert_eq!(p.selected(), "beta");
     let field = p.field;
@@ -279,7 +354,7 @@ fn a_long_press_of_its_own_nearer_than_the_input_wins() {
         ran.set(0);
         let count = Rc::clone(&ran);
         let mut p = Page::new("alpha beta gamma", move |page, input| {
-            let input = input.multiline();
+            let input = input.multiline().read_only(true);
             let count = Rc::clone(&count);
             let press = move |_: &gui::ClickEvent| count.set(count.get() + 1);
             match (own, secondary) {
@@ -337,7 +412,7 @@ fn an_input_that_goes_takes_its_menu_with_it() {
                 move || {
                     let field = TextField::new("alpha beta gamma");
                     give.set(Some(field));
-                    text_input(&field).width(200.0).height(60.0)
+                    text_input(&field).read_only(true).width(200.0).height(60.0)
                 },
             ))
         });
@@ -372,7 +447,7 @@ fn an_input_that_goes_takes_its_menu_with_it() {
 #[test]
 fn a_held_finger_past_the_edge_scrolls_the_input() {
     let lines: Vec<String> = (0..40).map(|n| format!("line {n}")).collect();
-    let mut p = plain(&lines.join("\n"));
+    let mut p = read(&lines.join("\n"));
     p.hold((10.0, 8.0));
     p.finger(TouchPhase::Moved, (20.0, 110.0));
     let first = p.selected().len();
@@ -387,7 +462,8 @@ fn a_held_finger_past_the_edge_scrolls_the_input() {
     p.s.settle().expect("settled");
     assert_eq!(p.selected().len(), then, "it stops as the finger lifts");
     let b = p.menu().expect("a menu").bounds();
-    assert!(b.y >= 0.0 && b.bottom() <= 60.5, "inside the input: {b:?}");
+    // Its handles hang out of it.
+    assert!(b.y >= 0.0 && b.bottom() <= 74.5, "beside the input: {b:?}");
 }
 
 /// What the right click at `at` leaves selected, and its menu.

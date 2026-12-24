@@ -115,12 +115,10 @@ impl Page {
         self.finger(TouchPhase::Ended, at);
     }
 
-    /// Hold the word at `at` and lift.
-    fn hold(&mut self, at: (f32, f32)) {
-        let at = self.at(at);
-        self.finger(TouchPhase::Started, at);
-        self.wait(550);
-        self.finger(TouchPhase::Ended, at);
+    /// Select the word at `at` by two taps.
+    fn select(&mut self, at: (f32, f32)) {
+        self.tap(at);
+        self.tap(at);
     }
 
     fn selected(&mut self) -> String {
@@ -143,17 +141,22 @@ const BLANK: (f32, f32) = (200.0, 90.0);
 
 #[test]
 fn a_finger_held_half_a_second_selects_the_word_and_the_phone_ticks() {
-    for within in [In::Area, In::Field] {
+    // An input takes edits: it holds the caret there.
+    for (within, selects) in [(In::Area, "beta"), (In::Field, "")] {
         let mut p = page(within);
         let at = p.at(BETA);
         p.finger(TouchPhase::Started, at);
         p.wait(450);
         assert_eq!((p.selected().as_str(), p.s.take_haptic()), ("", false), "{within:?}");
         p.wait(60);
-        assert_eq!((p.selected().as_str(), p.s.take_haptic()), ("beta", true), "{within:?}");
+        assert_eq!(
+            (p.selected().as_str(), p.s.take_haptic()),
+            (selects, true),
+            "{within:?}"
+        );
         assert!(p.menu().is_none(), "no menu under the finger");
         p.finger(TouchPhase::Ended, at);
-        assert!(p.menu().is_some(), "{within:?}");
+        assert_eq!(p.menu().is_some(), within == In::Area);
     }
 }
 
@@ -190,7 +193,7 @@ fn two_slow_taps_are_two_taps() {
 fn a_tap_on_the_selection_keeps_it_and_turns_the_menu_on_and_off() {
     for within in [In::Area, In::Field] {
         let mut p = page(within);
-        p.hold(BETA);
+        p.select(BETA);
         for open in [false, true, false] {
             p.wait(400);
             p.tap(BETA);
@@ -223,7 +226,7 @@ fn a_link_takes_its_taps_itself() {
     p.tap(link);
     assert_eq!((p.links.get(), p.selected().as_str()), (2, ""), "it opens each time");
     // In a selection too.
-    p.hold((20.0, 50.0));
+    p.select((20.0, 50.0));
     let menu = p.menu().expect("a bar");
     p.s.act("all", move || menu.select_all());
     p.wait(400);
@@ -235,7 +238,7 @@ fn a_link_takes_its_taps_itself() {
 fn the_menu_waits_out_a_scroll_and_comes_back_where_the_text_is() {
     for within in [In::Area, In::Field] {
         let mut p = page(within);
-        p.hold(BETA);
+        p.select(BETA);
         let before = p.menu().expect("a bar").bounds();
         // A finger scrolls the page.
         p.finger(TouchPhase::Started, (150.0, 240.0));

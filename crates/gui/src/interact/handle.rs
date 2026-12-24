@@ -3,7 +3,7 @@
 //! it selects as a finger held on the text does ([`super::area`],
 //! [`InputState::held_moved`]), by the character and from the other end.
 
-use crate::edit::{TextEdit, TextField};
+use crate::edit::{Holds, TextEdit, TextField};
 use crate::events::{PointerId, TouchEvent};
 use crate::layout::Frame;
 use crate::selection::SelectionArea;
@@ -165,7 +165,7 @@ impl InputState {
                 };
                 field.edit.update(|e| e.hold_end(grab.end));
                 p.selecting = Held::of(frame, i);
-                p.word = Some(field.edit.with_untracked(TextEdit::revision));
+                p.word = Some((field.edit.with_untracked(TextEdit::revision), Holds::End));
                 true
             }
         }

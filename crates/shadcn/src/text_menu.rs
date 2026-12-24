@@ -4,8 +4,9 @@
 //! every text input and every area of the window is served by it.
 //!
 //! - **By touch**: a bar with Cut, Copy, Paste and Select all, as a phone's
-//!   own text fields have it, above the selection, below it when there is no
-//!   room, inside the window's sides. An area's text has Copy and Select all,
+//!   own text fields have it, and at the caret Select, for the word there:
+//!   above the selection, below it when there is no room, inside the window's
+//!   sides. An area's text has Copy and Select all,
 //!   then the app's own commands ([`gui::SelectionArea::actions`]), on more
 //!   lines when they need them.
 //! - **By a mouse drag**: that bar with the app's own commands alone, when an
@@ -56,6 +57,8 @@ enum Command {
     Copy,
     Paste,
     Delete,
+    /// The bar's alone: a right click selects the word itself.
+    Select,
     SelectAll,
 }
 
@@ -68,6 +71,7 @@ impl Command {
             Self::Copy => "Copy",
             Self::Paste => "Paste",
             Self::Delete => "Delete",
+            Self::Select => "Select",
             Self::SelectAll => "Select all",
         }
     }
@@ -80,7 +84,7 @@ impl Command {
             Self::Copy => Icon::Copy,
             Self::Paste => Icon::ClipboardPaste,
             Self::Delete => Icon::Trash2,
-            Self::SelectAll => Icon::SquareDashedText,
+            Self::Select | Self::SelectAll => Icon::SquareDashedText,
         }
     }
 
@@ -92,7 +96,7 @@ impl Command {
             Self::Cut => ("⌘X", "Ctrl+X"),
             Self::Copy => ("⌘C", "Ctrl+C"),
             Self::Paste => ("⌘V", "Ctrl+V"),
-            Self::Delete => return None,
+            Self::Delete | Self::Select => return None,
             Self::SelectAll => ("⌘A", "Ctrl+A"),
         };
         Some(if cfg!(any(target_os = "macos", target_os = "ios")) {
@@ -106,7 +110,7 @@ impl Command {
     fn edits(self) -> bool {
         match self {
             Self::Undo | Self::Redo | Self::Cut | Self::Paste | Self::Delete => true,
-            Self::Copy | Self::SelectAll => false,
+            Self::Copy | Self::Select | Self::SelectAll => false,
         }
     }
 
@@ -119,6 +123,7 @@ impl Command {
             Self::Copy => menu.has_selection() && menu.copyable(),
             Self::Paste => menu.editable(),
             Self::Delete => menu.has_selection() && menu.editable(),
+            Self::Select => menu.can_select(),
             Self::SelectAll => menu.can_select_all(),
         }
     }
@@ -131,6 +136,7 @@ impl Command {
             Self::Copy => menu.copy(),
             Self::Paste => menu.paste(),
             Self::Delete => menu.delete(),
+            Self::Select => menu.select(),
             Self::SelectAll => menu.select_all(),
         }
     }
@@ -142,10 +148,16 @@ fn bar_commands(menu: &TextMenu) -> Vec<Command> {
     if menu.by_mouse() {
         return Vec::new();
     }
-    [Command::Cut, Command::Copy, Command::Paste, Command::SelectAll]
-        .into_iter()
-        .filter(|c| c.offered(menu))
-        .collect()
+    [
+        Command::Cut,
+        Command::Copy,
+        Command::Paste,
+        Command::Select,
+        Command::SelectAll,
+    ]
+    .into_iter()
+    .filter(|c| c.offered(menu))
+    .collect()
 }
 
 /// A button of the bar.

@@ -941,7 +941,7 @@ pub(super) fn in_sight(frame: &Frame, shown: &Shown<'_>, i: usize) -> Option<Bou
 
 /// `rect` moved and cut to lie within `area`: empty at the nearest edge for
 /// one outside it.
-fn within(rect: Bounds, area: &Bounds) -> Bounds {
+pub(super) fn within(rect: Bounds, area: &Bounds) -> Bounds {
     let (right, bottom) = (area.right().max(area.x), area.bottom().max(area.y));
     let (x, y) = (rect.x.clamp(area.x, right), rect.y.clamp(area.y, bottom));
     Bounds {

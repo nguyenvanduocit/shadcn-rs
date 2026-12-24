@@ -82,6 +82,10 @@ What can be built on already exists: `TextRef` geometry and `TextMark` fills (D2
     gives none. The engine paints them with the text, so they move with every scroll of what the text is in; an app
     places nothing. In an input they hang out of its box, and an end scrolled out of it has none. The bar is put
     beside the handles too.
+12. **A finger held in an input that takes edits holds the caret** on macOS and iOS (D514), as UIKit's own fields have
+    it: the caret goes where the finger is and with it, by the character, and nothing is selected. Its lift opens the
+    menu only in an empty input, to paste. Two taps select the word, and a tap at the caret has Select on its bar
+    (`TextMenu::select`). Elsewhere, and in text that is only read, a finger held selects the word.
 
 ## Not in it
 

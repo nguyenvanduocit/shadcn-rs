@@ -130,11 +130,12 @@ impl Page {
         self.s.settle().expect("settled");
     }
 
-    /// Hold the word at `at` and lift.
-    fn hold(&mut self, at: (f32, f32)) {
-        self.down(at);
-        self.wait(550);
-        self.up(at);
+    /// Select the word at `at` by two taps.
+    fn select(&mut self, at: (f32, f32)) {
+        for _ in 0..2 {
+            self.down(at);
+            self.up(at);
+        }
         self.wait(400);
     }
 
@@ -171,7 +172,7 @@ impl Page {
 fn a_handle_moves_its_end_by_the_character_and_the_bar_waits() {
     for within in BOTH {
         let mut p = page(within, ONE);
-        p.hold(BETA);
+        p.select(BETA);
         let (first, last) = p.knobs();
         assert!(p.painted(first) && p.painted(last), "{within:?}");
         let _ticked = p.s.take_haptic();
@@ -206,7 +207,7 @@ fn a_handle_moves_its_end_by_the_character_and_the_bar_waits() {
 fn an_end_passes_the_other_and_leaves_something_selected() {
     for within in BOTH {
         let mut p = page(within, ONE);
-        p.hold(BETA);
+        p.select(BETA);
         let (first, last) = p.knobs();
         p.down(last);
         p.to((first.0 + 1.0, last.1));
@@ -224,7 +225,7 @@ fn an_end_passes_the_other_and_leaves_something_selected() {
 fn a_tap_on_a_knob_turns_the_bar_on_and_off_and_selects_the_same() {
     for within in BOTH {
         let mut p = page(within, ONE);
-        p.hold(BETA);
+        p.select(BETA);
         let (first, last) = p.knobs();
         for (at, bar) in [(first, false), (last, true), (last, false)] {
             p.down(at);
@@ -239,7 +240,7 @@ fn a_tap_on_a_knob_turns_the_bar_on_and_off_and_selects_the_same() {
 fn a_handle_held_still_takes_the_end_too() {
     for within in BOTH {
         let mut p = page(within, ONE);
-        p.hold(BETA);
+        p.select(BETA);
         let (_, last) = p.knobs();
         p.down(last);
         p.wait(550);
@@ -258,7 +259,7 @@ fn a_handle_held_still_takes_the_end_too() {
 fn an_end_goes_to_the_lines_below_and_scrolls_past_the_edge() {
     for (within, between) in [(In::Area, "\n\n"), (In::Field, "\n")] {
         let mut p = page(within, ONE);
-        p.hold(BETA);
+        p.select(BETA);
         let (first, last) = p.knobs();
         p.down(last);
         p.to((20.0, 100.0));
@@ -278,7 +279,7 @@ fn an_end_goes_to_the_lines_below_and_scrolls_past_the_edge() {
 #[test]
 fn an_end_scrolled_out_of_an_input_has_no_handle_until_it_is_back() {
     let mut p = page(In::Field, ONE);
-    p.hold(BETA);
+    p.select(BETA);
     let (first, last) = p.knobs();
     let (x, y) = BETA;
     p.s.send(Input::PointerMoved { x, y });
@@ -300,7 +301,7 @@ fn an_end_scrolled_out_of_an_input_has_no_handle_until_it_is_back() {
 fn what_a_mouse_or_a_key_selects_has_no_handles() {
     for within in BOTH {
         let mut p = page(within, ONE);
-        p.hold(BETA);
+        p.select(BETA);
         let (first, last) = p.knobs();
         let (x, y) = BETA;
         p.s.send(Input::PointerMoved { x, y });
@@ -324,7 +325,7 @@ fn a_bar_that_selects_all_leaves_handles() {
     let mut p = page(In::Field, ONE);
     let field = p.made.field;
     p.s.act("short", move || field.set_text(ONE));
-    p.hold(BETA);
+    p.select(BETA);
     let menu = p.s.read(text_menu).expect("a bar");
     p.s.act("all", move || menu.select_all());
     p.s.settle().expect("settled");
@@ -341,7 +342,7 @@ fn a_bar_that_selects_all_leaves_handles() {
 fn a_modal_box_over_the_text_keeps_its_handles_from_the_finger() {
     for within in BOTH {
         let mut p = page(within, ONE);
-        p.hold(BETA);
+        p.select(BETA);
         let (_, last) = p.knobs();
         let modal = p.made.modal;
         p.s.act("open", move || modal.set(true));
@@ -357,7 +358,7 @@ fn a_modal_box_over_the_text_keeps_its_handles_from_the_finger() {
 fn a_second_finger_a_cancel_and_a_cleared_selection_leave_it_whole() {
     for within in BOTH {
         let mut p = page(within, ONE);
-        p.hold(BETA);
+        p.select(BETA);
         let (first, last) = p.knobs();
         // The other handle under a second finger: the first goes on alone.
         p.touch(1, TouchPhase::Started, last);
@@ -386,7 +387,7 @@ fn a_second_finger_a_cancel_and_a_cleared_selection_leave_it_whole() {
 #[test]
 fn a_text_that_grows_keeps_its_handles_and_the_drag() {
     let mut p = page(In::Area, ONE);
-    p.hold(BETA);
+    p.select(BETA);
     let (_, last) = p.knobs();
     p.down(last);
     p.to((last.0 + 60.0, last.1));
@@ -403,7 +404,7 @@ fn a_text_that_grows_keeps_its_handles_and_the_drag() {
 #[test]
 fn an_input_whose_value_the_app_changes_under_the_finger_ends_the_drag() {
     let mut p = page(In::Field, ONE);
-    p.hold(BETA);
+    p.select(BETA);
     let (_, last) = p.knobs();
     p.down(last);
     p.to((last.0 + 60.0, last.1));
@@ -421,7 +422,7 @@ fn in_text_from_right_to_left_the_first_end_is_the_right_one() {
     for within in BOTH {
         let mut p = page(within, "שלום עולם טוב");
         // Its words run from the right edge, or from the left one laid out so.
-        p.hold((60.0, 30.0));
+        p.select((60.0, 30.0));
         let word = p.selected();
         assert!(!word.is_empty());
         let (left, right) = p.knobs();

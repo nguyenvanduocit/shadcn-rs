@@ -80,6 +80,20 @@ fn word(text: &str, on: usize) -> Range<usize> {
     end..end
 }
 
+/// The word of `text` nearest a caret at `at`: the one it is in or before,
+/// else the last one before it, else the first after. `None` where there is
+/// no letter and no digit.
+pub(crate) fn nearest_word(text: &str, at: usize) -> Option<Range<usize>> {
+    let (before, after) = text.split_at_checked(at)?;
+    let on = if after.starts_with(char::is_alphanumeric) {
+        at
+    } else {
+        let next = || after.find(char::is_alphanumeric).map(|n| at.saturating_add(n));
+        before.rfind(char::is_alphanumeric).or_else(next)?
+    };
+    Some(word(text, on))
+}
+
 /// What a selection was begun with: kept selected whole, however it is
 /// extended, and extended by the same unit.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -144,6 +158,23 @@ mod tests {
         gives(Unit::Word, "ภาษาไทยภาษา", 0, "ภาษา");
         gives(Unit::Word, "", 0, "");
         gives(Unit::Word, "a\n\nb", 2, "");
+    }
+
+    #[test]
+    fn the_word_nearest_a_caret() {
+        for (text, at, expected) in [
+            ("alpha beta", 6, Some("beta")),
+            ("alpha beta", 8, Some("beta")),
+            ("alpha beta", 5, Some("alpha")),
+            ("alpha, ", 7, Some("alpha")),
+            ("alpha\n\n", 7, Some("alpha")),
+            ("  được", 0, Some("được")),
+            (" -- ", 2, None),
+            ("", 0, None),
+        ] {
+            let word = nearest_word(text, at).and_then(|r| text.get(r));
+            assert_eq!(word, expected, "{text:?} at {at}");
+        }
     }
 
     #[test]

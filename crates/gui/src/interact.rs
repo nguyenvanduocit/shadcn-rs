@@ -11,7 +11,7 @@ use accesskit::{Action, ActionData, ActionRequest};
 
 use crate::access;
 use crate::compositor::motion;
-use crate::edit::TextField;
+use crate::edit::{APPLE, Holds, TextField};
 use crate::element::InputMode;
 use crate::engine::{Commit, Owned};
 use crate::events::{
@@ -1035,9 +1035,9 @@ struct Pointer {
     seen: Option<(f32, f32)>,
     /// The text input it selects in by dragging.
     selecting: Option<Held>,
-    /// A contact was held on a text input ([`InputState::hold_text`]): the
-    /// revision of its value then.
-    word: Option<u64>,
+    /// A contact was held on a text input ([`InputState::hold_text`]) or took
+    /// a handle there: the revision of its value then, and what it moves.
+    word: Option<(u64, Holds)>,
     /// A drag handler of its claimed it ([`claim_press`]): its release
     /// clicks nothing.
     claimed: bool,
@@ -1121,7 +1121,7 @@ impl Pointer {
         let field = frame.behaviour(i)?.field.filter(TextField::is_alive)?;
         let same = self
             .word
-            .is_none_or(|w| w == field.edit.with_untracked(crate::edit::TextEdit::revision));
+            .is_none_or(|(w, _)| w == field.edit.with_untracked(crate::edit::TextEdit::revision));
         same.then_some((i, field))
     }
 
@@ -4154,12 +4154,23 @@ impl InputState {
         None
     }
 
+    /// What a contact held on the text input `i` selects by: the word, and on
+    /// macOS and iOS, in one that takes edits, nothing. It holds the caret
+    /// there, as UIKit's own fields have it, and two taps select the word.
+    fn held_unit(frame: &Frame, i: usize) -> Unit {
+        match Self::input_mode(frame, i) {
+            Some((mode, _)) if APPLE && !mode.read_only => Unit::Character,
+            _ => Unit::Word,
+        }
+    }
+
     /// Pointer `k`, held on `h` at `at` on screen into a long press, selects
     /// the `unit` there (a word, or a paragraph) in the text input `i`, or
-    /// puts the caret there where there is no word. Its moves extend it by
-    /// that ([`Self::held_moved`]) and its lift opens the menu
-    /// ([`crate::text_menu`]). A password is one word, so where its words end
-    /// is not told. `None` when the input does not take focus.
+    /// puts the caret there: by the character, or where there is no word. Its
+    /// moves extend it by that, or bring the caret along ([`Self::held_moved`]),
+    /// and its lift opens the menu ([`crate::text_menu`]). A password is one
+    /// word, so where its words end is not told. `None` when the input does not
+    /// take focus.
     fn hold_text(
         &mut self,
         frame: &Frame,
@@ -4178,15 +4189,15 @@ impl InputState {
         self.leave_area(None);
         let shown = self.shown(frame);
         let (x, y) = shown.to_node(i, at);
-        let unit = if Self::is_secret(frame, i) {
-            Unit::Paragraph
-        } else {
-            unit
+        let unit = match unit {
+            Unit::Word if Self::is_secret(frame, i) => Unit::Paragraph,
+            unit => unit,
         };
         let whole = (unit == Unit::Paragraph)
             .then(|| self.place_at(frame, text, i, x, y))
             .flatten();
-        let word = shown.field(i).and_then(|f| {
+        let selects = shown.field(i).filter(|_| unit != Unit::Character);
+        let word = selects.and_then(|f| {
             if let Some(at) = whole {
                 let range = field.edit.with_untracked(|e| unit.around(e.text(), at));
                 return Some((range.start, range.end));
@@ -4207,7 +4218,11 @@ impl InputState {
         }
         let p = self.pointers.get_mut(k)?;
         p.selecting = Held::of(frame, i);
-        p.word = Some(field.edit.with_untracked(crate::edit::TextEdit::revision));
+        let holds = match unit {
+            Unit::Character => Holds::Caret,
+            Unit::Word | Unit::Paragraph => Holds::Selection,
+        };
+        p.word = Some((field.edit.with_untracked(crate::edit::TextEdit::revision), holds));
         Some(Outcome::by(format!(
             "long press ({:.0},{:.0}) selects in {}",
             at.0,
@@ -4231,11 +4246,11 @@ impl InputState {
             .pointers
             .iter()
             .find(|p| p.id == id)
-            .and_then(|p| Some((p.selects_in(frame)?, p.selects_at(), p.grab.is_some())));
-        if let Some(((i, field), at, by_end)) = input {
+            .and_then(|p| Some((p.selects_in(frame)?, p.selects_at(), p.word?.1)));
+        if let Some(((i, field), at, holds)) = input {
             let (x, y) = self.shown(frame).to_node(i, at);
             if let Some(at) = self.place_at(frame, text, i, x, y) {
-                reach_held(field, by_end, |_| at);
+                reach_held(field, holds, |_| at);
             }
         }
         Some(Outcome::redraw())
@@ -4285,7 +4300,10 @@ impl InputState {
                 selection,
             }),
             bounds: match field.edit.with_untracked(crate::edit::TextEdit::has_handles) {
-                true => with_knobs(laid_painted_rect(frame, i, seen)),
+                true => area::within(
+                    with_knobs(laid_painted_rect(frame, i, seen)),
+                    &shown::laid_viewport(frame),
+                ),
                 false => laid_painted_rect(frame, i, seen),
             },
             pointer: None,
@@ -4529,10 +4547,13 @@ impl InputState {
                 });
             }
             Outcome::redraw()
-        } else if p.word.is_some() {
+        } else if let Some((_, holds)) = p.word {
             self.stop_autoscroll();
-            let menu = p.selects_in(frame).and_then(|(_, f)| self.text_menu_of(frame, text, f));
-            crate::text_menu::set(menu);
+            // The caret put somewhere is for typing: a tap at it opens the
+            // menu. In an empty input there is only something to paste.
+            let offered = |f: &TextField| holds != Holds::Caret || f.edit.with_untracked(|e| e.text().is_empty());
+            let field = p.selects_in(frame).map(|(_, f)| f).filter(offered);
+            crate::text_menu::set(field.and_then(|f| self.text_menu_of(frame, text, f)));
             Outcome::redraw()
         } else if let Some(area) = self.selecting_area(id) {
             self.end_area_press(id);
@@ -4821,7 +4842,7 @@ impl InputState {
             let h = hit.filter(|&h| !self.layers.blocked(frame, h));
             if let Some(h) = h
                 && let Some(i) = Self::held_input(frame, h)
-                && let Some(held) = self.hold_text(frame, text, (k, h, i), (x, y), Unit::Word)
+                && let Some(held) = self.hold_text(frame, text, (k, h, i), (x, y), Self::held_unit(frame, i))
             {
                 self.end_press(frame, k);
                 crate::haptic::selection();
@@ -5040,10 +5061,9 @@ impl InputState {
                 PointerId::Mouse => self.pointer.filter(|_| p.pressing),
                 PointerId::Contact(_) => p.word.map(|_| p.selects_at()),
             }?;
-            let by_end = matches!(p.id, PointerId::Contact(_)).then(|| p.grab.is_some());
-            Some((p.selects_in(frame)?.0, at, by_end))
+            Some((p.selects_in(frame)?.0, at, p.word.map(|(_, holds)| holds)))
         });
-        let Some((i, (x, y), by_end)) = held else {
+        let Some((i, (x, y), holds)) = held else {
             self.stop_autoscroll();
             return false;
         };
@@ -5117,8 +5137,8 @@ impl InputState {
         let Some(f) = frame.behaviour(i).and_then(|b| b.field) else {
             return true;
         };
-        match by_end {
-            Some(by_end) => reach_held(f, by_end, |e| value_place(e, offsets, at)),
+        match holds {
+            Some(holds) => reach_held(f, holds, |e| value_place(e, offsets, at)),
             None => f.edit.update(|e| {
                 let at = value_place(e, offsets, at);
                 e.reach(at);
@@ -6019,13 +6039,13 @@ fn value_place(e: &crate::edit::TextEdit, offsets: crate::edit::Offsets, at: Pla
     }
 }
 
-/// Extend what a contact selects in `field` to `at`, held by an end or not
-/// (`by_end`); the phone ticks as it changes.
-fn reach_held(field: TextField, by_end: bool, at: impl FnOnce(&crate::edit::TextEdit) -> Place) {
+/// Bring what a contact `holds` in `field` to `at`; the phone ticks as what is
+/// selected changes.
+fn reach_held(field: TextField, holds: Holds, at: impl FnOnce(&crate::edit::TextEdit) -> Place) {
     let mut changed = false;
     field.edit.update(|e| {
         let at = at(e);
-        changed = e.reach_held(at, by_end);
+        changed = e.reach_held(at, holds);
     });
     if changed {
         crate::haptic::selection();
