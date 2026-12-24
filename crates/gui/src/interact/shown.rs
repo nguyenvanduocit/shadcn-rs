@@ -53,6 +53,11 @@ pub(super) fn laid_content_box(node: &FrameNode) -> Bounds {
     node.content_box(SIGHT)
 }
 
+/// The window as laid out: a menu lies in it.
+pub(super) fn laid_viewport(frame: &Frame) -> Bounds {
+    frame.viewport(SIGHT)
+}
+
 /// A node's box in layout space, with ancestor scroll translations at zero.
 pub(super) fn laid_bounds(node: &FrameNode) -> Bounds {
     node.bounds(SIGHT)

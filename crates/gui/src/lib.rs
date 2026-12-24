@@ -201,7 +201,7 @@ pub use reactive::{
     watch,
 };
 pub use scroll::{ScrollChild, ScrollHandle, ScrollLayout};
-pub use selection::{Selected, SelectionArea, SelectionGroup};
+pub use selection::{Selected, SelectionArea, SelectionGroup, TextAction};
 pub use shape::{Backdrop, Blend, Decoration, EdgeBar, InsetLayer, OverlayBorder, Shape};
 pub use style::{
     Align, Axis, BackgroundImage, BorderStyle, Calc, ContentStyle, Corners, Cursor, DecorationStyle, Direction,

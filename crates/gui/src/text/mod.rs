@@ -2212,11 +2212,20 @@ impl TextSystem {
     /// offset in the text the cut hides (or below it), at the kept text's
     /// end, by the ellipsis.
     pub fn caret(&mut self, content: &str, t: &ResolvedText, width: Option<f32>, at: usize) -> Caret {
-        let display = self.cases.get(content.into(), t.case, self.frame);
-        let (content, at) = display
-            .as_ref()
-            .map_or((content, at), |d| (d.content.as_str(), d.display(at)));
-        self.caret_display(content.into(), t, width, at)
+        self.caret_in_paragraph(content.into(), t, width, at)
+    }
+
+    /// [`Self::caret`] in a paragraph with its own runs and boxes.
+    pub(crate) fn caret_in_paragraph(
+        &mut self,
+        p: Paragraph<'_>,
+        t: &ResolvedText,
+        width: Option<f32>,
+        at: usize,
+    ) -> Caret {
+        let display = self.cases.get(p, t.case, self.frame);
+        let (p, at) = display.as_ref().map_or((p, at), |d| (d.paragraph(), d.display(at)));
+        self.caret_display(p, t, width, at)
     }
 
     fn caret_display(&mut self, p: Paragraph<'_>, t: &ResolvedText, width: Option<f32>, at: usize) -> Caret {

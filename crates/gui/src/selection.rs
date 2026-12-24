@@ -21,6 +21,57 @@ use crate::reactive::{Computed, Signal};
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct SelectionArea {
     held: Signal<Held>,
+    actions: Signal<Option<Actions>>,
+}
+
+/// The commands an app has for what is selected ([`SelectionArea::actions`]).
+#[derive(Clone)]
+struct Actions(Rc<MakeActions>);
+
+/// Reads what is selected, and what else the app has, into its commands.
+type MakeActions = dyn Fn(&Selected) -> Vec<TextAction>;
+
+impl PartialEq for Actions {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+/// A command of an app's own for what is selected in an area, on the bar of a
+/// touch after Copy and Select all ([`SelectionArea::actions`]).
+#[derive(Clone)]
+pub struct TextAction {
+    label: Rc<str>,
+    run: Rc<dyn Fn()>,
+}
+
+impl TextAction {
+    /// A command shown as `label`, which tells it from the others.
+    #[must_use]
+    pub fn new(label: impl Into<Rc<str>>, run: impl Fn() + 'static) -> Self {
+        Self {
+            label: label.into(),
+            run: Rc::new(run),
+        }
+    }
+
+    /// What it is shown as.
+    #[must_use]
+    pub fn label(&self) -> &Rc<str> {
+        &self.label
+    }
+
+    pub(crate) fn run(&self) {
+        let _ran = crate::engine::call_out(crate::engine::Site::Callback, || (self.run)());
+    }
+}
+
+impl std::fmt::Debug for TextAction {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TextAction")
+            .field("label", &self.label)
+            .finish_non_exhaustive()
+    }
 }
 
 /// What an area has selected.
@@ -31,6 +82,10 @@ struct Held {
     whole_group: bool,
     /// The press that selects has ended.
     settled: bool,
+    /// New for each selection made.
+    revision: u64,
+    /// Select all was asked for, and no layout has done it yet.
+    all_asked: bool,
 }
 
 impl Held {
@@ -128,6 +183,25 @@ impl SelectionArea {
     pub fn new() -> Self {
         Self {
             held: Signal::new(Held::default()),
+            actions: Signal::new(None),
+        }
+    }
+
+    /// Offer commands of the app's own for what is selected, on the bar of a
+    /// touch: `made` gives them, and is asked again for each selection and as
+    /// what it reads changes. It only reads; a command writes as it is run.
+    pub fn actions(&self, made: impl Fn(&Selected) -> Vec<TextAction> + 'static) {
+        self.actions.set(Some(Actions(Rc::new(made))));
+    }
+
+    /// The commands offered for what is selected now (tracked).
+    pub(crate) fn actions_now(&self) -> Vec<TextAction> {
+        if !self.is_alive() {
+            return Vec::new();
+        }
+        match (self.actions.get(), self.selected()) {
+            (Some(made), Some(selected)) => (made.0)(&selected),
+            _ => Vec::new(),
         }
     }
 
@@ -179,14 +253,44 @@ impl SelectionArea {
     /// Select `parts`, in reading order; `whole_group`: they are all of one
     /// group.
     pub(crate) fn select(&self, parts: Vec<Part>, whole_group: bool, settled: bool) {
-        let next = Held {
+        let (same, revision) = self.held.with_untracked(|held| {
+            let same = *held.parts == *parts && held.whole_group == whole_group;
+            (same, held.revision)
+        });
+        if same
+            && self
+                .held
+                .with_untracked(|held| held.settled == settled && !held.all_asked)
+        {
+            return;
+        }
+        self.held.set(Held {
             parts: parts.into(),
             whole_group,
             settled,
-        };
-        if self.held.with_untracked(|held| *held != next) {
-            self.held.set(next);
-        }
+            revision: if same { revision } else { revision.wrapping_add(1) },
+            all_asked: false,
+        });
+    }
+
+    /// The parts selected, one with no bytes for a place alone (not tracked).
+    pub(crate) fn parts(&self) -> Rc<[Part]> {
+        self.held.with_untracked(|held| Rc::clone(&held.parts))
+    }
+
+    /// Which selection it has: another once other text is selected.
+    pub(crate) fn revision(&self) -> u64 {
+        self.held.with_untracked(|held| held.revision)
+    }
+
+    /// Select all of the group last pressed as the next layout settles: which
+    /// texts those are is the frame's to say.
+    pub(crate) fn ask_all(&self) {
+        self.held.update(|held| held.all_asked = true);
+    }
+
+    pub(crate) fn all_asked(&self) -> bool {
+        self.held.with_untracked(|held| held.all_asked)
     }
 
     /// The press that selects has ended.

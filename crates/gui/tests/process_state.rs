@@ -1990,6 +1990,8 @@ const CLOSURES: &[&str] = &[
     "crates/gui/src/element.rs | SpanActs.listeners | Applies registrations while building a span node; the installed handlers use the owner gate.",
     "crates/gui/src/layout/attrs.rs | Run.tracked | Mount-local tracker evaluates the bound attribute and uses the held value in a cold frame after a fault.",
     "crates/gui/src/layout/binding.rs | MarkBinding | Mount-local tracker for text marks, read under the owning phase and panic boundary.",
+    "crates/gui/src/selection.rs | MakeActions | Pure read of an area's selection into its app's commands, asked by the bar's tracked binding.",
+    "crates/gui/src/selection.rs | TextAction.run | Run by the press that picks it, through `engine::call_out`.",
     "crates/gui/src/value.rs | Pair.<F> | Setter writes the resolved value into the supplied Style.",
     "crates/gui/src/value.rs | FixedWrite | Replays a fixed setter into the supplied Style.",
     "crates/gui/src/value.rs | CapturedValue.<F> | Replays the captured value into the supplied Style.",

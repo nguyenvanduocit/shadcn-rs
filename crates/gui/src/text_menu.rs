@@ -1,5 +1,5 @@
-//! What can be done with what is selected in a text input, by touch or by
-//! a right click: an app draws it while [`text_menu`] holds one
+//! What can be done with what is selected in a text input or in a
+//! [`SelectionArea`], by touch or by a right click: an app draws it while [`text_menu`] holds one
 //! (`shadcn::text_menu_bar`), a bar over [`TextMenu::bounds`] for a touch, a
 //! menu at [`TextMenu::pointer`] for a right click.
 //!
@@ -12,36 +12,78 @@
 //! `press_text_menu`), after selecting as the platform's own fields do: on
 //! macOS and iOS the word pressed, elsewhere nothing. A press inside the
 //! selection keeps it. The input keeps its focus.
+//!
+//! An area's text is selected and served the same way (`interact/area.rs`).
+//! It takes no edits, and an app adds commands of its own to the bar
+//! ([`SelectionArea::actions`]).
 
 use crate::edit::TextField;
 use crate::element::{InputMode, InputType};
 use crate::geometry::Bounds;
+use crate::selection::{SelectionArea, TextAction};
 
-/// The commands for what is selected in a text input ([`text_menu`]).
+/// The commands for what is selected in a text input or an area
+/// ([`text_menu`]).
 #[derive(Clone, Copy, PartialEq)]
 pub struct TextMenu {
+    pub(crate) of: MenuOf,
+    pub(crate) bounds: Bounds,
+    pub(crate) pointer: Option<Bounds>,
+}
+
+/// The selection a menu is for.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum MenuOf {
+    Field(FieldMenu),
+    Area(AreaMenu),
+}
+
+/// One selection of one value of a text input.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct FieldMenu {
     pub(crate) field: TextField,
     pub(crate) mode: InputMode,
     pub(crate) multiline: bool,
     /// The value and the selection it is for.
     pub(crate) revision: u64,
     pub(crate) selection: (usize, usize),
-    pub(crate) bounds: Bounds,
-    pub(crate) pointer: Option<Bounds>,
+}
+
+/// One selection of an area.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct AreaMenu {
+    pub(crate) area: SelectionArea,
+    /// Which of the area's selections ([`SelectionArea::revision`]).
+    pub(crate) revision: u64,
+    /// Select all would select more.
+    pub(crate) more: bool,
+}
+
+impl MenuOf {
+    /// Whether `other` is for the same selection of the same text.
+    pub(crate) fn is_for(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Field(a), Self::Field(b)) => {
+                a.field == b.field && (a.revision, a.selection) == (b.revision, b.selection)
+            }
+            (Self::Area(a), Self::Area(b)) => a.area == b.area && a.revision == b.revision,
+            _ => false,
+        }
+    }
 }
 
 impl std::fmt::Debug for TextMenu {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("TextMenu")
-            .field("selection", &self.selection)
+            .field("selected", &self.has_selection())
             .field("bounds", &self.bounds)
             .field("pointer", &self.pointer)
             .finish_non_exhaustive()
     }
 }
 
-/// The menu for what a finger or a pen selected in a text input of this
-/// window, or where it was held with no word there, once it lifted (tracked).
+/// The menu for what a finger or a pen selected in a text input or an area of
+/// this window, or where it was held with no word there, once it lifted (tracked).
 #[must_use]
 pub fn text_menu() -> Option<TextMenu> {
     crate::focus::window_signals().text_menu.get()
@@ -64,7 +106,7 @@ pub(crate) fn set(menu: Option<TextMenu>) {
 
 impl TextMenu {
     /// The selection, or the caret, as the window shows it: the part of it
-    /// inside the input's box.
+    /// inside the input's box, or inside what the area's text scrolls in.
     #[must_use]
     pub fn bounds(&self) -> Bounds {
         self.bounds
@@ -77,58 +119,99 @@ impl TextMenu {
         self.pointer
     }
 
+    /// The input it is for, while that is there.
+    fn field(&self) -> Option<FieldMenu> {
+        match self.of {
+            MenuOf::Field(f) => f.field.is_alive().then_some(f),
+            MenuOf::Area(_) => None,
+        }
+    }
+
+    /// The input it is for, if it takes edits.
+    fn edited(&self) -> Option<FieldMenu> {
+        self.field().filter(|f| !f.mode.read_only)
+    }
+
     /// Whether any text is selected.
     #[must_use]
     pub fn has_selection(&self) -> bool {
-        self.selection.0 != self.selection.1
+        match self.of {
+            MenuOf::Field(f) => f.selection.0 != f.selection.1,
+            MenuOf::Area(a) => a.area.is_alive() && !a.area.is_empty(),
+        }
     }
 
-    /// Whether the input takes edits.
+    /// Whether the text takes edits: an area's never does.
     #[must_use]
     pub fn editable(&self) -> bool {
-        !self.mode.read_only
+        match self.of {
+            MenuOf::Field(f) => !f.mode.read_only,
+            MenuOf::Area(_) => false,
+        }
     }
 
     /// Whether the selection may be copied out: not a password's.
     #[must_use]
     pub fn copyable(&self) -> bool {
-        copyable(self.mode)
+        match self.of {
+            MenuOf::Field(f) => copyable(f.mode),
+            MenuOf::Area(_) => true,
+        }
     }
 
     /// Whether [`Self::select_all`] would select more.
     #[must_use]
     pub fn can_select_all(&self) -> bool {
-        self.field.is_alive()
-            && self
-                .field
-                .edit
-                .with_untracked(|e| self.selection != (0, e.text().len()))
+        match self.of {
+            MenuOf::Field(f) => {
+                f.field.is_alive() && f.field.edit.with_untracked(|e| f.selection != (0, e.text().len()))
+            }
+            MenuOf::Area(a) => a.more,
+        }
     }
 
     /// Whether [`Self::undo`] has an edit to take back.
     #[must_use]
     pub fn can_undo(&self) -> bool {
-        self.editable() && self.field.is_alive() && self.field.edit.with_untracked(crate::edit::TextEdit::can_undo)
+        self.edited()
+            .is_some_and(|f| f.field.edit.with_untracked(crate::edit::TextEdit::can_undo))
     }
 
     /// Whether [`Self::redo`] has an edit to do again.
     #[must_use]
     pub fn can_redo(&self) -> bool {
-        self.editable() && self.field.is_alive() && self.field.edit.with_untracked(crate::edit::TextEdit::can_redo)
+        self.edited()
+            .is_some_and(|f| f.field.edit.with_untracked(crate::edit::TextEdit::can_redo))
+    }
+
+    /// The app's own commands for what is selected in an area
+    /// ([`SelectionArea::actions`]), none for an input (tracked).
+    #[must_use]
+    pub fn actions(&self) -> Vec<TextAction> {
+        match self.of {
+            MenuOf::Field(_) => Vec::new(),
+            MenuOf::Area(a) => a.area.actions_now(),
+        }
+    }
+
+    /// Close it and run `action`, one of [`Self::actions`].
+    pub fn act(&self, action: &TextAction) {
+        set(None);
+        action.run();
     }
 
     /// Take the last edit back, as ⌘Z does.
     pub fn undo(&self) {
-        if self.can_undo() {
-            self.field.undo();
+        if let Some(f) = self.edited().filter(|_| self.can_undo()) {
+            f.field.undo();
         }
         set(None);
     }
 
     /// Do the edit undone last again, as ⇧⌘Z does.
     pub fn redo(&self) {
-        if self.can_redo() {
-            self.field.redo();
+        if let Some(f) = self.edited().filter(|_| self.can_redo()) {
+            f.field.redo();
         }
         set(None);
     }
@@ -143,24 +226,26 @@ impl TextMenu {
 
     /// Put the selection on the clipboard and delete it, as ⌘X does.
     pub fn cut(&self) {
-        if self.editable() && self.field.is_alive() {
-            copy_selection(self.field, self.mode, true);
+        if let Some(f) = self.edited() {
+            copy_selection(f.field, f.mode, true);
         }
         set(None);
     }
 
     /// Put the selection on the clipboard, as ⌘C does.
     pub fn copy(&self) {
-        if self.field.is_alive() {
-            copy_selection(self.field, self.mode, false);
+        match self.of {
+            MenuOf::Field(f) if f.field.is_alive() => copy_selection(f.field, f.mode, false),
+            MenuOf::Area(a) if a.area.is_alive() => a.area.copy(),
+            MenuOf::Field(_) | MenuOf::Area(_) => {}
         }
         set(None);
     }
 
     /// Put the clipboard's text in place of the selection, as ⌘V does.
     pub fn paste(&self) {
-        if self.editable() && self.field.is_alive() {
-            let pasted = pasted(self.multiline);
+        if let Some(f) = self.edited() {
+            let pasted = pasted(f.multiline);
             if !pasted.is_empty() {
                 self.replace_selection(&pasted);
             }
@@ -169,27 +254,40 @@ impl TextMenu {
     }
 
     fn replace_selection(&self, with: &str) {
-        if !self.editable() || !self.field.is_alive() {
-            return;
-        }
-        self.field.edit.update(|e| {
+        let Some(f) = self.edited() else { return };
+        f.field.edit.update(|e| {
             e.paste(with);
-            if !self.copyable() {
+            if !copyable(f.mode) {
                 e.clear_history();
             }
         });
-        self.field.reveal();
+        f.field.reveal();
     }
 
-    /// Select the whole value. The bar of a touch stays, for all of it; the
-    /// menu of a right click closes, as each of its commands closes it.
+    /// Select the whole value, or the group of an area that was pressed. The
+    /// bar of a touch stays, for all of it; the menu of a right click closes,
+    /// as each of its commands closes it.
     pub fn select_all(&self) {
-        if !self.field.is_alive() {
-            return set(None);
+        let stays = self.pointer.is_none();
+        match self.of {
+            MenuOf::Field(f) if f.field.is_alive() => {
+                f.field.edit.update(crate::edit::TextEdit::select_all);
+                let selection = f.field.edit.with_untracked(crate::edit::TextEdit::selection);
+                set(stays.then_some(Self {
+                    of: MenuOf::Field(FieldMenu { selection, ..f }),
+                    ..*self
+                }));
+            }
+            // Its texts are the frame's: the next layout selects them, and
+            // moves the bar that is open to them.
+            MenuOf::Area(a) if a.area.is_alive() => {
+                a.area.ask_all();
+                if !stays {
+                    set(None);
+                }
+            }
+            MenuOf::Field(_) | MenuOf::Area(_) => set(None),
         }
-        self.field.edit.update(crate::edit::TextEdit::select_all);
-        let selection = self.field.edit.with_untracked(crate::edit::TextEdit::selection);
-        set(self.pointer.is_none().then_some(Self { selection, ..*self }));
     }
 
     /// Close it, the selection left as it is.

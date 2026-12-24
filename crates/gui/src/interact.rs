@@ -27,6 +27,7 @@ use crate::scroll::ScrollHandle;
 use crate::style::{Cursor, ResolvedText};
 use crate::text::Step;
 use crate::text::TextSystem;
+use crate::text_menu::{FieldMenu, MenuOf};
 
 /// Pixels scrolled per wheel line.
 pub const LINE_SCROLL: f32 = 40.0;
@@ -2307,7 +2308,7 @@ impl InputState {
             self.place_caret(frame, text, i, x, y, true);
             out = out.merge(Outcome::redraw());
         }
-        if moved && self.selects_area(PointerId::Mouse) {
+        if moved && self.selecting_area(PointerId::Mouse).is_some() {
             self.extend_area(frame, text, (x, y));
             out = out.merge(Outcome::redraw());
         }
@@ -2560,11 +2561,15 @@ impl InputState {
             .filter(|e| e.spec.policy.scroll && e.owner.is_some_and(|o| Self::within(frame, o, i)))
             .map(|e| std::rc::Rc::clone(&e.spec))
             .collect();
-        // So does the menu of a text input in it, or the input's own.
-        if let Some(menu) = crate::text_menu::open()
-            && focused_node(frame, menu.field.focus.id()).is_none_or(|f| Self::within(frame, f, i))
-        {
-            menu.close();
+        // So does the menu of a text in it, or the input's own.
+        if let Some(menu) = crate::text_menu::open() {
+            let text = match menu.of {
+                MenuOf::Field(f) => focused_node(frame, f.field.focus.id()),
+                MenuOf::Area(a) => self.area_text(frame, a.area),
+            };
+            if text.is_none_or(|t| Self::within(frame, t, i)) {
+                menu.close();
+            }
         }
         let mut out = Outcome::default();
         for spec in asked {
@@ -2742,6 +2747,8 @@ impl InputState {
         // A finger's press scrolls or taps; it selects by being held.
         if !disabled && kind == PointerKind::Mouse {
             self.press_area(frame, text, id, &chain, (x, y));
+        } else if !disabled {
+            self.tap_area(frame, &chain);
         }
         // A press and a drag are gestures: they pass a disabled or
         // unavailable node by to the ancestor that owns them
@@ -3061,10 +3068,13 @@ impl InputState {
     }
 
     /// A secondary press on node `h` at `at` on screen: the menu of the text
-    /// input there, else the nearest `on_secondary_click`.
+    /// input or the area there, else the nearest `on_secondary_click`.
     fn secondary_press(&mut self, frame: &Frame, text: &mut TextSystem, h: Option<usize>, at: (f32, f32)) -> Outcome {
-        h.and_then(|h| self.press_text_menu(frame, text, h, at))
-            .unwrap_or_else(|| self.secondary_at(frame, h, at.0, at.1))
+        h.and_then(|h| {
+            self.press_text_menu(frame, text, h, at)
+                .or_else(|| self.press_area_menu(frame, text, h, at))
+        })
+        .unwrap_or_else(|| self.secondary_at(frame, h, at.0, at.1))
     }
 
     /// The text input whose menu a secondary press on node `h` opens: the
@@ -3635,7 +3645,8 @@ impl InputState {
     /// to close (a finger dismisses once it is a tap, so a pan or a long
     /// press does not; a pen as it goes down, as a mouse does); a long
     /// press runs the nearest `on_long_press`, else `on_secondary_click`, and
-    /// on a text input nearer than those selects in it ([`Self::hold_text`]); a
+    /// on a text input or an area's text nearer than those selects in it
+    /// ([`Self::hold_text`], [`Self::hold_area`]); a
     /// pan drags a node that takes drags, else scrolls. A contact that goes
     /// down beside another makes neither a tap nor a long press (Chrome's
     /// `CancelTaps`); each may still drag, and the first to pan scrolls.
@@ -3645,7 +3656,7 @@ impl InputState {
         acts_by(Modality::Pointer);
         let out = match ev.phase {
             TouchPhase::Started => self.contact_down(frame, ev),
-            TouchPhase::Moved => match self.held_moved(frame, text, ev) {
+            TouchPhase::Moved => match self.held_moved(frame, text, ev).or_else(|| self.area_moved(frame, text, ev)) {
                 Some(out) => out,
                 None => self.contact_moved(frame, ev),
             },
@@ -4070,11 +4081,13 @@ impl InputState {
         };
         let (revision, selection) = field.edit.with_untracked(|e| (e.revision(), e.selection()));
         Some(crate::text_menu::TextMenu {
-            field,
-            mode,
-            multiline,
-            revision,
-            selection,
+            of: MenuOf::Field(FieldMenu {
+                field,
+                mode,
+                multiline,
+                revision,
+                selection,
+            }),
             bounds: laid_painted_rect(frame, i, seen),
             pointer: None,
         })
@@ -4082,13 +4095,18 @@ impl InputState {
 
     /// Keep the menu open where its selection is laid out, and close it once
     /// the value or the selection it is for is another; whether it changed.
+    /// A Select all asked of an area is done first, and the menu is for it.
     fn settle_text_menu(&self, frame: &Frame, text: &mut TextSystem) -> bool {
+        let all = self.select_all_asked(frame);
         let Some(menu) = crate::text_menu::open() else {
-            return false;
+            return all;
         };
-        let now = self
-            .text_menu_of(frame, text, menu.field)
-            .filter(|m| (m.revision, m.selection) == (menu.revision, menu.selection))
+        let now = match menu.of {
+            MenuOf::Field(f) => self.text_menu_of(frame, text, f.field),
+            MenuOf::Area(a) => self.area_menu(frame, text, a.area),
+        };
+        let now = now
+            .filter(|m| all || m.of.is_for(&menu.of))
             .map(|m| crate::text_menu::TextMenu {
                 pointer: menu.pointer,
                 ..m
@@ -4273,6 +4291,10 @@ impl InputState {
             let menu = p.selects_in(frame).and_then(|(_, f)| self.text_menu_of(frame, text, f));
             crate::text_menu::set(menu);
             Outcome::redraw()
+        } else if let Some(area) = self.selecting_area(id) {
+            self.end_area_press(id);
+            crate::text_menu::set(self.area_menu(frame, text, area));
+            Outcome::redraw()
         } else if p.long {
             // A long press lifted elsewhere: a release there (a context
             // menu's item picked by the same contact).
@@ -4361,6 +4383,7 @@ impl InputState {
         if p.word.is_some() {
             self.stop_autoscroll();
         }
+        self.end_area_press(id);
         self.write_pressed(frame);
         match p.drag.as_mut() {
             Some(grip) => self
@@ -4440,6 +4463,12 @@ impl InputState {
             if let Some(h) = h
                 && let Some(i) = Self::held_input(frame, h)
                 && let Some(held) = self.hold_text(frame, text, (k, h, i), (x, y))
+            {
+                out = out.merge(held);
+                continue;
+            }
+            if let Some(h) = h
+                && let Some(held) = self.hold_area(frame, text, h, id, (x, y))
             {
                 out = out.merge(held);
                 continue;

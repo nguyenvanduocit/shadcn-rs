@@ -1,10 +1,13 @@
-//! The commands for what is selected in a text input ([`gui::text_menu()`]).
+//! The commands for what is selected in a text input or in a
+//! [`gui::SelectionArea`] ([`gui::text_menu()`]).
 //! Place [`text_menu_bar`] once, last in the window's tree beside its toaster:
-//! every text input of the window is served by it.
+//! every text input and every area of the window is served by it.
 //!
 //! - **By touch**: a bar with Cut, Copy, Paste and Select all, as a phone's
 //!   own text fields have it, above the selection, below it when there is no
-//!   room, inside the window's sides.
+//!   room, inside the window's sides. An area's text has Copy and Select all,
+//!   then the app's own commands ([`gui::SelectionArea::actions`]), on more
+//!   lines when they need them.
 //! - **By a right click**: a menu that also has Undo, Redo and Delete, as a
 //!   desktop's own fields have it, below the line pressed, above it when there
 //!   is no room. What cannot be done now is greyed out, so each command keeps
@@ -15,6 +18,8 @@
 //! Neither takes focus, so the input keeps its own (what it does on blur does
 //! not run, its selection shows) and a phone its keyboard, and a press in
 //! them is outside no open layer: a dialog whose input they serve stays open.
+
+use std::rc::Rc;
 
 use gui::prelude::*;
 use gui::{
@@ -137,6 +142,47 @@ fn bar_commands(menu: &TextMenu) -> Vec<Command> {
         .collect()
 }
 
+/// A button of the bar.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum BarItem {
+    Command(Command),
+    /// The app's command of this label.
+    Action(Rc<str>),
+}
+
+impl BarItem {
+    fn label(&self) -> Rc<str> {
+        match self {
+            Self::Command(command) => command.label().into(),
+            Self::Action(label) => Rc::clone(label),
+        }
+    }
+
+    fn run(&self) {
+        let label = match self {
+            Self::Command(command) => return run(*command),
+            Self::Action(label) => label,
+        };
+        gui::untrack(|| {
+            if let Some(menu) = gui::text_menu()
+                && let Some(action) = menu.actions().iter().find(|a| a.label() == label)
+            {
+                menu.act(action);
+            }
+        });
+    }
+}
+
+/// What the bar of `menu` has: its commands, then the app's (tracked).
+fn bar_items(menu: &TextMenu) -> Vec<BarItem> {
+    let own = menu.actions();
+    bar_commands(menu)
+        .into_iter()
+        .map(BarItem::Command)
+        .chain(own.iter().map(|a| BarItem::Action(Rc::clone(a.label()))))
+        .collect()
+}
+
 /// The groups of the menu of `menu`, those with no command for it left out.
 fn menu_groups(menu: &TextMenu) -> Vec<Vec<Command>> {
     GROUPS
@@ -168,7 +214,7 @@ fn touch_bar() -> Element {
     let offered = || {
         gui::text_menu()
             .filter(|m| m.pointer().is_none())
-            .map(|m| bar_commands(&m))
+            .map(|m| bar_items(&m))
             .unwrap_or_default()
     };
     gui::component::show(
@@ -180,7 +226,7 @@ fn touch_bar() -> Element {
                 Side::Top,
                 SideAlign::Center,
                 GAP,
-                bar().children([gui::component::each(offered, |c| *c, |c| button(c.key()))]),
+                bar().children([gui::component::each(offered, BarItem::clone, |item| button(item.key()))]),
             )
         },
     )
@@ -362,6 +408,7 @@ fn bar() -> Div {
     div()
         .named("text-menu")
         .display(Display::Flex)
+        .flex_wrap(true)
         .align_items(Align::Center)
         .background(move || t.color(ColorRole::Popover))
         .text_color(move || t.color(ColorRole::PopoverForeground))
@@ -383,9 +430,8 @@ fn bar() -> Div {
         )
 }
 
-fn button(command: Command) -> Element {
+fn button(item: BarItem) -> Element {
     let t = use_theme();
-    let hovered = gui::Signal::new(false);
     div()
         .role(gui::Role::Button)
         .focusable()
@@ -394,9 +440,9 @@ fn button(command: Command) -> Element {
         .cursor(gui::Cursor::Pointer)
         .padding_x(12.0)
         .padding_y(9.0)
-        .on_hover(move |on| hovered.set(on))
-        .background(move || hovered.get().then(|| t.color(ColorRole::Accent)))
-        .child(command.label())
-        .on_click(move |_| run(command))
+        // A finger has no hover: its press shows by itself.
+        .with_interaction(|d, i| d.background(move || (i.hovered() || i.pressed()).then(|| t.color(ColorRole::Accent))))
+        .child(gui::text(&*item.label()))
+        .on_click(move |_| item.run())
         .into_element()
 }

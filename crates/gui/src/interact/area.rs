@@ -2,13 +2,19 @@
 //! the keys of [`crate::SelectionArea`]. Every point is hit in the frame the
 //! event was routed in, by [`super::Shown::paragraph`].
 
-use crate::events::{Key, KeyEvent, PointerId};
-use crate::geometry::NodeId;
+use crate::element::Handlers;
+use crate::events::{Key, KeyEvent, PointerId, TouchEvent};
+use crate::geometry::{Bounds, NodeId};
 use crate::layout::{Content, Frame};
 use crate::selection::{InArea, Part, SelectionArea, SelectionGroup};
-use crate::text::{Paragraph, TextSystem};
+use crate::text::{Caret, Paragraph, TextSystem};
+use crate::text_menu::{AreaMenu, MenuOf, TextMenu};
 
-use super::{InputState, Outcome, interactive};
+use super::shown::{Shown, laid_content_box, laid_painted_rect, laid_viewport};
+use super::{InputState, Outcome, interactive, label};
+
+/// Whether the platform's own text selects the word under a secondary press.
+const APPLE: bool = cfg!(any(target_os = "macos", target_os = "ios"));
 
 /// The press an area's selection started from: kept once it ends, for a
 /// Shift press to extend from and Select all to take the group of.
@@ -56,6 +62,30 @@ fn part(frame: &Frame, i: usize, from: usize, to: Option<usize>) -> Option<Part>
     })
 }
 
+/// All that Select all takes in `area`: the texts of `group`, or every text.
+fn whole(frame: &Frame, area: SelectionArea, group: Option<&SelectionGroup>) -> Vec<Part> {
+    texts(frame, area)
+        .into_iter()
+        .filter(|&i| group.is_none() || text_in(frame, i).is_some_and(|t| t.group.as_ref() == group))
+        .filter_map(|i| part(frame, i, 0, None))
+        .collect()
+}
+
+/// The area whose text a press on node `h` is for, unless a node from `h` up
+/// to the area's own has a handler `own` of the press.
+fn area_of(frame: &Frame, h: usize, own: impl Fn(&Handlers) -> bool) -> Option<SelectionArea> {
+    let area = frame.behaviour(h).filter(|b| !b.disabled)?.selects.as_ref()?.area;
+    let taken = frame
+        .ancestors(h)
+        .map_while(|i| {
+            frame
+                .behaviour(i)
+                .filter(|b| b.selects.as_ref().is_some_and(|s| s.area == area))
+        })
+        .any(|b| own(&b.handlers));
+    (area.is_alive() && !taken).then_some(area)
+}
+
 /// Select `parts` of the texts of `area`.
 fn select(frame: &Frame, area: SelectionArea, parts: Vec<Part>, settled: bool) {
     let group = parts.first().and_then(|p| p.group.clone());
@@ -88,12 +118,7 @@ impl InputState {
         if area.is_none() && chain.iter().filter_map(|&i| frame.behaviour(i)).any(interactive) {
             return;
         }
-        if let Some(old) = self.area_press.as_ref().filter(|p| Some(p.area) != area) {
-            if old.area.is_alive() {
-                old.area.clear();
-            }
-            self.area_press = None;
-        }
+        self.leave_area(area);
         let Some(area) = area else { return };
         if self.modifiers.shift && self.area_press.is_some() {
             if let Some(press) = &mut self.area_press {
@@ -111,20 +136,242 @@ impl InputState {
             2 => self.word_of(frame, text, i, at).unwrap_or((offset, offset)),
             _ => line_of(&node.content, offset),
         };
-        select(frame, area, part(frame, i, from, Some(to)).into_iter().collect(), false);
+        self.start_area(frame, area, (i, from, to), Some(id));
+    }
+
+    /// Clear what is selected, unless it is in `area`: a window has one
+    /// selection at a time.
+    fn leave_area(&mut self, area: Option<SelectionArea>) {
+        if let Some(old) = self.area_press.as_ref().filter(|p| Some(p.area) != area) {
+            if old.area.is_alive() {
+                old.area.clear();
+            }
+            self.area_press = None;
+        }
+    }
+
+    /// A tap on `chain`: what is selected clears, unless the tap is a
+    /// control's outside any area, which may use it.
+    pub(super) fn tap_area(&mut self, frame: &Frame, chain: &[usize]) {
+        let in_area = chain
+            .first()
+            .is_some_and(|&i| frame.behaviour(i).is_some_and(|b| b.selects.is_some()));
+        if in_area || !chain.iter().filter_map(|&i| frame.behaviour(i)).any(interactive) {
+            self.leave_area(None);
+        }
+    }
+
+    /// Select bytes `from..to` of text `i` of `area`, `by` the pointer that
+    /// goes on selecting from them (`None`: the press is over).
+    fn start_area(
+        &mut self,
+        frame: &Frame,
+        area: SelectionArea,
+        (i, from, to): (usize, usize, usize),
+        by: Option<PointerId>,
+    ) {
+        let Some(node) = frame.node(i) else { return };
+        let parts = part(frame, i, from, Some(to)).into_iter().collect();
+        select(frame, area, parts, by.is_none());
         self.area_press = Some(AreaPress {
             area,
             group: text_in(frame, i).and_then(|t| t.group.clone()),
             text: node.id,
             from,
             to,
-            by: Some(id),
+            by,
         });
     }
 
-    /// Whether pointer `id` is selecting in an area.
-    pub(super) fn selects_area(&self, id: PointerId) -> bool {
-        self.area_press.as_ref().is_some_and(|p| p.by == Some(id))
+    /// Contact `id`, held on `h` at `at` on screen into a long press, selects
+    /// the word there. Its moves extend from that word ([`Self::area_moved`])
+    /// and its lift opens the menu. `None` where there is no word, or for a
+    /// press that is another node's. What has focus keeps it: a phone's
+    /// keyboard going down would move the text from under the finger.
+    pub(super) fn hold_area(
+        &mut self,
+        frame: &Frame,
+        text: &mut TextSystem,
+        h: usize,
+        id: PointerId,
+        at: (f32, f32),
+    ) -> Option<Outcome> {
+        let area = area_of(frame, h, |h| {
+            h.long_press.is_some() || h.secondary_click.is_some() || h.drag_after_long_press
+        })?;
+        let i = frame.ancestors(h).find(|&i| text_in(frame, i).is_some())?;
+        let (from, to) = self.word_of(frame, text, i, at)?;
+        crate::text_menu::set(None);
+        self.leave_area(Some(area));
+        self.start_area(frame, area, (i, from, to), Some(id));
+        Some(Outcome::by(format!(
+            "long press ({:.0},{:.0}) selects in {}",
+            at.0,
+            at.1,
+            label(frame, i)
+        )))
+    }
+
+    /// A contact that was held on an area's text ([`Self::hold_area`]) moved:
+    /// the selection follows it. `None` for any other contact.
+    pub(super) fn area_moved(&mut self, frame: &Frame, text: &mut TextSystem, ev: &TouchEvent) -> Option<Outcome> {
+        let id = PointerId::Contact(ev.id);
+        self.selecting_area(id)?;
+        if let Some(p) = self.pointers.iter_mut().find(|p| p.id == id) {
+            p.last = (ev.x, ev.y);
+        }
+        if let Some(f) = self.raw_of(frame, id) {
+            f(ev);
+        }
+        self.extend_area(frame, text, (ev.x, ev.y));
+        Some(Outcome::redraw())
+    }
+
+    /// Open the menu of the area under a secondary press on node `h` at `at`
+    /// on screen, what is selected as the platform's own text leaves it: a
+    /// press inside the selection keeps it; else on macOS and iOS it selects
+    /// the word there, or nothing where there is none, and elsewhere what is
+    /// selected stays. `None` outside an area, or for a press that is another
+    /// node's.
+    pub(super) fn press_area_menu(
+        &mut self,
+        frame: &Frame,
+        text: &mut TextSystem,
+        h: usize,
+        at: (f32, f32),
+    ) -> Option<Outcome> {
+        let area = area_of(frame, h, |h| h.secondary_click.is_some())?;
+        let (i, offset) = self.nearest_text(frame, text, area, Some(h), at)?;
+        let chain: Vec<usize> = frame.ancestors(h).collect();
+        self.apply_press_focus(frame, &chain);
+        self.leave_area(Some(area));
+        let line = self.line_at(frame, text, (i, offset), at);
+        let id = frame.node(i)?.id;
+        let inside = line.is_some()
+            && area
+                .parts()
+                .iter()
+                .any(|p| p.id == id && p.from < p.to && (p.from..=p.to).contains(&offset));
+        if !inside && (APPLE || area.is_empty()) {
+            let word = APPLE.then(|| self.word_of(frame, text, i, at)).flatten();
+            let (from, to) = word.unwrap_or((offset, offset));
+            self.start_area(frame, area, (i, from, to), None);
+        }
+        let menu = self.area_menu(frame, text, area)?;
+        crate::text_menu::set(Some(TextMenu {
+            pointer: Some(line.unwrap_or(Bounds {
+                x: at.0,
+                y: at.1,
+                width: 0.0,
+                height: 0.0,
+            })),
+            ..menu
+        }));
+        Some(Outcome::by(format!(
+            "secondary press ({:.0},{:.0}) -> text menu of {}",
+            at.0,
+            at.1,
+            label(frame, i)
+        )))
+    }
+
+    /// The pointer's place at `at` on the line of byte `offset` of text `i`,
+    /// on screen: no width, that line's height. `None` for a press beside the
+    /// text, whose nearest byte is not what was pressed.
+    fn line_at(
+        &self,
+        frame: &Frame,
+        text: &mut TextSystem,
+        (i, offset): (usize, usize),
+        at: (f32, f32),
+    ) -> Option<Bounds> {
+        let shown = self.shown(frame);
+        let p = shown.paragraph(i)?;
+        let (x, y) = shown.to_node(i, at);
+        let caret = text.caret_in_paragraph(p.paragraph(), &p.text, p.width, offset);
+        let (cx, cy) = (p.origin.0 + caret.x, p.origin.1 + caret.y);
+        let on_text = (cy..=cy + caret.height).contains(&y) && (x - cx).abs() <= caret.height;
+        on_text.then(|| {
+            shown.rect_on_screen(
+                i,
+                Bounds {
+                    x,
+                    y: cy,
+                    width: 0.0,
+                    height: caret.height,
+                },
+            )
+        })
+    }
+
+    /// The menu for what `area` has selected, where the frame laid out has
+    /// it; `None` once that is cleared or not in the frame.
+    pub(super) fn area_menu(&self, frame: &Frame, text: &mut TextSystem, area: SelectionArea) -> Option<TextMenu> {
+        let press = self.area_press.as_ref().filter(|p| p.area == area && area.is_alive())?;
+        let parts = area.parts();
+        let laid = Shown::new(frame, None, &self.hit_keys);
+        let mut bounds: Option<Bounds> = None;
+        for (n, part) in parts.iter().enumerate() {
+            let i = frame.index_of(part.id)?;
+            let (node, p) = (frame.node(i)?, laid.paragraph(i)?);
+            let mut caret = |at| -> Caret { text.caret_in_paragraph(p.paragraph(), &p.text, p.width, at) };
+            let ends = (n == 0).then(|| caret(part.from));
+            let to = (n.saturating_add(1) == parts.len()).then(|| caret(part.to));
+            let area = laid_content_box(node);
+            let top = ends.as_ref().map_or(area.y, |c| p.origin.1 + c.y);
+            let bottom = to.as_ref().map_or(area.bottom(), |c| p.origin.1 + c.y + c.height);
+            // On one line, from one end to the other; on several, the text's width.
+            let (left, right) = match (&ends, &to) {
+                (Some(a), Some(b)) if (a.y - b.y).abs() < 0.5 => (p.origin.0 + a.x.min(b.x), p.origin.0 + a.x.max(b.x)),
+                _ => (area.x, area.right()),
+            };
+            let rect = Bounds {
+                x: left,
+                y: top,
+                width: right - left,
+                height: bottom - top,
+            };
+            let mut seen = laid_painted_rect(frame, i, rect);
+            if let Some(clip) = frame.window_clip(node) {
+                seen = within(seen, &clip);
+            }
+            bounds = Some(bounds.map_or(seen, |b| b.union(&seen)));
+        }
+        let whole = whole(frame, area, press.group.as_ref());
+        Some(TextMenu {
+            of: MenuOf::Area(AreaMenu {
+                area,
+                revision: area.revision(),
+                more: *parts != *whole,
+            }),
+            bounds: within(bounds?, &laid_viewport(frame)),
+            pointer: None,
+        })
+    }
+
+    /// Do the Select all a menu asked of the area last pressed; whether it
+    /// was asked.
+    pub(super) fn select_all_asked(&self, frame: &Frame) -> bool {
+        let Some(press) = self
+            .area_press
+            .as_ref()
+            .filter(|p| p.area.is_alive() && p.area.all_asked())
+        else {
+            return false;
+        };
+        select(frame, press.area, whole(frame, press.area, press.group.as_ref()), true);
+        true
+    }
+
+    /// The text the selection of `area` started in.
+    pub(super) fn area_text(&self, frame: &Frame, area: SelectionArea) -> Option<usize> {
+        let press = self.area_press.as_ref().filter(|p| p.area == area)?;
+        frame.index_of(press.text)
+    }
+
+    /// The area pointer `id` is selecting in.
+    pub(super) fn selecting_area(&self, id: PointerId) -> Option<SelectionArea> {
+        self.area_press.as_ref().filter(|p| p.by == Some(id)).map(|p| p.area)
     }
 
     /// Select from the press to `at` on screen.
@@ -209,12 +456,7 @@ impl InputState {
         let command =
             |key: &str| ev.modifiers.primary() && matches!(&ev.key, Key::Character(c) if c.eq_ignore_ascii_case(key));
         if command("a") {
-            let parts = texts(frame, press.area)
-                .into_iter()
-                .filter(|&i| press.group.is_none() || text_in(frame, i).is_some_and(|t| t.group == press.group))
-                .filter_map(|i| part(frame, i, 0, None))
-                .collect();
-            select(frame, press.area, parts, true);
+            select(frame, press.area, whole(frame, press.area, press.group.as_ref()), true);
             return Some(Outcome::by("select all of a selection area".to_owned()));
         }
         if command("c") && !press.area.is_empty() {
@@ -264,6 +506,19 @@ impl InputState {
         let p = shown.paragraph(i)?;
         let (x, y) = shown.to_node(i, at);
         text.word_in_paragraph(p.paragraph(), &p.text, p.width, x - p.origin.0, y - p.origin.1)
+    }
+}
+
+/// `rect` moved and cut to lie within `area`: empty at the nearest edge for
+/// one outside it.
+fn within(rect: Bounds, area: &Bounds) -> Bounds {
+    let (right, bottom) = (area.right().max(area.x), area.bottom().max(area.y));
+    let (x, y) = (rect.x.clamp(area.x, right), rect.y.clamp(area.y, bottom));
+    Bounds {
+        x,
+        y,
+        width: rect.right().clamp(x, right) - x,
+        height: rect.bottom().clamp(y, bottom) - y,
     }
 }
 

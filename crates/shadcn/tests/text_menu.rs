@@ -5,7 +5,11 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gui::prelude::*;
-use gui::{NamedKey, Scenario, TextField, div, text_input};
+use gui::window::Input;
+use gui::{
+    NamedKey, PointerKind, Scenario, SelectionArea, TextAction, TextField, TouchEvent, TouchPhase, div, text,
+    text_input,
+};
 
 struct Page {
     s: Scenario,
@@ -179,4 +183,112 @@ fn text_that_is_only_read_has_copy_and_select_all_alone() {
         p.s.read(move || field.edit.with(|e| e.selected_text().to_owned())),
         "alpha beta gamma"
     );
+}
+
+/// A reply that is no input, 340 wide, in a phone's window; what its app's
+/// commands were run for.
+fn reply() -> (Scenario, Rc<Cell<Option<&'static str>>>) {
+    let ran: Rc<Cell<Option<&'static str>>> = Rc::default();
+    let ask = Rc::clone(&ran);
+    let mut s = Scenario::measuring(
+        move || {
+            let ask = Rc::clone(&ask);
+            gui::component::once::component(move || {
+                shadcn::install(shadcn::Theme::default(), shadcn::VEGA);
+                let area = SelectionArea::new();
+                let ask = Rc::clone(&ask);
+                area.actions(move |_| {
+                    ["Add to chat", "Ask in side chat", "Ask in fork"]
+                        .map(|label| {
+                            let ask = Rc::clone(&ask);
+                            TextAction::new(label, move || ask.set(Some(label)))
+                        })
+                        .into()
+                });
+                div()
+                    .size(pct(100.0))
+                    .padding(25.0)
+                    .padding_top(160.0)
+                    .background(gui::Color::hex(0x00ff_ffff))
+                    .child(div().selection_area(&area).child(text("alpha beta gamma delta")))
+                    .child(shadcn::text_menu_bar())
+            })
+            .into_element()
+        },
+        390,
+        400,
+        2.0,
+    )
+    .expect("a scenario");
+    s.settle().expect("a first frame");
+    (s, ran)
+}
+
+/// Save what shows to `SELECTION_SHOTS`, once what opens has opened.
+fn picture(s: &mut Scenario, name: &str) {
+    s.settle().expect("settled");
+    s.wait(std::time::Duration::from_millis(400));
+    s.settle().expect("settled");
+    if let Some(dir) = std::env::var_os("SELECTION_SHOTS") {
+        let shot = s.shot(false).expect("a picture");
+        shot.save_png(std::path::PathBuf::from(dir).join(name)).expect("saved");
+    }
+}
+
+#[test]
+fn the_bar_over_an_areas_text_has_the_apps_commands_too() {
+    let (mut s, ran) = reply();
+    let y = s.locate("alpha beta gamma delta").expect("shown").1;
+    let finger = |s: &mut Scenario, phase| {
+        s.send(Input::Touch(TouchEvent::for_test(
+            1,
+            PointerKind::Touch,
+            phase,
+            90.0,
+            y,
+        )));
+        s.settle().expect("settled");
+    };
+    finger(&mut s, TouchPhase::Started);
+    s.wait(std::time::Duration::from_millis(800));
+    s.settle().expect("held");
+    finger(&mut s, TouchPhase::Ended);
+    picture(&mut s, "area-bar.png");
+    for label in ["Copy", "Select all", "Add to chat", "Ask in side chat", "Ask in fork"] {
+        let at = s.locate(label).expect("on the bar");
+        assert!(at.0 > 0.0 && at.0 < 390.0 && at.1 < y, "{label}: {at:?}");
+    }
+    assert!(s.locate("Cut").is_err() && s.locate("Paste").is_err());
+    // A finger down on a button shows, and its lift there runs it.
+    let at = s.locate("Ask in side chat").expect("on the bar");
+    let finger_at = |s: &mut Scenario, phase| {
+        s.send(Input::Touch(TouchEvent::for_test(
+            2,
+            PointerKind::Touch,
+            phase,
+            at.0,
+            at.1,
+        )));
+        s.settle().expect("settled");
+    };
+    let before = s.shot(false).expect("a picture");
+    finger_at(&mut s, TouchPhase::Started);
+    picture(&mut s, "area-bar-pressed.png");
+    assert!(s.shot(false).expect("a picture") != before, "the press shows");
+    finger_at(&mut s, TouchPhase::Ended);
+    assert_eq!(ran.get(), Some("Ask in side chat"));
+    assert!(s.read(gui::text_menu).is_none());
+}
+
+#[test]
+fn a_right_click_on_an_areas_text_has_copy_and_select_all_alone() {
+    let (mut s, _) = reply();
+    let y = s.locate("alpha beta gamma delta").expect("shown").1;
+    s.secondary_click(90.0, y);
+    picture(&mut s, "area-menu.png");
+    assert!(s.locate("Copy").expect("a row").1 < s.locate("Select all").expect("a row").1);
+    assert!(s.locate("Cut").is_err() && s.locate("Add to chat").is_err());
+    s.press(NamedKey::Escape, gui::Modifiers::default());
+    s.settle().expect("settled");
+    assert!(s.read(gui::text_menu).is_none());
 }
