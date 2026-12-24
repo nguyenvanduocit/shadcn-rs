@@ -2643,7 +2643,9 @@ impl InputState {
         self.pointers.iter().find(|p| p.id == id).map_or(1, |p| p.clicks)
     }
 
-    /// The mouse's primary button went down at `(x, y)`.
+    /// The mouse's primary button went down at `(x, y)`. With Control held it
+    /// is a right click on macOS, as AppKit has it: no press starts, so its
+    /// release clicks nothing.
     pub fn mouse_down(&mut self, frame: &Frame, text: &mut TextSystem, x: f32, y: f32) -> Outcome {
         self.take_in(frame);
         acts_by(Modality::Pointer);
@@ -2651,6 +2653,9 @@ impl InputState {
         // A press while the button is held (its release never came) ends
         // that press first, as lost.
         let ended = self.let_go(frame, |p| p.id == PointerId::Mouse);
+        if cfg!(target_os = "macos") && self.modifiers.control {
+            return ended.merge(self.button_down(frame, text, x, y, PointerButton::Secondary));
+        }
         let (h, ..) = self.locate(frame, x, y);
         // A mouse dismisses as it goes down, as menus of the OS do (a pen
         // too, in `touch`).
@@ -2984,8 +2989,16 @@ impl InputState {
 
     /// A mouse button other than the primary went down at `(x, y)`: it
     /// dismisses a layer it is outside of, whichever button it is (ADR-0024);
-    /// the secondary one also runs `on_secondary_click`.
-    pub fn button_down(&mut self, frame: &Frame, x: f32, y: f32, button: PointerButton) -> Outcome {
+    /// the secondary one also opens the menu of the text input under it
+    /// (`press_text_menu`), else runs `on_secondary_click`.
+    pub fn button_down(
+        &mut self,
+        frame: &Frame,
+        text: &mut TextSystem,
+        x: f32,
+        y: f32,
+        button: PointerButton,
+    ) -> Outcome {
         self.take_in(frame);
         acts_by(Modality::Pointer);
         self.pointer = Some((x, y));
@@ -3007,9 +3020,9 @@ impl InputState {
                         .map_or(0, |e| e.layer)
                 });
                 let h = self.shown(frame).hit(below, true, (x, y));
-                self.secondary_at(frame, h, x, y).merge(outside)
+                self.secondary_press(frame, text, h, (x, y)).merge(outside)
             }
-            PointerButton::Secondary => self.secondary_at(frame, h, x, y).merge(outside),
+            PointerButton::Secondary => self.secondary_press(frame, text, h, (x, y)).merge(outside),
             _ => outside,
         }
     }
@@ -3033,6 +3046,126 @@ impl InputState {
             out = Outcome::by(format!("drop ({x:.0},{y:.0}) -> {}", label(frame, i)));
         }
         out
+    }
+
+    /// A secondary press on node `h` at `at` on screen: the menu of the text
+    /// input there, else the nearest `on_secondary_click`.
+    fn secondary_press(&mut self, frame: &Frame, text: &mut TextSystem, h: Option<usize>, at: (f32, f32)) -> Outcome {
+        h.and_then(|h| self.press_text_menu(frame, text, h, at))
+            .unwrap_or_else(|| self.secondary_at(frame, h, at.0, at.1))
+    }
+
+    /// The text input whose menu a secondary press on node `h` opens: the
+    /// nearest one, unless it or a node inside it has a secondary click of
+    /// its own.
+    fn menu_input(frame: &Frame, h: usize) -> Option<usize> {
+        if disabled(frame, h) {
+            return None;
+        }
+        for i in frame.ancestors(h) {
+            let Some(b) = frame.behaviour(i) else { continue };
+            if b.handlers.secondary_click.is_some() && !b.passes_secondary {
+                return None;
+            }
+            if b.field.is_some() {
+                return Some(i);
+            }
+        }
+        None
+    }
+
+    /// Open the menu of the text input under a secondary press on node `h`
+    /// at `at` on screen, the input focused and its selection as the
+    /// platform's own fields leave it: a press inside the selection of a
+    /// focused input keeps it; else on macOS and iOS it selects the word
+    /// there, or puts the caret where there is none, and elsewhere it
+    /// places the caret of an input that had no focus. A password's
+    /// selection is left alone, so where its words end is not told. `None`
+    /// when there is no input or it does not take focus.
+    fn press_text_menu(&mut self, frame: &Frame, text: &mut TextSystem, h: usize, at: (f32, f32)) -> Option<Outcome> {
+        let i = Self::menu_input(frame, h)?;
+        let field = frame.behaviour(i)?.field?;
+        let (mode, _) = Self::input_mode(frame, i)?;
+        let had_focus = focus::focused() == Some(field.focus.id());
+        let chain: Vec<usize> = frame.ancestors(h).collect();
+        self.apply_press_focus(frame, &chain);
+        if focus::focused() != Some(field.focus.id()) {
+            return None;
+        }
+        // What is being composed is typed: the menu is for a selection, and
+        // a composition stands in for one. The value is then the text shown.
+        let composed = field.edit.with_untracked(|e| e.preedit().map(|p| p.text.clone()));
+        if let Some(typed) = &composed {
+            field.edit.update(|e| e.commit(typed));
+            self.composing = None;
+        }
+        let shown = self.shown(frame);
+        let (x, y) = shown.to_node(i, at);
+        let mut line = None;
+        if let Some(f) = shown.field(i) {
+            let it = input_text(text, &f.content, &f.text, f.area, f.multiline, f.focused, f.scrolled);
+            let local = (x - it.origin.0, y - it.origin.1);
+            let hit = text.hit(&f.content, &it.t, it.width, local.0, local.1);
+            let caret = text.caret(&f.content, &it.t, it.width, hit);
+            if (caret.y..=caret.y + caret.height).contains(&local.1) {
+                line = Some(shown.rect_on_screen(
+                    i,
+                    Bounds {
+                        x,
+                        y: it.origin.1 + caret.y,
+                        width: 0.0,
+                        height: caret.height,
+                    },
+                ));
+            }
+            let value = |at| {
+                if composed.is_some() {
+                    at
+                } else {
+                    field.edit.with_untracked(|e| f.offsets.value_offset(e.text(), at))
+                }
+            };
+            let hit = value(hit);
+            let (from, to) = field.edit.with_untracked(crate::edit::TextEdit::selection);
+            // Beside or below the text the nearest offset is far from the
+            // press, so a selection ending there is not what was pressed.
+            let on_text = line.is_some() && (local.0 - caret.x).abs() <= caret.height;
+            let inside = had_focus && on_text && from < to && (from..=to).contains(&hit);
+            if crate::text_menu::copyable(mode) && !inside {
+                let word = cfg!(any(target_os = "macos", target_os = "ios"))
+                    .then(|| text.word_at(&f.content, &it.t, it.width, local.0, local.1))
+                    .flatten()
+                    .map(|(from, to)| (value(from), value(to)))
+                    .filter(|(from, to)| from < to);
+                match word {
+                    Some((from, to)) => field.edit.update(|e| {
+                        e.place(from, false);
+                        e.place(to, true);
+                    }),
+                    None if !had_focus || cfg!(any(target_os = "macos", target_os = "ios")) => {
+                        field.edit.update(|e| e.place(hit, false));
+                    }
+                    None => {}
+                }
+            }
+        }
+        let pointer = line.unwrap_or(Bounds {
+            x: at.0,
+            y: at.1,
+            width: 0.0,
+            height: 0.0,
+        });
+        let menu = self.text_menu_of(frame, text, field)?;
+        crate::text_menu::set(Some(crate::text_menu::TextMenu {
+            pointer: Some(pointer),
+            ..menu
+        }));
+        Some(Outcome::by(format!(
+            "secondary press ({:.0},{:.0}) -> text menu of {}",
+            at.0,
+            at.1,
+            label(frame, i)
+        )))
     }
 
     /// Run the nearest `on_secondary_click` of node `h`'s chain, a press at
@@ -3929,6 +4062,7 @@ impl InputState {
             revision,
             selection,
             bounds: laid_painted_rect(frame, i, seen),
+            pointer: None,
         })
     }
 
@@ -3940,7 +4074,11 @@ impl InputState {
         };
         let now = self
             .text_menu_of(frame, text, menu.field)
-            .filter(|m| (m.revision, m.selection) == (menu.revision, menu.selection));
+            .filter(|m| (m.revision, m.selection) == (menu.revision, menu.selection))
+            .map(|m| crate::text_menu::TextMenu {
+                pointer: menu.pointer,
+                ..m
+            });
         if now == Some(menu) {
             return false;
         }
@@ -4625,6 +4763,16 @@ impl InputState {
         if !ev.repeat && !self.held_keys.contains(&ev.key) {
             self.held_keys.push(ev.key.clone());
         }
+        if let Some(e) = self.layers.takes_keys()
+            && let Some((kept, f)) = &e.spec.keys
+            && kept.call(|| f(ev)) == Some(true)
+        {
+            return Err(Outcome::by(format!(
+                "key {:?} -> layer {}",
+                ev.key,
+                label(frame, e.node)
+            )));
+        }
         let focused = focus::focused().and_then(|id| {
             let i = focused_node(frame, id).filter(|&i| !self.layers.blocked(frame, i))?;
             Some((i, frame.node(i)?.id, id))
@@ -5017,6 +5165,9 @@ impl InputState {
             && field.is_alive()
         {
             field.edit.update(crate::edit::TextEdit::end_composition);
+        }
+        if self.layers.takes_keys().is_some() {
+            return None;
         }
         let id = focused?;
         let i = focused_node(frame, id)?;
@@ -5618,7 +5769,7 @@ mod tests {
         assert_eq!(taken(&log), ["root mouse down", "root drag"]);
 
         // A secondary click opens the root's context menu.
-        ui.button_down(&frame, 10.0, 10.0, PointerButton::Secondary);
+        ui.button_down(&frame, &mut text, 10.0, 10.0, PointerButton::Secondary);
         assert_eq!(taken(&log), ["root secondary click"]);
 
         // A tap: the root's touch, press and drag; still no click.
@@ -5741,7 +5892,7 @@ mod tests {
                 ["root mouse down", "root drag"],
                 "a press, no click, at y {y}"
             );
-            ui.button_down(&frame, 10.0, y, PointerButton::Secondary);
+            ui.button_down(&frame, &mut text, 10.0, y, PointerButton::Secondary);
             assert_eq!(taken(&log), ["root secondary click"]);
             ui.touch(&frame, &mut text, &finger(TouchPhase::Started, 10.0, y));
             ui.touch(&frame, &mut text, &finger(TouchPhase::Ended, 10.0, y));

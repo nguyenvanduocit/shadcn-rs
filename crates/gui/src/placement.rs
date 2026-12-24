@@ -105,6 +105,12 @@ fn flip(side: Side, offset: f32, anchor: Bounds, size: (f32, f32), viewport: Bou
     }
 }
 
+/// Whether a layer `height` tall opened at `y` ([`Positioning::OpenAt`]) goes
+/// up from it: it does not fit below, and does above.
+fn opens_up(y: f32, height: f32, viewport: Bounds) -> bool {
+    y + height > viewport.height - EDGE_MARGIN && y - height >= EDGE_MARGIN
+}
+
 /// How tall a layer of `size` placed by `placement` may be, when it is less
 /// than it would take: the room on the side it opens on, for one that fits
 /// its height to it (floating-ui's `size`).
@@ -145,6 +151,10 @@ pub(crate) fn position(
     match placement {
         Positioning::InFlow | Positioning::Fill | Positioning::Over { .. } => (0.0, 0.0),
         Positioning::At { x, y } => (clamp(x, w, viewport.width), clamp(y, h, viewport.height)),
+        Positioning::OpenAt { x, y } => {
+            let top = if opens_up(y, h, viewport) { y - h } else { y };
+            (clamp(x, w, viewport.width), clamp(top, h, viewport.height))
+        }
         Positioning::Anchored {
             side, align, offset, ..
         } => {
@@ -167,7 +177,8 @@ pub(crate) fn position(
 
 /// How a layer of `size` placed by `placement` went: an anchored layer's
 /// side after flipping and its alignment, and a layer at a point opens to
-/// its right, as reka's context menu does; `None` for the rest.
+/// its right, as reka's context menu does (lined up at its end when it opens
+/// up); `None` for the rest.
 pub(crate) fn placed(
     placement: Positioning,
     anchor: Option<Bounds>,
@@ -181,9 +192,13 @@ pub(crate) fn placed(
             let a = anchor?;
             (flip(side, offset, a, size, viewport), align, offset, a)
         }
-        Positioning::At { x, y } => (
+        Positioning::At { x, y } | Positioning::OpenAt { x, y } => (
             Side::Right,
-            SideAlign::Start,
+            if matches!(placement, Positioning::OpenAt { .. }) && opens_up(y, size.1, viewport) {
+                SideAlign::End
+            } else {
+                SideAlign::Start
+            },
             0.0,
             Bounds {
                 x,

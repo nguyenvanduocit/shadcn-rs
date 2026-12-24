@@ -966,7 +966,7 @@ fn scaled_anchor_context_menu_uses_the_window_pointer() {
     s.settle().expect("open");
     assert_eq!(
         s.read(|| recorded.get().expect("mounted context menu").positioning()),
-        Positioning::At { x: 72.0, y: 50.0 }
+        Positioning::OpenAt { x: 72.0, y: 50.0 }
     );
 }
 
@@ -1020,6 +1020,31 @@ fn a_secondary_press_on_another_area_closes_one_menu_and_opens_the_other() {
         !opens[0].get_untracked() && !opens[1].get_untracked(),
         "a secondary press on no area closes the menu and opens nothing"
     );
+}
+
+/// With no room below the point the menu opens up from it: what was pressed
+/// stays in sight.
+#[test]
+fn a_context_menu_with_no_room_below_opens_above_the_point() {
+    let open = Signal::new(false);
+    let mut s = scenario(move || {
+        gui::component::once::component(move || {
+            let cm = ContextMenu::new(open, MenuOptions::DEFAULT);
+            cm.area(div().size(pct(100.0)), Availability::Enabled).child(popup(
+                cm.menu(),
+                move || cm.positioning(),
+                || vec![row("First").into_element(), row("Last").into_element()],
+            ))
+        })
+        .into_element()
+    });
+    s.secondary_click(100.0, 300.0);
+    s.settle().expect("settled");
+    assert!(at(&s, "First").1 > 300.0, "room below: down");
+    s.secondary_click(100.0, 580.0);
+    s.settle().expect("settled");
+    let last = at(&s, "Last").1;
+    assert!(last < 580.0 && last > 550.0, "no room below: up to the point, {last}");
 }
 
 #[test]

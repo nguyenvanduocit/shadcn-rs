@@ -19,7 +19,8 @@
 //!   press outside: the content's layer vetoes it.
 //! - **Position**: to the right of the point, 2 px off, lined up at its
 //!   start (reka's fixed `side`, `sideOffset`, `align`), under right to left
-//!   too. `gui`'s point placement keeps it on screen.
+//!   too. With no room below the point it opens up from it, so it does not
+//!   cover what was pressed ([`Positioning::OpenAt`]).
 //! - **Content**: the [`Menu`]'s, modal by default, and unnamed (reka gives
 //!   it no `aria-labelledby`: there is no trigger to name it).
 //! - **Closing** gives focus back to what held it before it opened (the
@@ -137,7 +138,7 @@ impl ContextMenu {
     #[must_use]
     pub fn positioning(self) -> Positioning {
         match self.at.get() {
-            Some((x, y)) => Positioning::At { x: x + SIDE_OFFSET, y },
+            Some((x, y)) => Positioning::OpenAt { x: x + SIDE_OFFSET, y },
             None => Positioning::Anchored {
                 side: Side::Right,
                 align: SideAlign::Start,

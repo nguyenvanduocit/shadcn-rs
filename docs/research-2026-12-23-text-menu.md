@@ -37,3 +37,29 @@ Cancelling after unmounting crashed there (b/425840577): failure class 3 here.
 
 `crates/gui/tests/text_menu.rs`, plain and with `GUI_COLD_CHECK=1`: the gesture, what closes the menu, the modes, an
 input that goes while held or while its menu is open (class 3), and scrolling past the edge.
+
+# The right click (cove T-110, 2026-12-24)
+
+Contract: a secondary press on a text input opens its menu at the line pressed (`InputState::press_text_menu`), the
+input keeping its focus. AppKit was measured on macOS 26.4 with a script calling `menu(for:)`; the rest was read from
+each project's main branch on 2026-12-24. Wine stands for the classic Windows edit control.
+
+| Question | macOS (`NSTextView`) | Windows, Linux | Here |
+|---|---|---|---|
+| Press on a word outside the selection | Selects it | Selection unchanged (Flutter, GTK, Qt, Blink) | Each platform's own |
+| Press inside the selection | Kept | Kept | Kept |
+| Press on a space or past the text | Selects the space, or the last word | Unchanged | macOS: the caret goes there |
+| Input without focus | Takes it, then selects the word | Takes it; Flutter places the caret | The same |
+| Password | Nothing selected; no cut nor copy | The same | The same |
+| What cannot be done | Greyed out | Greyed out; WinUI hides it | Greyed out |
+| Undo, Select all in the menu | No (they are in the Edit menu) | Yes (Qt, Chromium's own fields, WinUI) | Yes: there is no Edit menu |
+
+Sources: Flutter `text_selection.dart` `onSecondaryTap`; Blink `selection_controller.cc`
+`UpdateSelectionForContextMenuEvent` and `editing_behavior.h`; Chromium `ui/views/controls/textfield/textfield.cc`; GTK
+`gtktext.c`; Qt `qwidgettextcontrol.cpp`; WinUI `TextCommandBarFlyout.cpp`; Wine `dlls/user32/edit.c`.
+
+Left out: Look Up, Translate, spelling, Writing Tools and Services (they need AppKit), and the context-menu key in
+an input.
+
+On macOS a primary press with Control held is a right click everywhere, not only in an input, as AppKit has it: it opens the
+menu, and its release clicks nothing. Elsewhere it stays a click with Control.

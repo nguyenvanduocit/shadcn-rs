@@ -1765,8 +1765,17 @@ pub enum Positioning {
         /// Minimum available height requested for the positioned layer.
         min_height: f32,
     },
-    /// At a point in the window (a context menu at the pointer).
+    /// At a point in the window.
     At {
+        /// Horizontal window coordinate in logical pixels.
+        x: f32,
+        /// Vertical window coordinate in logical pixels.
+        y: f32,
+    },
+    /// Opened from a point in the window (a context menu at the pointer):
+    /// down from it, or up when only the room above holds the layer, so it
+    /// does not cover what is at the point.
+    OpenAt {
         /// Horizontal window coordinate in logical pixels.
         x: f32,
         /// Vertical window coordinate in logical pixels.

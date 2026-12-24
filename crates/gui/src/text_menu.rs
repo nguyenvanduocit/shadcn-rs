@@ -1,17 +1,23 @@
-//! What a finger or a pen selected in a text input, and what can be done
-//! with it: an app draws a bar over [`TextMenu::bounds`] while
-//! [`text_menu`] holds one (`shadcn::text_menu_bar`).
+//! What can be done with what is selected in a text input, by touch or by
+//! a right click: an app draws it while [`text_menu`] holds one
+//! (`shadcn::text_menu_bar`), a bar over [`TextMenu::bounds`] for a touch, a
+//! menu at [`TextMenu::pointer`] for a right click.
 //!
 //! A contact held on an input selects the word there, and moving it extends
 //! the selection (`interact.rs`, `hold_text`). As it lifts the menu opens. It
 //! stands for one selection of one value: it closes once either is another,
 //! the input loses focus or goes, or the user scrolls what the input is in.
+//!
+//! A secondary press on an input opens it at once (`interact.rs`,
+//! `press_text_menu`), after selecting as the platform's own fields do: on
+//! macOS and iOS the word pressed, elsewhere nothing. A press inside the
+//! selection keeps it. The input keeps its focus.
 
 use crate::edit::TextField;
 use crate::element::{InputMode, InputType};
 use crate::geometry::Bounds;
 
-/// The commands for what a contact selected in a text input ([`text_menu`]).
+/// The commands for what is selected in a text input ([`text_menu`]).
 #[derive(Clone, Copy, PartialEq)]
 pub struct TextMenu {
     pub(crate) field: TextField,
@@ -21,6 +27,7 @@ pub struct TextMenu {
     pub(crate) revision: u64,
     pub(crate) selection: (usize, usize),
     pub(crate) bounds: Bounds,
+    pub(crate) pointer: Option<Bounds>,
 }
 
 impl std::fmt::Debug for TextMenu {
@@ -28,6 +35,7 @@ impl std::fmt::Debug for TextMenu {
         f.debug_struct("TextMenu")
             .field("selection", &self.selection)
             .field("bounds", &self.bounds)
+            .field("pointer", &self.pointer)
             .finish_non_exhaustive()
     }
 }
@@ -62,6 +70,13 @@ impl TextMenu {
         self.bounds
     }
 
+    /// Where a right click opened it: the pointer's place on the line it
+    /// pressed, no width and that line's height. `None` for a touch.
+    #[must_use]
+    pub fn pointer(&self) -> Option<Bounds> {
+        self.pointer
+    }
+
     /// Whether any text is selected.
     #[must_use]
     pub fn has_selection(&self) -> bool {
@@ -90,6 +105,42 @@ impl TextMenu {
                 .with_untracked(|e| self.selection != (0, e.text().len()))
     }
 
+    /// Whether [`Self::undo`] has an edit to take back.
+    #[must_use]
+    pub fn can_undo(&self) -> bool {
+        self.editable() && self.field.is_alive() && self.field.edit.with_untracked(crate::edit::TextEdit::can_undo)
+    }
+
+    /// Whether [`Self::redo`] has an edit to do again.
+    #[must_use]
+    pub fn can_redo(&self) -> bool {
+        self.editable() && self.field.is_alive() && self.field.edit.with_untracked(crate::edit::TextEdit::can_redo)
+    }
+
+    /// Take the last edit back, as ⌘Z does.
+    pub fn undo(&self) {
+        if self.can_undo() {
+            self.field.undo();
+        }
+        set(None);
+    }
+
+    /// Do the edit undone last again, as ⇧⌘Z does.
+    pub fn redo(&self) {
+        if self.can_redo() {
+            self.field.redo();
+        }
+        set(None);
+    }
+
+    /// Delete the selection; the clipboard is left as it is.
+    pub fn delete(&self) {
+        if self.has_selection() {
+            self.replace_selection("");
+        }
+        set(None);
+    }
+
     /// Put the selection on the clipboard and delete it, as ⌘X does.
     pub fn cut(&self) {
         if self.editable() && self.field.is_alive() {
@@ -111,26 +162,34 @@ impl TextMenu {
         if self.editable() && self.field.is_alive() {
             let pasted = pasted(self.multiline);
             if !pasted.is_empty() {
-                self.field.edit.update(|e| {
-                    e.paste(&pasted);
-                    if !self.copyable() {
-                        e.clear_history();
-                    }
-                });
-                self.field.reveal();
+                self.replace_selection(&pasted);
             }
         }
         set(None);
     }
 
-    /// Select the whole value; the menu stays, for all of it.
+    fn replace_selection(&self, with: &str) {
+        if !self.editable() || !self.field.is_alive() {
+            return;
+        }
+        self.field.edit.update(|e| {
+            e.paste(with);
+            if !self.copyable() {
+                e.clear_history();
+            }
+        });
+        self.field.reveal();
+    }
+
+    /// Select the whole value. The bar of a touch stays, for all of it; the
+    /// menu of a right click closes, as each of its commands closes it.
     pub fn select_all(&self) {
         if !self.field.is_alive() {
             return set(None);
         }
         self.field.edit.update(crate::edit::TextEdit::select_all);
         let selection = self.field.edit.with_untracked(crate::edit::TextEdit::selection);
-        set(Some(Self { selection, ..*self }));
+        set(self.pointer.is_none().then_some(Self { selection, ..*self }));
     }
 
     /// Close it, the selection left as it is.

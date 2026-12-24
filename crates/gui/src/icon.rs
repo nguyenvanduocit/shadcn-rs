@@ -175,6 +175,7 @@ icons! {
     Smile => "smile",
     Sparkles => "sparkles",
     Square => "square",
+    SquareDashedText => "square-dashed-text",
     SquareTerminal => "square-terminal",
     Star => "star",
     Sun => "sun",

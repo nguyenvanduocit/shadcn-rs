@@ -1,5 +1,5 @@
 //! A finger held on a text input selects there, and as it lifts the input's
-//! menu opens (`gui::text_menu`).
+//! menu opens (`gui::text_menu`). A right click on it opens the menu at once.
 #![expect(clippy::expect_used, reason = "a scenario that cannot run is a failed test")]
 
 use std::cell::Cell;
@@ -384,4 +384,168 @@ fn a_held_finger_past_the_edge_scrolls_the_input() {
     assert_eq!(p.selected().len(), then, "it stops as the finger lifts");
     let b = p.menu().expect("a menu").bounds();
     assert!(b.y >= 0.0 && b.bottom() <= 60.5, "inside the input: {b:?}");
+}
+
+/// What the right click at `at` leaves selected, and its menu.
+fn right_click(p: &mut Page, at: (f32, f32)) -> (String, TextMenu) {
+    p.s.secondary_click(at.0, at.1);
+    p.s.settle().expect("settled");
+    let menu = p.menu().expect("a menu");
+    (p.selected(), menu)
+}
+
+#[test]
+fn a_right_click_selects_as_the_platforms_fields_do() {
+    let apple = cfg!(target_os = "macos");
+    let mut p = plain("alpha beta gamma");
+    // Without focus: it takes it.
+    let (selected, menu) = right_click(&mut p, (55.0, 8.0));
+    assert_eq!(selected, if apple { "beta" } else { "" });
+    assert!(p.s.read(|| p.field.focus.is_focused()));
+    let line = menu.pointer().expect("opened by the pointer");
+    assert!(
+        (line.x - 55.0).abs() < 0.5 && line.y <= 8.0 && line.bottom() >= 8.0,
+        "{line:?}"
+    );
+    // Inside the selection: kept, all of it.
+    let field = p.field;
+    p.s.act("select", move || {
+        field.edit.update(|e| {
+            e.place(0, false);
+            e.place(10, true);
+        })
+    });
+    p.s.settle().expect("settled");
+    assert_eq!(p.menu(), None, "a menu is for one selection");
+    assert_eq!(right_click(&mut p, (55.0, 8.0)).0, "alpha beta");
+    // Outside it.
+    p.s.act("close", move || menu.close());
+    let (selected, _) = right_click(&mut p, (100.0, 8.0));
+    assert_eq!(selected, if apple { "gamma" } else { "alpha beta" });
+    // Beside the text: no word.
+    let (selected, menu) = right_click(&mut p, (195.0, 50.0));
+    assert_eq!(selected, if apple { "" } else { "alpha beta" });
+    assert!(!apple || !menu.has_selection());
+}
+
+#[test]
+fn a_right_clicks_commands_edit_and_close() {
+    let mut p = plain("alpha beta gamma");
+    let field = p.field;
+    p.s.act("select", move || {
+        field.focus.focus();
+        field.edit.update(|e| {
+            e.place(6, false);
+            e.place(11, true);
+        });
+    });
+    p.s.settle().expect("settled");
+    let (_, menu) = right_click(&mut p, (55.0, 8.0));
+    assert!(!menu.can_undo() && !menu.can_redo());
+    p.s.act("delete", move || menu.delete());
+    p.s.settle().expect("settled");
+    assert_eq!((p.s.read(|| field.text()), p.menu()), ("alpha gamma".to_owned(), None));
+    let (_, menu) = right_click(&mut p, (195.0, 50.0));
+    assert!(menu.can_undo() && !menu.can_redo());
+    p.s.act("undo", move || menu.undo());
+    p.s.settle().expect("settled");
+    assert_eq!(
+        (p.s.read(|| field.text()), p.menu()),
+        ("alpha beta gamma".to_owned(), None)
+    );
+    let (_, menu) = right_click(&mut p, (195.0, 50.0));
+    assert!(menu.can_redo());
+    p.s.act("all", move || menu.select_all());
+    p.s.settle().expect("settled");
+    assert_eq!((p.selected().as_str(), p.menu()), ("alpha beta gamma", None));
+}
+
+/// macOS's right click with one button. Its release is no click, and
+/// elsewhere it is a click like any other.
+#[test]
+fn a_control_click_is_a_right_click_on_macos() {
+    let apple = cfg!(target_os = "macos");
+    let (clicks, menus) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+    let (clicked, opened) = (Rc::clone(&clicks), Rc::clone(&menus));
+    let mut p = Page::new("alpha beta gamma", move |page, input| {
+        let (clicked, opened) = (Rc::clone(&clicked), Rc::clone(&opened));
+        page.child(input.multiline()).child(
+            div()
+                .size(40.0)
+                .on_click(move |_| clicked.set(clicked.get() + 1))
+                .on_secondary_click(move |_| opened.set(opened.get() + 1)),
+        )
+    });
+    let control = Modifiers::default().control(true);
+    p.s.click_with(55.0, 8.0, control);
+    p.s.settle().expect("settled");
+    assert_eq!(p.menu().is_some(), apple);
+    assert_eq!(p.selected(), if apple { "beta" } else { "" });
+    let focused = p.s.read(|| p.field.focus.is_focused());
+    assert!(focused, "the input has the focus");
+    p.s.click_with(20.0, 80.0, control);
+    p.s.settle().expect("settled");
+    assert_eq!((clicks.get(), menus.get()), if apple { (0, 1) } else { (1, 0) });
+}
+
+/// A password's words are not told; a read-only value is not changed.
+#[test]
+fn a_right_click_minds_the_inputs_mode() {
+    let mut p = Page::new("alpha beta gamma", |page, input| {
+        page.child(input.input_type(InputType::Password))
+    });
+    let (selected, menu) = right_click(&mut p, (30.0, 30.0));
+    assert_eq!(selected, "");
+    assert!(!menu.copyable() && menu.editable());
+    let mut p = Page::new("alpha beta gamma", |page, input| {
+        page.child(input.multiline().read_only(true))
+    });
+    let (_, menu) = right_click(&mut p, (55.0, 8.0));
+    p.s.act("late", move || menu.delete());
+    assert_eq!(p.s.read(|| p.field.text()), "alpha beta gamma");
+}
+
+/// The input's own right click wins; one around it (cove's file row around
+/// its rename field) does not.
+#[test]
+fn a_right_click_goes_to_the_input_before_what_is_around_it() {
+    for own in [true, false] {
+        let ran = Rc::new(Cell::new(0));
+        let count = Rc::clone(&ran);
+        let mut p = Page::new("alpha beta gamma", move |page, input| {
+            let count = Rc::clone(&count);
+            let press = move |_: &gui::ClickEvent| count.set(count.get() + 1);
+            let input = input.multiline();
+            if own {
+                page.child(input.on_secondary_click(press))
+            } else {
+                page.child(div().on_secondary_click(press).child(input))
+            }
+        });
+        p.s.secondary_click(55.0, 8.0);
+        p.s.settle().expect("settled");
+        assert_eq!(
+            (ran.get(), p.menu().is_some()),
+            if own { (1, false) } else { (0, true) }
+        );
+    }
+}
+
+/// Typing Vietnamese composes nearly always: what is composed is typed, once.
+#[test]
+fn a_right_click_types_what_is_composed() {
+    let mut p = plain("alpha ");
+    let field = p.field;
+    p.s.act("focus", move || {
+        field.focus.focus();
+        field.edit.update(|e| e.place(6, false));
+    });
+    p.s.settle().expect("settled");
+    p.s.send(Input::Ime(ImeEvent::Preedit(
+        gui::Preedit::default().text("việt".to_owned()).cursor(Some((6, 6))),
+    )));
+    p.s.settle().expect("composing");
+    let (selected, _) = right_click(&mut p, (50.0, 8.0));
+    assert_eq!(p.s.read(|| field.text()), "alpha việt");
+    assert_eq!(selected, if cfg!(target_os = "macos") { "việt" } else { "" });
 }

@@ -207,6 +207,10 @@ pub(crate) struct BoundLayer {
 /// gate asks that owner as it would run.
 type Answer = (crate::engine::Kept, DismissHandler);
 
+/// What a layer asks for each key ([`Layer::on_key`]), with its owner as in
+/// [`Answer`].
+type KeyAnswer = (crate::engine::Kept, Rc<dyn Fn(&crate::KeyEvent) -> bool>);
+
 /// A floating layer as the engine keeps it: modal or not, the requests it
 /// takes, who answers them, and the focus scope over its region.
 #[derive(Clone, Default)]
@@ -222,6 +226,8 @@ pub struct Layer {
     pub(crate) branch: bool,
     /// What opened it by code ([`Self::opener`]).
     pub(crate) opener: Option<crate::focus::FocusId>,
+    /// Asked for each key before what holds focus ([`Self::on_key`]).
+    pub(crate) keys: Option<KeyAnswer>,
 }
 
 impl Layer {
@@ -292,6 +298,17 @@ impl Layer {
     #[must_use]
     pub fn opener(self, id: Option<crate::focus::FocusId>) -> Self {
         Self { opener: id, ..self }
+    }
+
+    /// While it is open, ask `f` for each key before the node holding focus,
+    /// and let no input method type: a menu over a text input that keeps its
+    /// focus. `true` takes the key; else it goes on as it would have.
+    #[must_use]
+    pub fn on_key(self, f: impl Fn(&crate::KeyEvent) -> bool + 'static) -> Self {
+        Self {
+            keys: Some((crate::engine::Kept::new(crate::engine::Site::Dismiss), Rc::new(f))),
+            ..self
+        }
     }
 
     /// Let code ask it to close through `handle` ([`LayerHandle::dismiss`]).
@@ -508,6 +525,11 @@ impl Stack {
     pub(crate) fn live(&self) -> impl Iterator<Item = &Entry> {
         let from = self.modal.unwrap_or(0);
         self.entries.iter().skip(from).rev()
+    }
+
+    /// The top layer that takes keys ([`Layer::on_key`]).
+    pub(crate) fn takes_keys(&self) -> Option<&Entry> {
+        self.live().find(|e| e.spec.keys.is_some())
     }
 
     /// Whether node `h` is inside `e` (the module's rule), or in a branch.

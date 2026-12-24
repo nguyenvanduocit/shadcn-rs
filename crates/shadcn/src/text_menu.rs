@@ -1,96 +1,335 @@
-//! The bar over what a finger or a pen selected in a text input: Cut, Copy,
-//! Paste and Select all, as a phone's own text fields have it
-//! ([`gui::text_menu()`]). Place it once, last in the window's tree beside its
-//! toaster: every text input of the window is served by it.
+//! The commands for what is selected in a text input ([`gui::text_menu()`]).
+//! Place [`text_menu_bar`] once, last in the window's tree beside its toaster:
+//! every text input of the window is served by it.
 //!
-//! It sits above the selection, below it when there is no room, inside the
-//! window's sides. It takes no focus, so the input keeps its own and a phone
-//! its keyboard, and a press in it is outside no open layer: a dialog whose
-//! input it serves stays open.
+//! - **By touch**: a bar with Cut, Copy, Paste and Select all, as a phone's
+//!   own text fields have it, above the selection, below it when there is no
+//!   room, inside the window's sides.
+//! - **By a right click**: a menu that also has Undo, Redo and Delete, as a
+//!   desktop's own fields have it, below the line pressed, above it when there
+//!   is no room. What cannot be done now is greyed out, so each command keeps
+//!   its place. The arrows, Home, End, Enter and Escape work it; a press
+//!   outside only closes it; a shortcut (⌘C) closes it and runs.
+//!
+//! Neither takes focus, so the input keeps its own (what it does on blur does
+//! not run, its selection shows) and a phone its keyboard, and a press in
+//! them is outside no open layer: a dialog whose input they serve stays open.
 
 use gui::prelude::*;
-use gui::{Dismiss, DismissPolicy, Div, Element, Layer, Positioning, Side, SideAlign, TextMenu, deferred, div};
+use gui::{
+    Dismiss, DismissPolicy, Div, Element, Icon, KeyEvent, Layer, NamedKey, Positioning, Side, SideAlign, Signal,
+    TextMenu, deferred, div, icon,
+};
 
+use crate::dropdown_menu::{MenuItem, menu_box, menu_item_separator, menu_lit, menu_row_base, menu_shortcut};
+use crate::motion::popper_in;
 use crate::theme::{ColorRole, use_theme};
 
 /// Between the bar and the selection.
 const GAP: f32 = 8.0;
+/// Between the menu and the line pressed.
+const LINE_GAP: f32 = 2.0;
+/// The menu's width: its longest command and shortcut, with room between.
+const WIDTH: f32 = 208.0;
+
+/// The menu's commands, in the groups its separators divide.
+const GROUPS: [&[Command]; 3] = [
+    &[Command::Undo, Command::Redo],
+    &[Command::Cut, Command::Copy, Command::Paste, Command::Delete],
+    &[Command::SelectAll],
+];
 
 /// What a button does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Command {
+    Undo,
+    Redo,
     Cut,
     Copy,
     Paste,
+    Delete,
     SelectAll,
 }
 
 impl Command {
     fn label(self) -> &'static str {
         match self {
+            Self::Undo => "Undo",
+            Self::Redo => "Redo",
             Self::Cut => "Cut",
             Self::Copy => "Copy",
             Self::Paste => "Paste",
+            Self::Delete => "Delete",
             Self::SelectAll => "Select all",
+        }
+    }
+
+    fn icon(self) -> Icon {
+        match self {
+            Self::Undo => Icon::Undo2,
+            Self::Redo => Icon::Redo2,
+            Self::Cut => Icon::Scissors,
+            Self::Copy => Icon::Copy,
+            Self::Paste => Icon::ClipboardPaste,
+            Self::Delete => Icon::Trash2,
+            Self::SelectAll => Icon::SquareDashedText,
+        }
+    }
+
+    /// The keys that do it in an input, as the platform writes them.
+    fn keys(self) -> Option<&'static str> {
+        let (apple, other) = match self {
+            Self::Undo => ("⌘Z", "Ctrl+Z"),
+            Self::Redo => ("⇧⌘Z", "Ctrl+Shift+Z"),
+            Self::Cut => ("⌘X", "Ctrl+X"),
+            Self::Copy => ("⌘C", "Ctrl+C"),
+            Self::Paste => ("⌘V", "Ctrl+V"),
+            Self::Delete => return None,
+            Self::SelectAll => ("⌘A", "Ctrl+A"),
+        };
+        Some(if cfg!(any(target_os = "macos", target_os = "ios")) {
+            apple
+        } else {
+            other
+        })
+    }
+
+    /// Whether `menu` can do it now.
+    fn offered(self, menu: &TextMenu) -> bool {
+        match self {
+            Self::Undo => menu.can_undo(),
+            Self::Redo => menu.can_redo(),
+            Self::Cut => menu.has_selection() && menu.copyable() && menu.editable(),
+            Self::Copy => menu.has_selection() && menu.copyable(),
+            Self::Paste => menu.editable(),
+            Self::Delete => menu.has_selection() && menu.editable(),
+            Self::SelectAll => menu.can_select_all(),
         }
     }
 
     fn run(self, menu: &TextMenu) {
         match self {
+            Self::Undo => menu.undo(),
+            Self::Redo => menu.redo(),
             Self::Cut => menu.cut(),
             Self::Copy => menu.copy(),
             Self::Paste => menu.paste(),
+            Self::Delete => menu.delete(),
             Self::SelectAll => menu.select_all(),
         }
     }
 }
 
-/// What `menu` offers, in a phone's order.
-fn commands(menu: &TextMenu) -> Vec<Command> {
-    let copies = menu.has_selection() && menu.copyable();
-    [
-        (copies && menu.editable(), Command::Cut),
-        (copies, Command::Copy),
-        (menu.editable(), Command::Paste),
-        (menu.can_select_all(), Command::SelectAll),
-    ]
-    .into_iter()
-    .filter_map(|(offered, command)| offered.then_some(command))
-    .collect()
+/// What the bar of `menu` offers, in a phone's order.
+fn bar_commands(menu: &TextMenu) -> Vec<Command> {
+    [Command::Cut, Command::Copy, Command::Paste, Command::SelectAll]
+        .into_iter()
+        .filter(|c| c.offered(menu))
+        .collect()
 }
 
-/// The bar, shown while a selection made by touch has a menu.
+/// The bar of a touch and the menu of a right click, each shown while the
+/// window has a text menu it is for.
 #[must_use]
 pub fn text_menu_bar() -> Element {
-    let offered = || gui::text_menu().map(|m| commands(&m)).unwrap_or_default();
+    div()
+        .pass_through()
+        .position(Position::Absolute)
+        .child(touch_bar())
+        .child(pointer_menu())
+        .into_element()
+}
+
+fn touch_bar() -> Element {
+    let offered = || {
+        gui::text_menu()
+            .filter(|m| m.pointer().is_none())
+            .map(|m| bar_commands(&m))
+            .unwrap_or_default()
+    };
     gui::component::show(
         move || !offered().is_empty(),
         move || {
             let bounds = || gui::text_menu().map(|m| m.bounds()).unwrap_or_default();
-            let selection = div()
-                .pass_through()
-                .position(Position::Absolute)
-                .left(move || px(bounds().x))
-                .top(move || px(bounds().y))
-                .width(move || px(bounds().width))
-                .height(move || px(bounds().height))
-                .child(deferred(
-                    Positioning::Anchored {
-                        side: Side::Top,
-                        align: SideAlign::Center,
-                        offset: GAP,
-                        match_width: false,
-                        fit_height: false,
-                    },
-                    bar().children([gui::component::each(offered, |c| *c, |c| button(c.key()))]),
-                ));
-            deferred(
-                Positioning::Fill,
-                div().size(pct(100.0)).pass_through().child(selection),
+            over_window(
+                bounds,
+                Side::Top,
+                SideAlign::Center,
+                GAP,
+                bar().children([gui::component::each(offered, |c| *c, |c| button(c.key()))]),
             )
         },
     )
     .into_element()
+}
+
+/// `panel` in a layer over the window, on `side` of the box `anchor` in it.
+fn over_window(
+    anchor: impl Fn() -> gui::Bounds + Copy + 'static,
+    side: Side,
+    align: SideAlign,
+    offset: f32,
+    panel: Div,
+) -> Element {
+    let at = div()
+        .pass_through()
+        .position(Position::Absolute)
+        .left(move || px(anchor().x))
+        .top(move || px(anchor().y))
+        .width(move || px(anchor().width))
+        .height(move || px(anchor().height))
+        .child(deferred(
+            Positioning::Anchored {
+                side,
+                align,
+                offset,
+                match_width: false,
+                fit_height: false,
+            },
+            panel,
+        ));
+    deferred(Positioning::Fill, div().size(pct(100.0)).pass_through().child(at)).into_element()
+}
+
+fn pointer_menu() -> Element {
+    gui::component::show(
+        || gui::text_menu().is_some_and(|m| m.pointer().is_some()),
+        || {
+            // One menu is for one value and one selection, so what it offers
+            // stands as long as it does.
+            let menu = gui::untrack(gui::text_menu);
+            let at = menu.and_then(|m| m.pointer()).unwrap_or_default();
+            let offered: Vec<Command> = menu.map_or_default(|m| {
+                GROUPS
+                    .into_iter()
+                    .flatten()
+                    .copied()
+                    .filter(|c| c.offered(&m))
+                    .collect()
+            });
+            let lit = Signal::new(None);
+            div()
+                .pass_through()
+                .position(Position::Absolute)
+                .child(deferred(Positioning::Fill, outside()))
+                .child(over_window(
+                    move || at,
+                    Side::Bottom,
+                    SideAlign::Start,
+                    LINE_GAP,
+                    panel(offered, lit),
+                ))
+        },
+    )
+    .into_element()
+}
+
+/// The window behind the menu: a press there only closes it.
+fn outside() -> Div {
+    div()
+        .size(pct(100.0))
+        .focusable()
+        .tab_stop(false)
+        .focus_on_press(|_| false)
+        .on_mouse_down(|_| close())
+        .on_secondary_click(|_| close())
+        .layer(Layer::new().branch().dismiss(DismissPolicy::NONE))
+}
+
+fn panel(offered: Vec<Command>, lit: Signal<Option<Command>>) -> Div {
+    let t = use_theme();
+    let design = crate::use_design();
+    let mut panel = popper_in(
+        menu_box(t)
+            .named("text-menu")
+            .width(WIDTH)
+            .shadow(move || t.shadow(design.elevation().popup.shadow)),
+        gui::style::Origin::CENTER,
+    )
+    .role(gui::Role::Menu)
+    .focusable()
+    .tab_stop(false)
+    .focus_on_press(|_| false)
+    // A press beside its rows is on the menu, not behind it.
+    .on_mouse_down(|_| {})
+    .on_secondary_click(|_| {});
+    for (n, group) in GROUPS.into_iter().enumerate() {
+        if n > 0 {
+            panel = panel.child(menu_item_separator(t));
+        }
+        for &command in group {
+            panel = panel.child(row(command, offered.contains(&command), lit));
+        }
+    }
+    panel.layer(
+        Layer::new()
+            .branch()
+            .dismiss(DismissPolicy::NONE)
+            .on_key(move |ev| key(ev, &offered, lit)),
+    )
+}
+
+fn row(command: Command, offered: bool, lit: Signal<Option<Command>>) -> Div {
+    let t = use_theme();
+    let item = MenuItem::default().disabled(!offered);
+    menu_lit(menu_row_base(t, item), t, item, move || lit.get() == Some(command))
+        .named("text-menu-item")
+        .role(gui::Role::MenuItem)
+        .focusable()
+        .tab_stop(false)
+        .focus_on_press(|_| false)
+        .disabled(!offered)
+        .on_hover(move |on| {
+            if on {
+                lit.set(Some(command));
+            } else if gui::untrack(move || lit.get()) == Some(command) {
+                lit.set(None);
+            }
+        })
+        .child(
+            icon(command.icon())
+                .size(14.0)
+                .text_color(move || t.color(ColorRole::MutedForeground)),
+        )
+        .child(command.label())
+        .children(command.keys().map(|keys| menu_shortcut(t, keys)))
+        .on_click(move |_| run(command))
+}
+
+fn run(command: Command) {
+    if let Some(menu) = gui::untrack(gui::text_menu) {
+        command.run(&menu);
+    }
+}
+
+/// The keys of the open menu. A shortcut closes it and goes on to the input;
+/// every other key is the menu's, as in a platform's own.
+fn key(ev: &KeyEvent, offered: &[Command], lit: Signal<Option<Command>>) -> bool {
+    let m = ev.modifiers;
+    if m.command || m.control || m.alt {
+        close();
+        return false;
+    }
+    let now = gui::untrack(move || lit.get());
+    let at = now.and_then(|c| offered.iter().position(|o| *o == c));
+    if ev.is(NamedKey::Escape) {
+        close();
+    } else if ev.is(NamedKey::ArrowDown) {
+        let next = at.map_or(0, |i| i.saturating_add(1));
+        lit.set(offered.get(next).copied().or(now));
+    } else if ev.is(NamedKey::ArrowUp) {
+        let last = offered.len().saturating_sub(1);
+        lit.set(offered.get(at.map_or(last, |i| i.saturating_sub(1))).copied());
+    } else if ev.is(NamedKey::Home) {
+        lit.set(offered.first().copied());
+    } else if ev.is(NamedKey::End) {
+        lit.set(offered.last().copied());
+    } else if (ev.is(NamedKey::Enter) || ev.is(NamedKey::Space) || ev.text.as_deref() == Some(" "))
+        && let Some(command) = now
+    {
+        run(command);
+    }
+    true
 }
 
 fn close() {
@@ -138,10 +377,6 @@ fn button(command: Command) -> Element {
         .on_hover(move |on| hovered.set(on))
         .background(move || hovered.get().then(|| t.color(ColorRole::Accent)))
         .child(command.label())
-        .on_click(move |_| {
-            if let Some(menu) = gui::untrack(gui::text_menu) {
-                command.run(&menu);
-            }
-        })
+        .on_click(move |_| run(command))
         .into_element()
 }

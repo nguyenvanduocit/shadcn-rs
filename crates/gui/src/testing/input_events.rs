@@ -160,6 +160,8 @@ fn input_events_modified_wheel_and_click_pass_through_real_routing() {
     });
     let ctrl = Modifiers::default().control(true);
     let shift = Modifiers::default().shift(true);
+    // Not Control: a press with it is a right click on macOS.
+    let command = Modifiers::default().command(true);
     s.hover(24.0, 31.0);
     s.wheel_with(30.0, ctrl);
     s.settle().expect("after zoom");
@@ -171,11 +173,11 @@ fn input_events_modified_wheel_and_click_pass_through_real_routing() {
         &*wheel.borrow(),
         &[(24.0, 31.0, ctrl), (24.0, 31.0, Modifiers::default())]
     );
-    s.send(Input::Modifiers(ctrl));
+    s.send(Input::Modifiers(command));
     s.click_with(24.0, 31.0, shift);
     s.click(24.0, 31.0);
     s.settle().expect("after clicks");
-    assert_eq!(&*click.borrow(), &[shift, ctrl]);
+    assert_eq!(&*click.borrow(), &[shift, command]);
 }
 
 #[test]
