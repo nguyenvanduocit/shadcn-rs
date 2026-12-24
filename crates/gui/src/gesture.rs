@@ -10,11 +10,15 @@
 //!   [`SLOP`] from where it went down, and it was not a long press.
 //! - A touch or pen press held [`LONG_PRESS`] without moving further than
 //!   [`SLOP`] is a **long press**; it is then no tap. A mouse has its secondary button instead.
+//!   Where nothing takes a long press it stays a tap, however long.
 //! - A press that moves further than [`SLOP`] is a **pan** (a scroll or a
-//!   drag) from then on: neither a tap nor a long press.
+//!   drag) from then on: neither a tap nor a long press. On a control, while
+//!   nothing scrolls or drags the way it goes, it still presses that
+//!   (`interact/touch.rs`).
 //! - A contact that goes down while another is down makes neither a tap
 //!   nor a long press, nor does that other (Chrome's `CancelTaps` on a
-//!   second pointer); each may still pan.
+//!   second pointer); each may still pan. On two controls each is its own,
+//!   as two thumbs on a keypad.
 //! - Moves of no more than [`NOISE`] are not moves (reka's body scroll
 //!   lock's threshold, so a still finger's jitter keeps a tap).
 
@@ -163,6 +167,12 @@ impl Press {
     /// It is long after `after` (a node's own delay).
     pub fn long_after(&mut self, after: Duration) {
         self.long = after;
+    }
+
+    /// Held long, with nothing there to take it: it may still be a tap.
+    pub fn not_long(&mut self) {
+        self.phase = Phase::Pressed;
+        self.long = Duration::MAX;
     }
 
     /// Another contact went down while it is down: it is no tap and no

@@ -692,9 +692,9 @@ fn a_touch_is_a_tap_within_10_px_and_a_long_press_at_500_ms() {
     assert_eq!(taps.get(), 1, "10 px away it is still a tap");
 
     touch(&mut s, TouchPhase::Started, (x, y));
-    touch(&mut s, TouchPhase::Moved, (x + 10.5, y));
-    touch(&mut s, TouchPhase::Ended, (x, y));
-    assert_eq!(taps.get(), 1, "past 10 px it pans, and is no tap");
+    touch(&mut s, TouchPhase::Moved, (x, y + 200.0));
+    touch(&mut s, TouchPhase::Ended, (x, y + 200.0));
+    assert_eq!(taps.get(), 1, "let go far from it, it is no tap");
 
     let t0 = gui::clock::current_seconds();
     touch(&mut s, TouchPhase::Started, (x, y));

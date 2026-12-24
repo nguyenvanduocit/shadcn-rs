@@ -42,7 +42,9 @@ pub(crate) use latch::WheelGesture;
 pub use latch::{LATCH_SLOP, WHEEL_LATCH};
 pub use latch::{WheelPhase, WheelStep};
 pub use outbox::{Outbox, Pulled};
-pub(crate) use scroll::{GestureMotion, wheel_moves, wheel_takes};
+#[cfg(not(any(test, feature = "testing")))]
+pub(crate) use scroll::Fling;
+pub(crate) use scroll::{GestureMotion, main_way, wheel_moves, wheel_takes};
 
 #[cfg(any(test, feature = "testing"))]
 pub use self::scroll::{Fling, ScrollPredictor, set_unbounded_steps};
@@ -2603,33 +2605,35 @@ impl Compositor {
         {
             return routed(Some(Latched::Ui(Some(hit.target))));
         }
-        let mut s = hit.scroller;
-        while let Some(i) = s {
-            let Some(node) = usize::try_from(i).ok().and_then(|i| c.scrollers.get(i)) else {
-                break;
-            };
-            if node.wheel || node.wheel_above {
-                return routed(Some(Latched::Ui(Some(hit.target))));
+        let over = || std::iter::successors(hit.scroller.and_then(at_index), |n| n.parent.and_then(at_index));
+        let units = motion::units2(delta);
+        let main = scroll::main_way(units);
+        // The way it mostly goes first, then all of it.
+        let main = (
+            if main.0 == 0 { 0.0 } else { delta.0 },
+            if main.1 == 0 { 0.0 } else { delta.1 },
+        );
+        for way in [main, delta] {
+            for node in over() {
+                if node.wheel || node.wheel_above {
+                    return routed(Some(Latched::Ui(Some(hit.target))));
+                }
+                if self.can_scroll(node, way, &c) {
+                    return routed(Some(Latched::Scroll(node.instance)));
+                }
             }
-            if self.can_scroll(node, delta, &c) {
+            // None can move that way: the innermost that scrolls along that
+            // axis takes it against its edge (its overlay scrollbar shows), as
+            // the UI's route has it ([`crate::interact`]'s `scroll_from`).
+            let held = over().find(|node| {
+                self.scene
+                    .compositing
+                    .scroller(node.instance)
+                    .is_some_and(|(_, now)| !now.below_modal && Self::takes_wheel(now, way))
+            });
+            if let Some(node) = held {
                 return routed(Some(Latched::Scroll(node.instance)));
             }
-            s = node.parent;
-        }
-        // None can move that way: the innermost that scrolls along that
-        // axis takes it against its edge (its overlay scrollbar shows), as
-        // the UI's route has it ([`crate::interact`]'s `scroll_from`).
-        let mut s = hit.scroller;
-        while let Some(node) = s.and_then(|i| c.scrollers.get(usize::try_from(i).ok()?)) {
-            if self
-                .scene
-                .compositing
-                .scroller(node.instance)
-                .is_some_and(|(_, now)| !now.below_modal && Self::takes_wheel(now, delta))
-            {
-                return routed(Some(Latched::Scroll(node.instance)));
-            }
-            s = node.parent;
         }
         routed(None)
     }

@@ -105,6 +105,8 @@ pub struct Handlers {
     /// A finger drags it only once held into a long press; its quicker
     /// pans scroll ([`Div::drag_after_long_press`]).
     pub(crate) drag_after_long_press: bool,
+    /// The axis a finger drags it along ([`Div::drag_along`]).
+    pub(crate) drag_along: Option<Rc<dyn Fn() -> crate::style::Axis>>,
     /// Its drag starts only from a finger at this edge ([`Div::edge_drag`]).
     pub(crate) edge_drag: Option<Side>,
     /// The component instance whose render made it: its handlers run
@@ -2943,6 +2945,15 @@ impl<K> Node<K> {
     #[must_use]
     pub fn drag_after_long_press(mut self) -> Self {
         self.common.handlers.drag_after_long_press = true;
+        self
+    }
+
+    /// A finger drags it only along `axis`: one that mostly goes across it
+    /// scrolls the page, as a slider or a carousel in a page of a phone
+    /// lets it. A mouse or a pen drags it whichever way it goes.
+    #[must_use]
+    pub fn drag_along(mut self, axis: impl Fn() -> crate::style::Axis + 'static) -> Self {
+        self.common.handlers.drag_along = Some(Rc::new(axis));
         self
     }
 

@@ -1448,6 +1448,11 @@ impl Pipeline {
             self.causes.push("autoscroll".to_owned());
             crate::profile::wire::caused(crate::profile::CauseKind::Scroll);
         }
+        // What a finger scrolled glides on.
+        if self.input_state.glide(self.tree.frame()) {
+            self.causes.push("glide".to_owned());
+            crate::profile::wire::caused(crate::profile::CauseKind::Scroll);
+        }
         self.input_state.sync_focus(&self.tree);
         self.input_state.set_scale(scale);
         self.stale = false;

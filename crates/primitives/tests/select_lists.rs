@@ -74,6 +74,8 @@ fn select_all(s: &mut Scenario) {
         Some("a".to_owned()),
         Modifiers::default().control(true),
     )));
+    // Control goes up again: a click with it held is a right click on macOS.
+    s.send(gui::window::Input::Modifiers(Modifiers::default()));
     s.settle().expect("settled");
 }
 

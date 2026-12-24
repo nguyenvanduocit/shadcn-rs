@@ -202,9 +202,17 @@ and its secondary button stands for the long press.
 - A press released within `SLOP` = **10 px** of where it went down is a tap. 10 px is reka's NumberField distance for
   a touch or pen press.
 - A press that moves past `SLOP` is a pan: a drag if a drag handler is under it, otherwise a scroll from where it went
-  down.
-- A touch or pen press held `LONG_PRESS` = **700 ms** within the slop is a long press. 700 ms is reka's ContextMenu
-  `pressOpenDelay`. A long press runs `on_long_press`, else the secondary click, and it is no tap.
+  down. A drag declared along one axis (`Div::drag_along`) leaves a pan across it to what scrolls.
+- On a control, where nothing scrolls or drags the way the finger goes, it still presses the control: within 70 px of
+  it and on no other control, it lifts as a tap. 70 px is Flutter's figure for iOS, not yet tried beside a native app.
+- A scroll goes to what scrolls along its larger axis first (`compositor::main_way`), a trackpad's as a finger's.
+- A finger that lifts from a scroll while moving leaves it gliding, slowing to 0.998 of its speed each millisecond
+  (`UIScrollView`'s normal rate). A touch on what glides stops it and is no tap.
+- A touch or pen press held `LONG_PRESS` = **500 ms** within the slop is a long press
+  (`UILongPressGestureRecognizer`'s default). It runs `on_long_press`, else the secondary click, and it is no tap;
+  where neither is there, it stays a tap. A finger held into one and moved past the slop slides over what opened, as
+  a mouse's moves do, and lifts as a release there; one that does not slide picks nothing.
+- Two contacts on two controls are each their own; any other second contact ends the tap and the long press of both.
 - Moves of `NOISE` = **0.01 px** or less are not moves.
 
 ### Inert

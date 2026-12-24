@@ -1033,8 +1033,15 @@ struct Pointer {
     gesture: Option<crate::gesture::Press>,
     /// A text menu was open, or away for a scroll, as a contact went down.
     menu: bool,
+    /// A contact past the slop that still presses the control it went down
+    /// on: nothing scrolls or drags the way it goes ([`touch`]).
+    slides: bool,
+    /// The menu item under a contact that slides after its long press.
+    over: Option<Held>,
     /// A contact pans: its moves scroll.
     panning: bool,
+    /// What its pan moved lately: its speed as it lifts ([`glide`]).
+    pulled: glide::Pulled,
     /// A contact held into a long press that ran a handler (`on_long_press`,
     /// or the `on_secondary_click` it falls back to): its moves neither pan
     /// nor drag, and its lift is a release ([`crate::Div::on_release`]).
@@ -1075,7 +1082,10 @@ impl Pointer {
             raw: None,
             gesture: None,
             menu: false,
+            slides: false,
+            over: None,
             panning: false,
+            pulled: glide::Pulled::default(),
             long: false,
             latch: crate::compositor::WheelGesture::default(),
             press: crate::engine::unique_id(&PRESSES),
@@ -1299,6 +1309,8 @@ pub struct InputState {
     double_click_time: Option<std::time::Duration>,
     /// The last tap: when it lifted, where, and its count in a run of taps.
     tapped: Option<(std::time::Duration, (f32, f32), u32)>,
+    /// What a finger scrolled, gliding on since it lifted.
+    glide: Option<glide::Glide>,
     /// The menu put away while what its text is in scrolls, and when that
     /// last moved: it comes back once that rests
     /// ([`Self::settle_text_menu`]).
@@ -1474,7 +1486,9 @@ fn label(frame: &Frame, i: usize) -> String {
 }
 
 mod area;
+mod glide;
 pub(crate) mod shown;
+mod touch;
 use shown::{HitKeys, Shown, ShownField, laid_bounds, laid_content_box, laid_scroll, painted, shown_node};
 pub(crate) use shown::{laid_local_point, laid_painted_rect};
 
@@ -3261,6 +3275,13 @@ impl InputState {
         )))
     }
 
+    /// The nearest node from `h` up whose `on_secondary_click` runs for it.
+    fn secondary(frame: &Frame, h: usize) -> Option<usize> {
+        Reach::Gesture.target(frame, h, |b| {
+            b.handlers.secondary_click.is_some() && !b.passes_secondary
+        })
+    }
+
     /// Run the nearest `on_secondary_click` of node `h`'s chain, a press at
     /// `(x, y)` on screen.
     fn secondary_at(&self, frame: &Frame, h: Option<usize>, x: f32, y: f32) -> Outcome {
@@ -3271,10 +3292,7 @@ impl InputState {
         );
         let mut out = Outcome::redraw();
         let Some(h) = h else { return out };
-        let target = Reach::Gesture.target(frame, h, |b| {
-            b.handlers.secondary_click.is_some() && !b.passes_secondary
-        });
-        if let Some(i) = target
+        if let Some(i) = Self::secondary(frame, h)
             && let Some(f) = frame.behaviour(i).and_then(|b| b.handlers.secondary_click.clone())
         {
             let window_position = (x, y);
@@ -3563,18 +3581,18 @@ impl InputState {
                 dx
             }
         };
-        let can_scroll = |i: usize| {
+        let all = |n: &crate::layout::FrameNode| motion::units2((along_of(n), dy));
+        // Asked the way it mostly goes first, then all of it.
+        let main = |n: &crate::layout::FrameNode| crate::compositor::main_way(all(n));
+        let can_scroll = |i: usize, way: &dyn Fn(&crate::layout::FrameNode) -> motion::Exact| {
             frame.node(i).is_some_and(|n| {
-                laid_scroll(n).is_some_and(|s| {
-                    crate::compositor::wheel_moves(s.pos, s.user_range(), motion::units2((along_of(n), dy)))
-                })
+                laid_scroll(n).is_some_and(|s| crate::compositor::wheel_moves(s.pos, s.user_range(), way(n)))
             })
         };
-        let takes = |i: usize| {
-            frame.node(i).is_some_and(|n| {
-                laid_scroll(n)
-                    .is_some_and(|s| crate::compositor::wheel_takes(s.user_range(), motion::units2((along_of(n), dy))))
-            })
+        let takes = |i: usize, way: &dyn Fn(&crate::layout::FrameNode) -> motion::Exact| {
+            frame
+                .node(i)
+                .is_some_and(|n| laid_scroll(n).is_some_and(|s| crate::compositor::wheel_takes(s.user_range(), way(n))))
         };
         // The innermost container under it: moved onto another, a notched
         // wheel's turns are a new gesture.
@@ -3633,7 +3651,7 @@ impl InputState {
                     return Outcome::redraw();
                 }
             }
-            if target.is_none() && can_scroll(i) {
+            if target.is_none() && can_scroll(i, &main) {
                 target = Some(i);
                 if whose != PointerId::Mouse {
                     break;
@@ -3641,16 +3659,22 @@ impl InputState {
             }
         }
         // None can move that way: the innermost that scrolls along that
-        // axis takes it against its edge, as the compositor's route has it.
+        // axis takes it against its edge, as the compositor's route has it;
+        // where none does, what moves the way it goes least.
         if target.is_none() {
-            target = frame
-                .ancestors(h)
-                .filter(|&i| self.reaches_scroll(frame, i))
-                .find(|&i| takes(i));
+            let over = || frame.ancestors(h).filter(|&i| self.reaches_scroll(frame, i));
+            target = over()
+                .find(|&i| takes(i, &main))
+                .or_else(|| over().find(|&i| can_scroll(i, &all)))
+                .or_else(|| over().find(|&i| takes(i, &all)));
         }
         let Some((i, node)) = target.and_then(|i| Some((i, frame.node(i)?))) else {
             return Outcome::default();
         };
+        // What the user scrolls again no longer glides by itself.
+        if self.glides(frame, i) {
+            self.stop_glide();
+        }
         let to = Held::of(frame, i);
         if let Some(l) = self.latch_of(whose) {
             l.went(&step, under, to, latched.is_some());
@@ -3695,7 +3719,7 @@ impl InputState {
             // nothing moves, so nothing is dismissed; along one it does not
             // scroll (a latched list's sideways step) it took nothing.
             return match Holder::of(frame, i) {
-                Some(Holder::Handle(h)) if takes(i) => {
+                Some(Holder::Handle(h)) if takes(i, &all) => {
                     h.wheel((0, 0));
                     Outcome::redraw()
                 }
@@ -3980,13 +4004,23 @@ impl InputState {
             Outcome::default()
         };
         let mut gesture = crate::gesture::Press::down(ev.kind, x, y, clock_now());
-        // Beside another contact, none of them is a tap or a long press.
+        // Beside another contact, none of them is a tap or a long press,
+        // but for contacts on controls of their own.
+        let on = h.and_then(|h| touch::control(frame, h));
         let mut beside = false;
-        for g in self.pointers.iter_mut().filter_map(|p| p.gesture.as_mut()) {
+        for p in &mut self.pointers {
+            let Some(g) = p.gesture.as_mut() else { continue };
+            let its = p.hit.as_ref().and_then(|h| h.find(frame));
+            let its = its.and_then(|h| touch::control(frame, h));
+            if on.is_some() && its.is_some() && on != its {
+                continue;
+            }
             g.not_single();
             beside = true;
         }
-        if beside {
+        // One that stops what glided under it is no tap either.
+        let caught = h.is_some_and(|h| self.catch_glide(frame, h));
+        if beside || caught {
             gesture.not_single();
         }
         // The long press's own delay, if its node asks for one.
@@ -4003,7 +4037,7 @@ impl InputState {
         let mut p = Pointer::new(id, ev.kind, (x, y));
         p.hit = h.and_then(|h| Held::of(frame, h));
         p.down = p.hit.as_ref().map(|h| std::rc::Rc::clone(&h.above));
-        p.pressing = true;
+        p.pressing = !caught;
         if h.is_none() && ev.kind == PointerKind::Touch {
             p.outside_modal = self.modal_id(frame);
         }
@@ -4212,30 +4246,45 @@ impl InputState {
         }
         let (x, y) = (ev.x, ev.y);
         let others_pan = self.pointers.iter().any(|p| p.id != id && p.panning);
-        let Some(p) = self.pointers.iter_mut().find(|p| p.id == id) else {
+        let Some(k) = self.pointers.iter().position(|p| p.id == id) else {
             return Outcome::default();
         };
-        let began = p.gesture.as_mut().and_then(|g| g.moved(x, y)) == Some(Gesture::PanStart) && p.drag.is_none();
+        let Some(p) = self.pointers.get_mut(k) else {
+            return Outcome::default();
+        };
+        let past = p.gesture.as_mut().and_then(|g| g.moved(x, y)) == Some(Gesture::PanStart);
+        let began = (past || p.slides) && p.drag.is_none();
         let mut delta = (p.last.0 - x, p.last.1 - y);
         p.last = (x, y);
         if p.long {
-            // Held into a long press: it only goes to where it lifts.
-            return Outcome::default();
+            // Held into a long press: it slides to where it lifts.
+            let (dx, dy) = (x - p.start.0, y - p.start.1);
+            if p.over.is_none() && dx.hypot(dy) <= crate::gesture::SLOP {
+                return Outcome::default();
+            }
+            return self.slide(frame, k, (x, y));
         }
         let (start, kind) = (p.start, p.kind);
         // Where it went down, as the frame has it now.
         let hit = p.hit.as_ref().and_then(|h| h.find(frame));
         let mut out = Outcome::default();
         if began {
-            p.pressing = false;
-            self.write_pressed(frame);
+            let pan = (start.0 - x, start.1 - y);
+            // A drag along one axis leaves a pan across it to what scrolls.
+            let across = |d: usize| {
+                use crate::style::Axis;
+                let along = frame.behaviour(d).and_then(|b| b.handlers.drag_along.clone());
+                along.is_some_and(|along| match crate::untracked(|| along()) {
+                    Axis::Horizontal => pan.1.abs() >= pan.0.abs(),
+                    Axis::Vertical => pan.0.abs() > pan.1.abs(),
+                }) && hit.is_some_and(|h| self.pan_scrolls(frame, h, pan))
+            };
             let drags = hit
                 .and_then(|h| Reach::Gesture.target(frame, h, drags_anywhere))
-                .filter(|&d| kind != PointerKind::Touch || !drags_after_long_press(frame, d));
+                .filter(|&d| kind != PointerKind::Touch || !(drags_after_long_press(frame, d) || across(d)));
             // A scroll container inside the dragged node that can still
             // scroll the way the finger goes takes the pan first (a list
             // in a drawer scrolls until its edge).
-            let pan = (start.0 - x, start.1 - y);
             let drags = drags.filter(|&d| {
                 !hit.is_some_and(|h| {
                     frame
@@ -4252,6 +4301,20 @@ impl InputState {
                 })
                 .flatten();
             let drags = edge.or(drags);
+            // On a control, with nothing to scroll or drag that way: it
+            // presses that still, while it is near it.
+            let slides = drags.is_none()
+                && hit.is_some_and(|h| touch::control(frame, h).is_some() && !self.pan_scrolls(frame, h, pan));
+            let near = slides && self.pointers.get(k).is_some_and(|p| self.presses(frame, p, (x, y)));
+            if let Some(p) = self.pointers.get_mut(k) {
+                let one = p.gesture.is_some_and(|g| g.single);
+                p.slides = slides && one;
+                p.pressing = near && one;
+            }
+            self.write_pressed(frame);
+            if slides {
+                return Outcome::redraw();
+            }
             // Captured by another pointer: it drags nothing there.
             let free = drags.filter(|&d| !self.captured(frame, d, id));
             if drags.is_some() && free.is_none() {
@@ -4301,6 +4364,9 @@ impl InputState {
         let on_control = p.on_control;
         let panning = p.panning;
         let press = p.press;
+        if panning {
+            p.pulled.record(crate::clock::current_nanos(), delta);
+        }
         // Lost since (gone or disabled): cancelled before this.
         let shown = Shown::new(frame, self.shown.as_deref(), &self.hit_keys);
         let drag = p.drag.as_mut().and_then(|g| {
@@ -4382,14 +4448,21 @@ impl InputState {
             Outcome::redraw()
         } else if p.long {
             // A long press lifted elsewhere: a release there (a context
-            // menu's item picked by the same contact).
+            // menu's item picked by the same contact). Not where it was
+            // held: a menu opens under the finger at the window's edges.
             let pressed_at = p.hit.as_ref().and_then(|h| h.find(frame));
+            let slid = p.over.is_some() || (x - p.start.0).hypot(y - p.start.1) > crate::gesture::SLOP;
             match self.locate(frame, x, y) {
-                (Some(h), ..) => Outcome::redraw().merge(self.release_at(frame, h, x, y, pressed_at)),
+                (Some(h), ..) if slid => Outcome::redraw().merge(self.release_at(frame, h, x, y, pressed_at)),
                 _ => Outcome::redraw(),
             }
         } else if let Some(Gesture::Tap { x, y }) = gesture {
             self.tap(frame, text, ev, (x, y), &p)
+        } else if p.slides && self.presses(frame, &p, (x, y)) {
+            self.tap(frame, text, ev, p.start, &p)
+        } else if p.panning {
+            self.glide_from(frame, &p);
+            Outcome::redraw()
         } else {
             Outcome::redraw()
         };
@@ -4614,6 +4687,14 @@ impl InputState {
         Outcome::by(format!("long press drag ({x:.0},{y:.0}) -> {}", label(frame, d)))
     }
 
+    /// Pointer `k` shows nothing pressed any more.
+    fn end_press(&mut self, frame: &Frame, k: usize) {
+        if let Some(p) = self.pointers.get_mut(k) {
+            p.pressing = false;
+        }
+        self.write_pressed(frame);
+    }
+
     /// Run the long presses due by now: on each contact still down whose
     /// press is, the nearest `on_long_press` where it went down, else
     /// `on_secondary_click`; on a text input nearer than those, the word
@@ -4629,10 +4710,8 @@ impl InputState {
             let Some(Gesture::LongPress { x, y }) = p.gesture.as_mut().and_then(|g| g.due(now)) else {
                 continue;
             };
-            p.pressing = false;
             let (id, kind) = (p.id, p.kind);
             let hit = p.hit.as_ref().and_then(|h| h.find(frame));
-            self.write_pressed(frame);
             // The node it went down on, as the frame has it now: gone
             // since, or below a modal layer opened since, nothing runs,
             // and its lift is no release (an item of that modal layer
@@ -4642,6 +4721,7 @@ impl InputState {
                 && let Some(i) = Self::held_input(frame, h)
                 && let Some(held) = self.hold_text(frame, text, (k, h, i), (x, y), Unit::Word)
             {
+                self.end_press(frame, k);
                 crate::haptic::selection();
                 out = out.merge(held);
                 continue;
@@ -4649,6 +4729,7 @@ impl InputState {
             if let Some(h) = h
                 && let Some(held) = self.hold_area(frame, text, h, id, (x, y), Unit::Word)
             {
+                self.end_press(frame, k);
                 crate::haptic::selection();
                 out = out.merge(held);
                 continue;
@@ -4660,6 +4741,7 @@ impl InputState {
                 && let Some(d) = Reach::Gesture.target(frame, h, drags_anywhere)
                 && drags_after_long_press(frame, d)
             {
+                self.end_press(frame, k);
                 out = out.merge(self.start_held_drag(frame, k, h, d, (x, y), id, kind));
                 continue;
             }
@@ -4667,6 +4749,15 @@ impl InputState {
                 let i = Reach::Gesture.target(frame, h, |b| b.handlers.long_press.is_some())?;
                 Some((i, frame.behaviour(i)?.handlers.long_press.clone()?))
             });
+            // Nothing there takes a long press: it is a tap still, however
+            // long it is held.
+            if long.is_none() && h.is_some_and(|h| Self::secondary(frame, h).is_none()) {
+                if let Some(g) = self.pointers.get_mut(k).and_then(|p| p.gesture.as_mut()) {
+                    g.not_long();
+                }
+                continue;
+            }
+            self.end_press(frame, k);
             let ran = match long {
                 Some((i, f)) => {
                     let ((fx, fy), bounds) = self.shown(frame).event(i, (x, y));
@@ -9417,7 +9508,7 @@ mod tests {
     }
 
     #[test]
-    fn a_second_finger_is_a_pointer_of_its_own_and_neither_is_a_tap() {
+    fn a_second_finger_is_a_pointer_of_its_own_and_taps_a_control_of_its_own() {
         let log = Log::default();
         let mut text = TextSystem::new();
         let mut ui = InputState::default();
@@ -9427,23 +9518,45 @@ mod tests {
 
         // Two fingers down, on A and on B: each presses its own, each gets
         // its own raw phases, and as one lifts the other is still pressed.
-        // Neither is a tap (Chrome's `CancelTaps` on a second pointer).
+        // Each is a tap of its own, as two thumbs on a keypad.
         ui.touch(&frame, &mut text, &contact(1, TouchPhase::Started, 10.0, 10.0));
         ui.touch(&frame, &mut text, &contact(2, TouchPhase::Started, 10.0, 50.0));
         assert!(ui.state().active.contains(&path_a) && ui.state().active.contains(&path_b));
         ui.touch(&frame, &mut text, &contact(2, TouchPhase::Ended, 10.0, 50.0));
         assert!(ui.state().active.contains(&path_a), "the first finger still presses A");
         assert!(!ui.state().active.contains(&path_b));
-        // Nor a long press, held long after.
-        let later = crate::clock::current_seconds() + crate::gesture::LONG_PRESS.as_secs_f32() + 0.1;
-        crate::clock::advance_to(std::time::Duration::from_secs_f32(later));
-        ui.long_presses(&frame, &mut text);
+        // And the first a long press, held on.
+        let hold = |ui: &mut InputState, text: &mut TextSystem| {
+            let later = crate::clock::current_seconds() + crate::gesture::LONG_PRESS.as_secs_f32() + 0.1;
+            crate::clock::advance_to(std::time::Duration::from_secs_f32(later));
+            ui.long_presses(&frame, text);
+        };
+        hold(&mut ui, &mut text);
         ui.touch(&frame, &mut text, &contact(1, TouchPhase::Ended, 10.0, 10.0));
         assert!(ui.state().active.is_empty());
         assert_eq!(
             taken(&log),
-            ["A touch Started", "B touch Started", "B touch Ended", "A touch Ended"]
+            [
+                "A touch Started",
+                "B touch Started",
+                "B mouse down",
+                "B Start",
+                "B End",
+                "B click",
+                "B touch Ended",
+                "A long press",
+                "A touch Ended"
+            ]
         );
+
+        // Two on one control are neither (Chrome's `CancelTaps` on a second
+        // pointer).
+        ui.touch(&frame, &mut text, &contact(1, TouchPhase::Started, 10.0, 10.0));
+        ui.touch(&frame, &mut text, &contact(2, TouchPhase::Started, 20.0, 10.0));
+        ui.touch(&frame, &mut text, &contact(2, TouchPhase::Ended, 20.0, 10.0));
+        hold(&mut ui, &mut text);
+        ui.touch(&frame, &mut text, &contact(1, TouchPhase::Ended, 10.0, 10.0));
+        assert_eq!(taken(&log), ["A touch Started", "A touch Ended"]);
 
         // Each drags its own node at once, its moves its own.
         ui.touch(&frame, &mut text, &contact(1, TouchPhase::Started, 10.0, 10.0));

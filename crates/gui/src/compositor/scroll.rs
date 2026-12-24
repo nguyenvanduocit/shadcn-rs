@@ -379,34 +379,53 @@ fn events_absorbed(absorbed: i64, ahead: i64) -> i64 {
 }
 
 /// A fling: the content slides on after the fingers lift, slowing
-/// exponentially (a time constant of 325 ms, the decay of Android's and
-/// iOS's scroll views at their normal rate).
+/// exponentially, a trackpad's faster than a finger's on glass.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Fling {
     /// When it began, nanoseconds on the frame clock.
     start: u64,
     velocity: (f32, f32),
+    /// Its time constant, seconds.
+    tau: f32,
+    /// It ends once slower than this, pixels a second.
+    rest: f32,
 }
 
-/// A fling's time constant, seconds.
+/// The time constant of a trackpad's fling, seconds (Android's decay).
 const FLING_TAU: f32 = 0.325;
 /// Slower than this (pixels a second) a fling ends, or never starts.
 const FLING_MIN: f32 = 50.0;
+/// The time constant of a finger's, seconds: 0.998 of its speed kept each
+/// millisecond, `UIScrollView.DecelerationRate.normal`.
+const FINGER_TAU: f32 = 0.5;
+/// How slow a finger's still goes on: it ends too slow to see it stop.
+const FINGER_REST: f32 = 8.0;
 
 impl Fling {
     /// A fling from `velocity` (pixels a second) at `start`; `None` when too slow.
     #[must_use]
     pub fn new(start: impl Moment, velocity: (f32, f32)) -> Option<Self> {
+        Self::slowing(start, velocity, FLING_TAU, FLING_MIN)
+    }
+
+    /// One a finger on a screen leaves behind.
+    pub(crate) fn of_a_finger(start: impl Moment, velocity: (f32, f32)) -> Option<Self> {
+        Self::slowing(start, velocity, FINGER_TAU, FINGER_REST)
+    }
+
+    fn slowing(start: impl Moment, velocity: (f32, f32), tau: f32, rest: f32) -> Option<Self> {
         (velocity.0.hypot(velocity.1) >= FLING_MIN).then_some(Self {
             start: start.nanos(),
             velocity,
+            tau,
+            rest,
         })
     }
 
-    /// How long it moves, seconds: until its speed falls to [`FLING_MIN`].
+    /// How long it moves, seconds: until its speed falls to its rest.
     fn lasts(&self) -> f64 {
         let speed = f64::from(self.velocity.0.hypot(self.velocity.1));
-        f64::from(FLING_TAU) * (speed / f64::from(FLING_MIN)).ln().max(0.0)
+        f64::from(self.tau) * (speed / f64::from(self.rest)).ln().max(0.0)
     }
 
     /// How far it has carried the content by `at`, exactly
@@ -418,7 +437,7 @@ impl Fling {
     #[must_use]
     pub fn at(&self, at: impl Moment) -> Exact {
         let t = f64::from(span(self.start, at.nanos()).max(0.0)).min(self.lasts());
-        let tau = f64::from(FLING_TAU);
+        let tau = f64::from(self.tau);
         let k = tau * (1.0 - (-t / tau).exp()) * crate::convert::i64_to_f64(motion::PER_PX);
         let one = |v: f32| crate::convert::f64_to_i64((f64::from(v) * k).round());
         (one(self.velocity.0), one(self.velocity.1))
@@ -427,7 +446,7 @@ impl Fling {
     /// How fast it carries the content at `at`, pixels a second.
     #[must_use]
     pub fn velocity_at(&self, at: impl Moment) -> (f32, f32) {
-        let k = (-span(self.start, at.nanos()).max(0.0) / FLING_TAU).exp();
+        let k = (-span(self.start, at.nanos()).max(0.0) / self.tau).exp();
         (self.velocity.0 * k, self.velocity.1 * k)
     }
 
@@ -1638,6 +1657,19 @@ fn keep(m: &mut Moved, kept: Exact) {
     };
     one(kept.0, t.0, &mut m.real.0, &mut m.synthetic.0);
     one(kept.1, t.1, &mut m.real.1, &mut m.synthetic.1);
+}
+
+/// The way `delta` mostly goes: its larger axis alone, down for a tie. What
+/// a scroll that starts goes to is asked for by this first, as
+/// `NSScrollView` takes the predominant axis: a swipe down a page that
+/// drifts sideways is the page's, not that of a wide block under it. What
+/// takes it is then moved by all of `delta`.
+pub(crate) fn main_way(delta: Exact) -> Exact {
+    if delta.1.saturating_abs() >= delta.0.saturating_abs() {
+        (0, delta.1)
+    } else {
+        (delta.0, 0)
+    }
 }
 
 /// Whether a wheel moving `delta` (signed as an offset moves: `along` the

@@ -650,6 +650,8 @@ impl Slider {
     pub fn root(self, d: Div) -> Div {
         d.disabled(move || self.availability.get() == Availability::Disabled)
             .unavailable(move || self.availability.get() == Availability::Unavailable)
+            // A finger going across it scrolls the page it is in.
+            .drag_along(move || self.config.get_untracked().orientation)
             .on_drag(move |ev| {
                 // A slider disabled mid-drag gets the drag's cancel, to let go.
                 if self.availability.get_untracked().actionable() || ev.phase == DragPhase::Cancel {

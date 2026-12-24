@@ -1,8 +1,11 @@
 # Components: how native behaves, and where ours do not
 
 Asked by the user on 2026-12-24, after the same study of text selection
-([research-2026-12-24-text-selection-ux](research-2026-12-24-text-selection-ux.md)). Research only; nothing here is
-built. The user picks what is.
+([research-2026-12-24-text-selection-ux](research-2026-12-24-text-selection-ux.md)). The tables say how it was at
+`2a8c5714`.
+
+Built since: iPhone 1 to 4, the carousel's and the slider's swipe across their axis, and sliding over a context menu's
+items after the hold (D505, ADR-0024 "Gestures").
 
 ## How it was found, and how sure it is
 

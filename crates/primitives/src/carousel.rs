@@ -1605,6 +1605,8 @@ impl Carousel {
                 }
             })
             .on_drag(move |e| self.drag(e))
+            // A finger going across it scrolls the page it is in.
+            .drag_along(move || gui::untracked(|| self.options()).orientation)
             .on_wheel(move |w| self.wheel(w.dx, w.dy))
             .into_element()
             .restyle(move |mut style| {
