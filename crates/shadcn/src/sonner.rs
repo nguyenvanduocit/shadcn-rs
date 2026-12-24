@@ -410,7 +410,8 @@ impl ToasterPosition {
         }
     }
 
-    /// The overlay anchor, `OFFSET` in from the edges it touches.
+    /// The overlay anchor, `OFFSET` in from the edges it touches, or from
+    /// what the system draws over them ([`gui::environment::safe_area`]).
     fn anchor(self) -> Anchor {
         let (start, end, centre) = (
             Edge::Start(Offset::px(OFFSET)),
@@ -642,13 +643,24 @@ fn stack(store: Store, position: ToasterPosition) -> Element {
             }
         })
         .child(rows);
+    // Within what the system leaves free of the window: clear of a phone's
+    // status bar, cutout and home indicator.
+    let safe = |side: fn(gui::Edges<f32>) -> f32| move || gui::environment::safe_area().map_or(0.0, side);
     let corner = gui::stack(|slots| {
         slots.overlay(position.anchor(), stack);
     })
     .named("toaster-viewport")
     .size(pct(100.0))
     .pass_through();
-    deferred(Positioning::Fill, corner).into_element()
+    let free = div()
+        .size(pct(100.0))
+        .padding_top(safe(|e| e.top))
+        .padding_right(safe(|e| e.right))
+        .padding_bottom(safe(|e| e.bottom))
+        .padding_left(safe(|e| e.left))
+        .pass_through()
+        .child(corner);
+    deferred(Positioning::Fill, free).into_element()
 }
 
 /// The surface every toast has; it comes in from, and goes out to, the
@@ -918,12 +930,73 @@ mod tests {
         Ok(())
     }
 
+    /// On a phone the stack is as far from the status bar, the home indicator and a cutout at the side as it is
+    /// from the edges of a window that has none.
+    #[test]
+    fn every_position_clears_what_the_system_draws_over_the_window() -> Result<(), gui::ScenarioError> {
+        use ToasterPosition::{BottomCenter, BottomLeft, BottomRight, TopCenter, TopLeft, TopRight};
+        let upright = gui::Edges {
+            top: 59.0,
+            right: 0.0,
+            bottom: 34.0,
+            left: 0.0,
+        };
+        let on_its_side = gui::Edges {
+            top: 0.0,
+            right: 59.0,
+            bottom: 21.0,
+            left: 59.0,
+        };
+        for position in [TopLeft, TopCenter, TopRight, BottomLeft, BottomCenter, BottomRight] {
+            let mut scene = gui::Scenario::measuring(move || toaster_at(position), 390, 844, 1.0)?;
+            scene.settle()?;
+            scene.act("one", || {
+                toast(Toast::new(ToastKind::Loading, "Could not open the file"));
+            });
+            for (size, edges) in [
+                ((390_u16, 844_u16), None),
+                ((390, 844), Some(upright)),
+                ((844, 390), Some(on_its_side)),
+                ((844, 390), None),
+            ] {
+                scene.resize(size.0.into(), size.1.into())?;
+                scene.insets(edges, 0.0);
+                scene.settle()?;
+                scene.wait(Duration::from_millis(500));
+                scene.settle()?;
+                let b = scene
+                    .last()
+                    .walk()
+                    .find(|n| n.name == Some("toast"))
+                    .map(|n| gui::testing::window_bounds(scene.last(), n))
+                    .expect("a toast");
+                let (width, height) = (f32::from(size.0), f32::from(size.1));
+                let e = edges.unwrap_or_default();
+                let y = if position.top() {
+                    b.y - e.top
+                } else {
+                    height - e.bottom - b.bottom()
+                };
+                assert_eq!(y, OFFSET, "{position:?} {edges:?}");
+                let x = match position {
+                    TopLeft | BottomLeft => b.x - e.left - OFFSET,
+                    TopRight | BottomRight => width - e.right - b.right() - OFFSET,
+                    TopCenter | BottomCenter => b.x + b.width / 2.0 - width / 2.0,
+                };
+                assert_eq!(x, 0.0, "{position:?} {edges:?}");
+            }
+        }
+        Ok(())
+    }
+
     /// A finger's swipe toward the edge takes a toast away, a flick short of 50 px too; it leaves from where it was
     /// let go, and a tap does not keep it past its time.
     #[test]
     fn a_finger_swipes_a_top_center_toast_up_and_a_tap_does_not_hold_it() -> Result<(), gui::ScenarioError> {
         use gui::window::Input;
         use gui::{PointerKind, TouchEvent, TouchPhase};
+        const STATUS_BAR: f32 = 59.0;
+        const TOP: f32 = STATUS_BAR + OFFSET;
         let card = |s: &gui::Scenario| {
             s.last()
                 .walk()
@@ -934,6 +1007,13 @@ mod tests {
         let swiped = |steps: &[(f32, f32)]| -> Result<gui::Scenario, gui::ScenarioError> {
             let mut scene = gui::Scenario::measuring(|| toaster_at(ToasterPosition::TopCenter), 390, 844, 1.0)?;
             scene.play_motion();
+            scene.insets(
+                Some(gui::Edges {
+                    top: STATUS_BAR,
+                    ..gui::Edges::default()
+                }),
+                0.0,
+            );
             scene.settle()?;
             scene.act("notify", || {
                 toast::error("Could not open the file");
@@ -941,7 +1021,7 @@ mod tests {
             scene.settle()?;
             scene.wait(Duration::from_millis(500));
             scene.settle()?;
-            let (mut x, mut y) = (195.0, OFFSET + 26.0);
+            let (mut x, mut y) = (195.0, TOP + 26.0);
             let touch = |scene: &mut gui::Scenario, phase, x, y| {
                 scene.send(Input::Touch(TouchEvent::for_test(1, PointerKind::Touch, phase, x, y)));
                 scene.settle()
@@ -957,7 +1037,7 @@ mod tests {
         };
         for steps in [3_u8, 7] {
             let mut scene = swiped(&vec![(0.0, -10.0); usize::from(steps)])?;
-            let let_go = OFFSET - 10.0 * f32::from(steps);
+            let let_go = TOP - 10.0 * f32::from(steps);
             assert_eq!(card(&scene), Some(let_go), "it is where the finger left it");
             scene.wait(Duration::from_millis(100));
             scene.settle()?;
@@ -974,7 +1054,7 @@ mod tests {
         let mut sideways = swiped(&[(10.0, 0.0); 7])?;
         sideways.wait(Duration::from_millis(300));
         sideways.settle()?;
-        assert_eq!(card(&sideways), Some(OFFSET), "sideways is no way out");
+        assert_eq!(card(&sideways), Some(TOP), "sideways is no way out");
         let mut tapped = swiped(&[])?;
         tapped.wait(LIFETIME);
         tapped.settle()?;
