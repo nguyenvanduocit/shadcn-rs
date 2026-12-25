@@ -10,6 +10,7 @@ use gui::profile::{Feed, Handled, Joiner, Shows};
 use crate::encode::{Head, Present};
 
 const HOLD_FRAMES: usize = 64;
+/// How long a frame waits for its present before any wake releases it unjoined.
 const HOLD_NS: u64 = 1_000_000_000;
 
 struct Waiting {
@@ -45,14 +46,18 @@ impl Frames {
         present
     }
 
+    /// When to wake for the held frames if nothing else does: once the newest has been held [`HOLD_NS`], so frames
+    /// held together are released by one wake, and no later than twice that after the oldest, so a steady stream
+    /// cannot put it off. Held presents ask for no wake: what they say is already delivered, and the next
+    /// [`Self::finish`] drops the expired ones.
     pub(crate) fn deadline(&self) -> Option<Instant> {
-        self.waiting
-            .front()
-            .map(|waiting| waiting.head.t0_ns)
-            .into_iter()
-            .chain(self.presents.front().map(|present| present_time(present)))
-            .min()
-            .map(|at| gui::clock::instant_of(at.saturating_add(HOLD_NS)))
+        let oldest = self.waiting.front()?.head.t0_ns;
+        let newest = self
+            .waiting
+            .iter()
+            .fold(oldest, |at, waiting| at.max(waiting.head.t0_ns));
+        let last = oldest.saturating_add(HOLD_NS.saturating_mul(2));
+        Some(gui::clock::instant_of(newest.saturating_add(HOLD_NS).min(last)))
     }
 
     pub(crate) fn oldest(&self) -> Option<u64> {
@@ -189,19 +194,57 @@ mod tests {
         }
     }
 
+    /// A compositor-only scroll: presents and no frame. None asks for a wake, and the next one drops the expired.
     #[test]
-    fn a_present_without_a_ui_block_arms_expiry() {
+    fn presents_alone_arm_no_wake() {
         let mut queue = Frames::default();
-        let shows = Shows::new(&[], 16_000_000, None);
-        let mut header = [0; crate::encode::PRESENT_BYTES];
-        header[0] = 2;
-        header[48..56].copy_from_slice(&300_u64.to_le_bytes());
-        header[56..60].copy_from_slice(&1_u32.to_le_bytes());
-        queue.present(Present::read(&header, &shows).unwrap(), &shows);
-        let expires = HOLD_NS.saturating_add(300);
-        assert_eq!(queue.deadline(), Some(gui::clock::instant_of(expires)));
-        assert!(queue.finish(expires, false).is_empty());
-        assert!(queue.deadline().is_none());
+        let shows = Shows::new(&[], 8_333_333, None);
+        for sequence in 1..=120_u32 {
+            let shown = u64::from(sequence) * 8_333_333;
+            let mut header = [0; crate::encode::PRESENT_BYTES];
+            header[0] = 2;
+            header[48..56].copy_from_slice(&shown.to_le_bytes());
+            header[56..60].copy_from_slice(&sequence.to_le_bytes());
+            queue.present(Present::read(&header, &shows).unwrap(), &shows);
+            assert_eq!(queue.deadline(), None);
+        }
+        assert!(queue.finish(HOLD_NS + 8_333_333, false).is_empty());
+        assert_eq!(queue.presents.len(), 119);
+        assert!(queue.finish(3 * HOLD_NS, false).is_empty());
+        assert!(queue.presents.is_empty());
+    }
+
+    fn hold(queue: &mut Frames, t0_ns: u64) {
+        let mut block = testkit::block(t0_ns, 0, 0, 0, 0);
+        block[16..24].copy_from_slice(&1_u64.to_le_bytes());
+        queue.push(Head::read(&block).unwrap(), &block, &Handled::default());
+    }
+
+    /// Frames held at different times within a second are released by one wake.
+    #[test]
+    fn frames_held_together_are_released_by_one_wake() {
+        let mut queue = Frames::default();
+        for t0 in [0, 300_000_000, 900_000_000] {
+            hold(&mut queue, t0);
+        }
+        let at = 900_000_000 + HOLD_NS;
+        assert_eq!(queue.deadline(), Some(gui::clock::instant_of(at)));
+        assert_eq!(queue.finish(at, false).len(), 3);
+        assert_eq!(queue.deadline(), None);
+    }
+
+    /// A steady stream moves the newest frame on for ever: the oldest is still released after twice the hold.
+    #[test]
+    fn a_steady_stream_cannot_put_the_release_off() {
+        const EVERY: u64 = 100_000_000;
+        let mut queue = Frames::default();
+        for frame in 0..20 {
+            hold(&mut queue, frame * EVERY);
+        }
+        let at = 2 * HOLD_NS;
+        assert_eq!(queue.deadline(), Some(gui::clock::instant_of(at)));
+        assert_eq!(queue.finish(at, false).len(), 11, "every frame a second old or more");
+        assert_eq!(queue.deadline(), Some(gui::clock::instant_of(19 * EVERY + HOLD_NS)));
     }
 
     #[test]

@@ -80,7 +80,7 @@ Every log carries: `ddsource` (`gui`), `service` (app name), `version`, `commit`
   then the rest, earliest first within each; the rest are counted in `frames_unsent`. Per frame its 384-byte record (ids, page, causes, input sequence, the 10 UI phase times, shown, GPU and render time,
   input-to-shown, missed vblanks, jank, 38 work counts, detectors and the 8 most written signals' ids) and its
   attribution (up to 256 entries: component, cause, phase, op, counts and times). The worker waits up to 64 frames
-  or 1 s to join the UI measurements (D318 and D319). Each v3 blob scopes its present section to one OS window.
+  or 1 s (2 s at most) to join the UI measurements (D318 and D319). Each v3 blob scopes its present section to one OS window.
   Each present includes its 64-byte header and the exact input sequence and arrival pairs (D316). Late presents
   can travel in a subsequent window's log.
 - `incident`: what the field recorder wrote (panic, abort, hang, fault, slow input, duplicate key): kind, signature,

@@ -785,8 +785,8 @@ fn no_wakeups_while_idle() {
         s.click(x, y);
         s.frame("refresh").unwrap();
     }
-    // What the start and the clicks woke settles.
-    std::thread::sleep(Duration::from_millis(800));
+    // What the start and the clicks woke settles: a frame no present joins is held 2 s at most.
+    std::thread::sleep(Duration::from_millis(2500));
     let active = telemetry.wakes();
     assert!(active > 0, "the clicks woke the collector");
     for _ in 0..20 {
