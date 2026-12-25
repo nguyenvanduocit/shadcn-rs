@@ -91,11 +91,7 @@ mod mac {
                 let (x, y) = e.window_position;
                 note(&root_log, format!("press {x:.0} {y:.0}"));
             })
-            .child(
-                strip_box(80.)
-                    .background(gui::Color::hex(0xf1d08e))
-                    .window_drag(true),
-            )
+            .child(strip_box(80.).background(gui::Color::hex(0xf1d08e)).window_drag(true))
             .child(
                 strip_box(400.)
                     .background(gui::Color::hex(0x236443))
@@ -159,10 +155,11 @@ mod mac {
             "Live window drag",
             move || move || view(ui_log, strip),
             gui::app::RunOptions::default(),
-            WindowHooks {
-                title_bar: if unified { TitleBar::Unified } else { TitleBar::Transparent },
-                ..WindowHooks::default()
-            },
+            WindowHooks::default().title_bar(if unified {
+                TitleBar::Unified
+            } else {
+                TitleBar::Transparent
+            }),
         )
     }
 
@@ -174,7 +171,13 @@ mod mac {
     fn drag(w: &ResizeWindow, from: (f64, f64), by: (f64, f64), hid: bool) -> bool {
         let [left, top, ..] = w.frame();
         let (x, y) = (left + from.0, top + from.1);
-        let post = |phase, px, py| if hid { w.hid(phase, px, py, 1) } else { w.post(phase, px, py) };
+        let post = |phase, px, py| {
+            if hid {
+                w.hid(phase, px, py, 1)
+            } else {
+                w.post(phase, px, py)
+            }
+        };
         let mut ok = post(ResizePointer::Down, x, y);
         for step in 1..=6 {
             std::thread::sleep(PAUSE);
@@ -217,7 +220,10 @@ mod mac {
         println!(
             "{} {mode} A1: a press on the title row went to the window server ({} drag, {} mismatches), not the app ({reached:?})",
             verdict(
-                posted && after.moved == counts.moved.saturating_add(1) && after.mismatches == counts.mismatches && reached.is_empty()
+                posted
+                    && after.moved == counts.moved.saturating_add(1)
+                    && after.mismatches == counts.mismatches
+                    && reached.is_empty()
             ),
             after.moved.saturating_sub(counts.moved),
             after.mismatches.saturating_sub(counts.mismatches)
@@ -230,7 +236,11 @@ mod mac {
         println!(
             "{} {mode} A2{}: a press on the unmarked strip reached the app ({reached:?}) and moved nothing",
             verdict(posted && still && reached.iter().any(|l| l.starts_with("press")) && w.frame() == before),
-            if unified { " (probe 1: Unified strip clicks reach the view)" } else { "" }
+            if unified {
+                " (probe 1: Unified strip clicks reach the view)"
+            } else {
+                ""
+            }
         );
 
         let posted = drag(w, (PANE_X, mid), (60.0, 0.0), false);
@@ -262,8 +272,8 @@ mod mac {
             && w.post(ResizePointer::Up, pane.0 + 20.0, pane.1);
         std::thread::sleep(Duration::from_millis(250));
         let reached = taken(log);
-        let to_pane = reached.iter().any(|l| l == "pane Start")
-            && gui_display::drag_counts().moved == moved.saturating_add(1);
+        let to_pane =
+            reached.iter().any(|l| l == "pane Start") && gui_display::drag_counts().moved == moved.saturating_add(1);
         println!(
             "{} {mode} A5: a burst from the pane header onto the row drags the window, the reverse burst gives the pane its press",
             verdict(burst && to_row && to_pane)
@@ -421,7 +431,9 @@ mod mac {
                 .unwrap_or_default();
             print!("{text}");
             let lines = text.lines().filter(|l| l.starts_with("PASS") || l.starts_with("FAIL"));
-            let (count, failed) = lines.fold((0_u32, false), |(n, f), l| (n.saturating_add(1), f || l.starts_with("FAIL")));
+            let (count, failed) = lines.fold((0_u32, false), |(n, f), l| {
+                (n.saturating_add(1), f || l.starts_with("FAIL"))
+            });
             let finished = status.is_some_and(|s| s.success());
             if !finished {
                 println!("FAIL {mode}: the worker did not finish in 25 seconds or exited with an error");
@@ -432,6 +444,10 @@ mod mac {
             pass &= finished && count > 0 && !failed;
         }
         println!("{} live window drag", verdict(pass));
-        if pass { Ok(()) } else { Err("live window drag check failed".to_owned()) }
+        if pass {
+            Ok(())
+        } else {
+            Err("live window drag check failed".to_owned())
+        }
     }
 }

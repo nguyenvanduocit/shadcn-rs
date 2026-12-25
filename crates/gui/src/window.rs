@@ -1996,6 +1996,21 @@ pub struct WindowHooks {
     pub title_bar: TitleBar,
 }
 
+impl WindowHooks {
+    gui_api!(
+        /// Set [`open_inactive`](Self::open_inactive).
+        open_inactive: bool => [const],
+        /// Set [`on_open`](Self::on_open).
+        on_open: Option<Box<dyn FnOnce(RawWindowHandle)>> => [],
+        /// Set [`on_typing`](Self::on_typing).
+        on_typing: Option<Box<dyn FnMut(bool)>> => [],
+        /// Set [`close`](Self::close).
+        close: CloseAction => [const],
+        /// Set [`title_bar`](Self::title_bar).
+        title_bar: TitleBar => [const],
+    );
+}
+
 /// How the window's title bar looks.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TitleBar {

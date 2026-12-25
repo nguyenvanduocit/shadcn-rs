@@ -38,6 +38,8 @@ no longer clones its content String; the shadcn-rs-0c handoff is void.
 
 - `devtools::tests::a_session_reads_acts_and_writes_signals_by_text` (a click also wrote `pointer`) and
   `devtools::tests::paints_name_what_was_recorded_again` (flaky under load): confirm in K4GREEN's workspace run.
+- `gui::interact::TypedInto::field` and `gui::clock::Vsync::ticked` have a `gui_display` type in their public
+  signature that an app cannot name, because gui does not re-export it.
 
 ## For the user
 

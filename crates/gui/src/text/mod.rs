@@ -2160,7 +2160,7 @@ impl TextSystem {
 
     /// The byte range of the word at `(x, y)`, relative to the text box;
     /// `None` away from any word.
-    pub fn word_at(
+    pub(crate) fn word_at(
         &mut self,
         content: &str,
         t: &ResolvedText,

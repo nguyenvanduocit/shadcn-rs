@@ -188,6 +188,7 @@ impl SelectionGroup {
 
 /// What is selected in an area ([`SelectionArea::selected`]).
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Selected {
     /// The text, separate paragraphs a blank line apart, the lines of one
     /// text ([`crate::Div::selection_lines`]) a line apart.

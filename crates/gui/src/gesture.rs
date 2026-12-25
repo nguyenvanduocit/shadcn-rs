@@ -64,7 +64,7 @@ pub const MULTI_CLICK_RADIUS: f32 = 4.0;
 /// the run's previous press: one more when within `interval` of it and close
 /// enough, else 1 ([`crate::events::ClickEvent::count`]).
 #[must_use]
-pub fn click_count(last: Option<ClickRun>, point: (f32, f32), now: u64, interval: Duration) -> u32 {
+pub(crate) fn click_count(last: Option<ClickRun>, point: (f32, f32), now: u64, interval: Duration) -> u32 {
     let interval = u64::try_from(interval.as_nanos()).unwrap_or(u64::MAX);
     match last {
         Some(run)
@@ -80,7 +80,7 @@ pub fn click_count(last: Option<ClickRun>, point: (f32, f32), now: u64, interval
 /// A run of clicks so far: its last press's time (nanoseconds), place and
 /// count.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ClickRun {
+pub(crate) struct ClickRun {
     /// When the last press went down, in clock nanoseconds.
     pub at: u64,
     /// Where it went down, on screen.

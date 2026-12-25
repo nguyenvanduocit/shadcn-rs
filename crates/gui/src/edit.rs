@@ -791,7 +791,7 @@ impl TextEdit {
     /// End the composition with what it shows typed, as the platform's own
     /// fields do when the user clicks or goes elsewhere. Whether there was
     /// one.
-    pub fn finish_composition(&mut self) -> bool {
+    pub(crate) fn finish_composition(&mut self) -> bool {
         let Some(p) = self.preedit.take() else { return false };
         self.paste(&p.text);
         true
