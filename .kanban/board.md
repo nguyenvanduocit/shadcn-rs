@@ -48,7 +48,6 @@
 
 ## Todo
 
-- [T-401](tasks/T-401-effect-lost-writes.md) EFFECT-LOST-WRITES — high/S
 - [T-402](tasks/T-402-checks-green.md) CHECKS-GREEN — medium/S
 - [T-403](tasks/T-403-scroll-clamp.md) SCROLL-CLAMP — medium/S
 - [T-445](tasks/T-445-release.md) RELEASE — medium/M
@@ -56,5 +55,7 @@
 ## Doing
 
 ## Done
+
+- [T-401](tasks/T-401-effect-lost-writes.md) EFFECT-LOST-WRITES — high/S
 
 ## Blocked

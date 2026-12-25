@@ -33,6 +33,8 @@ no longer clones its content String; the shadcn-rs-0c handoff is void.
   dead `LayoutTree.scope`; icons/mod.rs repeats its doc comment and needs `compile_error!` with no icon
   feature; value.rs tests lack restyle-before cases. DateField/TimeField: a press beside the segments of an
   unavailable field focuses the first segment (test).
+- **Reactive (T-094):** a tracked run (`RenderNode::track`) that writes twice behind a computed it read can lose later
+  writes, as effects did. Bind getters refuse such writes always, renders in debug builds only.
 
 ## Verify, then drop or file
 

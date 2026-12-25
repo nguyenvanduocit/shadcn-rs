@@ -166,8 +166,16 @@ Built as expected, with the differences in "As built" below.
 - **Hand-kept effect fields disappear.** An effect lives as long as the scope it was created in.
 - `reactive::graph()` and `Footprint`'s `Graph` count arena slots and free-list lengths, so a leak shows as a
   growing slot count.
-- **Known wrinkle:** an effect that writes its own dependency does not rerun at once (as in Vue). This is documented
-  on the API.
+- **An effect that writes what it read does not rerun for that write** (as in Vue). Its run ends by bringing what it
+  read up to date (`settle_reads`, D526), so its own writes are behind it: it hears every later write, also through a
+  computed whose sources its write changed, and another reader of the same signal does not run it again.
+  alien-signals does not do this ([research](../research-2026-12-25-t094.md)).
+- **A `watch` whose callback changed its source runs again** (Vue's `ALLOW_RECURSE`), whoever else reads it, up to the
+  recursion limit: it remembers the last value it was told, and callbacks leave work to their next call.
+- **A first run and a rerun follow one rule:** what an effect's writes wake runs once its run is over. Two effects that
+  feed each other settle as they are made; a pair that never settles is stopped and reported there.
+- **A queue entry already stale when `run` starts is skipped** if its slot holds no effect or render. A slot that changes
+  hands while `run` checks the effect, cleans up or runs it is open (#1205).
 
 ## As built
 
@@ -175,7 +183,9 @@ Built as expected, with the differences in "As built" below.
 `scope.rs`, `collection.rs`, `trace.rs` for the devtools, `tests.rs`), `crates/gui/src/sum_tree.rs`.
 
 - **A signal keeps its value from before its first write** since it was last checked, as alien-signals keeps
-  `currentValue` and `pendingValue`: a value written and written back within one batch wakes nothing. The seeded
+  `currentValue` and `pendingValue`: a value written and written back within one batch wakes nothing, unless something
+  between the two settles it: a read, or the first run of an effect made in the batch that wrote it (its run ends by
+  settling what it read). Then its other readers run once more, for the value they had. The seeded
   comparison with the oracle found this (seed 4, step 12, numbered from 1 then; `SEED=3` now); it has its own test.
 - **The flush goes on past a panicking effect** and raises the first panic again at its end. While a panic
   unwinds, no guard runs user code (a second panic would abort); queued effects and cleanups run at the next flush.

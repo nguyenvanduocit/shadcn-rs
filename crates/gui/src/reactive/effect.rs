@@ -12,6 +12,13 @@ use super::runtime::{self, Kind, NodeId, Run, flag};
 ///
 /// An effect made while another runs belongs to it: the owner runs first,
 /// and disposes the effects of its last run before it runs again.
+///
+/// One that writes what it read does not run again for that write. It runs
+/// for the next change after it. The computeds it read and changed compute
+/// once as its run ends. ([`watch`] does run again.)
+///
+/// The effects its writes wake run once its run is over, its first run
+/// included.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Effect {
     id: NodeId,
@@ -22,7 +29,12 @@ impl Effect {
     /// Run the function under the current owner and subscribe it to the values it reads.
     #[track_caller]
     pub fn new(f: impl Fn() + 'static) -> Self {
-        let created_at = Location::caller();
+        Self::make(Location::caller(), f, false)
+    }
+
+    /// [`Self::new`], and whether it runs again for its own writes, which
+    /// holds from its first run on.
+    fn make(created_at: &'static Location<'static>, f: impl Fn() + 'static, follows_own_writes: bool) -> Self {
         // A Shared init makes no effect, live or in a fork alike: its run
         // is code that reads state, and a fork never runs it, so allowed it
         // would differ between the two (ADR-0028, R4, F1 review 13).
@@ -46,7 +58,7 @@ impl Effect {
             f.run(|f| f());
         });
         // The rest is not per `f` (GUI-MONO 2a, D264).
-        Self::install(created_at, run)
+        Self::install(created_at, run, follows_own_writes)
     }
 
     /// The handle of an effect refused at once: made and disposed.
@@ -59,12 +71,15 @@ impl Effect {
 
     /// An effect running `run`, owned like any, run now or once the
     /// running work lets it.
-    fn install(created_at: &'static Location<'static>, run: Run) -> Self {
+    fn install(created_at: &'static Location<'static>, run: Run, follows_own_writes: bool) -> Self {
         let owned = crate::reactive::has_owner();
         // Making a handle: the arena's own bookkeeping
         // ([`crate::engine::allocating`]); its run below is checked. Not a
         // closure per `f` (GUI-MONO, D269).
         let id = runtime::make_node(Kind::Effect, flag::WATCHING, created_at, None, Some(run));
+        if follows_own_writes {
+            runtime::follow_own_writes(id);
+        }
         let effect = Self { id, created_at };
         // One no scope owns is its window's: disposed as it closes. With
         // none current it is the thread's own, which never closes.
@@ -96,19 +111,24 @@ impl Effect {
 
 /// Call `callback(new, old)` whenever `source` gives a value unequal to the
 /// last. `source` is tracked, `callback` is not; it is not called for the
-/// first value. Returns the effect, owned like any.
+/// first value. A `callback` that writes what `source` reads is called again
+/// if that changes its value. Returns the effect, owned like any.
 #[track_caller]
 pub fn watch<T: PartialEq + 'static>(
     source: impl Fn() -> T + 'static,
     callback: impl FnMut(&T, &T) + 'static,
 ) -> Effect {
-    let last: RefCell<Option<T>> = RefCell::new(None);
+    let last: RefCell<Option<Rc<T>>> = RefCell::new(None);
     let callback = RefCell::new(callback);
-    Effect::new(move || {
-        let new = source();
-        let old = last.borrow_mut().take();
+    let run = move || {
+        let new = Rc::new(source());
+        let old = last.borrow().clone();
+        let changed = old.as_ref().is_some_and(|old| *old != new);
+        // Before the callback, which may panic: the next call is told from
+        // this value on. After the comparison, whose panic keeps the old one.
+        *last.borrow_mut() = Some(Rc::clone(&new));
         if let Some(old) = &old
-            && *old != new
+            && changed
         {
             // `untracked` as a guard, not a closure per pair (GUI-MONO 2a).
             let _untracked = runtime::OwnerGuard::enter(None, false);
@@ -116,8 +136,8 @@ pub fn watch<T: PartialEq + 'static>(
                 cb(&new, old);
             }
         }
-        *last.borrow_mut() = Some(new);
-    })
+    };
+    Effect::make(Location::caller(), run, true)
 }
 
 /// Run `f` before the running effect or computed runs again or is disposed,

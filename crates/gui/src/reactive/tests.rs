@@ -726,8 +726,12 @@ fn two_effects_feeding_each_other_stop_at_the_recursion_limit() {
         y.set(x.get().saturating_add(1));
     });
     Effect::new(move || x.set(y.get().saturating_add(1)));
+    let made = runs.get();
     x.set(1000);
-    assert!(runs.get() <= 103, "stopped: {}", runs.get());
+    let ran = runs.get().saturating_sub(made);
+    eprintln!("runs: {made} as they were made, {ran} for the write");
+    assert!((100..=103).contains(&made), "stopped as they were made: ran {made}");
+    assert!((99..=103).contains(&ran), "stopped at the write: ran {ran}");
     // The graph still works afterwards.
     let seen = counter();
     let s = Rc::clone(&seen);
@@ -1137,16 +1141,14 @@ fn a_recovery_inside_a_computation_does_not_leave_its_reader_stale() {
     assert_eq!(r.get(), 2);
 }
 
-/// EPHYRA-FIX r2, C: a turn runs what is queued inside the run of the
-/// effect it ran. `b`'s read makes `c` fail, which wakes `a`; the turn runs
-/// `a` inside `b`'s run, and `a`'s read computes `c` cleanly again. `b`
-/// caught `c`'s panic and follows it, so it runs again once its own run is
-/// over (seeded generator, seed 5639 at 10000 graphs). Before, the in-run
+/// EPHYRA-FIX r2, C: a recovery inside a run wakes the effect running. `b`
+/// caught `c`'s panic and follows it, and `c` computes cleanly again while
+/// `b` still runs: `b` runs again once its own run is over (seeded generator, seed 5639 at 10000 graphs). Before, the in-run
 /// rule of `propagate` left `b` dirty and unqueued.
 #[test]
 fn an_effect_whose_caught_panic_recovers_during_its_run_runs_again() {
     let s = Signal::new(0_i32);
-    let fails = Rc::new(Cell::new(1_u32));
+    let fails = Rc::new(Cell::new(2_u32));
     let left = Rc::clone(&fails);
     let c = Computed::new(move || {
         let v = s.get();
@@ -1156,8 +1158,8 @@ fn an_effect_whose_caught_panic_recovers_during_its_run_runs_again() {
         }
         v
     });
-    // `a` writes what `c` reads after its first read: it is pending, not
-    // queued (its own write), until `c` fails.
+    // `a` writes what `c` reads after its first read: `c` fails as `a`'s run
+    // ends, then once more as `b` reads it.
     let wrote = Cell::new(false);
     let a_seen = Rc::new(RefCell::new(Vec::new()));
     let sa = Rc::clone(&a_seen);
@@ -1169,8 +1171,10 @@ fn an_effect_whose_caught_panic_recovers_during_its_run_runs_again() {
     });
     let b_seen = Rc::new(RefCell::new(Vec::new()));
     let sb = Rc::clone(&b_seen);
-    Effect::new(move || sb.borrow_mut().push(caught(|| c.get())));
-    assert_eq!(c.get(), 1);
+    Effect::new(move || {
+        sb.borrow_mut().push(caught(|| c.get()));
+        untracked(|| c.get());
+    });
     assert_eq!(*b_seen.borrow(), [None, Some(1)], "a saw {:?}", a_seen.borrow());
     assert_eq!(a_seen.borrow().last().copied(), Some(Some(1)));
 }
@@ -3280,4 +3284,747 @@ fn an_effect_run_inside_an_engine_commit_step_is_caught() {
         });
     }));
     assert_eq!(flushed.is_err(), cfg!(debug_assertions), "caught in a debug build");
+}
+
+// ── An effect hears what is written after a run that wrote what it read ──
+
+/// Run `write` as an effect that reads `c` first, then write each of
+/// `outside` from outside: how often the effect ran for each. Nothing but
+/// the effect reads `c`: a read from outside settles it, and hides a loss.
+fn heard(c: Computed<i32>, write: impl Fn() + 'static, outside: &[&dyn Fn()]) -> Vec<u32> {
+    let runs = counter();
+    let r = Rc::clone(&runs);
+    Effect::new(move || {
+        bump(&r);
+        c.get();
+        write();
+    });
+    outside
+        .iter()
+        .map(|w| {
+            let before = runs.get();
+            w();
+            runs.get().saturating_sub(before)
+        })
+        .collect()
+}
+
+#[test]
+fn an_effect_writing_twice_behind_a_computed_it_read_hears_the_next_writes() {
+    let s = Signal::new((0_i32, 0_i32));
+    let c = Computed::new(move || s.get().0);
+    let other = Signal::new(0_i32);
+    let write = move || {
+        other.get();
+        s.update(|v| v.1 = v.1.saturating_add(1));
+        s.update(|v| v.1 = v.1.saturating_add(1));
+    };
+    let next = move || s.update(|v| v.0 = v.0.saturating_add(1));
+    let ran = heard(c, write, &[&next, &next, &next, &next, &next, &|| other.set(1), &next]);
+    assert_eq!(ran, [1; 7]);
+}
+
+#[test]
+fn an_effect_writing_once_behind_a_diamond_it_read_hears_the_next_writes() {
+    let s = Signal::new((0_i32, 0_i32));
+    let left = Computed::new(move || s.get().0);
+    let right = Computed::new(move || s.get().0.saturating_mul(2));
+    let c = Computed::new(move || left.get().saturating_add(right.get()));
+    let write = move || s.update(|v| v.1 = v.1.saturating_add(1));
+    let next = move || s.update(|v| v.0 = v.0.saturating_add(1));
+    assert_eq!(heard(c, write, &[&next, &next, &next]), [1; 3]);
+}
+
+#[test]
+fn an_effect_writing_two_signals_behind_a_computed_hears_the_next_write_of_either() {
+    let a = Signal::new(0_i32);
+    let b = Signal::new(0_i32);
+    let sum = Computed::new(move || a.get().saturating_add(b.get()));
+    // One more computed between: every one on the way passes the write on.
+    let c = Computed::new(move || sum.get());
+    let write = move || {
+        a.update(|v| *v = v.saturating_add(10));
+        b.update(|v| *v = v.saturating_add(10));
+    };
+    assert_eq!(
+        heard(c, write, &[&|| a.set(1), &|| b.set(2), &|| a.set(3), &|| b.set(4)]),
+        [1; 4]
+    );
+}
+
+#[test]
+fn an_effect_hears_what_a_computed_reads_since_its_own_write() {
+    let show = Signal::new(false);
+    let a = Signal::new(0_i32);
+    let c = Computed::new(move || if show.get() { a.get() } else { -1 });
+    let write = move || show.set(true);
+    assert_eq!(heard(c, write, &[&|| a.set(1), &|| a.set(2), &|| a.set(3)]), [1; 3]);
+}
+
+#[test]
+fn an_effect_writing_what_it_read_runs_once_whoever_else_reads_it() {
+    for through in [false, true] {
+        let go = Signal::new(0_i32);
+        let n = Signal::new(0_i32);
+        let c = Computed::new(move || n.get());
+        let read = move || if through { c.get() } else { n.get() };
+        let runs = counter();
+        let r = Rc::clone(&runs);
+        Effect::new(move || {
+            bump(&r);
+            go.get();
+            n.set(read().saturating_add(1));
+        });
+        Effect::new(move || {
+            read();
+        });
+        go.set(1);
+        go.set(2);
+        assert_eq!((runs.get(), n.get_untracked()), (3, 3), "through a computed: {through}");
+    }
+}
+
+#[test]
+fn an_effect_stopped_at_the_limit_hears_the_next_writes() {
+    let x = Signal::new(0_i64);
+    let y = Signal::new(0_i64);
+    let on = Signal::new(false);
+    let c = Computed::new(move || x.get());
+    // Read after `c`: still pending as `c` shows the change and the limit
+    // stops the effect.
+    let z = Signal::new(0_i64);
+    let later = Computed::new(move || z.get());
+    let runs = counter();
+    let r = Rc::clone(&runs);
+    Effect::new(move || {
+        bump(&r);
+        let v = c.get().max(later.get());
+        if on.get_untracked() {
+            y.set(v.saturating_add(1));
+        }
+    });
+    Effect::new(move || {
+        let v = y.get();
+        if on.get_untracked() {
+            x.set(v.saturating_add(1));
+            z.set(v.saturating_add(1));
+            z.set(v.saturating_add(2));
+        }
+    });
+    on.set(true);
+    x.set(1000);
+    on.set(false);
+    for v in 1..4 {
+        let before = runs.get();
+        z.set(v);
+        assert_eq!(runs.get(), before.saturating_add(1), "write {v}");
+    }
+}
+
+#[test]
+fn an_effect_that_panicked_after_writing_behind_a_computed_hears_the_next_write() {
+    let s = Signal::new((0_i32, 0_i32));
+    let c = Computed::new(move || s.get().0);
+    let runs = counter();
+    let r = Rc::clone(&runs);
+    Effect::new(move || {
+        bump(&r);
+        let v = c.get();
+        s.update(|v| v.1 = v.1.saturating_add(1));
+        s.update(|v| v.1 = v.1.saturating_add(1));
+        assert!(v != 1, "at one");
+    });
+    let next = || s.update(|v| v.0 = v.0.saturating_add(1));
+    assert!(caught(next).is_none(), "the writer sees the effect's panic");
+    next();
+    next();
+    assert_eq!(runs.get(), 4);
+}
+
+#[test]
+fn an_effects_own_writes_visit_each_computed_behind_it_once() {
+    // Sixty diamonds on end: 2^60 ways from the signal to the effect.
+    let s = Signal::new((0_i32, 0_i32));
+    let mut c = Computed::new(move || s.get().0);
+    for _ in 0..60 {
+        let below = c;
+        let left = Computed::new(move || below.get());
+        let right = Computed::new(move || below.get());
+        c = Computed::new(move || left.get().max(right.get()));
+    }
+    let write = move || {
+        s.update(|v| v.1 = v.1.saturating_add(1));
+        s.update(|v| v.1 = v.1.saturating_add(1));
+    };
+    let next = move || s.update(|v| v.0 = v.0.saturating_add(1));
+    assert_eq!(heard(c, write, &[&next, &next]), [1; 2]);
+}
+
+/// EPHYRA-FIX r2, C, with the recovery in another effect: `b` writes `k`,
+/// and `a`, which follows `k`, computes `c` cleanly again once `b`'s run is
+/// over. `b` caught `c`'s panic and follows it, so it runs again.
+#[test]
+fn an_effect_whose_caught_panic_another_effect_recovers_runs_again() {
+    let fails = Rc::new(Cell::new(1_u32));
+    let left = Rc::clone(&fails);
+    let c = Computed::new(move || {
+        if left.get() > 0 {
+            left.set(left.get().saturating_sub(1));
+            panic!("seeded app panic");
+        }
+        1
+    });
+    let k = Signal::new(0_i32);
+    let a_seen = Rc::new(RefCell::new(Vec::new()));
+    let sa = Rc::clone(&a_seen);
+    Effect::new(move || {
+        if k.get() > 0 {
+            sa.borrow_mut().push(caught(|| c.get()));
+        }
+    });
+    let b_seen = Rc::new(RefCell::new(Vec::new()));
+    let sb = Rc::clone(&b_seen);
+    Effect::new(move || {
+        sb.borrow_mut().push(caught(|| c.get()));
+        k.set(1);
+    });
+    assert_eq!(*b_seen.borrow(), [None, Some(1)], "a saw {:?}", a_seen.borrow());
+    assert_eq!(*a_seen.borrow(), [Some(1)]);
+}
+
+#[test]
+fn a_watch_that_clamps_its_source_clamps_every_time() {
+    for reader in [false, true] {
+        let v = Signal::new(5_i32);
+        let heard = Rc::new(RefCell::new(Vec::new()));
+        let h = Rc::clone(&heard);
+        watch(
+            move || v.get(),
+            move |new, old| {
+                h.borrow_mut().push((*new, *old));
+                v.set((*new).min(10));
+            },
+        );
+        if reader {
+            Effect::new(move || {
+                v.get();
+            });
+        }
+        v.set(15);
+        v.set(15);
+        assert_eq!(
+            *heard.borrow(),
+            [(15, 5), (10, 15), (15, 10), (10, 15)],
+            "reader: {reader}"
+        );
+        assert_eq!(v.get_untracked(), 10, "reader: {reader}");
+    }
+}
+
+/// The carousel's shape: the callback writes the second half of its source,
+/// and leaves the move to its next call.
+#[test]
+fn a_watch_that_leaves_work_to_its_next_call_gets_that_call() {
+    for reader in [false, true] {
+        let index = Signal::new(3_i32);
+        let lap = Signal::new(0_i32);
+        let moves = Rc::new(RefCell::new(Vec::new()));
+        let m = Rc::clone(&moves);
+        watch(
+            move || (index.get(), lap.get()),
+            move |&(i, l), _| {
+                let want = i32::from(i == 0);
+                if want == l {
+                    m.borrow_mut().push((i, l));
+                } else {
+                    lap.set(want);
+                }
+            },
+        );
+        if reader {
+            Effect::new(move || {
+                lap.get();
+            });
+        }
+        index.set(0);
+        assert_eq!(*moves.borrow(), [(0, 1)], "reader: {reader}");
+    }
+}
+
+#[test]
+fn an_effect_hears_what_another_answers_to_its_first_run() {
+    let x = Signal::new(0_i32);
+    let y = Signal::new(0_i32);
+    Effect::new(move || x.set(y.get().saturating_add(1)));
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let s = Rc::clone(&seen);
+    Effect::new(move || {
+        s.borrow_mut().push(x.get());
+        y.set(10);
+    });
+    assert_eq!(*seen.borrow(), [1, 11]);
+}
+
+#[test]
+fn two_effects_feeding_each_other_settle_as_they_are_made() {
+    let x = Signal::new(0_i32);
+    let y = Signal::new(0_i32);
+    let runs = counter();
+    let (r, q) = (Rc::clone(&runs), Rc::clone(&runs));
+    Effect::new(move || {
+        bump(&r);
+        y.set(x.get().saturating_add(1).min(5));
+    });
+    Effect::new(move || {
+        bump(&q);
+        x.set(y.get().saturating_add(1).min(5));
+    });
+    assert!(runs.get() <= 8, "ran {}", runs.get());
+    assert_eq!((x.get_untracked(), y.get_untracked()), (5, 5));
+}
+
+/// A slot is taken by what is made next: what an effect disposed by its own
+/// run left to do is not done to the computed made there.
+#[test]
+fn an_effect_disposed_by_its_own_run_settles_nothing_of_what_takes_its_slot() {
+    let go = Signal::new(false);
+    let source = Signal::new(0_i32);
+    let me = Rc::new(Cell::new(None::<Effect>));
+    let made = Rc::new(Cell::new(None::<Computed<i32>>));
+    let (m, out) = (Rc::clone(&me), Rc::clone(&made));
+    me.set(Some(Effect::new(move || {
+        if go.get() {
+            m.get().unwrap().dispose();
+            let c = Computed::new(move || source.get());
+            assert_eq!(c.get_untracked(), 0);
+            source.set(1);
+            out.set(Some(c));
+        }
+    })));
+    go.set(true);
+    assert_eq!(made.get().unwrap().get(), 1);
+}
+
+#[test]
+fn settling_skips_what_took_the_slot_of_a_dep_disposed_meanwhile() {
+    let go = Signal::new(false);
+    let later = Signal::new(0_i32);
+    let calls = counter();
+    let count = Rc::clone(&calls);
+    let first = Computed::new(move || {
+        if go.get() {
+            let local = Signal::new(0_i32);
+            later.dispose();
+            let r = Rc::clone(&count);
+            let replacement = Computed::new(move || {
+                bump(&r);
+                local.get()
+            });
+            replacement.get_untracked();
+            local.set(1);
+        }
+    });
+    Effect::new(move || {
+        first.get();
+        later.get();
+        go.set(true);
+        later.set(1);
+    });
+    assert_eq!(calls.get(), 1);
+}
+
+#[test]
+fn an_effect_queued_and_disposed_does_not_run_as_the_computed_in_its_slot() {
+    let wake = Signal::new(false);
+    let value = Signal::new(0_u32);
+    let old = Effect::new(move || {
+        wake.get();
+    });
+    let seen = counter();
+    let s = Rc::clone(&seen);
+    Effect::new(move || {
+        wake.set(true);
+        old.dispose();
+        let c = Computed::new(move || value.get());
+        let s = Rc::clone(&s);
+        Effect::new(move || s.set(c.get()));
+    });
+    value.set(7);
+    assert_eq!(seen.get(), 7);
+}
+
+#[test]
+fn a_watch_follows_what_its_callback_writes_as_it_is_made() {
+    let first = Cell::new(true);
+    let c = Computed::new(move || {
+        assert!(!first.replace(false), "once");
+        1
+    });
+    let v = Signal::new(5_i32);
+    // The watch's first read recovers `c`, which wakes this one.
+    Effect::new(move || {
+        if caught(|| c.get()).is_some() {
+            v.set(15);
+        }
+    });
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let s = Rc::clone(&seen);
+    watch(
+        move || {
+            c.get();
+            v.get()
+        },
+        move |new, old| {
+            s.borrow_mut().push((*new, *old));
+            v.set((*new).min(10));
+        },
+    );
+    assert_eq!(*seen.borrow(), [(15, 5), (10, 15)]);
+    v.set(15);
+    assert_eq!(v.get_untracked(), 10);
+}
+
+#[test]
+fn a_cleanup_that_panics_as_a_first_run_settles_reaches_the_caller() {
+    let x = Signal::new(0_i32);
+    let runs = counter();
+    let r = Rc::clone(&runs);
+    let c = Computed::new(move || {
+        let v = x.get();
+        if v == 0 {
+            on_cleanup(|| panic!("cleanup"));
+        }
+        v
+    });
+    let made = caught(|| {
+        Effect::new(move || {
+            bump(&r);
+            if c.get() == 0 {
+                x.set(1);
+            }
+        })
+    });
+    x.set(2);
+    assert_eq!((made.is_none(), runs.get()), (true, 2));
+}
+
+/// Outside a turn, the panic of a first run goes on from `Effect::new`;
+/// inside one the turn keeps it, and the code that made the effect goes on.
+#[test]
+fn a_panic_of_a_first_run_goes_to_the_turn_or_with_none_to_the_caller() {
+    assert!(caught(|| Effect::new(|| panic!("first run"))).is_none());
+    let went_on = Rc::new(Cell::new(false));
+    let w = Rc::clone(&went_on);
+    let turn = caught(|| {
+        crate::engine::in_turn(|_| {
+            Effect::new(|| panic!("first run"));
+            w.set(true);
+        })
+    });
+    assert_eq!((turn.is_none(), went_on.get()), (true, true));
+}
+
+#[test]
+fn a_watch_whose_callback_panicked_is_told_the_next_change() {
+    let v = Signal::new(0_i32);
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let s = Rc::clone(&seen);
+    watch(
+        move || v.get(),
+        move |new, old| {
+            s.borrow_mut().push((*new, *old));
+            if *new == 1 {
+                v.set(2);
+                panic!("after writing");
+            }
+        },
+    );
+    assert!(caught(|| v.set(1)).is_none());
+    assert_eq!(*seen.borrow(), [(1, 0), (2, 1)]);
+}
+
+#[test]
+fn a_watch_whose_comparison_panicked_keeps_the_last_value() {
+    struct Fused(i32, Rc<Cell<bool>>);
+    impl PartialEq for Fused {
+        fn eq(&self, other: &Self) -> bool {
+            assert!(!self.1.get(), "compared");
+            self.0 == other.0
+        }
+    }
+    let v = Signal::new(0_i32);
+    let blown = Rc::new(Cell::new(false));
+    let b = Rc::clone(&blown);
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let s = Rc::clone(&seen);
+    watch(
+        move || Fused(v.get(), Rc::clone(&b)),
+        move |new, old| s.borrow_mut().push((new.0, old.0)),
+    );
+    blown.set(true);
+    assert!(caught(|| v.set(1)).is_none());
+    blown.set(false);
+    v.set(2);
+    assert_eq!(*seen.borrow(), [(2, 0)]);
+}
+
+#[test]
+fn seeded_answers_and_clamps_are_heard_from_the_first_run_on() {
+    crate::testing::run_seeded(GRAPHS, &[], seeded_answers);
+}
+
+/// What [`seeded_own_writes`] leaves out: an effect that writes what another
+/// reads (`asker` reads `x` and writes `y`, `answerer` reads `y` and writes
+/// `x`), from their first runs on, and a watch that clamps its source.
+///
+/// The referee keeps the values by arithmetic alone and reads the live graph
+/// only once the last step is judged (a read settles it, and hides a loss).
+fn seeded_answers(seed: u64) {
+    let mut rng = Rng(seed.wrapping_add(1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+    let small = |rng: &mut Rng, n: usize| i64::try_from(rng.below(n)).unwrap();
+    let ask = |s: i64| s.rem_euclid(4);
+    let answer = |y: i64| y.wrapping_mul(3).wrapping_add(1);
+    let scope = Scope::new();
+    let (s, x, y, level) = scope.run(|| {
+        (
+            Signal::new(small(&mut rng, 10)),
+            Signal::new(0_i64),
+            Signal::new(0_i64),
+            Signal::new(0_i64),
+        )
+    });
+    // Each reads the other's signal through none or a few computeds.
+    let through = |rng: &mut Rng, from: Signal<i64>| {
+        let mut read: Rc<dyn Fn() -> i64> = Rc::new(move || from.get());
+        for _ in 0..rng.below(3) {
+            let below = Rc::clone(&read);
+            let c = scope.run(|| Computed::new(move || below()));
+            read = Rc::new(move || c.get());
+        }
+        read
+    };
+    let (read_x, read_y) = (through(&mut rng, x), through(&mut rng, y));
+    let saw = Rc::new(Cell::new(-1_i64));
+    let runs = counter();
+    let asker = {
+        let (saw, runs) = (Rc::clone(&saw), Rc::clone(&runs));
+        move || {
+            bump(&runs);
+            saw.set(read_x());
+            y.set(ask(s.get()));
+        }
+    };
+    let answerer = move || x.set(answer(read_y()));
+    let make = |first: bool| {
+        if first {
+            Effect::new(answerer);
+            Effect::new(asker);
+        } else {
+            Effect::new(asker);
+            Effect::new(answerer);
+        }
+    };
+    let (first, batched, readers) = (rng.below(2) == 0, rng.below(3) == 0, rng.below(2) == 0);
+    let heard = Rc::new(Cell::new(0_i64));
+    scope.run(|| {
+        if batched {
+            batch(|| make(first))
+        } else {
+            make(first)
+        }
+        let h = Rc::clone(&heard);
+        watch(
+            move || level.get(),
+            move |new, _| {
+                h.set(*new);
+                level.set((*new).min(5));
+            },
+        );
+        if readers {
+            Effect::new(move || {
+                let _ = (x.get(), level.get());
+            });
+        }
+    });
+    let mut now_y = ask(s.get_untracked());
+    let mut now_x = answer(now_y);
+    let mut now_level = 0;
+    assert_eq!(saw.get(), now_x, "seed {seed}: as they were made");
+    for step in 0..30 {
+        let before = runs.get();
+        match rng.below(3) {
+            0 => {
+                let v = small(&mut rng, 10);
+                s.set(v);
+                if ask(v) != now_y {
+                    now_y = ask(v);
+                    now_x = answer(now_y);
+                }
+            }
+            1 => {
+                now_x = small(&mut rng, 10);
+                x.set(now_x);
+            }
+            _ => {
+                let v = small(&mut rng, 10);
+                level.set(v);
+                now_level = v.min(5);
+            }
+        }
+        assert_eq!(saw.get(), now_x, "seed {seed} step {step}: the asker's view");
+        assert_eq!(heard.get(), now_level, "seed {seed} step {step}: the watch's last call");
+        let ran = runs.get().saturating_sub(before);
+        assert!(ran <= 3, "seed {seed} step {step}: the asker ran {ran} times");
+    }
+    assert_eq!(
+        (x.get_untracked(), level.get_untracked()),
+        (now_x, now_level),
+        "seed {seed}"
+    );
+    scope.dispose();
+}
+
+/// An effect of [`seeded_own_writes`]: it reads `spec`, then writes the
+/// signals `own` as `writes` says.
+struct Writer {
+    spec: Spec,
+    own: [usize; 2],
+    writes: usize,
+    forced: bool,
+}
+
+/// What a [`Writer`] read in its last run: each node, the value it saw, and
+/// the value its own writes left it with as the run ended.
+type View = Vec<(usize, i64, i64)>;
+
+#[test]
+fn seeded_effects_that_write_what_they_read_hear_every_later_write() {
+    crate::testing::run_seeded(GRAPHS, &[], seeded_own_writes);
+}
+
+/// Effects that write behind what they read, in layers: each writes two
+/// signals of its own, which it, the computeds made after them and the
+/// effects after it read, so no two feed each other.
+///
+/// The referee recomputes every node from a copy of the signals and never
+/// reads the live graph (a read settles a computed, and hides the loss).
+/// After a step, each node an effect read is as that effect's last run left
+/// it: any change since, back to what it saw included, is a run of it.
+fn seeded_own_writes(seed: u64) {
+    let mut rng = Rng(seed.wrapping_add(1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+    let scope = Scope::new();
+    let small = |rng: &mut Rng, n: usize| i64::try_from(rng.below(n)).unwrap();
+    // A signal's value now, or a computed's spec.
+    let model: Rc<RefCell<Vec<Result<i64, Spec>>>> = Rc::default();
+    let nodes: Rc<RefCell<Vec<Node>>> = Rc::default();
+    let views: Rc<RefCell<Vec<View>>> = Rc::default();
+    let runs: Rc<RefCell<Vec<u32>>> = Rc::default();
+    let oracle = |model: &[Result<i64, Spec>]| -> Vec<i64> {
+        let mut all = Vec::new();
+        for node in model {
+            let v = match node {
+                Ok(v) => *v,
+                Err(spec) => eval(spec, &|i| all[i]),
+            };
+            all.push(v);
+        }
+        all
+    };
+    let signal = |v: i64| {
+        nodes.borrow_mut().push(Node::Signal(scope.run(|| Signal::new(v))));
+        model.borrow_mut().push(Ok(v));
+        nodes.borrow().len().saturating_sub(1)
+    };
+    let mut signals: Vec<usize> = (0..2).map(|_| signal(small(&mut rng, 10))).collect();
+    for e in 0..3_usize {
+        let own = [signal(small(&mut rng, 10)), signal(small(&mut rng, 10))];
+        signals.extend(own);
+        for _ in 0..1_usize.saturating_add(rng.below(6)) {
+            let below = nodes.borrow().len();
+            // Near the end of the list, so that they stack up behind it.
+            let near = |rng: &mut Rng| below.saturating_sub(1_usize.saturating_add(rng.below(below.min(5))));
+            let spec = Spec {
+                deps: [near(&mut rng), near(&mut rng), near(&mut rng)],
+                modulo: 3_i64.saturating_add(small(&mut rng, 5)),
+            };
+            let (all, sp) = (Rc::clone(&nodes), spec.clone());
+            let c = scope.run(|| {
+                Computed::new(move || {
+                    let nodes: Vec<Node> = all.borrow().clone();
+                    eval(&sp, &|i| nodes[i].get())
+                })
+            });
+            nodes.borrow_mut().push(Node::Computed(c));
+            model.borrow_mut().push(Err(spec));
+        }
+        let total = nodes.borrow().len();
+        let last = |rng: &mut Rng| total.saturating_sub(1_usize.saturating_add(rng.below(3)));
+        let w = Writer {
+            spec: Spec {
+                deps: [last(&mut rng), last(&mut rng), rng.below(total)],
+                modulo: 10,
+            },
+            own,
+            writes: rng.below(4),
+            forced: rng.below(2) == 0,
+        };
+        views.borrow_mut().push(View::new());
+        runs.borrow_mut().push(0);
+        let (all, model, views) = (Rc::clone(&nodes), Rc::clone(&model), Rc::clone(&views));
+        let runs = Rc::clone(&runs);
+        scope.run(|| {
+            Effect::new(move || {
+                bump_vec(&runs, e);
+                let nodes: Vec<Node> = all.borrow().clone();
+                let read: RefCell<Vec<(usize, i64)>> = RefCell::default();
+                let got = eval(&w.spec, &|i| {
+                    let v = nodes[i].get();
+                    read.borrow_mut().push((i, v));
+                    v
+                });
+                for k in 0..w.writes {
+                    let i = w.own[k % 2];
+                    let v = got.wrapping_add(i64::try_from(k).unwrap()).rem_euclid(10);
+                    model.borrow_mut()[i] = Ok(v);
+                    if let Node::Signal(s) = nodes[i] {
+                        if w.forced { s.update(|x| *x = v) } else { s.set(v) }
+                    }
+                }
+                let now = oracle(&model.borrow());
+                views.borrow_mut()[e] = read.into_inner().into_iter().map(|(i, v)| (i, v, now[i])).collect();
+            });
+        });
+    }
+    for step in 0..40 {
+        let live: Vec<Node> = nodes.borrow().clone();
+        runs.borrow_mut().fill(0);
+        batch(|| {
+            for _ in 0..1_usize.saturating_add(rng.below(2)) {
+                let i = signals[rng.below(signals.len())];
+                let v = small(&mut rng, 10);
+                model.borrow_mut()[i] = Ok(v);
+                if let Node::Signal(s) = live[i] {
+                    s.set(v);
+                }
+            }
+        });
+        // One run for the step, and one more for each run before it of an
+        // effect that writes what it reads: 1, 2, 4.
+        for (ran, most) in runs.borrow().iter().zip([1, 2, 4]) {
+            assert!(
+                *ran <= most,
+                "seed {seed} step {step}: an effect ran {ran} times, {most} at most"
+            );
+        }
+        let now = oracle(&model.borrow());
+        for (e, view) in views.borrow().iter().enumerate() {
+            for (i, saw, left) in view {
+                assert_eq!(
+                    now[*i], *left,
+                    "seed {seed} step {step}: effect {e} saw {saw} of node {i}, and its own writes left {left}"
+                );
+            }
+        }
+    }
+    scope.dispose();
 }

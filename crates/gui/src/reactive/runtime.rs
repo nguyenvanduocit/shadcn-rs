@@ -238,6 +238,10 @@ pub(crate) struct Node {
     /// check (ADR-0013).
     read_frame: u32,
     read_phases: u8,
+    /// An effect that runs again when a run of it changed what it read (a
+    /// watch, whose callback may write its source; Vue's `ALLOW_RECURSE`),
+    /// at most up to the recursion limit.
+    follows_own_writes: bool,
     /// The render ([`Runtime::rendering`]) it was made in, `0` for none: a
     /// render may write what it made itself, and nothing else.
     born_in: u64,
@@ -269,6 +273,7 @@ impl Node {
             flush_runs: 0,
             read_frame: 0,
             read_phases: 0,
+            follows_own_writes: false,
             born_in: 0,
         }
     }
@@ -313,6 +318,7 @@ impl Node {
             flush_runs: self.flush_runs,
             read_frame: self.read_frame,
             read_phases: self.read_phases,
+            follows_own_writes: self.follows_own_writes,
             born_in: self.born_in,
         }
     }
@@ -2349,18 +2355,20 @@ impl Drop for RunGuard {
                 rt.purge_deps(self.node);
             }
             // A recovery reached this effect or render while it ran: what it
-            // read failed and computes again. A turn runs its queued effects
-            // inside the run of the effect it ran (`dispatch_own`'s
-            // checkpoint), and one of them can recover a computed this run
-            // read and caught the panic of; the in-run rule of `propagate`
+            // read failed and computes again. A later read of this run, or an
+            // effect run inside it (a thaw flushes at once), can recover a
+            // computed it read and caught the panic of; the in-run rule of `propagate`
             // (alien-signals: a run is not woken by what it set off) left it
             // dirty and unqueued. It is queued now that its run is over, and
             // `run`'s own check says whether it runs. Each such wake needs a
             // computed that failed and computed cleanly since the run began
             // (seeded generator, seed 5639 of 10000).
+            // A watch whose callback changed its source runs again the same
+            // way: [`settle_reads`] left it dirty.
+            let follows = rt.node(self.node).is_some_and(|n| n.follows_own_writes);
             let woken = self.effect
                 && alive
-                && rt.recoveries != self.recoveries_at
+                && (follows || rt.recoveries != self.recoveries_at)
                 && f & flag::WATCHING != 0
                 && f & (flag::DIRTY | flag::PENDING) != 0;
             if woken {
@@ -2471,7 +2479,7 @@ impl Drop for RunBatch {
 
 /// Run effect `i`'s body, tracking what it reads.
 fn run_effect_body(i: usize) {
-    let Some((run, guard)) = with(|rt| {
+    let Some((id, run, guard)) = with(|rt| {
         let id = rt.id_of(i)?;
         let run = rt.node(i)?.run.clone()?;
         let mut why = (crate::profile::site::Site::ROOT, crate::profile::Cause::UNKNOWN);
@@ -2496,15 +2504,112 @@ fn run_effect_body(i: usize) {
         if let Some(trace) = &mut rt.trace {
             trace.effect_runs = trace.effect_runs.saturating_add(1);
         }
-        Some((run, guard))
+        Some((id, run, guard))
     }) else {
         return;
     };
+    let since = guard.recoveries_at;
     let _guard = guard;
     // User code: its run goes through the gate in its window, in a turn
     // (`Effect::new`'s `Here::run`), so a turn goes on past its panic by
     // every path that runs it (ADR-0015, the turn rule).
-    run();
+    let out = crate::engine::attempt(|| run());
+    // Its writes end with it, a run that panicked included.
+    settle_reads(id, since);
+    if let Err(failure) = out {
+        failure.go_on();
+    }
+}
+
+/// Bring what effect `id` read up to date with no run of it to come: at the
+/// end of a run that wrote what it read, and as the recursion limit stops it.
+///
+/// A run is not woken by its own writes, so nothing else would settle what
+/// they marked, and the effect would lose later writes for good (T-094):
+/// - a computed left pending stops the next write there, its readers
+///   presumed told ([`Runtime::propagate`]). `RECURSED` lets one write
+///   through (alien-signals #112), but a second write of the run, or a
+///   second way to the computed (a diamond), spends it;
+/// - a computed that would now read something else is not linked to it.
+///
+/// It would also run again once another reader settled them, up to the
+/// limit. Settled here, its own writes are behind it. Two things still wake
+/// it ([`RunGuard`]): a recovery, one `since` its run began
+/// ([`Runtime::recoveries`]) or one made here, and, for a watch
+/// ([`Node::follows_own_writes`]), a write of its own that changed what it
+/// read.
+///
+/// By id, the effect and what it read: its run, or a getter run here, may
+/// dispose any of them, and what is made next takes the slot.
+fn settle_reads(id: NodeId, since: u32) {
+    let Some(mut unsettled) = with(|rt| {
+        let n = rt.live(id)?;
+        if n.flags & (flag::DIRTY | flag::PENDING) == 0 {
+            return None;
+        }
+        // The last read first: they are taken from the end.
+        let mut unsettled: smallvec::SmallVec<[NodeId; 4]> = smallvec::SmallVec::new();
+        let mut link = n.deps_tail;
+        while link != NONE {
+            let Link { dep, prev_dep, .. } = rt.l(link);
+            if let Some(dep) = rt.id_of(dep).filter(|&dep| is_unsettled(rt, dep)) {
+                unsettled.push(dep);
+            }
+            link = prev_dep;
+        }
+        Some(unsettled)
+    }) else {
+        return;
+    };
+    // What a recovery queues runs once all are settled.
+    let _batch = RunBatch::new();
+    while let Some(dep) = unsettled.pop() {
+        // One settled with one before it, or gone with it, is skipped.
+        if with(|rt| is_unsettled(rt, dep)) {
+            settle_dep(dep);
+        }
+    }
+    with(|rt| {
+        let Some(n) = rt.live(id) else { return };
+        let f = n.flags;
+        let follows = f & flag::DIRTY != 0 && n.follows_own_writes;
+        if !follows && rt.recoveries == since {
+            rt.set_flags(id.index, f & !(flag::DIRTY | flag::PENDING | flag::RECURSED));
+            rt.forget_mark(id.index);
+        }
+    });
+}
+
+/// Whether `id` is a signal written since it was last checked, or a computed
+/// something it read may have changed.
+fn is_unsettled(rt: &Runtime, id: NodeId) -> bool {
+    rt.live(id)
+        .is_some_and(|n| n.flags & flag::MUTABLE != 0 && n.flags & (flag::DIRTY | flag::PENDING) != 0)
+}
+
+/// Bring live `id` up to date with no reader, as a check does: a panic of its
+/// getter or its `PartialEq` is dropped, and the next read has it again
+/// ([`update_in_check`]).
+fn settle_dep(id: NodeId) {
+    let i = id.index;
+    let changed = with(|rt| rt.flags(i) & flag::DIRTY != 0) || check_dirty_of(i);
+    // The check ran getters, which may have disposed it.
+    if with(|rt| rt.live(id).is_none()) {
+        return;
+    }
+    if !changed {
+        with(|rt| {
+            let f = rt.flags(i);
+            rt.set_flags(i, f & !flag::PENDING);
+        });
+    } else if update_in_check(i) {
+        with(|rt| {
+            let subs = rt.live(id).map_or(NONE, |n| n.subs);
+            if subs != NONE {
+                rt.shallow_propagate(subs);
+            }
+        });
+    }
 }
 
 /// The enclosing write restriction, restored on return or unwind.
@@ -2803,13 +2908,40 @@ impl Runtime {
     }
 }
 
-/// The first run of a new effect.
+/// The first run of a new effect. What its writes wake runs once it is
+/// over, as in a rerun, where the flush reaches it after: run inside it, an
+/// effect's answer to what it wrote would be taken for its own write, and
+/// it would keep the value from before (T-094). A panic of it goes on once
+/// they ran, as in a flush, and all of it is one turn, as a flush is: what
+/// its run settles may run a cleanup, whose panic goes to the turn.
 pub(crate) fn first_run(i: usize) {
-    run_effect_body(i);
+    crate::engine::in_turn(|_| {
+        let hold = BatchGuard::new();
+        let mut all = crate::engine::Gather::new();
+        all.run(|| run_effect_body(i));
+        all.run(|| drop(hold));
+        all.finish();
+    });
+}
+
+/// Effect `id`, not run yet, runs again when a run of it changed what it
+/// read ([`Node::follows_own_writes`]).
+pub(crate) fn follow_own_writes(id: NodeId) {
+    with(|rt| {
+        if let Some(n) = rt.live_mut(id) {
+            n.follows_own_writes = true;
+        }
+    });
 }
 
 /// `run(e)` of alien-signals: run the effect when one of its deps changed.
 fn run(i: usize) {
+    // The queue names slots. One queued and disposed before the flush left
+    // its slot, and a computed made there since is no effect to run.
+    let runs = |n: &Node| n.alive && matches!(n.kind, Kind::Effect | Kind::Render);
+    if !with(|rt| rt.node(i).is_some_and(runs)) {
+        return;
+    }
     // Held by the gate (ADR-0036: frozen, or an effect under a pending
     // control node): it waits in `held`, its flags as they are; one
     // branch when nothing is frozen or pending.
@@ -2844,17 +2976,18 @@ fn run(i: usize) {
     if dirty {
         let go = with(|rt| {
             if !rt.may_run(i) {
-                let f = rt.flags(i);
-                rt.set_flags(i, (f & !(flag::DIRTY | flag::PENDING)) | flag::WATCHING);
-                rt.forget_mark(i);
                 return false;
             }
             rt.before_rerun(i);
             true
         });
+        if !go {
+            stop(i);
+            return;
+        }
         settle();
         // A cleanup may have disposed the effect.
-        if go && with(|rt| rt.node(i).is_some_and(|n| n.alive && n.flags != flag::NONE)) {
+        if with(|rt| rt.node(i).is_some_and(|n| n.alive && n.flags != flag::NONE)) {
             run_effect_body(i);
         }
     } else {
@@ -2870,6 +3003,21 @@ fn run(i: usize) {
             rt.forget_mark(i);
         });
     }
+}
+
+/// Effect `i` ran too often in this update ([`Runtime::may_run`]): it is
+/// let go, and hears the next one.
+fn stop(i: usize) {
+    let Some((id, since)) = with(|rt| Some((rt.id_of(i)?, rt.recoveries))) else {
+        return;
+    };
+    settle_reads(id, since);
+    with(|rt| {
+        // A getter run just now may have disposed it.
+        let Some(f) = rt.live(id).map(|n| n.flags) else { return };
+        rt.set_flags(i, (f & !(flag::DIRTY | flag::PENDING)) | flag::WATCHING);
+        rt.forget_mark(i);
+    });
 }
 
 /// Whether a dep of pending node `i` changed, recomputing computeds on the way.

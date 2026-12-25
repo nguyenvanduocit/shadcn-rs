@@ -3271,13 +3271,12 @@ mod callback_identity {
                 let _ = pong.with(|c| c.call(()));
                 ping.set(Callback::new(|()| ()));
             });
+            let made = runs.get();
             ping.set(Callback::new(|()| ()));
-            let limit = 100;
-            assert!(
-                runs.get() >= limit && runs.get() <= limit.saturating_add(3),
-                "stopped at the recursion limit: ran {}",
-                runs.get()
-            );
+            let ran = runs.get().saturating_sub(made);
+            eprintln!("runs: {made} as they were made, {ran} for the write");
+            assert!((100..=103).contains(&made), "stopped as they were made: ran {made}");
+            assert!((99..=103).contains(&ran), "stopped at the write: ran {ran}");
             let other = Signal::new(0_u8);
             let seen = Rc::new(Cell::new(0_u8));
             let s = Rc::clone(&seen);

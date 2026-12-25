@@ -2428,6 +2428,10 @@ fn a_tags_input_adds_by_one_rule() {
     typed(&mut s, "cherry,");
     assert_eq!(tags.get_untracked(), ["apple", "banana", "cherry"]);
     assert_eq!(text_of(input.field()), "");
+    // Nor is one typed right after it, on its own.
+    typed(&mut s, ",");
+    assert_eq!(tags.get_untracked(), ["apple", "banana", "cherry"]);
+    assert_eq!(text_of(input.field()), "");
 }
 
 /// An arrow key moving the caret in a field: what watches the field's

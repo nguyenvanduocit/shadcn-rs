@@ -1170,6 +1170,61 @@ mod tests {
         );
     }
 
+    /// The rows mounted again have a height from the start: what their first
+    /// data run edits is taken as any later edit is.
+    #[test]
+    fn a_reply_that_comes_as_the_viewport_is_replaced_lands_as_any_other() {
+        let after_a_reply = |replaced: bool| {
+            let msgs = Signal::new(thread_of(100));
+            let which = Signal::new(false);
+            #[expect(clippy::disallowed_types, reason = "test-local state read back by the fixture")]
+            let got: Rc<RefCell<Option<MessageScroller>>> = Rc::default();
+            let into = Rc::clone(&got);
+            let mut s = Scenario::measuring(
+                move || {
+                    let into = Rc::clone(&into);
+                    div()
+                        .width(400.0)
+                        .height(HEIGHT)
+                        .child(message_scroller_provider(
+                            MessageScrollerProps::default().auto_scroll(true),
+                            move |s| {
+                                *into.borrow_mut() = Some(s.clone());
+                                let state = s.clone();
+                                message_scroller().child(gui::component::dynamic_view(
+                                    move || which.get(),
+                                    move |_| test_viewport(&state, msgs),
+                                ))
+                            },
+                        ))
+                        .into_element()
+                },
+                WIDTH,
+                600,
+                1.0,
+            )
+            .unwrap();
+            s.settle().unwrap();
+            s.act("a reply comes", || {
+                gui::batch(|| {
+                    which.set(replaced);
+                    // An odd one, a reply (`msg`).
+                    msgs.update(|m| m.push(msg(101)));
+                });
+            });
+            s.settle().unwrap();
+            let state = got.borrow().clone().unwrap();
+            (
+                top_of(&s, "m101"),
+                state.scrollable(),
+                state.visibility().current_anchor,
+            )
+        };
+        let plain = after_a_reply(false);
+        assert!(plain.0.is_some(), "the reply is in view");
+        assert_eq!(after_a_reply(true), plain);
+    }
+
     #[test]
     fn a_mounted_thread_follows_the_preset_gap_unless_overridden() {
         for fixed_gap in [None, Some(16.0)] {
