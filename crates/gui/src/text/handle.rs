@@ -100,9 +100,13 @@ mod tests {
     fn a_finger_takes_the_nearer_of_two_handles_and_none_far_off() {
         // One letter selected: both are under the finger.
         let last = Bounds { x: 108.0, ..AT };
-        let below = (104.0, 78.0);
-        let first = takes(End::First, AT, below).expect("in reach");
-        assert!(takes(End::Last, last, below).expect("in reach") < first);
+        let nearer = |point| {
+            let first = takes(End::First, AT, point).expect("in reach");
+            let second = takes(End::Last, last, point).expect("in reach");
+            if first < second { End::First } else { End::Last }
+        };
+        assert_eq!(nearer((104.0, 50.0)), End::First);
+        assert_eq!(nearer((104.0, 70.0)), End::Last);
         assert_eq!(takes(End::First, AT, (130.0, 60.0)), None);
         assert_eq!(takes(End::First, AT, (100.0, 90.0)), None);
     }
