@@ -516,8 +516,7 @@ fn item_style<S: NodeStyle>(
         padding,
         border,
         height: size.height,
-        min: super::calc::min_size(style.min_size(), percent, calc)
-            .maybe_add(box_sizing_adjustment),
+        min: super::calc::min_size(style.min_size(), percent, calc).maybe_add(box_sizing_adjustment),
         max: style
             .max_size()
             .maybe_resolve(percent, calc)

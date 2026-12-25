@@ -541,7 +541,11 @@ pub(crate) fn modal_layer_with(
     frame_part: impl FnOnce(Div) -> Div,
     overlay_part: impl FnOnce(Div) -> Div,
 ) -> Element {
-    deferred(Positioning::Fill, modal_frame(overlay, look, content, frame_part, overlay_part)).into_element()
+    deferred(
+        Positioning::Fill,
+        modal_frame(overlay, look, content, frame_part, overlay_part),
+    )
+    .into_element()
 }
 
 /// What a modal's layer holds, filling it: the overlay when it has one,

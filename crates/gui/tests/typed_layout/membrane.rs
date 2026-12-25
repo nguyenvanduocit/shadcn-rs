@@ -134,7 +134,11 @@ impl Draw {
     }
 
     fn num(&mut self, benign: &[f32]) -> f32 {
-        if self.hostile() { self.magnitude() } else { self.r.pick(benign) }
+        if self.hostile() {
+            self.magnitude()
+        } else {
+            self.r.pick(benign)
+        }
     }
 
     fn fraction(&mut self) -> f32 {
@@ -297,7 +301,9 @@ impl Draw {
         *justify_items = align(self);
         *justify_self = align(self);
         let justify = |d: &mut Self| {
-            (d.r.below(2) == 0).then(|| d.r.pick(&[gs::Justify::Start, gs::Justify::Between, gs::Justify::Evenly]))
+            (d.r.below(2) == 0).then(|| {
+                d.r.pick(&[gs::Justify::Start, gs::Justify::Between, gs::Justify::Evenly])
+            })
         };
         *justify_content = justify(self);
         *align_content = justify(self);
@@ -323,7 +329,9 @@ impl Draw {
             gs::Tracks::default()
         };
         *grid_auto_flow = gs::GridAutoFlow::Row;
-        let overflow = |d: &mut Self| d.r.pick(&[gs::Overflow::Visible, gs::Overflow::Hidden, gs::Overflow::Scroll]);
+        let overflow = |d: &mut Self| {
+            d.r.pick(&[gs::Overflow::Visible, gs::Overflow::Hidden, gs::Overflow::Scroll])
+        };
         *overflow_x = overflow(self);
         *overflow_y = overflow(self);
         *direction = (self.r.below(4) == 0).then_some(gs::Direction::Rtl);
@@ -339,7 +347,10 @@ impl Draw {
 
     fn edge(&mut self) -> Edge {
         let o = Offset::ZERO;
-        match self.r.pick(&[Edge::Start(o), Edge::End(o), Edge::Center(o), Edge::Span(o, o)]) {
+        match self
+            .r
+            .pick(&[Edge::Start(o), Edge::End(o), Edge::Center(o), Edge::Span(o, o)])
+        {
             Edge::Start(_) => Edge::Start(self.offset()),
             Edge::End(_) => Edge::End(self.offset()),
             Edge::Center(_) => Edge::Center(self.offset()),
@@ -398,8 +409,16 @@ impl Draw {
         let line = parent != K::Stack && !matches!(slot, Slot::Spacer | Slot::Overlay(_));
         Item {
             slot,
-            min: if line { self.maybe(&[5., 30.]).map(Px::new) } else { None },
-            max: if line { self.maybe(&[20., 120.]).map(Px::new) } else { None },
+            min: if line {
+                self.maybe(&[5., 30.]).map(Px::new)
+            } else {
+                None
+            },
+            max: if line {
+                self.maybe(&[20., 120.]).map(Px::new)
+            } else {
+                None
+            },
             align: (self.r.below(3) == 0).then(|| self.r.pick(&[Align::Start, Align::Center, Align::Stretch])),
         }
     }
@@ -829,10 +848,16 @@ fn raw_tree(d: &mut Draw, kind: K, parent: K, depth: usize) -> N {
 fn hostile_values_spliced_into_the_depth_chains_stay_in_the_extent() {
     let (wrap, fr_grid) = (Level::Css(Css::ColumnWrap), Level::Css(Css::FrGrid));
     let chains = [
-        ("Block/FlexColumn", pair(Level::Css(Css::Block), Level::Css(Css::FlexColumn))),
+        (
+            "Block/FlexColumn",
+            pair(Level::Css(Css::Block), Level::Css(Css::FlexColumn)),
+        ),
         ("Row/Column", pair(Level::Typed(Kind::Row), Level::Typed(Kind::Column))),
         ("ColumnWrap/FrGrid", pair(wrap, fr_grid)),
-        ("Stack/FixedGrid", pair(Level::Typed(Kind::Stack), Level::Css(Css::FixedGrid))),
+        (
+            "Stack/FixedGrid",
+            pair(Level::Typed(Kind::Stack), Level::Css(Css::FixedGrid)),
+        ),
         ("seed 261", seed_pattern(261)),
         ("seed 167", seed_pattern(167)),
     ];
@@ -977,7 +1002,9 @@ fn box_of(style: gs::Style, children: Vec<H>) -> H {
 
 /// `depth` nested boxes of `style`, the innermost empty.
 fn nested(style: &gs::Style, depth: usize) -> H {
-    (0..depth).fold(box_of(style.clone(), Vec::new()), |inner, _| box_of(style.clone(), vec![inner]))
+    (0..depth).fold(box_of(style.clone(), Vec::new()), |inner, _| {
+        box_of(style.clone(), vec![inner])
+    })
 }
 
 /// `base` as `f` changes it: `gs::Style` is `#[non_exhaustive]`, so a test
@@ -1014,7 +1041,12 @@ fn review_escapes() -> Vec<(&'static str, H)> {
             s.flex_direction = direction;
         })
     };
-    let margins = |top, right, bottom, left| gs::Edges { top, right, bottom, left };
+    let margins = |top, right, bottom, left| gs::Edges {
+        top,
+        right,
+        bottom,
+        left,
+    };
     // Claude I-1: a child's question is inner − margins.
     let block_pct = restyle(gs::Style::default(), |s| s.margin = pct(-1.));
     let block_px = restyle(gs::Style::default(), |s| s.margin = margins(L(0.), L(-e), L(0.), L(-e)));
@@ -1025,10 +1057,18 @@ fn review_escapes() -> Vec<(&'static str, H)> {
         s.display = gs::Display::Grid;
         s.grid_columns = [gs::Track::Px(1e30), gs::Track::Px(10.)].into_iter().collect();
     });
-    let blocks = || vec![box_of(sized(Auto, L(10.)), Vec::new()), box_of(sized(Auto, L(10.)), Vec::new())];
+    let blocks = || {
+        vec![
+            box_of(sized(Auto, L(10.)), Vec::new()),
+            box_of(sized(Auto, L(10.)), Vec::new()),
+        ]
+    };
     // Codex F1: auto margins, line_cross + margins.
     let auto_after = |style: gs::Style, m: gs::Edges<gs::Length>| {
-        box_of(style, vec![box_of(restyle(sized(L(0.), L(0.)), |s| s.margin = m), Vec::new())])
+        box_of(
+            style,
+            vec![box_of(restyle(sized(L(0.), L(0.)), |s| s.margin = m), Vec::new())],
+        )
     };
     let wide = |style: gs::Style| {
         restyle(style, |s| {
@@ -1078,13 +1118,7 @@ fn review_escapes() -> Vec<(&'static str, H)> {
         ("F1 row_stretch_line_cross", stretch_line),
         (
             "F1 typed_overlay_span",
-            typed(
-                K::Stack,
-                Item::of(Slot::Overlay(Anchor {
-                    x: span,
-                    y: span,
-                })),
-            ),
+            typed(K::Stack, Item::of(Slot::Overlay(Anchor { x: span, y: span }))),
         ),
         ("F2 fixed 6e25", typed(K::Row, Item::of(Slot::Fixed(Px::new(6e25))))),
     ]
@@ -1161,11 +1195,19 @@ fn each_membrane_piece_is_needed_here() {
     use gui::layout::engine::{ExtentSite, set_unguarded_site};
     let (trees, _) = hostile_trees();
     let held = extent_faults(&trees);
-    assert!(held.is_empty(), "R-a red with every piece: {:?}", &held[..held.len().min(5)]);
+    assert!(
+        held.is_empty(),
+        "R-a red with every piece: {:?}",
+        &held[..held.len().min(5)]
+    );
     // A piece is needed when turning it off makes R-a or R-d red, so both
     // are green with every piece: an R-d already red names no piece.
     let fixed = fixed_point_faults(&trees, Ask::Asked);
-    assert!(fixed.is_empty(), "R-d red with every piece: {:?}", &fixed[..fixed.len().min(5)]);
+    assert!(
+        fixed.is_empty(),
+        "R-d red with every piece: {:?}",
+        &fixed[..fixed.len().min(5)]
+    );
     let at_size: std::collections::BTreeSet<String> = fixed_point_faults(&trees, Ask::AtSize).into_iter().collect();
     let mut missed = Vec::new();
     for site in [
@@ -1184,7 +1226,11 @@ fn each_membrane_piece_is_needed_here() {
         // and `Fraction` where the draw makes them.
         let (trees, _) = hostile_trees();
         let a = extent_faults(&trees);
-        let d = if a.is_empty() { fixed_point_faults(&trees, Ask::Asked) } else { Vec::new() };
+        let d = if a.is_empty() {
+            fixed_point_faults(&trees, Ask::Asked)
+        } else {
+            Vec::new()
+        };
         // Escapes at the published size that the build with every piece
         // does not have.
         let added = if a.is_empty() && d.is_empty() {

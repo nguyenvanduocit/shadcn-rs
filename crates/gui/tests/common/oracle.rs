@@ -490,9 +490,24 @@ fn negative_content_width(s: &Style, inputs: LayoutInput) -> bool {
     let styled = (inputs.sizing_mode == SizingMode::InherentSize)
         .then(|| s.size.width.maybe_resolve(parent, |_, _| 0.))
         .flatten()
-        .map(|w| if s.box_sizing == BoxSizing::ContentBox { w + pb } else { w }.max(pb));
-    let gutter = if s.overflow.y == taffy::Overflow::Scroll { s.scrollbar_width } else { 0. };
-    inputs.known_dimensions.width.or(styled).is_some_and(|w| w - pb - gutter < 0.)
+        .map(|w| {
+            if s.box_sizing == BoxSizing::ContentBox {
+                w + pb
+            } else {
+                w
+            }
+            .max(pb)
+        });
+    let gutter = if s.overflow.y == taffy::Overflow::Scroll {
+        s.scrollbar_width
+    } else {
+        0.
+    };
+    inputs
+        .known_dimensions
+        .width
+        .or(styled)
+        .is_some_and(|w| w - pb - gutter < 0.)
 }
 
 /// `s`'s plain percentages of its parent's width resolved against 0:
@@ -512,13 +527,28 @@ fn zero_width_percentages(s: &mut Style) {
             *x = LengthPercentageAuto::length(0.);
         }
     }
-    for x in [&mut s.margin.left, &mut s.margin.right, &mut s.margin.top, &mut s.margin.bottom] {
+    for x in [
+        &mut s.margin.left,
+        &mut s.margin.right,
+        &mut s.margin.top,
+        &mut s.margin.bottom,
+    ] {
         lpa(x);
     }
-    for x in [&mut s.padding.left, &mut s.padding.right, &mut s.padding.top, &mut s.padding.bottom] {
+    for x in [
+        &mut s.padding.left,
+        &mut s.padding.right,
+        &mut s.padding.top,
+        &mut s.padding.bottom,
+    ] {
         lp(x);
     }
-    for x in [&mut s.border.left, &mut s.border.right, &mut s.border.top, &mut s.border.bottom] {
+    for x in [
+        &mut s.border.left,
+        &mut s.border.right,
+        &mut s.border.top,
+        &mut s.border.bottom,
+    ] {
         lp(x);
     }
     lpa(&mut s.inset.left);
@@ -628,7 +658,10 @@ fn flexbox_dispatched<T: LayoutFlexboxContainer>(
                         known_dimensions: Size::NONE,
                         parent_size: Size::NONE,
                         available_space: Size::MAX_CONTENT,
-                        known_dimensions_are_definite: Size { width: true, height: true },
+                        known_dimensions_are_definite: Size {
+                            width: true,
+                            height: true,
+                        },
                         ..LayoutInput::HIDDEN
                     },
                 )

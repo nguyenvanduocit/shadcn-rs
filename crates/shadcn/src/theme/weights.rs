@@ -54,8 +54,13 @@ impl FontWeights {
         } else {
             // Steps are 100 apart, so the share between them is (asked - low) / 100.
             let share = asked.saturating_sub(low.0);
-            low.1
-                .saturating_add(high.1.saturating_sub(low.1).saturating_mul(share).checked_div(100).unwrap_or(0))
+            low.1.saturating_add(
+                high.1
+                    .saturating_sub(low.1)
+                    .saturating_mul(share)
+                    .checked_div(100)
+                    .unwrap_or(0),
+            )
         };
         u16::try_from(drawn.clamp(1, 1000)).unwrap_or(400)
     }

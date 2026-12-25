@@ -54,11 +54,7 @@ where
                 .child(content),
         )
         .child(dynamic_view(which, move |k: &Option<K>| {
-            k.as_ref().map(|k| {
-                div()
-                    .position(Position::Absolute)
-                    .inset(0.0)
-                    .child(view(k))
-            })
+            k.as_ref()
+                .map(|k| div().position(Position::Absolute).inset(0.0).child(view(k)))
         }))
 }

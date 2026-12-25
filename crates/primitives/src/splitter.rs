@@ -1057,7 +1057,8 @@ impl Splitter {
     /// Run `f` on a double click of handle `index`, anywhere the pointer
     /// reaches it to drag ([`MARGIN_FINE`], [`MARGIN_COARSE`]).
     pub fn on_double_click(self, index: usize, f: gui::Callback<()>) {
-        self.state.with_untracked(|s| s.double_clicks.with_mut(|m| m.insert(index, f)));
+        self.state
+            .with_untracked(|s| s.double_clicks.with_mut(|m| m.insert(index, f)));
     }
 
     /// The caller's options now (tracked through what its closure reads).

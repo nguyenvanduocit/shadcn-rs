@@ -312,8 +312,8 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, input
     };
     // (A column only for a size question: its final layout has the width
     // its parent gives it, which may be wider.)
-    let settles = one_line_row
-        || one_line_column && run_mode == RunMode::ComputeSize && super::row::items_read_width(view);
+    let settles =
+        one_line_row || one_line_column && run_mode == RunMode::ComputeSize && super::row::items_read_width(view);
     if settles
         && ratio.is_none()
         && styled.width.is_none()
@@ -336,7 +336,10 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, input
                 0.0
             };
             let min = inputs.resolve_min(style.min_size(), calc).width.maybe_add(adjust);
-            let max = inputs.resolve(style.max_size().map(Dimension::from), calc).width.maybe_add(adjust);
+            let max = inputs
+                .resolve(style.max_size().map(Dimension::from), calc)
+                .width
+                .maybe_add(adjust);
             width.maybe_clamp(min, max)
         } else {
             width
@@ -2416,7 +2419,9 @@ fn align_flex_lines_per_align_content(
     // Stretched lines overflow by what their stretch target exceeds the
     // container by, not by the rounding error their float sum leaves
     // (flex_wrap seed 309: -1.5e-5 below a container they fill).
-    let overflow = stretched.map_or(free_space, |target| constants.inner_container_size.cross(constants.dir) - target);
+    let overflow = stretched.map_or(free_space, |target| {
+        constants.inner_container_size.cross(constants.dir) - target
+    });
     let align_content_mode = if constants.is_scroll_container
         && constants.is_wrap_reverse
         && overflow < 0.

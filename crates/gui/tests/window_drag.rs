@@ -353,10 +353,7 @@ fn decide(m: &Model, p: (f32, f32), brk: Break) -> (WindowPart, Option<usize>) {
 
 /// Points inside the window at half points (never on a box's edge).
 fn point(rng: &mut Rng) -> (f32, f32) {
-    (
-        f32::from(rng.below(WIDTH)) + 0.5,
-        f32::from(rng.below(HEIGHT)) + 0.5,
-    )
+    (f32::from(rng.below(WIDTH)) + 0.5, f32::from(rng.below(HEIGHT)) + 0.5)
 }
 
 /// A point inside each box, then random ones.
@@ -388,8 +385,8 @@ fn seeded_window_parts_agree_with_the_model_at_every_step() {
         let model = Model::generate(&mut rng);
         let clicked = Rc::new(RefCell::new(Vec::new()));
         let (m, c) = (model.clone(), Rc::clone(&clicked));
-        let mut scene = Scenario::measuring(move || m.build(0, &c), u32::from(WIDTH), u32::from(HEIGHT), 1.0)
-            .expect("scenario");
+        let mut scene =
+            Scenario::measuring(move || m.build(0, &c), u32::from(WIDTH), u32::from(HEIGHT), 1.0).expect("scenario");
         scene.settle().expect("first frame");
         for step in 0..5 {
             let shown = scene.shown();
@@ -504,13 +501,41 @@ fn each_resolution_rule_has_its_case() {
     scene.settle().expect("frame");
     let part = |scene: &Scenario, p: (f32, f32)| window_part_at(&scene.shown(), p, false);
     assert_eq!(part(&scene, (250., 20.)), WindowPart::Drag, "the bar itself");
-    assert_eq!(part(&scene, (20., 20.)), WindowPart::App, "a button in the bar keeps its press");
-    assert_eq!(part(&scene, (70., 20.)), WindowPart::Drag, "hover is not a press handler");
-    assert_eq!(part(&scene, (120., 20.)), WindowPart::App, "a disabled button still counts");
-    assert_eq!(part(&scene, (170., 20.)), WindowPart::App, "a list the user scrolls keeps its press");
-    assert_eq!(part(&scene, (20., 220.)), WindowPart::Drag, "a mark inside a clickable card moves");
-    assert_eq!(part(&scene, (80., 260.)), WindowPart::App, "the card around it is clicked");
-    assert_eq!(part(&scene, (340., 140.)), WindowPart::App, "a layer does not inherit its anchor's mark");
+    assert_eq!(
+        part(&scene, (20., 20.)),
+        WindowPart::App,
+        "a button in the bar keeps its press"
+    );
+    assert_eq!(
+        part(&scene, (70., 20.)),
+        WindowPart::Drag,
+        "hover is not a press handler"
+    );
+    assert_eq!(
+        part(&scene, (120., 20.)),
+        WindowPart::App,
+        "a disabled button still counts"
+    );
+    assert_eq!(
+        part(&scene, (170., 20.)),
+        WindowPart::App,
+        "a list the user scrolls keeps its press"
+    );
+    assert_eq!(
+        part(&scene, (20., 220.)),
+        WindowPart::Drag,
+        "a mark inside a clickable card moves"
+    );
+    assert_eq!(
+        part(&scene, (80., 260.)),
+        WindowPart::App,
+        "the card around it is clicked"
+    );
+    assert_eq!(
+        part(&scene, (340., 140.)),
+        WindowPart::App,
+        "a layer does not inherit its anchor's mark"
+    );
     assert_eq!(part(&scene, (250., 20.)), WindowPart::Drag);
     modal.set(true);
     scene.settle().expect("modal frame");
@@ -518,10 +543,18 @@ fn each_resolution_rule_has_its_case() {
     modal.set(false);
     outside.set(true);
     scene.settle().expect("light dismiss frame");
-    assert_eq!(part(&scene, (250., 20.)), WindowPart::App, "the press closes the layer first");
+    assert_eq!(
+        part(&scene, (250., 20.)),
+        WindowPart::App,
+        "the press closes the layer first"
+    );
     outside.set(false);
     scene.settle().expect("closed frame");
-    assert_eq!(part(&scene, (250., 20.)), WindowPart::Drag, "and moves again once it does not");
+    assert_eq!(
+        part(&scene, (250., 20.)),
+        WindowPart::Drag,
+        "and moves again once it does not"
+    );
     assert_eq!(
         window_part_at(&scene.shown(), (250., 20.), true),
         WindowPart::App,
@@ -566,8 +599,16 @@ fn a_press_is_judged_in_the_frame_it_was_stamped_with() {
     let stamped = scene.shown();
     top.set(100.);
     scene.settle().expect("frame 2");
-    assert_eq!(window_part_at(&stamped, (20., 20.), false), WindowPart::Drag, "in frame 1");
-    assert_eq!(window_part_at(&scene.shown(), (20., 20.), false), WindowPart::App, "in frame 2");
+    assert_eq!(
+        window_part_at(&stamped, (20., 20.), false),
+        WindowPart::Drag,
+        "in frame 1"
+    );
+    assert_eq!(
+        window_part_at(&scene.shown(), (20., 20.), false),
+        WindowPart::App,
+        "in frame 2"
+    );
     assert_eq!(window_part_at(&scene.shown(), (20., 120.), false), WindowPart::Drag);
     marked.set(false);
     assert_eq!(

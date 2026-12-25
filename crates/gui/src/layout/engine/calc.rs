@@ -69,8 +69,13 @@ pub(crate) fn min_size(
 ) -> taffy::Size<Option<f32>> {
     use taffy::MaybeResolve as _;
     let one = |m: taffy::LengthPercentageAuto, b: Option<f32>| {
-        m.maybe_resolve(b, calc)
-            .or_else(|| if m.into_raw().is_plain_calc() { m.maybe_resolve(Some(0.0), calc) } else { None })
+        m.maybe_resolve(b, calc).or_else(|| {
+            if m.into_raw().is_plain_calc() {
+                m.maybe_resolve(Some(0.0), calc)
+            } else {
+                None
+            }
+        })
     };
     taffy::Size {
         width: one(min.width, basis.width),
@@ -87,7 +92,9 @@ pub fn resolve(handle: *const (), basis: f32) -> f32 {
         .read()
         .ok()
         .and_then(|t| t.sums.get(index).copied())
-        .map_or(0.0, |s| super::domain::admit(s.fraction.mul_add(basis, s.px), super::domain::Site::Percent))
+        .map_or(0.0, |s| {
+            super::domain::admit(s.fraction.mul_add(basis, s.px), super::domain::Site::Percent)
+        })
 }
 
 #[cfg(test)]

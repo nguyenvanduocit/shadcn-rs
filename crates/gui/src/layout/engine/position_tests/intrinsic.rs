@@ -181,11 +181,7 @@ fn fixture(edited: bool) -> Desc {
 /// fixture's min-content root is.
 fn check_oracle(n: &Ours, oracle: &Oracle<Text>, o: NodeId) {
     let expected = oracle.layout(o).expect("oracle output");
-    assert!(
-        same(n.layout(), expected),
-        "live {:?}, oracle {expected:?}",
-        n.layout()
-    );
+    assert!(same(n.layout(), expected), "live {:?}, oracle {expected:?}", n.layout());
     let children = oracle.children(o).expect("oracle children");
     assert_eq!(n.children.len(), children.len());
     for (child, o) in n.children.iter().zip(children) {

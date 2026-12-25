@@ -10,7 +10,11 @@ use std::process::ExitCode;
 use gui_telemetry::trace::{self, Trace};
 
 fn resolve(path: &Path) -> Option<PathBuf> {
-    if path.is_dir() { trace::newest(path) } else { Some(path.to_path_buf()) }
+    if path.is_dir() {
+        trace::newest(path)
+    } else {
+        Some(path.to_path_buf())
+    }
 }
 
 fn run(args: &[String]) -> Result<(), String> {
@@ -29,7 +33,10 @@ fn run(args: &[String]) -> Result<(), String> {
         ("perfetto", Some(out)) => {
             let json = serde_json::to_vec(&trace::perfetto(&read)).map_err(|e| e.to_string())?;
             std::fs::write(out, json).map_err(|e| format!("{out}: {e}"))?;
-            println!("wrote {out} from {}: open it in https://ui.perfetto.dev", file.display());
+            println!(
+                "wrote {out} from {}: open it in https://ui.perfetto.dev",
+                file.display()
+            );
             Ok(())
         }
         _ => Err(usage.to_owned()),

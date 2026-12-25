@@ -1448,7 +1448,9 @@ impl NodeCache {
 
     /// Whether the question already has an answer, without marking it used.
     pub(super) fn has(&self, input: &LayoutInput) -> bool {
-        let key = self.id(input, Reads::ALL).demand(input.run_mode == RunMode::PerformLayout);
+        let key = self
+            .id(input, Reads::ALL)
+            .demand(input.run_mode == RunMode::PerformLayout);
         match input.run_mode {
             RunMode::PerformLayout => self.placed && self.placement(key).is_some(),
             RunMode::ComputeSize => self.placement(key).is_some() || self.sizes.iter().any(|(k, _)| k.matches(key)),
@@ -1510,7 +1512,13 @@ impl NodeCache {
     }
 
     /// Keep one answer for this projection across mode switches.
-    pub(super) fn store(&mut self, input: &super::domain::Asked, output: &super::domain::Sealed, in_flow: bool, reads: Reads) {
+    pub(super) fn store(
+        &mut self,
+        input: &super::domain::Asked,
+        output: &super::domain::Sealed,
+        in_flow: bool,
+        reads: Reads,
+    ) {
         self.store_for(input, output, in_flow, reads, input.input().axis == RequestedAxis::Both);
     }
 

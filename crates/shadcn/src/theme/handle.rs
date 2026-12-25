@@ -12,7 +12,8 @@ use gui::value::{FixedOr, Group, Grouped};
 use gui::{Color, ComponentElement, Computed, IntoElement, Signal, detached, provide, use_context};
 
 use super::{
-    ColorRole, FontWeights, Fonts, Menu, MenuAccent, Palette, Palettes, Scheme, ShadowScale, ShadowStep, Theme, Tone, TypeScale,
+    ColorRole, FontWeights, Fonts, Menu, MenuAccent, Palette, Palettes, Scheme, ShadowScale, ShadowStep, Theme, Tone,
+    TypeScale,
 };
 use crate::design::{Case, Corner, Design, DesignHandle, FontRole, Leading, TextRole, TextSize, Tracking};
 use crate::icons::IconSet;

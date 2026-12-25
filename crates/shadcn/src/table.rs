@@ -270,10 +270,7 @@ where
         key,
         move |row| build(row).mount(move || row.index().saturating_add(1) == records.with(Vec::len)),
     );
-    table_rows()
-        .named("table-body")
-        .role(gui::Role::RowGroup)
-        .child(rows)
+    table_rows().named("table-body").role(gui::Role::RowGroup).child(rows)
 }
 
 /// `<th>`: a column heading, left-aligned until a class says otherwise:

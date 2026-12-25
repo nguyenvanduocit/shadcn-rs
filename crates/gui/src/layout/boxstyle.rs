@@ -231,7 +231,11 @@ impl BoxStyle {
             crate::style::Track::Fr(f) => weight(f),
             _ => true,
         };
-        let tracks = [&self.grid_template_columns, &self.grid_template_rows, &self.grid_auto_rows];
+        let tracks = [
+            &self.grid_template_columns,
+            &self.grid_template_rows,
+            &self.grid_auto_rows,
+        ];
         lens.iter().all(len)
             & px.iter().all(|v| v.abs() <= engine::EXTENT)
             & weight(self.flex_grow)
@@ -747,7 +751,9 @@ mod tests {
     fn tracks_weights_and_ratios_enter_bounded() {
         use crate::style::Track;
         let s = BoxStyle {
-            grid_template_columns: [Track::Px(1e30), Track::Fr(f32::INFINITY), Track::Auto].into_iter().collect(),
+            grid_template_columns: [Track::Px(1e30), Track::Fr(f32::INFINITY), Track::Auto]
+                .into_iter()
+                .collect(),
             grid_auto_rows: [Track::Fr(-2.0), Track::Px(f32::NAN)].into_iter().collect(),
             flex_grow: f32::NAN,
             flex_shrink: 6e25,

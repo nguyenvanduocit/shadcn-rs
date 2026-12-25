@@ -121,7 +121,9 @@ fn bubble_node(p: BubbleProps) -> Div {
         .flex_direction(FlexDirection::Column)
         .gap(4.0)
         .min_width(0.0);
-    let widest = p.max_width.unwrap_or(if p.variant == BubbleVariant::Ghost { 1.0 } else { 0.8 });
+    let widest = p
+        .max_width
+        .unwrap_or(if p.variant == BubbleVariant::Ghost { 1.0 } else { 0.8 });
     d.style_mut().max_width = Length::Fraction(widest);
     match p.align {
         BubbleAlign::Start => d.align_self(Align::Start),

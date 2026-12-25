@@ -325,8 +325,11 @@ fn payments_view(dt: DataTable) -> Div {
                 .border_color(move || t.color(shadcn::theme::ColorRole::Border))
                 .child(
                     table()
-                        .child(table_header([table_row(false)
-                            .child(gui::component::each(columns, |c| *c, move |c| head(c.key())))]))
+                        .child(table_header([table_row(false).child(gui::component::each(
+                            columns,
+                            |c| *c,
+                            move |c| head(c.key()),
+                        ))]))
                         .child(body),
                 ),
         )

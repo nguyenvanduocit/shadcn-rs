@@ -61,8 +61,8 @@ pub(crate) mod columns;
 use std::sync::Arc;
 
 use taffy::{
-    BoxSizing, CompactLength, CoreStyle, Dimension, FlexboxContainerStyle, GridItemStyle, GridPlacement,
-    LayoutOutput, MaybeMath, Point, ResolveOrZero, Size,
+    BoxSizing, CompactLength, CoreStyle, Dimension, FlexboxContainerStyle, GridItemStyle, GridPlacement, LayoutOutput,
+    MaybeMath, Point, ResolveOrZero, Size,
 };
 
 use self::columns::{CellWidths, Constraints};
@@ -112,7 +112,10 @@ impl Grid {
         let Some(&(x, _)) = self.columns.get(start) else {
             return (self.width, 0.0);
         };
-        let last = start.saturating_add(span.max(1)).min(self.columns.len()).saturating_sub(1);
+        let last = start
+            .saturating_add(span.max(1))
+            .min(self.columns.len())
+            .saturating_sub(1);
         let end = self.columns.get(last).map_or(x, |&(o, w)| o + w);
         (x, (end - x).max(0.0))
     }
@@ -423,7 +426,10 @@ pub(super) fn row<S: NodeStyle, L: Measure>(
     };
     let width = match f.w {
         Limit::Exact(v) => v,
-        _ => admit((grid.width + f.pb.width).maybe_clamp(f.min.width, f.max.width), Site::Sum),
+        _ => admit(
+            (grid.width + f.pb.width).maybe_clamp(f.min.width, f.max.width),
+            Site::Sum,
+        ),
     };
     if q == Q::Width {
         return LayoutOutput::from_outer_size(Size { width, height: 0.0 });
@@ -500,8 +506,8 @@ fn alone<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>) -> Grid {
 
 #[cfg(test)]
 mod tests {
-    use super::Grid;
     use super::super::super::domain::EXTENT;
+    use super::Grid;
 
     #[test]
     fn a_span_covers_its_columns_and_the_spacing_between() {

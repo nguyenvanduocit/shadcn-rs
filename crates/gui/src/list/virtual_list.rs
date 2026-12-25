@@ -2448,11 +2448,7 @@ fn pin_rows(
         .into_iter()
         .chain(neighbours)
         .chain(active.filter(|&r| r < rows))
-        .chain(
-            selected
-                .into_iter()
-                .flat_map(|(a, b)| a..b.saturating_add(1).min(rows)),
-        )
+        .chain(selected.into_iter().flat_map(|(a, b)| a..b.saturating_add(1).min(rows)))
         // Keep outgoing prepared keys mounted outside the rows built, in a
         // gap too (D457 2): an opening holds its rows until it settles.
         .chain(prepared.into_iter().flat_map(|r| r.start..r.end.min(rows)))
@@ -3543,7 +3539,11 @@ impl ListState {
         };
         let (first, last) = (row(&first), row(&last));
         let (first, last) = (first.or(last)?, last.or(first)?);
-        Some(if first.0 <= last.0 { (first, last) } else { (last, first) })
+        Some(if first.0 <= last.0 {
+            (first, last)
+        } else {
+            (last, first)
+        })
     }
 
     /// The key of this list's row that the node at `path` is in.
@@ -4664,7 +4664,11 @@ impl ListState {
         let pins_before = pins.iter().take_while(|(r, _)| *r < window.first).count();
         // The rows below the column: past the window and the pins laid in it.
         let laid = window.last.saturating_add(
-            u64::try_from(continuing_pins(window.last, pins.get(pins_before..).unwrap_or_default())).unwrap_or(u64::MAX),
+            u64::try_from(continuing_pins(
+                window.last,
+                pins.get(pins_before..).unwrap_or_default(),
+            ))
+            .unwrap_or(u64::MAX),
         );
         let tail = ext
             .as_ref()

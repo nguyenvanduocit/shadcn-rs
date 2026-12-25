@@ -55,7 +55,10 @@ fn typed(kind: Typed, children: Vec<Tree>) -> Tree {
 fn row(widths: &[u16; COLUMNS]) -> Tree {
     typed(
         Typed::table_row(),
-        widths.iter().map(|&w| Tree::new(Style::default(), Some(Label(w)))).collect(),
+        widths
+            .iter()
+            .map(|&w| Tree::new(Style::default(), Some(Label(w))))
+            .collect(),
     )
 }
 
@@ -96,7 +99,11 @@ fn differ(live: &Tree, cold: &Tree, path: &str) -> Option<String> {
         return Some(format!("{path}: live {:?} cold {:?}", live.layout(), cold.layout()));
     }
     if live.children.len() != cold.children.len() {
-        return Some(format!("{path}: {} children live, {} cold", live.children.len(), cold.children.len()));
+        return Some(format!(
+            "{path}: {} children live, {} cold",
+            live.children.len(),
+            cold.children.len()
+        ));
     }
     live.children
         .iter()
@@ -163,5 +170,8 @@ fn the_referee_catches_a_grid_left_out_of_the_key() {
     let old = set_grid_unkeyed(true);
     let caught = (1..=8).find_map(|seed| first_fault(seed, 40));
     set_grid_unkeyed(old);
-    assert!(caught.is_some(), "no seed showed a stale grid with the grid out of the key");
+    assert!(
+        caught.is_some(),
+        "no seed showed a stale grid with the grid out of the key"
+    );
 }

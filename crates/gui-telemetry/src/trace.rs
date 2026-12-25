@@ -118,7 +118,11 @@ fn prune(dir: &Path, cap: u64) {
 /// The newest trace file in `dir` (a trace folder or a telemetry directory).
 #[must_use]
 pub fn newest(dir: &Path) -> Option<PathBuf> {
-    let dir = if dir.join("trace").is_dir() { folder(dir) } else { dir.to_path_buf() };
+    let dir = if dir.join("trace").is_dir() {
+        folder(dir)
+    } else {
+        dir.to_path_buf()
+    };
     fs::read_dir(dir)
         .ok()?
         .filter_map(Result::ok)
@@ -250,8 +254,15 @@ pub fn report(trace: &Trace) -> String {
     let exact = shown.iter().filter(|p| p.flags & ESTIMATED == 0).count();
     let mut times: Vec<u64> = shown.iter().map(|p| p.shown_ns).collect();
     times.sort_unstable();
-    let mut gaps: Vec<u64> = times.windows(2).filter_map(|w| Some(w.get(1)?.saturating_sub(*w.first()?))).collect();
-    let span = times.last().copied().unwrap_or(0).saturating_sub(times.first().copied().unwrap_or(0));
+    let mut gaps: Vec<u64> = times
+        .windows(2)
+        .filter_map(|w| Some(w.get(1)?.saturating_sub(*w.first()?)))
+        .collect();
+    let span = times
+        .last()
+        .copied()
+        .unwrap_or(0)
+        .saturating_sub(times.first().copied().unwrap_or(0));
     gaps.sort_unstable();
     let interval = on_screen.iter().map(|p| p.interval_ns).max().unwrap_or(0);
     // Gaps over a quarter second are idle time between bursts, not frames.
@@ -293,7 +304,11 @@ pub fn report(trace: &Trace) -> String {
         late.iter().sum::<u64>(),
         late.iter().max().copied().unwrap_or(0)
     ));
-    let mut gpu: Vec<u64> = shown.iter().filter(|p| p.gpu_ns != 0).map(|p| u64::from(p.gpu_ns)).collect();
+    let mut gpu: Vec<u64> = shown
+        .iter()
+        .filter(|p| p.gpu_ns != 0)
+        .map(|p| u64::from(p.gpu_ns))
+        .collect();
     gpu.sort_unstable();
     out.push_str(&format!(
         "GPU per frame p50 {} ms  p95 {} ms  max {} ms ({} timed)\n",
@@ -326,10 +341,20 @@ pub fn report(trace: &Trace) -> String {
         .collect();
     out.push_str(&format!(
         "UI frames that missed a refresh, by cause: {}\n",
-        if causes.is_empty() { "none".to_owned() } else { causes.join(", ") }
+        if causes.is_empty() {
+            "none".to_owned()
+        } else {
+            causes.join(", ")
+        }
     ));
     let mut worst: Vec<&Head> = trace.frames.iter().collect();
-    worst.sort_by_key(|f| std::cmp::Reverse(f.ui_work_ns.saturating_add(u64::from(f.render_ns)).saturating_add(u64::from(f.gpu_ns))));
+    worst.sort_by_key(|f| {
+        std::cmp::Reverse(
+            f.ui_work_ns
+                .saturating_add(u64::from(f.render_ns))
+                .saturating_add(u64::from(f.gpu_ns)),
+        )
+    });
     out.push_str("worst UI frames (frame, at ms from the first, UI ms, render ms, GPU ms, missed, cause):\n");
     let first = trace.frames.first().map_or(0, |f| f.t0_ns);
     for f in worst.iter().take(5) {
@@ -387,7 +412,8 @@ pub fn perfetto(trace: &Trace) -> Value {
             }));
         }
         if p.shown_ns == 0 {
-            events.push(json!({"ph": "i", "s": "t", "pid": 1, "tid": 4, "ts": us(p.submitted_ns), "name": "not shown"}));
+            events
+                .push(json!({"ph": "i", "s": "t", "pid": 1, "tid": 4, "ts": us(p.submitted_ns), "name": "not shown"}));
             continue;
         }
         let late = late_by(p);

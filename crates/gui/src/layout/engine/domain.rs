@@ -120,7 +120,11 @@ fn skipped(site: Site) -> bool {
 /// build; a repair is counted.
 #[inline(always)]
 pub(super) fn admit(x: f32, site: Site) -> f32 {
-    if IDENTITY || x.abs() <= EXTENT { x } else { repair(x, site) }
+    if IDENTITY || x.abs() <= EXTENT {
+        x
+    } else {
+        repair(x, site)
+    }
 }
 
 #[cold]
@@ -145,7 +149,11 @@ pub(crate) fn style_length(x: f32) -> f32 {
 /// CSS rejects them.
 #[inline(always)]
 pub(crate) fn style_weight(x: f32) -> f32 {
-    if (0.0..=EXTENT).contains(&x) { x } else { repair_weight(x) }
+    if (0.0..=EXTENT).contains(&x) {
+        x
+    } else {
+        repair_weight(x)
+    }
 }
 
 #[cold]
@@ -166,7 +174,11 @@ pub(crate) const RATIO: (f32, f32) = (1.0 / EXTENT, EXTENT);
 /// [`RATIO`].
 #[inline(always)]
 pub(crate) fn style_ratio(x: f32) -> f32 {
-    if (RATIO.0..=RATIO.1).contains(&x) { x } else { repair_ratio(x) }
+    if (RATIO.0..=RATIO.1).contains(&x) {
+        x
+    } else {
+        repair_ratio(x)
+    }
 }
 
 #[cold]
@@ -238,7 +250,11 @@ pub(super) fn measured(m: super::Measured) -> super::Measured {
         m.size.width, m.size.height,
         m.baselines.first.unwrap_or(0.0), m.baselines.last.unwrap_or(0.0),
     ];
-    if IDENTITY || widest(&all) <= EXTENT_BITS { m } else { repair_measured(m) }
+    if IDENTITY || widest(&all) <= EXTENT_BITS {
+        m
+    } else {
+        repair_measured(m)
+    }
 }
 
 #[cold]
@@ -329,7 +345,10 @@ fn repair_question(mut p: taffy::LayoutInput) -> taffy::LayoutInput {
 /// NaN is the one value unequal to itself: the set is equal to itself
 /// exactly when neither part is NaN.
 #[inline(always)]
-#[expect(clippy::eq_op, reason = "the self-comparison is the NaN test: Taffy exposes no part to test")]
+#[expect(
+    clippy::eq_op,
+    reason = "the self-comparison is the NaN test: Taffy exposes no part to test"
+)]
 fn holds_no_nan(set: taffy::CollapsibleMarginSet) -> bool {
     set == set
 }
@@ -373,7 +392,11 @@ fn repair_margins(set: taffy::CollapsibleMarginSet) -> taffy::CollapsibleMarginS
         let (mut lo, mut hi) = (0_u32, EXTENT_BITS);
         while lo < hi {
             let mid = lo.saturating_add(hi.saturating_sub(lo).div_ceil(2));
-            if reaches(f32::from_bits(mid)) { lo = mid } else { hi = mid.saturating_sub(1) }
+            if reaches(f32::from_bits(mid)) {
+                lo = mid
+            } else {
+                hi = mid.saturating_sub(1)
+            }
         }
         sign * f32::from_bits(lo)
     };
@@ -590,7 +613,16 @@ mod tests {
     /// The reduction judges NaN, infinity and `E`'s neighbours as `admit`.
     #[test]
     fn one_reduction_agrees_with_admit_on_every_magnitude() {
-        for x in [0.0, 1e-45, 1.0, EXTENT.next_down(), EXTENT, EXTENT.next_up(), 1e30, f32::MAX] {
+        for x in [
+            0.0,
+            1e-45,
+            1.0,
+            EXTENT.next_down(),
+            EXTENT,
+            EXTENT.next_up(),
+            1e30,
+            f32::MAX,
+        ] {
             for v in [x, -x] {
                 assert_eq!(widest(&[v]) <= EXTENT_BITS, v.abs() <= EXTENT, "{v}");
             }

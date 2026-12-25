@@ -37,11 +37,11 @@ pub use control::{
     Choice, DuplicateKey, Dynamic, Each, Row, Show, StructureStats, dynamic_view, each, keyed, redraw, show,
     structure_stats, take_duplicate_keys,
 };
+pub(crate) use control::{end_exits_due, end_hidden_exits, exits_froze, leaving_until, publish_exits_play};
 pub use lost::LostState;
 pub(crate) use lost::{Losses, take_replaced};
-pub use present::present;
-pub(crate) use control::{end_exits_due, end_hidden_exits, exits_froze, leaving_until, publish_exits_play};
 pub(crate) use presence::leave_style;
+pub use present::present;
 
 /// An immutable event callback invoked untracked under its maker's scope.
 /// It compares by identity: a clone is equal, a new one is not (D220).

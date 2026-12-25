@@ -441,8 +441,7 @@ fn constants<S: NodeStyle>(style: &super::ratio::StyleView<S::Ref<'_>>, inputs: 
     } else {
         Size::ZERO
     };
-    let min_size = super::calc::min_size(style.min_size(), parent_size, calc)
-        .maybe_add(box_sizing_adjustment);
+    let min_size = super::calc::min_size(style.min_size(), parent_size, calc).maybe_add(box_sizing_adjustment);
     let max_size = style
         .max_size()
         .maybe_resolve(parent_size, calc)

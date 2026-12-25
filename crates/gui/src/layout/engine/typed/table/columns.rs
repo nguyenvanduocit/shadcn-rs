@@ -408,14 +408,7 @@ pub fn distribute(target: f32, columns: &[Column], constrained: bool, out: &mut 
             },
             Guess::Specified => match (c.percent, c.constrained) {
                 (Some(_), _) => c.percent_width(target),
-                (None, true) => share.take(
-                    i,
-                    c.min,
-                    target - guess[1],
-                    c.max - c.min,
-                    increase[2],
-                    fixed_count,
-                ),
+                (None, true) => share.take(i, c.min, target - guess[1], c.max - c.min, increase[2], fixed_count),
                 (None, false) => c.min,
             },
             Guess::Max => {
@@ -425,14 +418,7 @@ pub fn distribute(target: f32, columns: &[Column], constrained: bool, out: &mut 
                 match (c.percent, c.constrained || exact) {
                     (Some(_), _) => c.percent_width(target),
                     (None, true) => c.max,
-                    (None, false) => share.take(
-                        i,
-                        c.min,
-                        target - guess[2],
-                        c.max - c.min,
-                        increase[3],
-                        auto_count,
-                    ),
+                    (None, false) => share.take(i, c.min, target - guess[2], c.max - c.min, increase[3], auto_count),
                 }
             }
             Guess::AboveMax => {

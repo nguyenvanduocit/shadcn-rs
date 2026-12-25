@@ -298,10 +298,8 @@ impl Board {
             |line| *line,
             move |row| {
                 let line = row.key();
-                let root = table_row(move || {
-                    self.drag.get().and_then(|drag| drag.target) == Some(line)
-                })
-                .height(ROW_HEIGHT);
+                let root =
+                    table_row(move || self.drag.get().and_then(|drag| drag.target) == Some(line)).height(ROW_HEIGHT);
                 match line {
                     Line::Group(status) => self.group(root, matches, status),
                     Line::More(status) => self.more(root, matches, status),

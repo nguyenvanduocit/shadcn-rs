@@ -2651,8 +2651,16 @@ fn slot(r: &mut Rng, stack: bool) -> Item {
     let bounded = !stack && slot != Slot::Spacer && !matches!(slot, Slot::Overlay(_));
     Item {
         slot,
-        min: if bounded { r.maybe(&[5.0, 30.0, 70.0]).map(Px::new) } else { None },
-        max: if bounded { r.maybe(&[20.0, 50.0, 120.0]).map(Px::new) } else { None },
+        min: if bounded {
+            r.maybe(&[5.0, 30.0, 70.0]).map(Px::new)
+        } else {
+            None
+        },
+        max: if bounded {
+            r.maybe(&[20.0, 50.0, 120.0]).map(Px::new)
+        } else {
+            None
+        },
         align: if r.below(3) == 0 {
             Some(r.pick(&[Align::Start, Align::Center, Align::End, Align::Stretch]))
         } else {

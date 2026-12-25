@@ -65,7 +65,9 @@ const BETTER: &[(&str, &[usize], &str)] = &[
     ("narrow_wraps", &[7, 8, 14, 15], DISTRIBUTION),
     (
         "shared_columns",
-        &[7, 8, 9, 10, 17, 18, 19, 20, 26, 27, 28, 29, 35, 36, 37, 38, 41, 42, 43, 44],
+        &[
+            7, 8, 9, 10, 17, 18, 19, 20, 26, 27, 28, 29, 35, 36, 37, 38, 41, 42, 43, 44,
+        ],
         DISTRIBUTION,
     ),
 ];
@@ -213,8 +215,12 @@ fn fixtures() -> Vec<String> {
 
 /// Chrome's boxes; every table element is a box as a `div` is.
 fn chrome(path: &Path) -> Vec<Placed> {
-    let text = std::fs::read_to_string(path)
-        .unwrap_or_else(|e| panic!("{}: {e}; run crates/shadcn/verdict/layout.mjs --dir table_layout", path.display()));
+    let text = std::fs::read_to_string(path).unwrap_or_else(|e| {
+        panic!(
+            "{}: {e}; run crates/shadcn/verdict/layout.mjs --dir table_layout",
+            path.display()
+        )
+    });
     text.lines()
         .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
         .map(|l| {
@@ -279,7 +285,10 @@ fn compare(name: &str, ts: &mut TextSystem) -> Result<(), (Vec<usize>, String)> 
     let ours = fixture(name, ts);
     let theirs = chrome(&dir().join(format!("{name}.chrome")));
     if ours.len() != theirs.len() {
-        return Err((Vec::new(), format!("{name}: {} boxes, Chrome has {}\n", ours.len(), theirs.len())));
+        return Err((
+            Vec::new(),
+            format!("{name}: {} boxes, Chrome has {}\n", ours.len(), theirs.len()),
+        ));
     }
     let mut out = String::new();
     let mut differ = Vec::new();
@@ -294,8 +303,15 @@ fn compare(name: &str, ts: &mut TextSystem) -> Result<(), (Vec<usize>, String)> 
         );
         if a.rect.iter().zip(&b.rect).any(|(x, y)| (x - y).abs() > TOLERANCE) {
             differ.push(i);
-            writeln!(out, "{name}: box {i} ({}{}): gui {:?}, Chrome {:?}", "  ".repeat(a.depth), a.tag, a.rect, b.rect)
-                .expect("a String takes text");
+            writeln!(
+                out,
+                "{name}: box {i} ({}{}): gui {:?}, Chrome {:?}",
+                "  ".repeat(a.depth),
+                a.tag,
+                a.rect,
+                b.rect
+            )
+            .expect("a String takes text");
         }
         if let Some(c) = b.scroll
             && a.scroll
@@ -439,7 +455,13 @@ fn cove_on_table() -> Element {
             .min_width(96.0)
             .child(text(s.to_owned()))
     };
-    let head = |s: &str| div().padding_x(12.0).height(36.0).nowrap(true).child(text(s.to_owned()));
+    let head = |s: &str| {
+        div()
+            .padding_x(12.0)
+            .height(36.0)
+            .nowrap(true)
+            .child(text(s.to_owned()))
+    };
     div()
         .width(400.0)
         .overflow_x(Overflow::Scroll)
@@ -461,9 +483,7 @@ fn cove_on_table() -> Element {
 /// `Fr(1)` tracks, at least 120 px each.
 fn cove_on_row_grids() -> Element {
     let row = |cells: [&str; 3]| {
-        let mut r = div()
-            .display(Display::Grid)
-            .grid_columns(vec![Track::Fr(1.0); 3]);
+        let mut r = div().display(Display::Grid).grid_columns(vec![Track::Fr(1.0); 3]);
         for s in cells {
             r = r.child(div().padding_x(12.0).padding_y(10.0).child(text(s.to_owned())));
         }

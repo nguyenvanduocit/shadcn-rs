@@ -581,7 +581,12 @@ fn an_alert_dialog_in_place_blocks_its_context_alone() {
         div()
             .display(Display::Flex)
             .size(pct(100.0))
-            .child(div().width(400.0).height(pct(100.0)).child(button("Side", side).focusable()))
+            .child(
+                div()
+                    .width(400.0)
+                    .height(pct(100.0))
+                    .child(button("Side", side).focusable()),
+            )
             .child(
                 gui::component::present(
                     button("Behind", behind).focusable(),
@@ -612,10 +617,16 @@ fn an_alert_dialog_in_place_blocks_its_context_alone() {
     assert!(focused(&mut s, cancel), "Cancel takes focus");
 
     click(&mut s, (440.0, 15.0));
-    assert!(alert.is_open() && !focused(&mut s, behind), "what it covers takes no press");
+    assert!(
+        alert.is_open() && !focused(&mut s, behind),
+        "what it covers takes no press"
+    );
 
     click(&mut s, TRIGGER);
-    assert!(focused(&mut s, side), "the rest of the window takes focus: nothing traps it");
+    assert!(
+        focused(&mut s, side),
+        "the rest of the window takes focus: nothing traps it"
+    );
     plain(&mut s, NamedKey::Escape);
     assert!(alert.is_open(), "Escape outside its context does not close it");
 

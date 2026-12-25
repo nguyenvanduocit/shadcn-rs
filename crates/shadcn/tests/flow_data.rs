@@ -14,9 +14,7 @@ fn clearing_selection_restores_the_native_table_row_semantics() -> Result<(), gu
     let mut scene = Scenario::measuring(
         move || {
             once::component(move || {
-                shadcn::table().child(shadcn::table_body([
-                    table_row(selected).child(table_cell("Invoice"))
-                ]))
+                shadcn::table().child(shadcn::table_body([table_row(selected).child(table_cell("Invoice"))]))
             })
             .into_element()
         },

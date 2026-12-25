@@ -64,7 +64,9 @@ fn a_controlled_dialog_adds_no_gap() -> Result<(), ScenarioError> {
 
 #[test]
 fn a_controlled_sheet_adds_no_gap() -> Result<(), ScenarioError> {
-    assert_out_of_flow("sheet", |open| sheet(SheetSide::Right, "Settings", |p| p).open(open).into_element())
+    assert_out_of_flow("sheet", |open| {
+        sheet(SheetSide::Right, "Settings", |p| p).open(open).into_element()
+    })
 }
 
 #[test]
@@ -79,18 +81,15 @@ fn a_controlled_alert_dialog_adds_no_gap() -> Result<(), ScenarioError> {
 #[test]
 fn a_controlled_drawer_adds_no_gap() -> Result<(), ScenarioError> {
     assert_out_of_flow("drawer", |open| {
-        drawer(DrawerDirection::Down, "Settings", |p| p).open(open).into_element()
+        drawer(DrawerDirection::Down, "Settings", |p| p)
+            .open(open)
+            .into_element()
     })
 }
 
 #[test]
 fn a_dialog_with_a_trigger_keeps_its_layout() -> Result<(), ScenarioError> {
-    let mut s = Scenario::measuring(
-        || column(dialog("Settings", |p| p).trigger(trigger())),
-        640,
-        480,
-        1.0,
-    )?;
+    let mut s = Scenario::measuring(|| column(dialog("Settings", |p| p).trigger(trigger())), 640, 480, 1.0)?;
     s.settle()?;
     let column = bounds(&s, "column");
     assert_near(column.height, LINE + GAP + TRIGGER, "column");
@@ -115,7 +114,11 @@ fn trigger_when_moves_the_root_into_and_out_of_flow() -> Result<(), ScenarioErro
     for on in [false, true, false, true] {
         s.act("toggle trigger", || shown.set(on));
         s.settle()?;
-        let (height, trigger) = if on { (LINE + GAP + TRIGGER, TRIGGER) } else { (LINE, 0.0) };
+        let (height, trigger) = if on {
+            (LINE + GAP + TRIGGER, TRIGGER)
+        } else {
+            (LINE, 0.0)
+        };
         assert_near(bounds(&s, "column").height, height, "column");
         assert_near(bounds(&s, "dialog").height, trigger, "root height");
         assert_eq!(
@@ -135,12 +138,7 @@ fn trigger_when_moves_the_root_into_and_out_of_flow() -> Result<(), ScenarioErro
 #[test]
 fn a_controlled_dialog_opens_shows_its_panel_and_closes() -> Result<(), ScenarioError> {
     let open = Signal::new(false);
-    let mut s = Scenario::measuring(
-        move || column(dialog("Settings", |p| p).open(open)),
-        640,
-        480,
-        1.0,
-    )?;
+    let mut s = Scenario::measuring(move || column(dialog("Settings", |p| p).open(open)), 640, 480, 1.0)?;
     s.settle()?;
     assert!(s.open_layers().is_empty());
     s.act("open", || open.set(true));

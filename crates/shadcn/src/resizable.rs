@@ -16,7 +16,9 @@ use gui::component::once;
 use gui::prelude::*;
 use gui::value::{IntoValue, Value};
 use gui::{Bind, Callback, Div, FocusHandle, Icon, Shadow, div, icon};
-pub use primitives::splitter::{Constraints as PanelConstraints, SplitterOptions as ResizableOptions, Unit as PanelUnit};
+pub use primitives::splitter::{
+    Constraints as PanelConstraints, SplitterOptions as ResizableOptions, Unit as PanelUnit,
+};
 use primitives::splitter::{Panel, Splitter, Storage};
 use primitives::{Availability, use_direction};
 

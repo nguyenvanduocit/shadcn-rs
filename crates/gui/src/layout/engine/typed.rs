@@ -950,9 +950,7 @@ fn resolve<T: CoreStyle>(style: &T, input: &super::In<'_>, calc: fn(*const (), f
     let (set, min, max) = if input.sizing_mode() == SizingMode::InherentSize {
         (
             input.resolve(style.size(), calc).maybe_add(adjust),
-            input
-                .resolve_min(style.min_size(), calc)
-                .maybe_add(adjust),
+            input.resolve_min(style.min_size(), calc).maybe_add(adjust),
             input
                 .resolve(style.max_size().map(taffy::Dimension::from), calc)
                 .maybe_add(adjust),
@@ -1375,7 +1373,11 @@ pub(super) fn intrinsic<S: NodeStyle, L: Measure>(
     use super::intrinsic::Widths;
     let row = kind == Kind::Row;
     input.sizing_mode = SizingMode::ContentSize;
-    let mut f = frame(style, &super::In::projecting(input, &std::cell::Cell::default()), S::calc);
+    let mut f = frame(
+        style,
+        &super::In::projecting(input, &std::cell::Cell::default()),
+        S::calc,
+    );
     f.h = input.known_dimensions.height.map_or(Limit::Unbounded, Limit::Exact);
     f.pb.height = 0.;
     gather(cx.children(), row, &f, cells);

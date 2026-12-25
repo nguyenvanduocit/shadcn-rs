@@ -533,12 +533,19 @@ mod tests {
         let mut second = Incidents::new(dir.clone());
         let taken = first.collect();
         assert_eq!(taken.len(), 1);
-        assert!(second.collect().is_empty(), "a second process sends nothing while the first sends");
+        assert!(
+            second.collect().is_empty(),
+            "a second process sends nothing while the first sends"
+        );
 
         // The sender ends before it records the incident as sent (a crash after spooling, or before): nothing is
         // lost, the next sender sends it.
         drop(first);
-        assert_eq!(second.collect().len(), 1, "the next sender sends what the last left unrecorded");
+        assert_eq!(
+            second.collect().len(),
+            1,
+            "the next sender sends what the last left unrecorded"
+        );
         for (key, _) in taken {
             second.sent(key);
         }
@@ -546,6 +553,9 @@ mod tests {
         drop(second);
 
         let mut third = Incidents::new(dir);
-        assert!(third.collect().is_empty(), "a sender that takes over sends nothing already recorded");
+        assert!(
+            third.collect().is_empty(),
+            "a sender that takes over sends nothing already recorded"
+        );
     }
 }

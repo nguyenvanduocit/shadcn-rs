@@ -853,7 +853,11 @@ impl Lengths {
         // A leaf's answer as the engine keeps it, which a parent's
         // intrinsic sizing reads without asking the leaf again.
         for m in n.kept_measures() {
-            for x in [m.size.width, m.size.height].into_iter().chain(m.baselines.first).chain(m.baselines.last) {
+            for x in [m.size.width, m.size.height]
+                .into_iter()
+                .chain(m.baselines.first)
+                .chain(m.baselines.last)
+            {
                 self.length(x);
             }
         }

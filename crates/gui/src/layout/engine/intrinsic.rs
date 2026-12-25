@@ -568,7 +568,10 @@ impl BoxWidths {
         // The block size the pair is asked at: a question derived from the
         // style, admitted as the input above is (D462 `Asked`).
         let block = height.map(|h| {
-            super::domain::admit((h - pb.height - scrollbar(style.overflow().x)).max(0.0), super::domain::Site::Asked)
+            super::domain::admit(
+                (h - pb.height - scrollbar(style.overflow().x)).max(0.0),
+                super::domain::Site::Asked,
+            )
         });
         Self {
             transfer,
