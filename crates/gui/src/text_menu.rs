@@ -292,7 +292,7 @@ impl TextMenu {
                 let selected = crate::untrack(|| a.area.selected())?;
                 match service {
                     Service::LookUp => selected.text,
-                    Service::Share => selected.copies,
+                    Service::Share | Service::Drag => selected.copies,
                 }
             }
             MenuOf::Area(_) => return None,

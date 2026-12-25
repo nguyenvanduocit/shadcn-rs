@@ -811,7 +811,7 @@ fn run_turns(
     // What the render thread was last told of devtools waiting (ADR-0056).
     let mut inspect_told = false;
     let mut access = false;
-    let mut pressed = false;
+    let pressed = std::cell::Cell::new(false);
     let mut held = HeldMoves::default();
     // The UI's latch is on its way back from the render thread
     // ([`FromRender::Returned`]), and the input held until it is.
@@ -865,6 +865,10 @@ fn run_turns(
             platform(ToPlatform::Pick(id, source));
         }
         for asked in crate::services::take_pending() {
+            // The system has the pointer then, and keeps its release.
+            if asked.service == Service::Drag {
+                pressed.set(false);
+            }
             platform(ToPlatform::Service(asked));
         }
         if crate::haptic::take_pending() {
@@ -1003,7 +1007,7 @@ fn run_turns(
                         .push((input.clone(), at.elapsed()));
                 }
                 if let Input::PointerMoved { x, y } = input
-                    && pressed
+                    && pressed.get()
                 {
                     // A drag: one move a frame, resampled, under the frame
                     // it came under.
@@ -1052,11 +1056,11 @@ fn run_turns(
                             platform(ToPlatform::Window(WindowAction::Resize(e)));
                             continue;
                         }
-                        pressed = true;
+                        pressed.set(true);
                     }
                     // The press ends, released or cancelled (the moves it
                     // resampled went first).
-                    Input::MouseUp { .. } | Input::Blur => pressed = false,
+                    Input::MouseUp { .. } | Input::Blur => pressed.set(false),
                     _ => {}
                 }
                 // What it is numbered and when it came, for the observer
@@ -3571,6 +3575,7 @@ impl ApplicationHandler<UserEvent> for Platform {
                     match asked.service {
                         Service::LookUp => gui_display::services::look_up(window, &asked.text, at),
                         Service::Share => gui_display::services::share(window, &asked.text, at),
+                        Service::Drag => gui_display::services::drag(window, &asked.text, [at[0], at[1]]),
                     }
                 }
             }
@@ -4318,6 +4323,43 @@ mod tests {
         );
     }
 
+    /// Selected text dragged out takes the pointer, its release too: the
+    /// moves that come once it is dropped are no drag's, held for a frame.
+    #[test]
+    fn a_text_drag_ends_the_press_whose_release_never_comes() {
+        use std::sync::mpsc;
+
+        use super::{Input, ToUi};
+        let moves = |drags: bool| {
+            let (to_ui, rx) = mpsc::channel();
+            let (to_render, _render) = mpsc::channel();
+            let mut link = super::RenderLink {
+                tx: to_render,
+                feedback: super::Feedback::default(),
+                presented: kept(&[1]),
+                spare: None,
+                latency: None,
+            };
+            let now = std::time::Instant::now();
+            for input in [
+                Input::MouseDown { x: 10.0, y: 10.0 },
+                Input::PointerMoved { x: 20.0, y: 10.0 },
+                Input::PointerMoved { x: 30.0, y: 10.0 },
+                Input::PointerLeft,
+            ] {
+                to_ui
+                    .send(ToUi::Input(input, now, crate::compositor::Pulled::default(), shown(1)))
+                    .ok();
+            }
+            to_ui.send(ToUi::Quit).ok();
+            let mut seen = Seen(drags.then(|| DRAGS_OUT.to_owned()).into_iter().collect());
+            super::ui_loop(&mut seen, &rx, &mut link, &|_| {}, "test");
+            seen.0.iter().filter(|s| s.starts_with("PointerMoved")).count()
+        };
+        assert_eq!(moves(false), 1, "one a frame, while the button is held");
+        assert_eq!(moves(true), 2);
+    }
+
     /// One latch in flight at a time (the fault matrix's class): diverted
     /// while its own latch is on its way to the render thread, the UI
     /// holds the input that comes until the latch is back, then handles it
@@ -4739,6 +4781,9 @@ mod tests {
     /// A handler that writes down each input and the frame shown as it came.
     struct Seen(Vec<String>);
 
+    /// A [`Seen`] that begins with this has its press drag text out.
+    const DRAGS_OUT: &str = "drags out";
+
     /// The frame `shown` stamps, `-` before the first.
     fn frame_of(shown: &super::Shown) -> String {
         match shown {
@@ -4780,6 +4825,9 @@ mod tests {
             self.0.push("gesture".to_owned());
         }
         fn input(&mut self, input: super::Input, presented: &super::Shown) -> bool {
+            if matches!(input, super::Input::MouseDown { .. }) && self.0.first().is_some_and(|s| s == DRAGS_OUT) {
+                crate::services::ask(super::Service::Drag, "text", crate::Bounds::default());
+            }
             self.0.push(format!("{input:?} @{}", frame_of(presented)));
             false
         }

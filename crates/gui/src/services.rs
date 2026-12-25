@@ -1,5 +1,6 @@
-//! What the text menu asks the system to do with what is selected: look it up,
-//! or share it (`gui_display::services`). An effect with no outcome: the
+//! What the system is asked to do with what is selected: look it up or share
+//! it, from the text menu, or let it be dragged out
+//! (`gui_display::services`). An effect with no outcome: the
 //! system shows its own panel, from the platform thread, which is handed what
 //! is asked with the frame's other requests ([`take_pending`]).
 
@@ -12,6 +13,8 @@ pub enum Service {
     LookUp,
     /// Let the user send it on.
     Share,
+    /// Take it along with the pointer, to where it is dropped.
+    Drag,
 }
 
 /// One thing asked of the system.
@@ -20,7 +23,7 @@ pub enum Service {
 pub struct Asked {
     /// What to do with it.
     pub service: Service,
-    /// The text, with nothing blank around it.
+    /// The text; with nothing blank around it, but for a drag.
     pub text: String,
     /// Where it stands in the window.
     pub at: Bounds,
@@ -54,7 +57,8 @@ pub(crate) fn ask(service: Service, text: &str, at: Bounds) {
     {
         return;
     }
-    let text = text.trim().to_owned();
+    let text = if service == Service::Drag { text } else { text.trim() };
+    let text = text.to_owned();
     PENDING.with(|p| p.borrow_mut().push(Asked { service, text, at }));
 }
 

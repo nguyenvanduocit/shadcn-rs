@@ -1035,6 +1035,9 @@ struct Pointer {
     seen: Option<(f32, f32)>,
     /// The text input it selects in by dragging.
     selecting: Option<Held>,
+    /// The mouse holds the selected text it went down on, since this time on
+    /// the frame clock ([`carry`]).
+    holds_selected: Option<u64>,
     /// A contact was held on a text input ([`InputState::hold_text`]) or took
     /// a handle there: the revision of its value then, and what it moves.
     word: Option<(u64, Holds)>,
@@ -1096,6 +1099,7 @@ impl Pointer {
             on_control: false,
             seen: None,
             selecting: None,
+            holds_selected: None,
             word: None,
             claimed: false,
             raw: None,
@@ -1551,6 +1555,7 @@ enum ScrollFor {
 }
 
 mod area;
+mod carry;
 mod glide;
 mod handle;
 mod in_view;
@@ -2440,6 +2445,9 @@ impl InputState {
                 }
             }
         }
+        if moved {
+            out = out.merge(self.carry_selected(frame, text, (x, y)));
+        }
         // The mouse's selection follows it (lost since: stopped above).
         let selecting = self
             .pointers
@@ -2866,13 +2874,6 @@ impl InputState {
         // A press inside a disabled subtree moves no focus and places no
         // caret; its gestures pass the subtree by (`Reach::Gesture`).
         let disabled = h.is_some_and(|h| disabled(frame, h));
-        let mark_click = chain.iter().any(|&i| {
-            frame
-                .node(i)
-                .and_then(|node| node.span.as_ref())
-                .is_some_and(|span| span.mark.is_some())
-                && frame.behaviour(i).is_some_and(|b| b.handlers.click.is_some())
-        });
         self.finish_composition();
         self.apply_press_focus(frame, &chain);
         let Some(p) = self.pointers.iter_mut().find(|p| p.id == id) else {
@@ -2886,25 +2887,8 @@ impl InputState {
         p.claimed = false;
         let kind = p.kind;
         self.write_pressed(frame);
-        if !disabled
-            && !mark_click
-            && let Some(i) = chain
-                .iter()
-                .copied()
-                .find(|&i| frame.behaviour(i).is_some_and(|b| b.field.is_some()))
-        {
-            let at = self.shown(frame).to_node(i, (x, y));
-            self.leave_area(None);
-            self.press_field(frame, text, i, at, self.clicks_of(id));
-            if let Some(p) = self.pointers.iter_mut().find(|p| p.id == id) {
-                p.selecting = Held::of(frame, i);
-            }
-        }
-        // A finger's press scrolls or taps; it selects by being held.
-        if !disabled && kind == PointerKind::Mouse {
-            self.press_area(frame, text, id, &chain, (x, y));
-        } else if !disabled {
-            self.tap_area(frame, &chain);
+        if !disabled && !self.holds_selected(frame, text, id, &chain, (x, y)) {
+            self.press_text(frame, text, id, &chain, (x, y));
         }
         // A press and a drag are gestures: they pass a disabled or
         // unavailable node by to the ancestor that owns them
@@ -2960,6 +2944,37 @@ impl InputState {
         out
     }
 
+    /// The press of `id` at `at` on screen, on `chain`, on the text there: it
+    /// places the caret of an input, or selects in an area.
+    fn press_text(&mut self, frame: &Frame, text: &mut TextSystem, id: PointerId, chain: &[usize], at: (f32, f32)) {
+        let mark_click = chain.iter().any(|&i| {
+            frame
+                .node(i)
+                .and_then(|node| node.span.as_ref())
+                .is_some_and(|span| span.mark.is_some())
+                && frame.behaviour(i).is_some_and(|b| b.handlers.click.is_some())
+        });
+        if !mark_click
+            && let Some(i) = chain
+                .iter()
+                .copied()
+                .find(|&i| frame.behaviour(i).is_some_and(|b| b.field.is_some()))
+        {
+            let on = self.shown(frame).to_node(i, at);
+            self.leave_area(None);
+            self.press_field(frame, text, i, on, self.clicks_of(id));
+            if let Some(p) = self.pointers.iter_mut().find(|p| p.id == id) {
+                p.selecting = Held::of(frame, i);
+            }
+        }
+        // A finger's press scrolls or taps; it selects by being held.
+        if self.pointers.iter().any(|p| p.id == id && p.kind == PointerKind::Mouse) {
+            self.press_area(frame, text, id, chain, at);
+        } else {
+            self.tap_area(frame, chain);
+        }
+    }
+
     pub(crate) fn mouse_up(&mut self, frame: &Frame, x: f32, y: f32) -> Outcome {
         self.take_in(frame);
         let cancelled = self.cancel_lost(frame);
@@ -2972,6 +2987,7 @@ impl InputState {
     /// [`Self::mouse_up`], and the commands an area's app has for what the
     /// mouse selected there open over it.
     pub(crate) fn mouse_released(&mut self, frame: &Frame, text: &mut TextSystem, x: f32, y: f32) -> Outcome {
+        self.click_selected(frame, text);
         let area = self.selecting_area(PointerId::Mouse);
         let out = self.mouse_up(frame, x, y);
         if let Some(area) = area.filter(|a| a.is_alive() && a.has_actions() && !a.is_empty()) {
@@ -3193,6 +3209,11 @@ impl InputState {
         self.take_in(frame);
         acts_by(Modality::Pointer);
         self.pointer = Some((x, y));
+        // This press is on the selection as it stands: the primary button's,
+        // which waited, does nothing to it any more.
+        for p in &mut self.pointers {
+            p.holds_selected = None;
+        }
         let (h, ..) = self.locate(frame, x, y);
         let (outside, closed_modal) =
             self.dismiss_outside_closing(frame, h, self.outside_at(x, y, PointerKind::Mouse, button));
@@ -3876,6 +3897,13 @@ impl InputState {
                 .is_some_and(|s| s.find(frame).is_none_or(|i| disabled(frame, i)))
             {
                 p.selecting = None;
+            }
+            if p.hit
+                .as_ref()
+                .and_then(|h| h.find(frame))
+                .is_none_or(|i| disabled(frame, i))
+            {
+                p.holds_selected = None;
             }
             if p.hit.as_ref().is_some_and(|h| h.find(frame).is_none()) {
                 p.hit = None;
@@ -5215,6 +5243,12 @@ impl InputState {
 
     /// Where `(x, y)` in the space of the input at `i` falls in its value.
     fn place_at(&self, frame: &Frame, text: &mut TextSystem, i: usize, x: f32, y: f32) -> Option<Place> {
+        self.letter_at(frame, text, i, x, y).map(|(place, _)| place)
+    }
+
+    /// [`Self::place_at`], and whether that point is on the letters, not in
+    /// the room beside them.
+    fn letter_at(&self, frame: &Frame, text: &mut TextSystem, i: usize, x: f32, y: f32) -> Option<(Place, bool)> {
         let field = frame.behaviour(i)?.field?;
         // Hit what the frame the event was routed in showed ([`Shown::field`]):
         // its text, its type and its box as that frame showed them, not as
@@ -5236,12 +5270,15 @@ impl InputState {
             shown.scrolled,
         );
         let content = shown.content.as_ref();
-        let at = text.place_in(content.into(), &it.t, it.width, x - it.origin.0, y - it.origin.1);
-        Some(
-            field
-                .edit
-                .with_untracked(|e| value_place(e, offsets_now(e, &shown), at)),
-        )
+        let (x, y) = (x - it.origin.0, y - it.origin.1);
+        let at = text.place_in(content.into(), &it.t, it.width, x, y);
+        let over = text
+            .caret_in_paragraph(content.into(), &it.t, it.width, at.caret)
+            .is_beside(x, y);
+        let place = field
+            .edit
+            .with_untracked(|e| value_place(e, offsets_now(e, &shown), at));
+        Some((place, over))
     }
 
     // For unit fixtures with an already laid-out frame. Production keys

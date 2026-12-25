@@ -40,8 +40,9 @@ const SITES: [(&str, &str, usize, usize); 19] = [
     // title-bar action queued on the main operation queue (28). Site 24, the reopen handler's class, is objc2's
     // `define_class!` syntax, which the lint does not see.
     ("macos.rs", include_str!("../src/macos.rs"), 23, 2),
-    // Sites 52 and 53: a share picker (macOS) and a share sheet (iOS) made for a string.
-    ("services.rs", include_str!("../src/services.rs"), 2, 0),
+    // Sites 52 to 54: a share picker (macOS) and a share sheet (iOS) made for a string, and a dragged item's picture.
+    // (Site 55, the drag's source, is `define_class!` syntax: `CLASS_PROTOCOLS`.)
+    ("services.rs", include_str!("../src/services.rs"), 3, 0),
     ("typing.rs", include_str!("../src/typing.rs"), 0, 0),
     // Sites 48 to 51: a text position, a text range, the keyboard's view and its tokenizer made. (Sites 45 to 47,
     // the three classes, are objc2's `define_class!` syntax, which the lint does not see: `CLASS_PROTOCOLS`.)
@@ -53,7 +54,7 @@ const SITES: [(&str, &str, usize, usize); 19] = [
 /// The `unsafe impl`s of a file that say, inside `define_class!`, which
 /// protocols a class answers: the macro's syntax, which takes no `#[expect]`.
 /// ADR-0029's table has the class.
-const CLASS_PROTOCOLS: [(&str, usize); 1] = [("uitext.rs", 4)];
+const CLASS_PROTOCOLS: [(&str, usize); 2] = [("uitext.rs", 4), ("services.rs", 2)];
 
 /// The code of a line: what comes before a `//` comment, with what string
 /// literals hold blanked (a string may name a function it does not call).

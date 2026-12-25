@@ -427,9 +427,8 @@ impl InputState {
         let p = shown.paragraph(i)?;
         let (x, y) = shown.to_node(i, at);
         let caret = text.caret_in_paragraph(p.paragraph(), &p.text, p.width, offset);
-        let (cx, cy) = (p.origin.0 + caret.x, p.origin.1 + caret.y);
-        let on_text = (cy..=cy + caret.height).contains(&y) && (x - cx).abs() <= caret.height;
-        on_text.then(|| {
+        let cy = p.origin.1 + caret.y;
+        caret.is_beside(x - p.origin.0, y - p.origin.1).then(|| {
             shown.rect_on_screen(
                 i,
                 Bounds {
@@ -440,6 +439,25 @@ impl InputState {
                 },
             )
         })
+    }
+
+    /// What the area `chain` is in has selected, as Copy has it, when its
+    /// letters are at `at` on screen.
+    pub(super) fn area_selected_at(
+        &self,
+        frame: &Frame,
+        text: &mut TextSystem,
+        chain: &[usize],
+        at: (f32, f32),
+    ) -> Option<String> {
+        let h = *chain.first()?;
+        let area = area_of(frame, h, |_| false)?;
+        let (i, Place { caret, on }) = self.nearest_text(frame, text, area, Some(h), at)?;
+        self.line_at(frame, text, (i, caret), at)?;
+        let id = frame.node(i)?.id;
+        let inside = area.parts().iter().any(|p| p.id == id && (p.from..p.to).contains(&on));
+        let selected = inside.then(|| crate::untrack(|| area.selected())).flatten()?;
+        Some(selected.copies)
     }
 
     /// What of the window the frame laid out shows of its own: all but what

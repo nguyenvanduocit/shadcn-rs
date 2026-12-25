@@ -97,11 +97,21 @@ What can be built on already exists: `TextRef` geometry and `TextMark` fills (D2
     neither, to stay on one line, nor has the bar of a mouse drag. A password is never given. Look up gets the text and
     Share what Copy takes. Look up is there though no dictionary has the word: its sheet searches the web too. The
     engine says what is asked and where the text stands (`services.rs`), and the platform thread asks the system.
+16. **Selected text goes along with the mouse** (D522), on macOS: out of an area or an input, into any app that takes
+    text. One press on the letters of a selection holds it, and what the pointer does next says what the press was
+    (`interact/carry.rs`). Moved after 150 ms it takes the text Copy has along, as Blink and WebKit time it there; moved
+    sooner it selects from where it went down; let go it is a click, which clears the selection only then. It is always
+    a copy: nothing leaves an input. A password is never given, and a node with a drag of its own keeps its press. The
+    drag is the system's (`gui_display::services::drag`), which has the pointer from then on, its release too.
 
 ## Not in it
 
-Rich text on the clipboard, Translate (its system panel is SwiftUI's alone), and dragging selected text out. In an input of several lines the next line's letters are
-drawn over a knob: it is painted with the input's box, which is not cut to the field as its text is.
+Rich text on the clipboard, and Translate (its system panel is SwiftUI's alone). Text dragged by a finger: Apple's text
+views have it off by default on an iPhone and on on an iPad (from memory, neither checked on a device), so the iPad is an
+open gap. Text dropped into an input of ours, from another app or its own window. A drag on Windows and Linux, where a
+press on a selection selects anew. The arrow AppKit shows over text that can be dragged: the pointer stays an I-beam.
+In an input of several lines the next line's letters are drawn over a knob: it is painted with the input's box, which is
+not cut to the field as its text is.
 
 ## What stays in cove
 

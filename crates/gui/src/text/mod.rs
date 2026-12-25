@@ -243,6 +243,14 @@ gui_api! {
     }
 }
 
+impl Caret {
+    /// Whether `(x, y)`, which it is the nearest caret to, is on a letter
+    /// beside it, not in the room past a line's end or between lines.
+    pub(crate) fn is_beside(&self, x: f32, y: f32) -> bool {
+        (self.y..=self.y + self.height).contains(&y) && (x - self.x).abs() <= self.height
+    }
+}
+
 /// A move of a caret through text, as the keys of a text field make it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
