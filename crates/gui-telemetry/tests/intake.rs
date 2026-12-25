@@ -223,8 +223,14 @@ fn a_slow_intake_accepts_the_closing_group_once_after_restart() {
     drop(first);
     let next = Telemetry::start(cfg);
     let restart = next.session().to_owned();
+    // The logs, not the requests: groups that wait together go in one.
     intake.wait_for("both sessions drained", |got| {
-        got.len() >= 3 && spooled(&dir).is_empty()
+        got.iter()
+            .filter(|g| g.is_logs() && g.accepted())
+            .flat_map(Got::logs)
+            .count()
+            >= 3
+            && spooled(&dir).is_empty()
     });
     drop(next);
     let logs = intake.logs();
