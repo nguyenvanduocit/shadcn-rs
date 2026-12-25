@@ -47,6 +47,9 @@ Engineering invariants
 - No remount that loses state (a correctness bug, fixed like any bug). [scenario tests]
 - Time and randomness go only through `gui::clock` and `gui::random`, so replay is deterministic.
   [component lints; clippy.toml bans]
+- A small change costs its own size, whatever holds it: the same edit in ten times the content visits no more nodes
+  and redraws no more pixels (D519). Counts, not times. A new kind of container, or a new way for one node to change,
+  is a line in the test. [`crates/gui/tests/small_change.rs`; `tools/check.sh`]
 
 Performance targets, checked and fixed only at a major version `n.0.0` (D475; `perf-check` skill)
 - No per-row work in a long list, no redraw in a steady frame; setups, unmounts and bindings per interaction do

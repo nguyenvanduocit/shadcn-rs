@@ -26,7 +26,7 @@
 //! draws, which any damage part redraws first.
 
 use super::contract::{STEP, Step};
-use super::damage::Rect;
+use super::damage::{Rect, hold};
 use super::record::{self, READ_BACKDROP, READ_DARKEN, READ_LIGHTEN, color_filter};
 use super::{Extra, GpuRenderer, Op, Texture, phys, push_op, radii, rgba};
 use crate::scene::{Item, PixelRect};
@@ -783,7 +783,7 @@ impl GpuRenderer {
         scene: &crate::scene::Scene,
         root: impl Iterator<Item = usize>,
         mut boxes: Vec<Rect>,
-        mut rects: Vec<Rect>,
+        rects: Vec<Rect>,
         screen: Rect,
     ) -> Vec<Rect> {
         let s = scene.scale;
@@ -794,36 +794,7 @@ impl GpuRenderer {
                 boxes.extend(self.backdrop_boxes(c.id, off).map(|r| r.intersect(&screen)));
             }
         }
-        // A growing rectangle can reach an earlier dependency. A long
-        // chain may use the whole canvas once it spends the scan budget.
-        for _ in 0..64 {
-            let mut grown = false;
-            for b in &boxes {
-                let meets: Vec<usize> = (0..rects.len())
-                    .filter(|&j| rects.get(j).is_some_and(|r| !r.intersect(b).is_empty()))
-                    .collect();
-                let held = meets.len() == 1
-                    && meets
-                        .first()
-                        .and_then(|&j| rects.get(j))
-                        .is_some_and(|r| r.union(b) == *r);
-                if meets.is_empty() || held {
-                    continue;
-                }
-                let mut joined = *b;
-                for &j in meets.iter().rev() {
-                    joined = joined.union(&rects.remove(j));
-                }
-                rects.push(joined);
-                grown = true;
-            }
-            if !grown {
-                return rects;
-            }
-        }
-        rects.clear();
-        rects.push(screen);
-        rects
+        hold(&boxes, rects, screen)
     }
 }
 

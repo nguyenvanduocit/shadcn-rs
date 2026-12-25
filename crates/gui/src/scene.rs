@@ -1037,6 +1037,8 @@ pub struct Drawn {
     pub batch_reached: usize,
     /// Layers drawn this frame, and layers composited as they were kept.
     pub layers: usize,
+    /// Physical pixels redrawn in those layers' textures.
+    pub layer_damage: u64,
     /// Groups composited from previously drawn layers.
     pub layers_kept: usize,
     /// Effects whose opacity was multiplied into their instances, no layer needed.

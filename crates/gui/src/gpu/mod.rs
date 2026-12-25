@@ -43,6 +43,7 @@ mod cold;
 pub(crate) mod contract;
 mod damage;
 mod frame;
+mod marks;
 pub(crate) mod path;
 mod read;
 mod record;
@@ -60,7 +61,6 @@ use std::sync::Arc;
 use self::arena::Scratch;
 use self::atlas::{Atlas, Made, Slot};
 use self::chunks::Kept;
-use self::damage::Rect;
 use self::frame::{CachedLayer, FrameData, MaskJob, SpareLayer};
 use self::path::{ComputePipelines, Paint, Paths};
 use self::slug::{SLUG, SlugKey, Slugs};
@@ -996,9 +996,9 @@ pub struct GpuRenderer {
     transient_slots: Vec<u32>,
     /// Text-through masks to draw before what reads them.
     pending_masks: Vec<MaskJob>,
-    /// What each part of the canvas shows: an entry's signature and the
-    /// pixels it covers (the damage of the next frame is what differs).
-    shown: crate::hash::Map<u64, (u64, Rect)>,
+    /// What each part of the canvas shows, by its entry's key (the damage of
+    /// the next frame is what differs).
+    shown: crate::hash::Map<u64, marks::Mark>,
     /// Layers kept with what they hold, and the effects the last frame
     /// drew in a layer (a layer of any other is spare).
     layers: crate::hash::Map<u32, CachedLayer>,

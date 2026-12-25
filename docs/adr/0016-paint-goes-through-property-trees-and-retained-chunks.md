@@ -333,6 +333,29 @@ wrote every property table: about 1.5 ms of a steady `grid` frame, with nothing 
   main thread where it cannot (crbug 40572334, 40887983); viz keeps hit-test data per `CompositorFrame`. Heckbert
   (1989) and Smith (1995) frame the composite as reconstruction and resampling, which the hit rule inverts.
 
+### A layer redraws what changed in it (2026-12-25, D519)
+
+A layer was drawn whole when any chunk in it changed, and its composite was damage whole. In cove a 14 px spinner in
+a chat with a faded edge (one masked layer) redrew the chat, about 2.2 million pixels a frame. "GPU fill follows
+damage" held for the canvas alone, and no list above said so.
+
+- A layer keeps, beside its texture, what each entry in it looks like there (`gpu/marks.rs`): its signature and its
+  rectangle. The next frame compares that with what the layer must hold and draws the texels that differ, emptied and
+  scissored, in the rectangles the canvas's own rule merges (`damage::group`). What is compared is what the texture
+  holds, not what the last frame planned: a layer not drawn for some frames catches up.
+- The canvas's damage is where the composite shows those texels, through the layer's map. Layers in layers do the same.
+- What reads the pixels below it (a backdrop) is held whole by the damage that meets it (`damage::hold`), in a layer
+  as on the canvas.
+- Drawn whole still: a layer whose size or output clip changed, one where the changes cover as much as itself (a
+  scroll), and one with a backdrop of its own, which reads its parent. A layer composited through a blur is redrawn
+  in part, and its composite is damage whole.
+- Not met: a change in a layer still signs every entry of it on the CPU (`layer_content`).
+
+| Goal | Result |
+| --- | --- |
+| A frame that redraws part of a layer shows what a renderer that kept nothing draws | `seeded_edits_inside_layers_leave_what_a_fresh_renderer_draws`: 240 edits in masked, filtered, faded, turned, blurred and backdrop layers in one another |
+| The cost follows the change | `a_small_change_in_a_layer_redraws_its_own_box`; `tests/small_change.rs`, in every task (`tools/check.sh`) |
+
 ## Revisit when
 
 - A scene's damage regularly covers most of the window (full-screen video, a canvas pan) and the extra blit shows in a

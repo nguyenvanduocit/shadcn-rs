@@ -19,7 +19,9 @@
 //! covers; an entry whose signature or rectangle changed, appeared or went
 //! is damage, old and new rectangles both. The rectangles are merged
 //! ([`super::damage::group`]) and only they are drawn, scissored, over what
-//! the canvas holds: the background, then every entry that meets them.
+//! the canvas holds: the background, then every entry that meets them. A
+//! layer's texture is drawn again the same way, and what changed in it is
+//! the canvas's damage where its composite shows it ([`super::marks`]).
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -30,6 +32,7 @@ use super::batch::Calls;
 use super::chunks::{Seg, line_and_stops};
 use super::clips::{ClipKeys, ClipTree, ENTRY, IDENTITY, KeyTarget, compose, intersect, mapped};
 use super::damage::{Rect, group};
+use super::marks::{Inner, Mark, Marks as Shows};
 use super::path::{self, Paint};
 use super::read::{BackdropInput, ReadSource, ReadTarget};
 use super::record;
@@ -395,10 +398,12 @@ pub(super) struct MaskJob {
     pub ops: Vec<Op>,
 }
 
-/// A layer kept: its texture and the signature of what it holds.
+/// A layer kept: its texture, the signature of what it holds (0: never
+/// kept, drawn whole each time) and that entry by entry.
 pub(super) struct CachedLayer {
     pub texture: Texture,
     content: u64,
+    shows: Arc<Shows>,
     used: u64,
 }
 
@@ -479,6 +484,18 @@ enum Entry {
     Layer(u32),
 }
 
+/// What names entry `e` from frame to frame.
+fn entry_key(scene: &Scene, e: Entry) -> u64 {
+    match e {
+        Entry::Chunk(i) => scene.chunks.get(i).map_or(0, |c| c.id.get()),
+        Entry::Layer(l) => {
+            let mut h = DefaultHasher::new();
+            (l, 0x1a7e_u32).hash(&mut h);
+            h.finish()
+        }
+    }
+}
+
 /// Where an entry is: the canvas's at a position, or in a layer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum EntryAt {
@@ -497,6 +514,8 @@ struct LayerPlan {
     /// Its map into the layer it composites into (or the canvas).
     m: Option<[f32; 6]>,
     content: u64,
+    /// What `content` signs, entry by entry, in its texture's pixels.
+    shows: Arc<Shows>,
     /// The layer it composites into (0: the canvas), and where its entry is.
     outer: u32,
     place: EntryAt,
@@ -632,20 +651,27 @@ fn check_output_clip(scene: &Scene, plan: &Plan, l: u32) {
 /// (its own and the key before it), the revision of the clip chain it
 /// draws under ([`ClipTree::rev`]) and the pixels it may touch, cut to
 /// what that chain keeps. A change of any is damage.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 struct Shown {
     key: u64,
     sig: u64,
     rev: u64,
     rect: Option<Rect>,
+    /// A layer's: what it holds.
+    inner: Option<Inner>,
 }
 
 impl Shown {
     /// What a later frame compares it by.
-    fn mark(&self) -> u64 {
+    fn mark(&self) -> Mark {
         let mut h = DefaultHasher::new();
         (self.sig, self.rev).hash(&mut h);
-        h.finish()
+        Mark {
+            key: self.key,
+            sig: h.finish(),
+            rect: self.rect.unwrap_or_default(),
+            inner: self.inner.clone(),
+        }
     }
 }
 
@@ -1168,6 +1194,7 @@ impl GpuRenderer {
                                 .map_or(0, |n| super::read::blur_outset(&n.filters, scene.scale)),
                             m,
                             content: 0,
+                            shows: Arc::default(),
                             outer,
                             place: at,
                             clip: props.effect(l).map_or(0, |n| n.clip),
@@ -1264,14 +1291,7 @@ impl GpuRenderer {
 
     /// The canvas's entry `k` of `plan`.
     fn root_entry(&self, scene: &Scene, plan: &Plan, k: usize) -> Shown {
-        let key_of = |e: Entry| match e {
-            Entry::Chunk(i) => scene.chunks.get(i).map_or(0, |c| c.id.get()),
-            Entry::Layer(l) => {
-                let mut h = DefaultHasher::new();
-                (l, 0x1a7e_u32).hash(&mut h);
-                h.finish()
-            }
-        };
+        let key_of = |e| entry_key(scene, e);
         let Some(&e) = plan.root.get(k) else {
             return Shown::default();
         };
@@ -1279,11 +1299,12 @@ impl GpuRenderer {
             .checked_sub(1)
             .and_then(|p| plan.root.get(p))
             .map_or(0, |p| key_of(*p));
-        let (sig, rev, rect) = match e {
+        let (sig, rev, rect, inner) = match e {
             Entry::Chunk(i) => (
                 self.chunk_sig(scene, plan, i, (0.0, 0.0)),
                 scene.chunks.get(i).map_or(0, |c| self.clip_tree.rev(c.state.clip)),
                 self.chunk_rect(scene, plan, i),
+                None,
             ),
             Entry::Layer(l) => {
                 let clip = scene.properties.effect(l).map_or(0, |n| n.clip);
@@ -1291,6 +1312,7 @@ impl GpuRenderer {
                     self.composite_sig(scene, plan, l, (0.0, 0.0)),
                     self.clip_tree.rev(clip),
                     self.composite_rect(scene, plan, l),
+                    Self::inner(scene, plan, l, (0, 0)),
                 )
             }
         };
@@ -1301,6 +1323,7 @@ impl GpuRenderer {
             sig: h.finish(),
             rev,
             rect,
+            inner,
         }
     }
 
@@ -1650,7 +1673,11 @@ impl GpuRenderer {
                 None => continue,
             };
             let Some(slot) = plan.shown.get_mut(k) else { continue };
-            let next = Shown { rev, rect, ..*slot };
+            let next = Shown {
+                rev,
+                rect,
+                ..slot.clone()
+            };
             self.reshow(slot, next, &mut rects);
         }
         for &k in roots.iter() {
@@ -1695,13 +1722,10 @@ impl GpuRenderer {
 
     /// Canvas entry `slot` becomes `next`: its damage when it changed.
     fn reshow(&mut self, slot: &mut Shown, next: Shown, rects: &mut Vec<Rect>) {
-        let (old, new) = (slot.rect.unwrap_or_default(), next.rect.unwrap_or_default());
-        if slot.mark() != next.mark() || old != new {
-            rects.push(old);
-            rects.push(new);
-        }
+        let new = next.mark();
+        new.changed_from(&slot.mark(), rects);
         *slot = next;
-        self.shown.insert(next.key, (next.mark(), new));
+        self.shown.insert(new.key, new);
     }
 
     /// Whether the output under effect `e` overlaps. A blurred subtree
@@ -1832,29 +1856,82 @@ impl GpuRenderer {
             ),
             stop: self.clip_tree.depth(o),
         };
+        let size = (region.width, region.height);
         let mut h = DefaultHasher::new();
-        (region.width, region.height, o, target.stop).hash(&mut h);
+        (size, o, target.stop).hash(&mut h);
+        let mut shows = Shows {
+            space: h.finish(),
+            size,
+            entries: Vec::with_capacity(entries.len()),
+            reads: Vec::new(),
+        };
+        // Its draws' clips cut in the canvas's space alone.
+        let straight = target.to_canvas.is_none();
+        let corner = (region.x, region.y);
+        let mut pred = 0;
         for e in &entries {
-            match *e {
+            let mut h = DefaultHasher::new();
+            pred.hash(&mut h);
+            pred = entry_key(scene, *e);
+            let mut mark = Mark {
+                key: pred,
+                ..Mark::default()
+            };
+            let clip = match *e {
                 Entry::Chunk(i) => {
                     self.chunk_sig(scene, plan, i, target.origin).hash(&mut h);
-                    // Its clip chain as the layer's texels see it (clips
-                    // are placed in the canvas, the texels in the layer).
-                    let clip = scene.chunks.get(i).map_or(0, |c| c.state.clip);
-                    if clip != 0 {
-                        self.clip_tree.key_in(props, clip, &target, &mut keys).hash(&mut h);
+                    let chunk = scene.chunks.get(i);
+                    mark.rect = self
+                        .chunk_box(scene, plan, i)
+                        .and_then(Rect::covering)
+                        .unwrap_or_default();
+                    if self.blurring != 0
+                        && let Some(c) = chunk
+                    {
+                        let off = offset_of(props, c.state.transform, scene.scale);
+                        shows
+                            .reads
+                            .extend(self.backdrop_boxes(c.id, off).map(|r| r.within(corner)));
                     }
+                    chunk.map_or(0, |c| c.state.clip)
                 }
                 Entry::Layer(c) if depth < 64 => {
                     self.layer_content(scene, plan, c, depth.saturating_add(1));
                     self.composite_sig(scene, plan, c, target.origin).hash(&mut h);
-                    // The inner layer's output clip, as these texels see it.
-                    let clip = props.effect(c).map_or(0, |n| n.clip);
-                    if clip != 0 {
-                        self.clip_tree.key_in(props, clip, &target, &mut keys).hash(&mut h);
+                    mark.rect = self.layer_quad(plan, c).and_then(Rect::covering).unwrap_or_default();
+                    mark.inner = Self::inner(scene, plan, c, corner);
+                    if props.effect(c).is_some_and(|n| n.backdrop.is_some())
+                        && let Some(lp) = plan.layers.get(&c)
+                    {
+                        // It reads what lies below it here.
+                        let input = BackdropInput::footprint(lp.m.unwrap_or(IDENTITY), rect_of(lp.region));
+                        let all = input.map_or(mark.rect, |r| r.union(&mark.rect));
+                        shows.reads.push(all.within(corner));
                     }
+                    props.effect(c).map_or(0, |n| n.clip)
                 }
-                Entry::Layer(_) => {}
+                Entry::Layer(_) => 0,
+            };
+            // Its clip chain as the layer's texels see it (clips are placed
+            // in the canvas, the texels in the layer).
+            if clip != 0 {
+                self.clip_tree.key_in(props, clip, &target, &mut keys).hash(&mut h);
+                if straight && let Some(k) = self.clip_tree.bounds_until(clip, target.stop) {
+                    let k = Rect::covering([k[0] - 1.0, k[1] - 1.0, k[2] + 1.0, k[3] + 1.0]);
+                    mark.rect = k.map_or(Rect::default(), |k| mark.rect.intersect(&k));
+                }
+            }
+            mark.sig = h.finish();
+            mark.rect = mark.rect.within(corner);
+            shows.entries.push(mark);
+        }
+        // All it shows, what the layers it holds hold included.
+        let mut h = DefaultHasher::new();
+        shows.space.hash(&mut h);
+        for (e, m) in entries.iter().zip(&shows.entries) {
+            m.sig.hash(&mut h);
+            if let Entry::Layer(c) = *e {
+                plan.layers.get(&c).map_or(0, |lp| lp.content).hash(&mut h);
             }
         }
         let sig = h.finish().max(1);
@@ -1863,6 +1940,7 @@ impl GpuRenderer {
         keys.take_reads(|c| index_reader(by_clip, c, l), |t| index_reader(by_through, t, l));
         if let Some(lp) = plan.layers.get_mut(&l) {
             lp.content = sig;
+            lp.shows = Arc::new(shows);
             lp.entries = entries;
             lp.children = children;
             lp.region = region;
@@ -1905,28 +1983,45 @@ impl GpuRenderer {
         h.finish()
     }
 
-    /// The canvas pixels chunk `i` may touch: what it draws, cut to what
-    /// its clip chain keeps (a change of the chain is damage of its own).
-    fn chunk_rect(&self, scene: &Scene, plan: &Plan, i: usize) -> Option<Rect> {
-        let props = &scene.properties;
-        let s = scene.scale;
+    /// The pixels of its target chunk `i` may touch, whatever clips it.
+    fn chunk_box(&self, scene: &Scene, plan: &Plan, i: usize) -> Option<[f32; 4]> {
         let c = scene.chunks.get(i)?;
         let b = self.kept.get(&c.id)?.bounds?;
-        let (ox, oy) = offset_of(props, c.state.transform, s);
-        let r = match plan.routes.get(i)? {
+        let (ox, oy) = offset_of(&scene.properties, c.state.transform, scene.scale);
+        Some(match plan.routes.get(i)? {
             Route::Skip => return None,
             Route::Quads { .. } => [b[0] + ox, b[1] + oy, b[2] + ox, b[3] + oy],
             Route::Matrix { m, .. } => {
-                let mut r = mapped(b, path::then([1.0, 0.0, 0.0, 1.0, ox, oy], *m));
-                r = [r[0] - 1.0, r[1] - 1.0, r[2] + 1.0, r[3] + 1.0];
-                r
+                let r = mapped(b, path::then([1.0, 0.0, 0.0, 1.0, ox, oy], *m));
+                [r[0] - 1.0, r[1] - 1.0, r[2] + 1.0, r[3] + 1.0]
             }
-        };
+        })
+    }
+
+    /// The canvas pixels chunk `i` may touch: what it draws, cut to what
+    /// its clip chain keeps (a change of the chain is damage of its own).
+    fn chunk_rect(&self, scene: &Scene, plan: &Plan, i: usize) -> Option<Rect> {
+        let c = scene.chunks.get(i)?;
+        let r = self.chunk_box(scene, plan, i)?;
         let r = match self.clip_tree.bounds(c.state.clip) {
             Some(k) => intersect(r, [k[0] - 1.0, k[1] - 1.0, k[2] + 1.0, k[3] + 1.0]),
             None => r,
         };
         Rect::covering(r)
+    }
+
+    /// What layer `l` holds and where its target, whose corner is at
+    /// `target`, shows it: a change of it alone is damage where it lies.
+    fn inner(scene: &Scene, plan: &Plan, l: u32, target: (i32, i32)) -> Option<Inner> {
+        let lp = plan.layers.get(&l)?;
+        let node = scene.properties.effect(l)?;
+        Some(Inner {
+            marks: Arc::clone(&lp.shows),
+            origin: (lp.region.x, lp.region.y),
+            map: lp.m,
+            target,
+            blurred: lp.blur != 0 || node.filters.has_blur(),
+        })
     }
 
     fn layer_output(&self, lp: &LayerPlan) -> PixelRect {
@@ -1981,12 +2076,12 @@ impl GpuRenderer {
         Some(input.union(&output))
     }
 
-    /// Everything that decides layer `l`'s composite, its target's origin at `origin`.
+    /// Everything that decides layer `l`'s composite but what `l` holds
+    /// ([`Self::inner`]), its target's origin at `origin`.
     fn composite_sig(&self, scene: &Scene, plan: &Plan, l: u32, origin: (f32, f32)) -> u64 {
         let s = scene.scale;
         let mut h = DefaultHasher::new();
         let Some(lp) = plan.layers.get(&l) else { return 0 };
-        lp.content.hash(&mut h);
         let r = pixel_rect(lp.region);
         hash_f(&mut h, &[r[0] - origin.0, r[1] - origin.1, r[2], r[3]]);
         if let Some(mut m) = lp.m {
@@ -2031,21 +2126,17 @@ impl GpuRenderer {
     /// What of the canvas this frame redraws: what changed since it was last drawn.
     fn damage(&mut self, plan: &Plan, clips: Vec<Rect>, screen: Rect, whole: bool, fresh: bool) -> Vec<Rect> {
         let mut rects = clips;
-        let mut next: crate::hash::Map<u64, (u64, Rect)> = crate::hash::Map::default();
+        let mut next: crate::hash::Map<u64, Mark> = crate::hash::Map::default();
         next.reserve(plan.shown.len());
         for e in &plan.shown {
-            let (key, sig, rect) = (e.key, e.mark(), e.rect.unwrap_or_default());
-            next.insert(key, (sig, rect));
-            match self.shown.remove(&key) {
-                Some((s0, r0)) if s0 == sig && r0 == rect => {}
-                Some((_, r0)) => {
-                    rects.push(r0);
-                    rects.push(rect);
-                }
-                None => rects.push(rect),
+            let new = e.mark();
+            match self.shown.remove(&new.key) {
+                Some(old) => new.changed_from(&old, &mut rects),
+                None => rects.push(new.rect),
             }
+            next.insert(new.key, new);
         }
-        rects.extend(self.shown.drain().map(|(_, (_, r))| r));
+        rects.extend(self.shown.drain().map(|(_, old)| old.rect));
         self.shown = next;
         whole_or(rects, screen, whole, fresh)
     }
@@ -2799,7 +2890,7 @@ impl GpuRenderer {
         // Not drawn twice in a frame, whatever happens below.
         built.composites.insert(l, None);
         let lp = plan.layers.get(&l)?;
-        let (content, region, entries) = (lp.content, lp.region, &lp.entries);
+        let (content, region, shows) = (lp.content, lp.region, Arc::clone(&lp.shows));
         let size = round_layer((region.width, region.height));
         let frame = self.frame;
         let backdrop = scene.properties.effect(l).and_then(|node| node.backdrop);
@@ -2815,35 +2906,34 @@ impl GpuRenderer {
         if kept {
             self.drawn.layers_kept = self.drawn.layers_kept.saturating_add(1);
         } else {
-            let visible = rect_of(region);
-            let mut ops = self.work.ops();
-            // Each entry once, its draws straight into the layer's (a layer
-            // of thousands of chunks redrawn makes no list for each).
-            let mut inner = Built::default();
-            for &e in entries {
-                match e {
-                    Entry::Chunk(i) => {
-                        let mut target = ReadTarget::local(visible);
-                        if let Some(owner) = backdrop
-                            && scene.chunks.get(i).is_some_and(|chunk| chunk.id == owner)
-                        {
-                            target.parent = Some(BackdropInput {
-                                map: lp.m.unwrap_or(IDENTITY),
-                                bounds: parent_target.visible,
-                                page: parent_target.page,
-                            });
-                        }
-                        self.chunk_ops(scene, plan, i, target, text, &mut ops);
-                    }
-                    Entry::Layer(c) => {
-                        if let Some(composite) =
-                            self.layer_op(scene, plan, c, ReadTarget::local(visible), &mut inner, passes, text)
-                        {
-                            composite.push(&mut ops);
-                        }
-                    }
+            // What its texture holds differs from what it must in these
+            // texels alone (`None`: all of them are drawn).
+            let bounds = shows.bounds();
+            let changed = self
+                .layers
+                .get(&l)
+                .filter(|c| backdrop.is_none() && c.content != 0 && c.texture.size == size)
+                .and_then(|c| shows.changed_from(&c.shows));
+            self.drawn.layer_damage = self.drawn.layer_damage.saturating_add(
+                changed
+                    .as_deref()
+                    .unwrap_or(&[bounds])
+                    .iter()
+                    .map(|r| u64::try_from(r.area()).unwrap_or(0))
+                    .sum(),
+            );
+            // What changed in it may lie outside its texture.
+            let same = changed.as_ref().is_some_and(Vec::is_empty);
+            let clear = changed.is_none().then_some(wgpu::Color::TRANSPARENT);
+            let parts = match changed {
+                Some(rects) => self.layer_parts(scene, plan, lp, &rects, passes, text),
+                None => {
+                    let ops = self.layer_ops(scene, plan, lp, backdrop, parent_target, passes, text);
+                    let mut parts = self.work.parts();
+                    parts.push((None, ops));
+                    parts
                 }
-            }
+            };
             let texture = match self.layers.remove(&l) {
                 Some(c) if c.texture.size == size => c.texture,
                 old => {
@@ -2869,35 +2959,132 @@ impl GpuRenderer {
                     // Keep the allocation, but an ordinary layer must
                     // never reuse texels produced from a parent read.
                     content: if backdrop.is_some() { 0 } else { content },
+                    shows,
                     used: frame,
                 },
             );
-            passes.push(PassPlan {
-                target: if backdrop.is_some() {
-                    PassTarget::BackdropLayer(l)
-                } else {
-                    PassTarget::Layer(l)
-                },
-                to_canvas: scene
-                    .properties
-                    .effect(l)
-                    .and_then(|n| compose(&scene.properties, n.transform, 0))
-                    .unwrap_or(IDENTITY),
-                stop: self.stop(&scene.properties, l),
-                origin: (region.x, region.y),
-                size,
-                clear: Some(wgpu::Color::TRANSPARENT),
-                parts: {
-                    let mut parts = self.work.parts();
-                    parts.push((None, ops));
-                    parts
-                },
-            });
-            self.drawn.layers = self.drawn.layers.saturating_add(1);
+            if same {
+                self.drawn.layers_kept = self.drawn.layers_kept.saturating_add(1);
+            } else {
+                passes.push(PassPlan {
+                    target: if backdrop.is_some() {
+                        PassTarget::BackdropLayer(l)
+                    } else {
+                        PassTarget::Layer(l)
+                    },
+                    to_canvas: scene
+                        .properties
+                        .effect(l)
+                        .and_then(|n| compose(&scene.properties, n.transform, 0))
+                        .unwrap_or(IDENTITY),
+                    stop: self.stop(&scene.properties, l),
+                    origin: (region.x, region.y),
+                    size,
+                    clear,
+                    parts,
+                });
+                self.drawn.layers = self.drawn.layers.saturating_add(1);
+            }
         }
         let op = self.composite_op(scene, plan, l);
         built.composites.insert(l, op.clone());
         op
+    }
+
+    /// All that layer `lp` holds, drawn into a texture emptied for it. Each
+    /// entry once, its draws straight into the layer's (a layer of
+    /// thousands of chunks redrawn makes no list for each).
+    #[expect(clippy::too_many_arguments, reason = "a layer and what its draws are built with")]
+    fn layer_ops(
+        &mut self,
+        scene: &Scene,
+        plan: &Plan,
+        lp: &LayerPlan,
+        backdrop: Option<ChunkId>,
+        parent_target: ReadTarget,
+        passes: &mut Vec<PassPlan>,
+        text: &mut Glyphs,
+    ) -> Vec<Op> {
+        let visible = rect_of(lp.region);
+        let mut ops = self.work.ops();
+        let mut inner = Built::default();
+        for &e in &lp.entries {
+            match e {
+                Entry::Chunk(i) => {
+                    let mut target = ReadTarget::local(visible);
+                    if let Some(owner) = backdrop
+                        && scene.chunks.get(i).is_some_and(|chunk| chunk.id == owner)
+                    {
+                        target.parent = Some(BackdropInput {
+                            map: lp.m.unwrap_or(IDENTITY),
+                            bounds: parent_target.visible,
+                            page: parent_target.page,
+                        });
+                    }
+                    self.chunk_ops(scene, plan, i, target, text, &mut ops);
+                }
+                Entry::Layer(c) => {
+                    if let Some(composite) =
+                        self.layer_op(scene, plan, c, ReadTarget::local(visible), &mut inner, passes, text)
+                    {
+                        composite.push(&mut ops);
+                    }
+                }
+            }
+        }
+        ops
+    }
+
+    /// What layer `lp` holds where its texture differs, `rects` of its
+    /// texels: each emptied, then every entry that meets it.
+    fn layer_parts(
+        &mut self,
+        scene: &Scene,
+        plan: &Plan,
+        lp: &LayerPlan,
+        rects: &[Rect],
+        passes: &mut Vec<PassPlan>,
+        text: &mut Glyphs,
+    ) -> Vec<(Option<Rect>, Vec<Op>)> {
+        let visible = rect_of(lp.region);
+        let mut parts = self.work.parts();
+        let empty = self.emptied(visible);
+        let mut built = Built::default();
+        let mut entry = Vec::new();
+        for r in rects {
+            let mut ops = self.work.ops();
+            ops.extend(empty.clone());
+            for (&e, mark) in lp.entries.iter().zip(&lp.shows.entries) {
+                if mark.rect.intersect(r).is_empty() {
+                    continue;
+                }
+                let target = ReadTarget::local(visible);
+                self.entry_ops(scene, plan, e, target, &mut built, passes, text, &mut entry);
+                for op in entry.drain(..) {
+                    push_op(&mut ops, op);
+                }
+            }
+            parts.push((Some(*r), ops));
+        }
+        parts
+    }
+
+    /// Nothing written over all of a part of a target that shows `visible`.
+    fn emptied(&mut self, visible: [f32; 4]) -> Option<Op> {
+        let mut words = std::mem::take(&mut self.work.words);
+        words.clear();
+        record::Solid {
+            slot: 0,
+            color: rgba(Color::TRANSPARENT),
+            rect: [visible[0], visible[1], visible[2] - visible[0], visible[3] - visible[1]],
+            radii: None,
+            inner: None,
+            curve: None,
+        }
+        .push(&mut words);
+        let at = self.transient_record(&words);
+        self.work.words = words;
+        at.map(Op::Fill)
     }
 
     /// A record of this frame only: its instance.

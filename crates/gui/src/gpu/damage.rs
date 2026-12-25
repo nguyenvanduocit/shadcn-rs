@@ -37,6 +37,16 @@ impl Rect {
             .saturating_mul(i64::from(self.y1.saturating_sub(self.y0).max(0)))
     }
 
+    /// It as a target whose corner is at `corner` has it.
+    pub(crate) fn within(&self, corner: (i32, i32)) -> Self {
+        Self {
+            x0: self.x0.saturating_sub(corner.0),
+            y0: self.y0.saturating_sub(corner.1),
+            x1: self.x1.saturating_sub(corner.0),
+            y1: self.y1.saturating_sub(corner.1),
+        }
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.x1 <= self.x0 || self.y1 <= self.y0
     }
@@ -58,6 +68,41 @@ impl Rect {
             y1: self.y1.min(o.y1),
         }
     }
+}
+
+/// `rects` grown so that each of `boxes` one of them meets lies whole inside
+/// one: what is drawn there reads all of its box.
+pub(crate) fn hold(boxes: &[Rect], mut rects: Vec<Rect>, screen: Rect) -> Vec<Rect> {
+    // A growing rectangle can reach an earlier dependency. A long
+    // chain may use the whole canvas once it spends the scan budget.
+    for _ in 0..64 {
+        let mut grown = false;
+        for b in boxes {
+            let meets: Vec<usize> = (0..rects.len())
+                .filter(|&j| rects.get(j).is_some_and(|r| !r.intersect(b).is_empty()))
+                .collect();
+            let held = meets.len() == 1
+                && meets
+                    .first()
+                    .and_then(|&j| rects.get(j))
+                    .is_some_and(|r| r.union(b) == *r);
+            if meets.is_empty() || held {
+                continue;
+            }
+            let mut joined = *b;
+            for &j in meets.iter().rev() {
+                joined = joined.union(&rects.remove(j));
+            }
+            rects.push(joined);
+            grown = true;
+        }
+        if !grown {
+            return rects;
+        }
+    }
+    rects.clear();
+    rects.push(screen);
+    rects
 }
 
 /// `damage` inside `bounds`, merged: sorted by distance from the origin, a

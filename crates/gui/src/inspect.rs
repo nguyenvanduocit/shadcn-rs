@@ -1015,13 +1015,18 @@ impl fmt::Display for crate::scene::Drawn {
         }
         write!(
             f,
-            "{signed}  encoded {}  uploaded {}  damage {} px in {} rects  layers {} (kept {})  folded {}",
+            "{signed}  encoded {}  uploaded {}  damage {} px in {} rects  layers {} (kept {}{})  folded {}",
             self.encoded,
             bytes(self.uploaded),
             self.damage,
             self.damage_rects,
             self.layers,
             self.layers_kept,
+            if self.layers == 0 {
+                String::new()
+            } else {
+                format!(", {} px drawn", self.layer_damage)
+            },
             self.folded
         )
     }

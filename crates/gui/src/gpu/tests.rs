@@ -5537,3 +5537,305 @@ fn a_dark_wide_gradient_does_not_band() {
         }
     }
 }
+
+/// The groups [`layered_page`] draws, in painting order.
+const GROUPS: usize = 10;
+
+/// One chunk of [`layered_page`]: its id, the group it lies in, whether it
+/// blurs what lies below it, and what it shows (kept while it is the same,
+/// as paint keeps a node's).
+struct Piece {
+    id: u64,
+    group: usize,
+    blurs: bool,
+    display: std::sync::Arc<crate::scene::Display>,
+}
+
+impl Piece {
+    fn new(id: u64, group: usize, at: Bounds, color: Color) -> Self {
+        let mut p = Self {
+            id,
+            group,
+            blurs: false,
+            display: read(Vec::new()),
+        };
+        p.show(at, color);
+        p
+    }
+
+    fn show(&mut self, at: Bounds, color: Color) {
+        self.display = read(vec![Item::RoundedRect {
+            bounds: at,
+            radius: Corners::all(3.0),
+            color,
+        }]);
+    }
+
+    fn blur(&mut self, at: Bounds) {
+        self.blurs = true;
+        self.display = read(vec![Item::Backdrop {
+            bounds: at,
+            radius: Corners::all(3.0),
+            curve: crate::shape::ROUND,
+            backdrop: crate::Backdrop::new(3.0),
+        }]);
+    }
+}
+
+/// What [`layered_page`] holds beside its pieces.
+#[derive(Clone, Copy)]
+struct Page {
+    /// How far the masked group is scrolled, and its inner clip's right edge.
+    scroll: f32,
+    edge: f32,
+    fade: f32,
+}
+
+/// A page of layers of every kind in one another: a masked group (1, 3, 6
+/// and 8 lie in it straight), a filtered one under a rounded clip (2), a
+/// faded one whose pieces overlap (4), a masked one scaled (5), a blurred one
+/// (7), and one that filters what lies below it in the masked group (9).
+fn layered_page(pieces: &[Piece], page: Page) -> Scene {
+    let mut scene = Scene::new((160, 128), 1.0, Some(Color::WHITE));
+    let region = |x, y, width, height| Some(PixelRect { x, y, width, height });
+    let fade = |from: f32, to: f32| {
+        Some(Gradient::Linear {
+            start: (0.0, 8.0),
+            end: (0.0, 112.0),
+            stops: [(0.0, gray(0.0, from)), (1.0, gray(0.0, to))].into(),
+        })
+    };
+    let clip = |bounds: Bounds, radius: f32| Clip {
+        bounds,
+        radius: Corners::all(radius),
+        curve: crate::shape::ROUND,
+    };
+    let port = scene.add_clip(clip(rect(8.0, 8.0, 136.0, 104.0), 0.0), 0);
+    let content = scene.add_transform((0.0, page.scroll), None);
+    let masked = scene.add_effect(EffectNode {
+        mask: fade(1.0, 0.25),
+        region: region(8, 8, 136, 104),
+        clip: port,
+        ..EffectNode::default()
+    });
+    let round = scene.add_clip(clip(rect(16.0, 16.0, page.edge, 60.0), 9.0), 0);
+    scene.properties.clips[usize::try_from(round).unwrap_or(0)].parent = port;
+    let filtered = scene.add_effect(EffectNode {
+        parent: masked,
+        filters: [crate::style::Filter::Brightness(0.8)].into(),
+        region: region(16, 16, 64, 60),
+        clip: round,
+        ..EffectNode::default()
+    });
+    let faded = scene.add_effect(EffectNode {
+        parent: masked,
+        opacity: page.fade,
+        region: region(8, 8, 136, 104),
+        clip: port,
+        ..EffectNode::default()
+    });
+    let turned = scene.add_transform(
+        (0.0, 0.0),
+        Some(GroupTransform {
+            origin: (100.0, 60.0),
+            scale: (1.25, 1.25),
+            rotate: 20.0,
+        }),
+    );
+    let scaled = scene.add_effect(EffectNode {
+        parent: masked,
+        mask: fade(0.75, 1.0),
+        transform: turned,
+        transformed: true,
+        region: region(80, 40, 40, 40),
+        clip: port,
+        ..EffectNode::default()
+    });
+    let blurred = scene.add_effect(EffectNode {
+        parent: masked,
+        filters: [crate::style::Filter::Blur(2.0)].into(),
+        region: region(20, 70, 40, 30),
+        clip: port,
+        ..EffectNode::default()
+    });
+    let glass = scene.add_effect(EffectNode {
+        parent: masked,
+        opacity: 0.6,
+        backdrop: pieces.iter().find(|p| p.group == 9).map(|p| ChunkId::new(p.id)),
+        region: region(90, 70, 40, 30),
+        clip: port,
+        ..EffectNode::default()
+    });
+    let plain = |effect, clip| State {
+        transform: 0,
+        clip,
+        effect,
+    };
+    let states: [State; GROUPS] = [
+        State::default(),
+        State {
+            transform: content,
+            clip: port,
+            effect: masked,
+        },
+        plain(filtered, round),
+        plain(masked, port),
+        plain(faded, port),
+        State {
+            transform: turned,
+            clip: port,
+            effect: scaled,
+        },
+        plain(masked, port),
+        plain(blurred, port),
+        plain(masked, port),
+        plain(glass, port),
+    ];
+    for p in pieces {
+        scene.chunks.push(crate::scene::Chunk {
+            id: ChunkId::new(p.id),
+            state: states[p.group],
+            display: p.display.clone(),
+        });
+    }
+    scene
+}
+
+/// D519's generator: seeded edits of one piece, clip, scroll or opacity of
+/// [`layered_page`]. Every frame's canvas is what a renderer that kept no
+/// layer draws, and a layer is redrawn in part in most.
+#[test]
+fn seeded_edits_inside_layers_leave_what_a_fresh_renderer_draws() {
+    let (mut gpu, mut cold) = (gpu(), gpu());
+    let mut text = Glyphs::for_os();
+    let mut rng = crate::testing::Rng::new(151);
+    let mut next = 1_u64;
+    let mut piece = |rng: &mut crate::testing::Rng, group: usize| {
+        let (x, y, w, h) = match group {
+            2 => (16.0, 16.0, 64.0, 60.0),
+            5 => (80.0, 40.0, 40.0, 40.0),
+            7 => (20.0, 70.0, 40.0, 30.0),
+            9 => (90.0, 70.0, 40.0, 30.0),
+            _ => (8.0, 8.0, 136.0, 104.0),
+        };
+        let size = 6.0 + (rng.unit() * 14.0).round();
+        let id = next;
+        next += 1;
+        let at = rect(
+            x + (rng.unit() * (w - size)).round(),
+            y + (rng.unit() * (h - size)).round(),
+            size,
+            size,
+        );
+        Piece::new(id, group, at, gray(rng.unit(), 0.4 + 0.6 * rng.unit()))
+    };
+    let mut pieces = Vec::new();
+    for group in 0..GROUPS {
+        for _ in 0..3 {
+            pieces.push(piece(&mut rng, group));
+        }
+    }
+    // One blurs in the masked group, one is the glass's own backdrop.
+    pieces[8 * 3].blur(rect(30.0, 30.0, 30.0, 24.0));
+    pieces[9 * 3].blur(rect(90.0, 70.0, 40.0, 30.0));
+    let mut page = Page {
+        scroll: 0.0,
+        edge: 64.0,
+        fade: 0.5,
+    };
+    let (mut parts, mut scrolls) = (0, 0);
+    for step in 0..240 {
+        let mut changed = Changed::default();
+        let k = usize::try_from(rng.below(u64::try_from(pieces.len()).unwrap_or(1))).unwrap_or(0);
+        let kind = if step == 0 { 99 } else { rng.below(12) };
+        match kind {
+            0..=6 if !pieces[k].blurs => {
+                pieces[k].display = piece(&mut rng, pieces[k].group).display;
+                changed.chunks.push(k);
+            }
+            7 if !pieces[k].blurs => {
+                pieces.remove(k);
+                changed = Changed::all();
+            }
+            0..=8 => {
+                let new = piece(&mut rng, pieces[k].group);
+                pieces.insert(k + 1, new);
+                changed = Changed::all();
+            }
+            9 => {
+                page.edge = 24.0 + (rng.unit() * 40.0).round();
+                changed.clips.push(2);
+            }
+            10 => {
+                page.scroll = (rng.unit() * 20.0 - 10.0).round();
+                changed.transforms.push(1);
+                scrolls += 1;
+            }
+            11 => {
+                page.fade = 0.2 + rng.unit() * 0.7;
+                changed.effects.push(3);
+            }
+            _ => changed = Changed::all(),
+        }
+        let scene = layered_page(&pieces, page);
+        gpu.render(&scene, &changed, &mut text);
+        let d = gpu.drawn();
+        gpu.end_frame();
+        parts += usize::from(d.layers > 0 && d.layer_damage < 4_000);
+        cold.layers.clear();
+        cold.canvas = None;
+        cold.render(&scene, &Changed::all(), &mut text);
+        cold.end_frame();
+        let (canvas, want) = (
+            gpu.read_canvas().expect("a canvas"),
+            cold.read_canvas().expect("a canvas"),
+        );
+        let wrong = (0..128_u32)
+            .flat_map(|y| (0..160_u32).map(move |x| (x, y)))
+            .find(|&(x, y)| at(&canvas, x, y) != at(&want, x, y));
+        assert!(
+            wrong.is_none(),
+            "step {step} (edit {kind} of a piece in group {}): {wrong:?} is {:?}, a fresh renderer's {:?}; {d}",
+            pieces.get(k).map_or(0, |p| p.group),
+            wrong.map(|(x, y)| at(&canvas, x, y)),
+            wrong.map(|(x, y)| at(&want, x, y)),
+        );
+    }
+    assert!(parts > 80 && scrolls > 8, "{parts} frames redrew part of a layer");
+}
+
+/// Cove's T-151: something small that turns in a group with a mask redraws
+/// its own box (and a pixel around it for its smooth edge), in the group's
+/// texture and on the canvas.
+#[test]
+fn a_small_change_in_a_layer_redraws_its_own_box() {
+    let mut gpu = gpu();
+    let mut text = Glyphs::for_os();
+    let place = |i: u8| {
+        rect(
+            10.0 + f32::from(i % 8) * 16.0,
+            10.0 + f32::from(i / 8) * 20.0,
+            12.0,
+            12.0,
+        )
+    };
+    let mut pieces: Vec<Piece> = (0..40_u8)
+        .map(|i| Piece::new(u64::from(i) + 1, 3, place(i), Color::BLACK))
+        .collect();
+    let page = Page {
+        scroll: 0.0,
+        edge: 64.0,
+        fade: 0.5,
+    };
+    gpu.render(&layered_page(&pieces, page), &Changed::all(), &mut text);
+    gpu.end_frame();
+    pieces[11].show(place(11), gray(0.5, 1.0));
+    let changed = Changed {
+        chunks: vec![11],
+        ..Changed::default()
+    };
+    gpu.render(&layered_page(&pieces, page), &changed, &mut text);
+    let d = gpu.drawn();
+    gpu.end_frame();
+    assert_eq!((d.layers, d.layer_damage, d.damage), (1, 196, 196), "{d}");
+}
