@@ -1121,12 +1121,18 @@ impl Geometry {
             .fold((0.0_f32, 0.0_f32), |(min, max), (_, value)| {
                 (min.min(value), max.max(value))
             });
-        let (min, max, band, xs) = if bars {
+        // Every mark's axis ends on a tick, as Recharts' default `[0, 'auto']` domain. The
+        // room above the data also holds a smoothed curve, which rises past its own points.
+        let min = if min < 0.0 { -rounded_domain(-min) } else { 0.0 };
+        let max = if max > 0.0 || min == 0.0 {
+            rounded_domain(max)
+        } else {
+            0.0
+        };
+        let (band, xs) = if bars {
             let band = width / count(chart.rows.len().max(1));
             let xs = (0..chart.rows.len()).map(|i| left + (count(i) + 0.5) * band).collect();
-            let min = if min < 0.0 { -bar_domain(-min) } else { 0.0 };
-            let max = if max > 0.0 || min == 0.0 { bar_domain(max) } else { 0.0 };
-            (min, max, band, xs)
+            (band, xs)
         } else {
             // Leave room for the ticks and dots at the ends of the continuous range.
             let (from, to) = (left + EDGE.max(dot - left), left + width - EDGE.max(dot));
@@ -1143,8 +1149,7 @@ impl Geometry {
                     }
                 })
                 .collect();
-            let max = if max > 0.0 || min < 0.0 { max } else { 1.0 };
-            (min, max, 0.0, xs)
+            (0.0, xs)
         };
         Self {
             chart,
@@ -1294,7 +1299,7 @@ impl Geometry {
 
 /// Recharts' adaptive tick step for a domain starting at zero, with four intervals.
 #[expect(clippy::as_conversions, reason = "the rounded finite domain is capped at f32::MAX")]
-fn bar_domain(max: f32) -> f32 {
+fn rounded_domain(max: f32) -> f32 {
     if max <= 0.0 {
         return 4.0;
     }

@@ -354,9 +354,43 @@ fn signed_chart_lines_and_areas_cross_zero() -> Result<(), ScenarioError> {
         scene.settle()?;
         let picture = scene.shot(false)?;
         let red = |x, y| picture.pixel(x, y).is_some_and(|[r, g, b, _]| r > g && r > b);
-        assert!((17..24).any(|y| red(50, y)), "{mark:?} above zero");
-        assert!((77..84).any(|y| red(150, y)), "{mark:?} below zero");
+        // The axis runs from -12 to 12: the line is at 6 and -6 there.
+        assert!((22..29).any(|y| red(50, y)), "{mark:?} above zero");
+        assert!((72..79).any(|y| red(150, y)), "{mark:?} below zero");
         assert_eq!(red(150, 65), mark == ChartMark::Area, "{mark:?} negative fill");
+    }
+    Ok(())
+}
+
+/// The smoothed curve rises past a sharp peak's own value; the axis' rounded top leaves room for it.
+#[test]
+fn a_curve_past_its_highest_value_is_not_cut_at_the_plots_top() -> Result<(), ScenarioError> {
+    use shadcn::{ChartMark, ChartRow, ChartSeries, ChartXy, chart_xy};
+    for mark in [ChartMark::Line, ChartMark::Area] {
+        let mut scene = Scenario::measuring(
+            move || {
+                chart_xy(ChartXy::new(
+                    mark,
+                    vec![ChartSeries::new("Series".into(), gui::Color::hex(0xff0000))],
+                    [70.0, 82.0, 91.0, 52.0, 66.0]
+                        .into_iter()
+                        .zip([0.0, 1.0, 2.0, 3.0, 4.0])
+                        .map(|(value, x)| ChartRow::new(x, String::new(), String::new(), vec![value]))
+                        .collect(),
+                ))
+                .width(200.0)
+                .height(200.0)
+                .into_element()
+            },
+            200,
+            200,
+            1.0,
+        )?;
+        scene.settle()?;
+        let picture = scene.shot(false)?;
+        let red = |x, y| picture.pixel(x, y).is_some_and(|[r, g, b, _]| r > g && r > b);
+        assert!((0..200).any(|x| red(x, 20)), "{mark:?} is drawn");
+        assert!(!(0..200).any(|x| red(x, 0)), "{mark:?} is cut at the top");
     }
     Ok(())
 }
@@ -386,7 +420,8 @@ fn signed_chart_stacked_area_splits_at_its_zero_crossing() -> Result<(), Scenari
     )?;
     scene.settle()?;
     let picture = scene.shot(false)?;
-    let pixels = (picture.pixel(142, 64), picture.pixel(142, 80));
+    // The axis runs from -8 to 16: zero is at y 67 and the second area ends at 77.
+    let pixels = (picture.pixel(142, 64), picture.pixel(142, 72));
     assert!(
         matches!(pixels, (Some([255, g1, b1, _]), Some([r2, g2, 255, _])) if g1 == b1 && g1 < 255 && r2 == g2 && r2 < 255),
         "at 75% of the segment, the first area remains red and the second fills below zero: {pixels:?}"
