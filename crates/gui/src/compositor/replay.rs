@@ -2008,6 +2008,11 @@ fn play_lines(
         // precedes the last recorded presentation.
         h.release_undrawn(clock::current_nanos());
     } else {
+        // Past the last display time a frame was drawn for: the timeline
+        // goes forward.
+        if field.is_none() && drawn_for > clock::current_nanos() {
+            clock::advance_to(Duration::from_nanos(drawn_for));
+        }
         h.release();
     }
     h.hold = false;
@@ -2023,11 +2028,6 @@ fn play_lines(
             }
         }
         return Ok(());
-    }
-    // Past the last display time a frame was drawn for: the timeline goes
-    // forward.
-    if drawn_for > clock::current_nanos() {
-        clock::advance_to(Duration::from_nanos(drawn_for));
     }
     s.settle().map_err(|e| e.to_string())?;
     Ok(())
@@ -3677,6 +3677,18 @@ fn input_over_a_frame_missing_inside_the_log_lands_nowhere() {
         calls.last().is_some_and(|c| c.starts_with("click inner (0.0, 0.0)")),
         "no notch counts: {calls:?}"
     );
+}
+
+/// The window closed with a commit still owed: the log grants the UI a
+/// frame, draws one without it for a later display time, and ends. The
+/// commit the replay holds is drawn after that frame, not behind it.
+#[test]
+fn a_commit_still_owed_as_the_log_ends_is_drawn_after_its_last_frame() {
+    let calls = heard(
+        "1 obs drawn 1 8\n10 obs seen 1\n10 move 50 10\n11 down\n12 up\n\
+         13 obs grant 24\n14 obs drawn 2 24\n",
+    );
+    assert_eq!(calls.len(), 1, "one click: {calls:?}");
 }
 
 /// The user's ask (2026-11-25, the fault matrix): a render thread that
