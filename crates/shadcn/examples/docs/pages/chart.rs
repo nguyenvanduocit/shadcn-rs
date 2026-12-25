@@ -169,6 +169,8 @@ pub fn render() -> Render {
                     .display(Display::Flex)
                     .flex_direction(FlexDirection::Column)
                     .gap(32.0)
+                    // A card's ring is drawn 1px outside its box, and the scroller clips there.
+                    .padding(1.0)
                     .padding_right(12.0)
                     .child(
                         div()
