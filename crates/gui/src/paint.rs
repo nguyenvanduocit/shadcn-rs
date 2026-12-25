@@ -4718,7 +4718,7 @@ fn record_content(target: &mut Target<'_>, node: &FrameNode, text: &mut TextSyst
                         y: origin.1 + r.y,
                         ..r
                     };
-                    target.fill_rect(b, *selection_color);
+                    target.fill_rect(behind_lines(target, b), *selection_color);
                 }
             }
             if edit.text.is_empty() {
@@ -4790,6 +4790,15 @@ pub(crate) fn take_mark_fills() -> u64 {
     MARK_FILLS.with(|count| count.replace(0))
 }
 
+/// `b`, filled behind a line of text, on device pixels as boxes are: two clear
+/// fills that met inside a pixel would show a paler line there. Where one
+/// line's fill ends and the next one's starts are worked out apart and may
+/// differ in their last bit, so both are taken to the 1/64 px Blink keeps
+/// (`LayoutUnit`) first: one edge, on one side of the half of a pixel.
+fn behind_lines(target: &Target<'_>, b: Bounds) -> Bounds {
+    target.snapped(b.snapped(crate::text::LAYOUT_UNITS))
+}
+
 fn record_mark_fills(target: &mut Target<'_>, marks: &[crate::text::MarkFragment], area: Bounds) {
     let cull = target.cull;
     let first = cull.map_or(0, |cull| {
@@ -4804,7 +4813,8 @@ fn record_mark_fills(target: &mut Target<'_>, marks: &[crate::text::MarkFragment
         if let Some(color) = mark.fill {
             #[cfg(test)]
             MARK_FILLS.with(|count| count.set(count.get().saturating_add(1)));
-            target.fill_rect(mark.rect.bounds.translated(area.x, area.y), color);
+            let b = mark.rect.bounds.translated(area.x, area.y);
+            target.fill_rect(behind_lines(target, b), color);
         }
     }
 }

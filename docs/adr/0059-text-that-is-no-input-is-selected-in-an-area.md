@@ -75,6 +75,7 @@ What can be built on already exists: `TextRef` geometry and `TextMark` fills (D2
     join, and a table's cells, a code block and a quote's bar keep the space around their text. What is
     painted is one blue for every text, light under dark text and deep under light text, or the colour the app names.
     In a window without the keyboard it is the grey of that. The accent colour the user set for the system is not read.
+    A line's fill ends on a whole device pixel, the one the next line's starts on (D532).
     A window has one selection: a press in an input ends the area's. An input draws no caret while anything in it is
     selected.
 11. **What a finger selects has handles**, in an area and in an input alike (`text/handle.rs`, `interact/handle.rs`,

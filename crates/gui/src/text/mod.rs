@@ -68,7 +68,7 @@ use crate::style::{
 };
 
 /// Subdivisions of a pixel lengths are kept in (Blink's `LayoutUnit`).
-const LAYOUT_UNITS: f32 = 64.0;
+pub(crate) const LAYOUT_UNITS: f32 = 64.0;
 
 /// What CSS draws where text overflows its line (`text-overflow: ellipsis`).
 const ELLIPSIS: &str = "\u{2026}";

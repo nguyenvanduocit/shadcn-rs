@@ -8,9 +8,13 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gui::prelude::*;
-use gui::{Color, Div, Element, Scenario, SelectionArea, SelectionGroup, Signal, TextField, div, text, text_input};
+use gui::{
+    Color, Div, Element, Scenario, SelectionArea, SelectionGroup, Signal, TextField, TextMark, TextRange, div, text,
+    text_input,
+};
 
 const WIDTH: u32 = 300;
+const HEIGHT: u32 = 300;
 /// Beside every line's text, inside its box.
 const EDGE: u32 = 290;
 const LINE: f32 = 20.0;
@@ -35,6 +39,11 @@ fn seen(s: &mut Scenario, x: u32, y: u32) -> Seen {
 }
 
 fn scenario(page: impl Fn() -> Element + 'static) -> Scenario {
+    scaled(14.0, LineHeight::Px(LINE), 1.0, page)
+}
+
+/// `page` with text of `size` in lines of `line`, on a screen of `scale`.
+fn scaled(size: f32, line: LineHeight, scale: f32, page: impl Fn() -> Element + 'static) -> Scenario {
     let page = Rc::new(page);
     let mut s = Scenario::measuring(
         move || {
@@ -44,15 +53,15 @@ fn scenario(page: impl Fn() -> Element + 'static) -> Scenario {
                     .size(pct(100.0))
                     .background(Color::WHITE)
                     .text_color(Color::BLACK)
-                    .text_size(14.0)
-                    .line_height(LINE)
+                    .text_size(size)
+                    .line_height(line)
                     .child(page())
             })
             .into_element()
         },
         WIDTH,
-        200,
-        1.0,
+        HEIGHT,
+        scale,
     )
     .expect("a scenario");
     s.check_cold(true);
@@ -418,4 +427,137 @@ fn a_box_painted_while_its_text_is_selected_takes_the_space_back() {
     assert_eq!(seen(&mut s, 200, 65), Seen::Nothing, "painted, below its text");
     s.act("clear", || on.set(false));
     assert_eq!(seen(&mut s, 200, 25), Seen::Blue, "and back");
+}
+
+/// The lines whose seams are looked at.
+const MANY: usize = 12;
+/// A column no word of theirs reaches, inside their box.
+const BESIDE: f32 = 290.0;
+
+/// Text sizes and line heights whose lines start between pixels: code's
+/// (22.75), a small paragraph's (20.8), and one (18.4) whose fourth line
+/// starts, 0.3 down, on the half of a pixel: where one line's end and the
+/// next one's start, each worked out by itself, differ in their last bit.
+const HEIGHTS: [(f32, f32); 3] = [(14.0, 1.625), (13.0, 1.6), (16.0, 1.15)];
+
+/// The rows of a filled column of `page` that are not in the fill's own
+/// colour, from the top of the first of [`MANY`] lines to the last one's, in
+/// each height, at each scale, `top` below the window's edge.
+#[expect(clippy::as_conversions, reason = "rows and columns of a small window")]
+fn faults(x: f32, select: bool, page: fn(f32) -> Div) -> Vec<String> {
+    let mut faults = Vec::new();
+    for (size, times) in HEIGHTS {
+        for scale in [1.0_f32, 2.0] {
+            for top in [0.0_f32, 0.3] {
+                let line = size * times;
+                let mut s = scaled(size, LineHeight::Relative(times), scale, move || {
+                    div().padding_top(top).child(page(line)).into_element()
+                });
+                let last = (MANY as f32 - 1.0) * line + top;
+                if select {
+                    s.drag((2.0, top + 2.0), (20.0, last + line / 2.0));
+                }
+                s.settle().expect("settled");
+                let shot = s.shot(false).expect("a shot");
+                let at = |row: f32| shot.pixel((x * scale) as u32, row as u32).expect("in the window");
+                let fill = at((top + line / 2.0) * scale);
+                assert_ne!(fill, [255; 4], "{line} at {scale}: it is filled");
+                let first = (top * scale).round();
+                let rows = (last * scale).floor() - first;
+                for row in (0..rows as u16).map(|n| first + f32::from(n)) {
+                    let there = at(row);
+                    if there != fill {
+                        faults.push(format!(
+                            "{line} at {scale}, {top} down: row {row} is {there:?}, not {fill:?}"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    faults
+}
+
+/// Words so long that two go on a line and none reaches [`BESIDE`].
+fn wrapping() -> String {
+    ["wrappingwrapping"; MANY * 2].join(" ")
+}
+
+#[test]
+fn texts_that_touch_have_no_seam_between_their_fills() {
+    let faults = faults(BESIDE, true, |_| {
+        let area = SelectionArea::new();
+        div()
+            .selection_area(&area)
+            .selection_group(SelectionGroup::new(1_u64))
+            .children((0..MANY).map(|_| text("let a = 1;")))
+    });
+    assert!(faults.is_empty(), "{faults:#?}");
+}
+
+#[test]
+fn a_paragraph_that_wraps_has_no_seam_between_its_lines() {
+    let faults = faults(BESIDE, true, |_| {
+        let area = SelectionArea::new();
+        div().selection_area(&area).child(text(wrapping()))
+    });
+    assert!(faults.is_empty(), "{faults:#?}");
+}
+
+#[test]
+fn an_input_of_many_lines_has_no_seam_between_them() {
+    let faults = faults(BESIDE, true, |line| {
+        div().child(
+            text_input(&TextField::new(wrapping()))
+                .multiline()
+                .width(pct(100.0))
+                .height(line * 12.0),
+        )
+    });
+    assert!(faults.is_empty(), "{faults:#?}");
+}
+
+#[test]
+fn a_mark_over_many_lines_has_no_seam_between_them() {
+    // Of clear words, to see the fill behind them.
+    let faults = faults(5.0, false, |_| {
+        let words = wrapping();
+        let all = TextRange::new(0..words.len());
+        let mark = TextMark::new(1, all).fill(Color::hex(0x0050_a0ff).opacity(0.5));
+        div()
+            .text_color(Color::TRANSPARENT)
+            .child(text(words).marks(vec![mark]))
+    });
+    assert!(faults.is_empty(), "{faults:#?}");
+}
+
+#[test]
+#[expect(clippy::as_conversions, reason = "rows of a small window")]
+fn what_is_selected_in_one_short_line_keeps_its_height() {
+    // Down to a line of one pixel, wherever between two pixels it starts.
+    for line in [1.0_f32, 5.2, 22.75] {
+        for scale in [1.0_f32, 2.0] {
+            for top in [0.0_f32, 0.25, 0.3, 0.5, 0.75] {
+                let mut s = scaled(4.0, LineHeight::Px(line), scale, move || {
+                    let area = SelectionArea::new();
+                    div()
+                        .padding_top(top)
+                        .child(div().selection_area(&area).child(text("a\nb")))
+                        .into_element()
+                });
+                // The first line and its break: filled beside its letter.
+                s.drag((0.0, top + line * 0.5), (0.0, top + line * 1.5));
+                s.settle().expect("settled");
+                let shot = s.shot(false).expect("a shot");
+                let rows = (0..HEIGHT * scale as u32)
+                    .filter(|&y| shot.pixel(200, y).expect("in the window") != [255; 4])
+                    .count();
+                let height = f64::from(line * scale);
+                assert!(
+                    (rows as f64 - height).abs() < 1.0,
+                    "{line} at {scale}, {top} down: {rows} rows"
+                );
+            }
+        }
+    }
 }
