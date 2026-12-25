@@ -124,11 +124,10 @@ impl<T: 'static> Computed<T> {
     /// linked the node. A Shared init reads none: [`runtime::with`] refuses
     /// it (ADR-0028, R4).
     fn fresh(&self) -> (Rc<Cell<T>>, Option<runtime::RunBatch>) {
-        let i = self.id.index;
         if !runtime::alive(self.id) {
             runtime::disposed("computed", self.created_at);
         }
-        let batch = runtime::refresh_computed(i);
+        let batch = runtime::refresh_computed(self.id);
         // Fetched once computed: computing may give the node a value of
         // its own (a cold frame's).
         let value = runtime::value_of(self.id);

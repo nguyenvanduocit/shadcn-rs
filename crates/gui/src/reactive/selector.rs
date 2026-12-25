@@ -214,7 +214,7 @@ impl<K: Eq + Hash + Clone + 'static> Selector<K> {
     #[must_use]
     pub fn is(&self, key: &K) -> bool {
         let table = self.table.get_untracked();
-        let tracking = runtime::with(|rt| rt.active_sub != runtime::NONE);
+        let tracking = runtime::with(|rt| rt.subscriber().is_some());
         if !tracking {
             return self.value.with_untracked(|v| v.as_ref() == Some(key));
         }

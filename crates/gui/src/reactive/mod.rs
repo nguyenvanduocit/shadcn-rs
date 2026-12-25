@@ -52,7 +52,7 @@ pub(crate) fn phase() -> Phase {
 
 /// Whether a reader runs now that a tracked read would subscribe.
 pub(crate) fn tracking() -> bool {
-    runtime::with(|rt| rt.active_sub != runtime::NONE)
+    runtime::with(|rt| rt.subscriber().is_some())
 }
 
 /// Whether anything reads `signal` now (a sweep's test: a waiter nothing

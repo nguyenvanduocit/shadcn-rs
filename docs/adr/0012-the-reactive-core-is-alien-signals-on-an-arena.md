@@ -174,8 +174,10 @@ Built as expected, with the differences in "As built" below.
   recursion limit: it remembers the last value it was told, and callbacks leave work to their next call.
 - **A first run and a rerun follow one rule:** what an effect's writes wake runs once its run is over. Two effects that
   feed each other settle as they are made; a pair that never settles is stopped and reported there.
-- **A queue entry already stale when `run` starts is skipped** if its slot holds no effect or render. A slot that changes
-  hands while `run` checks the effect, cleans up or runs it is open (#1205).
+- **What app code ran between is asked for again by id.** The queue, the running subscriber and each run name a node by
+  slot and generation, and a write or a read does nothing for a signal its own comparison disposed. A check whose
+  links were freed by a getter starts again from what it checks
+  ([every such place](../research-2026-12-25-t094.md#every-place-that-runs-app-code), #1202, #1205).
 
 ## As built
 

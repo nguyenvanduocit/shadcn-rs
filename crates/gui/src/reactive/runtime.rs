@@ -511,13 +511,20 @@ pub(crate) struct Runtime {
     pub(crate) cycle: u32,
     pub(crate) run_depth: u32,
     pub(crate) batch_depth: u32,
-    pub(crate) active_sub: usize,
+    /// The run whose reads are tracked. By id: a run may dispose its own node,
+    /// and what is made next takes the slot ([`Self::subscriber`]).
+    pub(crate) active_sub: Option<NodeId>,
     /// The node that owns what is made now: an effect or computed running, or
     /// a scope inside `Scope::run`.
     pub(crate) active_owner: Option<NodeId>,
-    queued: Vec<usize>,
+    /// The effects and renders to run, by id: one disposed before its turn
+    /// is skipped, whatever took its slot.
+    queued: Vec<NodeId>,
     notify_index: usize,
     flushing: bool,
+    /// How many links were freed, wrapping: a check compares it across the
+    /// app code it runs, which may free those it stands on ([`check_dirty`]).
+    unlinks: u32,
     /// How many failed computeds have computed cleanly again ([`recovered`]),
     /// wrapping: a read compares it across its computing
     /// ([`refresh_computed`]).
@@ -611,7 +618,6 @@ crate::engine::engine_local! {
     /// The reactive arena. A cold frame writes it in place, each slot's
     /// live state kept on its first write and put back at the end.
     [Fork(cold_enter, cold_drain, cold_exit)] static RUNTIME: RefCell<Runtime> = RefCell::new(Runtime {
-        active_sub: NONE,
         frame: 1,
         ..Runtime::default()
     });
@@ -735,10 +741,14 @@ pub(crate) fn value_of(id: NodeId) -> Option<Rc<dyn Any>> {
     with(|rt| rt.live(id).and_then(|n| n.value.clone()))
 }
 
-/// The running reader linked to node `id`.
+/// The running reader linked to node `id`, if it is alive.
 #[inline]
 pub(crate) fn link(id: NodeId) {
-    with(|rt| rt.track(id.index));
+    with(|rt| {
+        if rt.live(id).is_some() {
+            rt.track(id.index);
+        }
+    });
 }
 
 /// The read of node `id` at `site`, captured for the stale-snapshot check;
@@ -782,12 +792,15 @@ pub(crate) fn slot_of(id: NodeId) -> Option<(Rc<dyn Any>, bool)> {
     })
 }
 
-/// The running reader linked to node `i`, and the read recorded.
+/// The running reader linked to signal `id`, and the read recorded; nothing
+/// once its check ([`settle_signal`]) disposed it.
 #[inline]
-pub(crate) fn track_read(i: usize) {
+pub(crate) fn track_read(id: NodeId) {
     with(|rt| {
-        rt.track(i);
-        rt.record_read(i);
+        if rt.live(id).is_some() {
+            rt.track(id.index);
+            rt.record_read(id.index);
+        }
     });
 }
 
@@ -888,7 +901,7 @@ pub(crate) struct OwnerGuard {
     prev_body: Option<(NodeId, &'static str)>,
     #[cfg(debug_assertions)]
     building: Option<NodeId>,
-    prev_sub: usize,
+    prev_sub: Option<NodeId>,
     prev_owner: Option<Option<NodeId>>,
     /// What runs under it is user code: a check opened in it is refused
     /// (ADR-0035 D4).
@@ -905,14 +918,14 @@ impl OwnerGuard {
                 #[cfg(debug_assertions)]
                 // Changing allocation owner preserves synchronous body construction.
                 // Entering it from a subscriber keeps that subscriber's reads excluded.
-                prev_body: if set_owner && rt.active_sub == NONE {
+                prev_body: if set_owner && rt.active_sub.is_none() {
                     rt.body
                 } else {
                     rt.body.take()
                 },
                 #[cfg(debug_assertions)]
                 building: None,
-                prev_sub: std::mem::replace(&mut rt.active_sub, NONE),
+                prev_sub: rt.active_sub.take(),
                 prev_owner: set_owner.then(|| std::mem::replace(&mut rt.active_owner, owner)),
                 _user: crate::engine::UserCode::enter(),
             })
@@ -1372,7 +1385,7 @@ impl Runtime {
                     if let Some(n) = self.node_mut(id.index) {
                         n.state &= !state::HELD;
                     }
-                    self.queued.push(id.index);
+                    self.queued.push(id);
                     false
                 }
             }
@@ -1547,6 +1560,7 @@ impl Runtime {
     }
 
     fn free_link(&mut self, i: usize) {
+        self.unlinks = self.unlinks.wrapping_add(1);
         #[cfg(debug_assertions)]
         if i != NONE && i & FORK_LINK != 0 {
             let k = i & !FORK_LINK;
@@ -1859,8 +1873,8 @@ impl Runtime {
         }
         let first = self.queued.len();
         let mut e = effect;
-        loop {
-            self.queued.push(e);
+        while let Some(id) = self.id_of(e) {
+            self.queued.push(id);
             let f = self.flags(e);
             self.set_flags(e, f & !flag::WATCHING);
             let subs = self.node(e).map_or(NONE, |n| n.subs);
@@ -2031,6 +2045,10 @@ impl Runtime {
         if was & (state::FROZEN | state::PENDING) != 0 {
             self.regate();
         }
+        // Disposed as it runs, its list goes on past what this run read:
+        // what the last one read after that, which its run's end would let
+        // go of. Left, it would wake what takes the slot.
+        self.purge_deps(i);
         self.dispose_deps_in_reverse(i);
         let owned = self
             .node_mut(i)
@@ -2096,10 +2114,16 @@ impl Runtime {
         }
     }
 
+    /// The slot of the running subscriber: none with no run under way, and
+    /// none once the run's node was disposed (what it reads then wakes
+    /// nothing).
+    pub(crate) fn subscriber(&self) -> Option<usize> {
+        self.active_sub.filter(|&id| self.live(id).is_some()).map(|id| id.index)
+    }
+
     /// Link the dep `dep` to the running subscriber, if any.
     pub(crate) fn track(&mut self, dep: usize) {
-        let sub = self.active_sub;
-        if sub != NONE {
+        if let Some(sub) = self.subscriber() {
             self.link(dep, sub, self.cycle);
             if cfg!(debug_assertions) && self.phase != Phase::Idle {
                 let (frame, bit) = (self.frame, self.phase.bit());
@@ -2308,8 +2332,10 @@ impl Runtime {
 /// Restores the running subscriber and owner, and ends a run of `node`, when
 /// dropped: on return or while a panic unwinds.
 struct RunGuard {
-    node: usize,
-    prev_sub: usize,
+    /// By id: its run may dispose it, and nothing is ended for what took
+    /// its slot. None for a render node already gone.
+    node: Option<NodeId>,
+    prev_sub: Option<NodeId>,
     prev_owner: Option<NodeId>,
     effect: bool,
     /// A computed's run: whether its last run failed too.
@@ -2325,35 +2351,34 @@ struct RunGuard {
 
 impl Drop for RunGuard {
     fn drop(&mut self) {
-        let requeued = try_with(|rt| {
+        let requeued = try_with(|rt| -> Option<bool> {
             rt.active_sub = self.prev_sub;
             rt.active_owner = self.prev_owner;
             if self.effect {
                 rt.run_depth = rt.run_depth.saturating_sub(1);
             }
-            let mut f = rt.flags(self.node) & !flag::RECURSED_CHECK;
+            // Disposed by its own run: there is nothing left to end.
+            let node = self.node.filter(|&id| rt.live(id).is_some())?.index;
+            let mut f = rt.flags(node) & !flag::RECURSED_CHECK;
             // A computed's run that panicked left its old value in the
             // cache: the next read computes again (failure class 1).
             // `FAILED` stands for `DIRTY` and `PENDING`, which would stop a
             // propagation short of its readers.
-            let failing = std::thread::panicking() && rt.node(self.node).is_some_and(|n| n.kind == Kind::Computed);
+            let failing = std::thread::panicking() && rt.node(node).is_some_and(|n| n.kind == Kind::Computed);
             if failing {
                 f = (f & !(flag::DIRTY | flag::PENDING)) | flag::FAILED;
             }
-            rt.set_flags(self.node, f);
+            rt.set_flags(node, f);
             // Failing is a change, once (Vue 3.5's `dep.version++` in its
             // `catch`): its pending readers are dirty and see the panic. A
             // failed one that fails again changes nothing (`update_in_check`).
             if failing && !self.failed_before {
-                let subs = rt.node(self.node).map_or(NONE, |n| n.subs);
+                let subs = rt.node(node).map_or(NONE, |n| n.subs);
                 if subs != NONE {
                     rt.shallow_propagate(subs);
                 }
             }
-            let alive = rt.node(self.node).is_some_and(|n| n.alive);
-            if alive {
-                rt.purge_deps(self.node);
-            }
+            rt.purge_deps(node);
             // A recovery reached this effect or render while it ran: what it
             // read failed and computes again. A later read of this run, or an
             // effect run inside it (a thaw flushes at once), can recover a
@@ -2365,17 +2390,18 @@ impl Drop for RunGuard {
             // (seeded generator, seed 5639 of 10000).
             // A watch whose callback changed its source runs again the same
             // way: [`settle_reads`] left it dirty.
-            let follows = rt.node(self.node).is_some_and(|n| n.follows_own_writes);
+            let follows = rt.node(node).is_some_and(|n| n.follows_own_writes);
             let woken = self.effect
-                && alive
                 && (follows || rt.recoveries != self.recoveries_at)
                 && f & flag::WATCHING != 0
                 && f & (flag::DIRTY | flag::PENDING) != 0;
             if woken {
-                rt.notify(self.node);
+                rt.notify(node);
             }
-            woken
-        }) == Some(true);
+            Some(woken)
+        })
+        .flatten()
+            == Some(true);
         // While a panic unwinds no user code runs (a second panic would
         // abort); what is queued runs at the next settle.
         if !std::thread::panicking() {
@@ -2387,13 +2413,14 @@ impl Drop for RunGuard {
     }
 }
 
-/// Recompute computed `i`; whether its value changed (always, after a run
+/// Recompute computed `id`; whether its value changed (always, after a run
 /// that failed: what read it last saw a panic).
-pub(crate) fn update_computed(i: usize) -> bool {
+fn update_computed(id: NodeId) -> bool {
     let _batch = RunBatch::new();
+    let i = id.index;
     let Some((update, guard, failed)) = with(|rt| {
+        rt.live(id)?;
         rt.before_rerun(i);
-        let id = rt.id_of(i)?;
         let update = rt.node(i)?.update.clone()?;
         let mut failed = false;
         if let Some(n) = rt.node_mut(i) {
@@ -2402,8 +2429,8 @@ pub(crate) fn update_computed(i: usize) -> bool {
             n.flags = flag::MUTABLE | flag::RECURSED_CHECK;
         }
         let guard = RunGuard {
-            node: i,
-            prev_sub: std::mem::replace(&mut rt.active_sub, i),
+            node: Some(id),
+            prev_sub: rt.active_sub.replace(id),
             prev_owner: rt.active_owner.replace(id),
             effect: false,
             failed_before: failed,
@@ -2425,21 +2452,21 @@ pub(crate) fn update_computed(i: usize) -> bool {
         update()
     };
     if failed {
-        recovered(i);
+        recovered(id);
         return true;
     }
     changed
 }
 
-/// Computed `i` computed cleanly after a run that panicked: a change for
+/// Computed `id` computed cleanly after a run that panicked: a change for
 /// every reader that followed it, clean ones too (a reader that caught the
 /// panic cached its fallback), as a source's write is: propagated, and the
 /// effects among them run (EPHYRA-FIX r2, decision C). A check's own
 /// `shallow_propagate` reaches only readers already pending.
-fn recovered(i: usize) {
+fn recovered(id: NodeId) {
     with(|rt| {
         rt.recoveries = rt.recoveries.wrapping_add(1);
-        let subs = rt.node(i).map_or(NONE, |n| n.subs);
+        let subs = rt.live(id).map_or(NONE, |n| n.subs);
         if subs == NONE {
             return;
         }
@@ -2477,11 +2504,11 @@ impl Drop for RunBatch {
     }
 }
 
-/// Run effect `i`'s body, tracking what it reads.
-fn run_effect_body(i: usize) {
-    let Some((id, run, guard)) = with(|rt| {
-        let id = rt.id_of(i)?;
-        let run = rt.node(i)?.run.clone()?;
+/// Run effect `id`'s body, tracking what it reads.
+fn run_effect_body(id: NodeId) {
+    let i = id.index;
+    let Some((run, guard)) = with(|rt| {
+        let run = rt.live(id)?.run.clone()?;
         let mut why = (crate::profile::site::Site::ROOT, crate::profile::Cause::UNKNOWN);
         if let Some(n) = rt.node_mut(i) {
             n.deps_tail = NONE;
@@ -2490,8 +2517,8 @@ fn run_effect_body(i: usize) {
             why = (n.site, std::mem::take(&mut n.cause));
         }
         let guard = RunGuard {
-            node: i,
-            prev_sub: std::mem::replace(&mut rt.active_sub, i),
+            node: Some(id),
+            prev_sub: rt.active_sub.replace(id),
             prev_owner: rt.active_owner.replace(id),
             effect: true,
             failed_before: false,
@@ -2504,7 +2531,7 @@ fn run_effect_body(i: usize) {
         if let Some(trace) = &mut rt.trace {
             trace.effect_runs = trace.effect_runs.saturating_add(1);
         }
-        Some((id, run, guard))
+        Some((run, guard))
     }) else {
         return;
     };
@@ -2592,7 +2619,7 @@ fn is_unsettled(rt: &Runtime, id: NodeId) -> bool {
 /// ([`update_in_check`]).
 fn settle_dep(id: NodeId) {
     let i = id.index;
-    let changed = with(|rt| rt.flags(i) & flag::DIRTY != 0) || check_dirty_of(i);
+    let changed = with(|rt| rt.flags(i) & flag::DIRTY != 0) || check_dirty(id);
     // The check ran getters, which may have disposed it.
     if with(|rt| rt.live(id).is_none()) {
         return;
@@ -2602,7 +2629,7 @@ fn settle_dep(id: NodeId) {
             let f = rt.flags(i);
             rt.set_flags(i, f & !flag::PENDING);
         });
-    } else if update_in_check(i) {
+    } else if update_in_check(id) {
         with(|rt| {
             let subs = rt.live(id).map_or(NONE, |n| n.subs);
             if subs != NONE {
@@ -2642,7 +2669,12 @@ impl Drop for Marked {
 /// Reject writes to existing signals from a bind getter, and in debug
 /// builds from a render or computed getter, before the signal changes.
 pub(crate) fn check_write(signal: NodeId) {
-    with(|rt| rt.check_render_write(signal.index));
+    with(|rt| {
+        // Its own comparison may have disposed it.
+        if rt.live(signal).is_some() {
+            rt.check_render_write(signal.index);
+        }
+    });
     #[cfg(debug_assertions)]
     if let Some(message) = with(|rt| {
         let node = rt.live(signal)?;
@@ -2703,7 +2735,7 @@ impl Runtime {
 
     pub(crate) fn capture(&mut self, signal: NodeId, site: &'static Location<'static>) {
         let Some((owner, name)) = self.body else { return };
-        if self.active_sub != NONE
+        if self.active_sub.is_some()
             || self.cold.is_some()
             || self.live(owner).is_none()
             || self.live(signal).is_none()
@@ -2847,7 +2879,7 @@ pub(crate) fn outside_body<R>(f: impl FnOnce() -> R) -> R {
 #[cfg(debug_assertions)]
 fn in_body() -> bool {
     let _allocating = crate::engine::Allocating::enter();
-    with(|rt| rt.body.is_some() && rt.active_sub == NONE)
+    with(|rt| rt.body.is_some() && rt.active_sub.is_none())
 }
 
 /// Run a bind getter in the current reader, permitting writes only to signals it creates.
@@ -2888,7 +2920,7 @@ pub(crate) fn first_run_or_defer(id: NodeId) {
         rt.held_first(id.index)
     });
     if !deferred {
-        first_run(id.index);
+        first_run(id);
     }
 }
 
@@ -2914,11 +2946,11 @@ impl Runtime {
 /// it would keep the value from before (T-094). A panic of it goes on once
 /// they ran, as in a flush, and all of it is one turn, as a flush is: what
 /// its run settles may run a cleanup, whose panic goes to the turn.
-pub(crate) fn first_run(i: usize) {
+pub(crate) fn first_run(id: NodeId) {
     crate::engine::in_turn(|_| {
         let hold = BatchGuard::new();
         let mut all = crate::engine::Gather::new();
-        all.run(|| run_effect_body(i));
+        all.run(|| run_effect_body(id));
         all.run(|| drop(hold));
         all.finish();
     });
@@ -2935,28 +2967,33 @@ pub(crate) fn follow_own_writes(id: NodeId) {
 }
 
 /// `run(e)` of alien-signals: run the effect when one of its deps changed.
-fn run(i: usize) {
-    // The queue names slots. One queued and disposed before the flush left
-    // its slot, and a computed made there since is no effect to run.
-    let runs = |n: &Node| n.alive && matches!(n.kind, Kind::Effect | Kind::Render);
-    if !with(|rt| rt.node(i).is_some_and(runs)) {
-        return;
-    }
+///
+/// By id, asked again after each piece of app code (the check's getters, the
+/// cleanups): any of it may dispose the effect, and what is made next takes
+/// the slot.
+fn run(id: NodeId) {
+    let i = id.index;
     // Held by the gate (ADR-0036: frozen, or an effect under a pending
     // control node): it waits in `held`, its flags as they are; one
     // branch when nothing is frozen or pending.
-    let (flags, held) = with(|rt| {
+    let Some((flags, held)) = with(|rt| {
+        // Disposed since it was queued: nothing to run.
+        let flags = rt.live(id)?.flags;
         let held = rt.gate && rt.hold_of_run(i).is_some();
         if held {
             rt.hold_run(i);
         }
-        (rt.flags(i), held)
-    });
+        Some((flags, held))
+    }) else {
+        return;
+    };
     if held {
         return;
     }
-    let dirty = flags & flag::DIRTY != 0 || (flags & flag::PENDING != 0 && check_dirty_of(i));
-    let render = with(|rt| rt.node(i).is_some_and(|n| n.kind == Kind::Render));
+    let dirty = flags & flag::DIRTY != 0 || (flags & flag::PENDING != 0 && check_dirty(id));
+    let Some(render) = with(|rt| rt.live(id).map(|n| n.kind == Kind::Render)) else {
+        return;
+    };
     if dirty && render {
         // Marked, not run: it stays dirty (and is not notified again) until
         // the frame renders it through `track_render`.
@@ -2982,13 +3019,13 @@ fn run(i: usize) {
             true
         });
         if !go {
-            stop(i);
+            stop(id);
             return;
         }
         settle();
         // A cleanup may have disposed the effect.
-        if with(|rt| rt.node(i).is_some_and(|n| n.alive && n.flags != flag::NONE)) {
-            run_effect_body(i);
+        if with(|rt| rt.live(id).is_some_and(|n| n.flags != flag::NONE)) {
+            run_effect_body(id);
         }
     } else {
         with(|rt| {
@@ -3005,40 +3042,28 @@ fn run(i: usize) {
     }
 }
 
-/// Effect `i` ran too often in this update ([`Runtime::may_run`]): it is
+/// Effect `id` ran too often in this update ([`Runtime::may_run`]): it is
 /// let go, and hears the next one.
-fn stop(i: usize) {
-    let Some((id, since)) = with(|rt| Some((rt.id_of(i)?, rt.recoveries))) else {
-        return;
-    };
-    settle_reads(id, since);
+fn stop(id: NodeId) {
+    settle_reads(id, with(|rt| rt.recoveries));
     with(|rt| {
         // A getter run just now may have disposed it.
         let Some(f) = rt.live(id).map(|n| n.flags) else { return };
-        rt.set_flags(i, (f & !(flag::DIRTY | flag::PENDING)) | flag::WATCHING);
-        rt.forget_mark(i);
+        rt.set_flags(id.index, (f & !(flag::DIRTY | flag::PENDING)) | flag::WATCHING);
+        rt.forget_mark(id.index);
     });
 }
 
-/// Whether a dep of pending node `i` changed, recomputing computeds on the way.
-pub(crate) fn check_dirty_of(i: usize) -> bool {
-    let deps = with(|rt| rt.node(i).map_or(NONE, |n| n.deps));
-    if deps == NONE {
-        return false;
-    }
-    check_dirty(deps, i)
-}
-
-/// Bring dep `i` up to date inside a check; whether it changed. A computed
+/// Bring dep `id` up to date inside a check; whether it changed. A computed
 /// that panics here is left `FAILED` (its run's guard) and counts as
 /// changed: the check does not decide what its panic means. The reader is
 /// dirty and runs, and its own read runs the computed again, in the reader,
 /// which catches the panic or lets it go on (failure class 1; EPHYRA-FIX
 /// r2, decision A). This panic is dropped, so the writer never sees one
 /// that app code catches.
-fn update_in_check(i: usize) -> bool {
-    let failed_before = with(|rt| rt.flags(i) & flag::FAILED != 0);
-    match crate::engine::attempt(|| update(i)) {
+fn update_in_check(id: NodeId) -> bool {
+    let failed_before = with(|rt| rt.live(id).is_some_and(|n| n.flags & flag::FAILED != 0));
+    match crate::engine::attempt(|| update(id)) {
         Ok(changed) => changed,
         Err(failure) => {
             failure.dismiss();
@@ -3058,7 +3083,9 @@ fn update_in_check(i: usize) -> bool {
 /// not, as the check never finished.
 struct CheckGuard {
     base: usize,
-    start_sub: usize,
+    /// The nodes from the one checked down to the reader of the link the
+    /// walk is at. By id: app code run on the way may dispose any of them.
+    path: smallvec::SmallVec<[NodeId; 8]>,
 }
 
 impl Drop for CheckGuard {
@@ -3070,27 +3097,21 @@ impl Drop for CheckGuard {
             // `DIRTY` too: the check may have marked it so (a dep it shares
             // with the computed that panicked changed), and a dirty node
             // stops a propagation as a pending one does.
-            let fail = |rt: &mut Runtime, i: usize| {
-                let f = rt.flags(i);
-                rt.set_flags(i, (f & !(flag::PENDING | flag::DIRTY)) | flag::FAILED);
-            };
-            while rt.stack.len() > self.base {
-                let link = rt.stack.pop().unwrap_or(NONE);
-                if link != NONE {
-                    let dep = rt.l(link).dep;
-                    fail(rt, dep);
-                }
-            }
-            match rt.node(self.start_sub).map(|n| n.kind) {
-                Some(Kind::Computed) => fail(rt, self.start_sub),
-                Some(Kind::Effect | Kind::Render) => {
-                    let f = rt.flags(self.start_sub);
-                    if f != flag::NONE {
-                        rt.set_flags(self.start_sub, flag::WATCHING | (f & flag::HAS_CHILD));
-                        rt.forget_mark(self.start_sub);
+            rt.stack.truncate(self.base);
+            for &id in &self.path {
+                let Some((kind, f)) = rt.live(id).map(|n| (n.kind, n.flags)) else {
+                    continue;
+                };
+                match kind {
+                    Kind::Computed => {
+                        rt.set_flags(id.index, (f & !(flag::PENDING | flag::DIRTY)) | flag::FAILED);
                     }
+                    Kind::Effect | Kind::Render if f != flag::NONE => {
+                        rt.set_flags(id.index, flag::WATCHING | (f & flag::HAS_CHILD));
+                        rt.forget_mark(id.index);
+                    }
+                    Kind::Effect | Kind::Render | Kind::Signal | Kind::Scope => {}
                 }
-                Some(Kind::Signal | Kind::Scope) | None => {}
             }
         });
     }
@@ -3098,11 +3119,112 @@ impl Drop for CheckGuard {
 
 /// `checkDirty` of alien-signals, borrowing the runtime per step so a
 /// computed's getter can run between steps.
-fn check_dirty(start: usize, start_sub: usize) -> bool {
-    let base = with(|rt| rt.stack.len());
-    let _unwind = CheckGuard { base, start_sub };
+///
+/// Whether a dep of pending node `id` changed. App code run on the way (a
+/// getter, a `PartialEq`) may free the links the walk stands on: it disposes
+/// a node on the way, or the only reader of one, which then lets go of what
+/// it read. The walk is then cut ([`Runtime::cut`]) and starts again: what it
+/// settled stays settled, and what it found out is marked. Links freed
+/// elsewhere (of the nodes a getter's last run made) do not count.
+///
+/// It ends: a walk stands only on nodes that are pending and not dirty, and
+/// each cut leaves one of them disposed, computed again or dirty. So there is
+/// one fewer to stand on, unless app code run on the way makes one pending
+/// again: a recovery ([`recovered`]), or a getter's write, which a release
+/// build lets through. For those the walks are bounded. Past the bound the
+/// answer is "changed", which is always safe: the node runs, and brings what
+/// it reads up to date itself.
+fn check_dirty(id: NodeId) -> bool {
+    for _ in 0..RECURSION_LIMIT {
+        match check_walk(id) {
+            Some(dirty) => return dirty,
+            None if with(|rt| rt.live(id).is_none()) => return false,
+            None => {}
+        }
+    }
+    true
+}
+
+impl Runtime {
+    /// Whether app code run for `dep`, read by the last node of `path`
+    /// through `link`, freed a link the walk of `path` stands on; the links
+    /// between its nodes are on the stack from `base`.
+    ///
+    /// By what each link joins, not by who is alive: a computed whose only
+    /// reader went lives on, its links freed, and may have taken others.
+    ///
+    /// Cut there, a node that was still pending is dirty: what it waited to
+    /// hear of came through the link it lost. One computed again meanwhile
+    /// is not pending, and stays as it is. And if `dep` `changed`, its
+    /// pending readers are dirty, as at any change.
+    fn cut(&mut self, base: usize, path: &[NodeId], link: usize, dep: NodeId, changed: bool) -> bool {
+        let links = self.stack.get(base..).unwrap_or_default().iter().copied().chain([link]);
+        let below = path.iter().skip(1).copied().chain([dep]);
+        let lost: smallvec::SmallVec<[NodeId; 4]> = path
+            .iter()
+            .copied()
+            .zip(below)
+            .zip(links)
+            .filter(|&((sub, dep), link)| !self.joins(link, dep, sub))
+            .map(|((sub, _), _)| sub)
+            .collect();
+        if lost.is_empty() {
+            return false;
+        }
+        for sub in lost {
+            if let Some(f) = self.live(sub).map(|n| n.flags)
+                && f & flag::PENDING != 0
+            {
+                self.set_flags(sub.index, f | flag::DIRTY);
+            }
+        }
+        let subs = self.live(dep).map_or(NONE, |n| n.subs);
+        if changed && subs != NONE {
+            self.shallow_propagate(subs);
+        }
+        true
+    }
+
+    /// Whether `link` joins live `dep` to its live reader `sub`.
+    fn joins(&self, link: usize, dep: NodeId, sub: NodeId) -> bool {
+        let l = self.l(link);
+        l.dep == dep.index && l.sub == sub.index && self.live(dep).is_some() && self.live(sub).is_some()
+    }
+}
+
+/// One walk of [`check_dirty`]; `None` when it was cut.
+fn check_walk(id: NodeId) -> Option<bool> {
+    let (base, start, mut unlinks) = with(|rt| {
+        let n = rt.live(id);
+        (rt.stack.len(), n.map_or(NONE, |n| n.deps), rt.unlinks)
+    });
+    if start == NONE {
+        return Some(with(|rt| rt.live(id).is_some_and(|n| n.flags & flag::DIRTY != 0)));
+    }
+    let mut walk = CheckGuard {
+        base,
+        path: smallvec::smallvec![id],
+    };
+    // Dep `dep`, read through `link` by the last of `path`, brought up to
+    // date: whether it changed, or `None` when the walk is cut.
+    let mut settled = |dep: usize, link: usize, path: &[NodeId]| -> Option<bool> {
+        let Some(dep) = with(|rt| rt.id_of(dep)) else {
+            return Some(false);
+        };
+        let changed = update_in_check(dep);
+        with(|rt| {
+            if rt.unlinks != unlinks {
+                if rt.cut(base, path, link, dep, changed) {
+                    rt.stack.truncate(base);
+                    return None;
+                }
+                unlinks = rt.unlinks;
+            }
+            Some(changed)
+        })
+    };
     let mut link = start;
-    let mut sub = start_sub;
+    let mut sub = id.index;
     let mut depth: u32 = 0;
     let mut dirty = false;
     'top: loop {
@@ -3129,7 +3251,7 @@ fn check_dirty(start: usize, start_sub: usize) -> bool {
         match step {
             Step::Dirty => dirty = true,
             Step::Update(dep) => {
-                if update_in_check(dep) {
+                if settled(dep, link, &walk.path)? {
                     with(|rt| {
                         let subs = rt.node(dep).map_or(NONE, |n| n.subs);
                         if subs != NONE && rt.l(subs).next_sub != NONE {
@@ -3149,6 +3271,7 @@ fn check_dirty(start: usize, start_sub: usize) -> bool {
                     sub = with(|rt| rt.l(link).sub);
                     depth = depth.saturating_sub(1);
                 } else {
+                    walk.path.extend(with(|rt| rt.id_of(dep)));
                     continue;
                 }
             }
@@ -3166,8 +3289,9 @@ fn check_dirty(start: usize, start_sub: usize) -> bool {
         while depth > 0 {
             depth = depth.saturating_sub(1);
             link = with(|rt| rt.stack.pop().unwrap_or(NONE));
+            walk.path.pop();
             if dirty {
-                if update_in_check(sub) {
+                if settled(sub, link, &walk.path)? {
                     with(|rt| {
                         let subs = rt.node(sub).map_or(NONE, |n| n.subs);
                         if subs != NONE && rt.l(subs).next_sub != NONE {
@@ -3193,29 +3317,32 @@ fn check_dirty(start: usize, start_sub: usize) -> bool {
         }
 
         with(|rt| rt.stack.truncate(base));
-        return dirty && with(|rt| rt.flags(sub)) != flag::NONE;
+        return Some(dirty && with(|rt| rt.flags(sub)) != flag::NONE);
     }
 }
 
-/// `update` of alien-signals: bring dep `i` up to date; whether it changed.
-fn update(i: usize) -> bool {
-    let kind = with(|rt| rt.node(i).map(|n| n.kind));
+/// `update` of alien-signals: bring dep `id` up to date; whether it changed.
+fn update(id: NodeId) -> bool {
+    let kind = with(|rt| rt.live(id).map(|n| n.kind));
     match kind {
-        Some(Kind::Computed) => update_computed(i),
-        Some(Kind::Signal) => update_signal(i),
-        Some(Kind::Scope | Kind::Effect | Kind::Render) | None => {
-            with(|rt| rt.set_flags(i, flag::MUTABLE));
+        Some(Kind::Computed) => update_computed(id),
+        Some(Kind::Signal) => update_signal(id),
+        Some(Kind::Scope | Kind::Effect | Kind::Render) => {
+            with(|rt| rt.set_flags(id.index, flag::MUTABLE));
             true
         }
+        None => false,
     }
 }
 
-/// `updateSignal` of alien-signals: signal `i` was written since it was
+/// `updateSignal` of alien-signals: signal `id` was written since it was
 /// last checked; whether its value now differs from the one before (a value
-/// written and written back within a batch did not change).
-fn update_signal(i: usize) -> bool {
+/// written and written back within a batch did not change). Its check is app
+/// code, which may dispose it: the caller asks for it again by id.
+fn update_signal(id: NodeId) -> bool {
+    let i = id.index;
     let found = with(|rt| {
-        let n = rt.node(i)?;
+        let n = rt.live(id)?;
         let value = n.value.clone()?;
         // A cold frame's copy of a live signal: its check would write the
         // live value's record of what it was; changed, as far as it knows.
@@ -3233,15 +3360,15 @@ fn update_signal(i: usize) -> bool {
     }
 }
 
-/// Before signal `i` is read: if it was written since it was last checked,
+/// Before signal `id` is read: if it was written since it was last checked,
 /// check it, and if it changed, its pending readers are dirty.
-pub(crate) fn settle_signal(i: usize) {
-    if with(|rt| rt.flags(i) & flag::DIRTY == 0) {
+pub(crate) fn settle_signal(id: NodeId) {
+    if with(|rt| rt.live(id).is_none_or(|n| n.flags & flag::DIRTY == 0)) {
         return;
     }
-    if update_signal(i) {
+    if update_signal(id) {
         with(|rt| {
-            let subs = rt.node(i).map_or(NONE, |n| n.subs);
+            let subs = rt.live(id).map_or(NONE, |n| n.subs);
             if subs != NONE {
                 rt.shallow_propagate(subs);
             }
@@ -3254,7 +3381,7 @@ pub(crate) fn is_dirty(rt: &Runtime, i: usize) -> bool {
     rt.flags(i) & flag::DIRTY != 0
 }
 
-/// Bring computed `i` up to date before it is read (`computedOper`). When
+/// Bring computed `id` up to date before it is read (`computedOper`). When
 /// it may compute, the batch it returns is held until the reader has
 /// linked `i`: what the computing queued (a recovery, [`recovered`]) runs
 /// then, so a write it makes that reaches `i` reaches that reader too. Up
@@ -3269,7 +3396,8 @@ pub(crate) fn is_dirty(rt: &Runtime, i: usize) -> bool {
 /// write (refused in debug builds) does not repeat it; each repeat needs a
 /// computed that failed and computes cleanly again.
 #[must_use = "dropped only once the reader has linked the computed"]
-pub(crate) fn refresh_computed(i: usize) -> Option<RunBatch> {
+pub(crate) fn refresh_computed(id: NodeId) -> Option<RunBatch> {
+    let i = id.index;
     #[cfg(debug_assertions)]
     with(|rt| rt.distrust(i));
     let flags = with(|rt| rt.flags(i));
@@ -3277,9 +3405,9 @@ pub(crate) fn refresh_computed(i: usize) -> Option<RunBatch> {
     let mut flags = flags;
     loop {
         let recoveries = with(|rt| rt.recoveries);
-        refresh_once(i, flags);
+        refresh_once(id, flags);
         let again = with(|rt| {
-            flags = rt.flags(i);
+            flags = rt.live(id).map_or(flag::NONE, |n| n.flags);
             rt.recoveries != recoveries && flags & (flag::DIRTY | flag::PENDING) != 0
         });
         if !again {
@@ -3288,23 +3416,25 @@ pub(crate) fn refresh_computed(i: usize) -> Option<RunBatch> {
     }
 }
 
-/// One `computedOper` refresh of computed `i`, whose flags were `flags`.
-fn refresh_once(i: usize, flags: u8) {
+/// One `computedOper` refresh of computed `id`, whose flags were `flags`. A
+/// getter run here may dispose it: its reader then finds it gone.
+fn refresh_once(id: NodeId, flags: u8) {
     if flags & (flag::DIRTY | flag::FAILED) != 0
         || (flags & flag::PENDING != 0 && {
-            let dirty = check_dirty_of(i);
+            let dirty = check_dirty(id);
             if !dirty {
                 with(|rt| {
-                    let f = rt.flags(i);
-                    rt.set_flags(i, f & !flag::PENDING);
+                    if let Some(f) = rt.live(id).map(|n| n.flags) {
+                        rt.set_flags(id.index, f & !flag::PENDING);
+                    }
                 });
             }
             dirty
         })
     {
-        if update_computed(i) {
+        if update_computed(id) {
             with(|rt| {
-                let subs = rt.node(i).map_or(NONE, |n| n.subs);
+                let subs = rt.live(id).map_or(NONE, |n| n.subs);
                 if subs != NONE {
                     rt.shallow_propagate(subs);
                 }
@@ -3312,7 +3442,7 @@ fn refresh_once(i: usize, flags: u8) {
         }
     } else if flags == flag::NONE {
         // First read: compute without comparing.
-        update_computed(i);
+        update_computed(id);
     }
 }
 
@@ -3357,7 +3487,7 @@ impl LayoutFeedback {
         let guard = OwnerGuard::enter(None, false);
         #[cfg(debug_assertions)]
         let caller = with(|rt| {
-            let id = rt.id_of(guard.prev_sub)?;
+            let id = guard.prev_sub?;
             Some((id, rt.live(id)?.deps_tail, _name))
         });
         Command {
@@ -3564,8 +3694,9 @@ impl Drop for FlushGuard {
         try_with(|rt| {
             while let Some(&e) = rt.queued.get(rt.notify_index) {
                 rt.notify_index = rt.notify_index.saturating_add(1);
-                let f = rt.flags(e);
-                rt.set_flags(e, f | flag::WATCHING | flag::RECURSED);
+                if let Some(f) = rt.live(e).map(|n| n.flags) {
+                    rt.set_flags(e.index, f | flag::WATCHING | flag::RECURSED);
+                }
             }
             rt.queued.clear();
             rt.notify_index = 0;
@@ -3643,7 +3774,7 @@ fn trigger_dispose(temp: NodeId) {
 
 /// [`trigger`]'s reader `temp` made the running subscriber, until dropped.
 fn trigger_reading(temp: NodeId) -> RestoreSub {
-    let prev = with(|rt| std::mem::replace(&mut rt.active_sub, temp.index));
+    let prev = with(|rt| rt.active_sub.replace(temp));
     RestoreSub(prev, crate::engine::UserCode::enter())
 }
 
@@ -3682,7 +3813,7 @@ fn trigger_wake(temp: NodeId) {
 
 /// Restores the running subscriber; what runs meanwhile is user code
 /// (ADR-0035 D4).
-struct RestoreSub(usize, crate::engine::UserCode);
+struct RestoreSub(Option<NodeId>, crate::engine::UserCode);
 
 impl Drop for RestoreSub {
     fn drop(&mut self) {
@@ -3715,9 +3846,10 @@ fn render_run(i: usize) -> RunGuard {
         // A body in the render phase; the binding just counted in layout
         // or paint; a frame's own tracker is no op (ADR-0051 §3.3).
         let rendering = rt.phase == Phase::Render;
+        let id = rt.id_of(i);
         RunGuard {
-            node: i,
-            prev_sub: std::mem::replace(&mut rt.active_sub, i),
+            node: id,
+            prev_sub: std::mem::replace(&mut rt.active_sub, id),
             prev_owner: rt.active_owner,
             effect: true,
             failed_before: false,
@@ -3858,7 +3990,7 @@ fn flush_deferred(mark: usize) {
             // Held since it was made (frozen, or under a pending control
             // node): it runs first when released (ADR-0036).
             if with(|rt| rt.live(id).is_some() && !rt.held_first(id.index)) {
-                all.run(|| first_run(id.index));
+                all.run(|| first_run(id));
             }
         }
     });
@@ -3946,14 +4078,14 @@ impl ColdLog {
 /// The runtime's queues and counters, set aside while a cold frame runs.
 #[cfg(debug_assertions)]
 struct Aside {
-    queued: Vec<usize>,
+    queued: Vec<NodeId>,
     notify_index: usize,
     flushing: bool,
     epoch: u32,
     cycle: u32,
     run_depth: u32,
     batch_depth: u32,
-    active_sub: usize,
+    active_sub: Option<NodeId>,
     active_owner: Option<NodeId>,
     stack: Vec<usize>,
     unwatched_stack: Vec<usize>,

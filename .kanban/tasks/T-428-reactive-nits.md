@@ -32,83 +32,48 @@ Scenario: Issue #1205
   Given app code run by an effect's check, cleanup or body disposes that effect, and a new node takes its slot
   When the check, the rerun or the run goes on
   Then nothing is run, marked or linked on the new node in the old effect's name
+
+Scenario: Issue #1211
+  Given an effect that reads q, and q makes and reads a computed p, which reads s
+  When one batch writes s and then disposes p
+  Then q computes again and the effect sees the new value of s
+
+Scenario: Issue #1212
+  Given a computed whose dep's getter fails and succeeds in turn
+  When it is read
+  Then the read returns or panics within a bounded number of runs
 ```
 
-Tests for #1205 (`reactive/tests.rs`). They come from a review that traced the code. They were not run, so each "predicted" is a trace.
+The tests of #1202 and #1205 are in `reactive/tests.rs`.
+
+**Why a computed made in a disposed effect's slot cannot be linked to itself (#1205), so no test tries it.** A tracked read links
+what is read to the running subscriber in one place, `Runtime::track`. The subscriber is an id with a generation. Once a run has
+disposed its own effect that id is not live, so `track` makes no link, also when a computed made since holds the slot. That computed
+cannot become its own dep, and `check_dirty` has no self link to descend into. (By reading; it was not run.)
+
+Test for #1211. By reading it gives 0; it was not run.
 
 ```rust
-// 1. Expected 7, predicted 0.
 #[test]
-fn a_getter_that_disposes_the_effect_checked_leaves_the_computed_in_its_slot_whole() {
-    let go = Signal::new(false);
-    let src = Signal::new(0_u32);
-    let me = Rc::new(Cell::new(None::<Effect>));
-    let made = Rc::new(Cell::new(None::<Computed<u32>>));
-    let (m, out) = (Rc::clone(&me), Rc::clone(&made));
-    let c = Computed::new(move || {
-        if go.get() {
-            m.get().unwrap().dispose();
-            let k = Computed::new(move || src.get());
-            k.get_untracked();
-            out.set(Some(k));
-        }
-        0_u32
+fn a_reader_of_a_computed_disposed_after_a_write_reached_it_computes_again() {
+    let s = Signal::new(0_i32);
+    let cur = Rc::new(Cell::new(None::<Computed<i32>>));
+    let made = Rc::clone(&cur);
+    let q = Computed::new(move || {
+        let p = Computed::new(move || s.get());
+        made.set(Some(p));
+        p.get()
     });
-    me.set(Some(Effect::new(move || { c.get(); })));
-    go.set(true);
-    let k = made.get().unwrap();
-    let seen = counter();
-    let s = Rc::clone(&seen);
-    Effect::new(move || s.set(k.get()));
-    src.set(7);
-    assert_eq!(seen.get(), 7);
-}
-
-// 2. Expected 1, predicted 2.
-#[test]
-fn a_cleanup_that_replaces_its_effect_runs_the_new_one_once() {
-    let go = Signal::new(false);
-    let me = Rc::new(Cell::new(None::<Effect>));
-    let runs = counter();
-    let (m, r) = (Rc::clone(&me), Rc::clone(&runs));
-    me.set(Some(Effect::new(move || {
-        go.get();
-        let (m, r) = (Rc::clone(&m), Rc::clone(&r));
-        on_cleanup(move || {
-            m.get().unwrap().dispose();
-            Effect::new(move || bump(&r));
-        });
-    })));
-    go.set(true);
-    assert_eq!(runs.get(), 1);
-}
-
-// 3. Expected 1, predicted 2.
-#[test]
-fn what_a_disposed_run_reads_is_not_read_by_what_takes_its_slot() {
-    let go = Signal::new(false);
-    let z = Signal::new(0_i32);
-    let me = Rc::new(Cell::new(None::<Effect>));
-    let runs = counter();
-    let (m, r) = (Rc::clone(&me), Rc::clone(&runs));
-    me.set(Some(Effect::new(move || {
-        if go.get() {
-            m.get().unwrap().dispose();
-            let r = Rc::clone(&r);
-            Effect::new(move || bump(&r));
-            z.get();
-        }
-    })));
-    go.set(true);
-    z.set(1);
-    assert_eq!(runs.get(), 1);
+    let seen = Rc::new(Cell::new(-1_i32));
+    let r = Rc::clone(&seen);
+    Effect::new(move || r.set(q.get()));
+    batch(|| {
+        s.set(1);
+        cur.take().unwrap().dispose();
+    });
+    assert_eq!(seen.get(), 1);
 }
 ```
-
-**Warning, a worse form of 3:** run it only under a time and memory limit. It may loop without end and grow `rt.stack`. Take
-`an_effect_disposed_by_its_own_run_settles_nothing_of_what_takes_its_slot`, change `c.get_untracked()` to `c.get()` and drop its
-`source.set(1)`: `c` is then linked to itself. After `go.set(true)`, do `batch(|| { source.set(1); source.set(0); })` and read `c`.
-`source` did not change, so `check_dirty` goes on to the self link, finds `c` pending and descends into it again.
 
 ## Notes
 
@@ -120,8 +85,10 @@ fn what_a_disposed_run_reads_is_not_read_by_what_takes_its_slot() {
 
 - #1210 (open, minor) · 2026-12-26 · engineer · from #187 · owner REACTIVE-NITS: interaction.rs a_render_makes_no_signal_for_its_handles fails: with 20 dynamic_view rows the graph holds 216 signals after one change of data and 236 after a later one, one more per row. Whether it goes on growing with each render (a leak) or settles is not known; the commit that brought it is not known.
 - #528 (open, minor) · 2026-12-05 · orchestrator · from CHATCN-B17 · owner REACTIVE-NITS: Uptime strip exposes a stale keyed each on a mounted signal update. Reproduced in uptime_strip_keeps_the_active_day_by_date_when_a_day_arrives using the retained 19-test observability executable. Changing day count from 10 to 12 updates the summary to 99.62 percent but keeps 10 rows. GUI_COLD_CHECK=1 reports two missing rows and ten stale row widths on frame 5. Re-run cargo test -p chatcn --test observability uptime_strip_keeps_the_active_day_by_date_when_a_day_arrives plain and cold. | 2026-12-26 triage: re-homed POST-RELEASE->EFFECT-LOST-WRITES; kept open, needs a run or a closer read to confirm | 2026-12-26 engineer: re-homed EFFECT-LOST-WRITES->REACTIVE-NITS: its test is in the chatcn crate, which is not in this repo (no crates/chatcn), so it cannot be run here
-- #1202 (open, minor) · 2026-12-26 · codex · from EFFECT-LOST-WRITES · owner REACTIVE-NITS: Runtime.queued holds bare slots, not ids with a generation. run() skips a slot that holds no effect or render (D526), but an entry of a disposed effect whose slot a new effect took still reaches the new one, and FlushGuard sets WATCHING and RECURSED on whatever holds a queued slot when a panic ends a flush. Read in the code, not run. Fix: queue NodeId (notify, flush, FlushGuard, the cold log). The change for #1205 closes this one too.
-- #1205 (open, systemic) · 2026-12-26 · reviewer · from EFFECT-LOST-WRITES · owner REACTIVE-NITS: A bare slot is used after app code ran, so what was made in a disposed effect's slot is taken for that effect. Older than D526; read in the code, not run. (1) run(i) after check_dirty_of(i): a getter run by the check disposes the effect and makes a computed in its slot; the else branch sets that computed's flags to WATCHING, it loses MUTABLE, and its readers lose writes. (2) run(i) after settle(): a cleanup disposes the effect and makes another in its slot, and run_effect_body(i) runs the new one a second time. (3) active_sub is a bare slot: an effect disposes itself mid-run, something takes its slot, and later tracked reads of the old run link to the new node; RunGuard.node and prev_sub have the same shape. Fix: run takes the id on entry and checks rt.live(id) after check_dirty_of and after settle(); active_sub, prev_sub and RunGuard.node hold NodeId, and the queue too, which closes #1202. Tests in Criteria, with a warning about one that may not end.
+- #1211 (open, systemic) · 2026-12-26 · engineer · from REACTIVE-NITS · owner REACTIVE-NITS: A computed disposed after a write reached it and before any check leaves a reader that is pending through it alone with its old value, for good: the reader is pending with no deps, and the check answers "no change". During a check the same reader is made dirty (#1205). Left out of #1205: waking the readers of every disposed pending node changes the contract that a disposal wakes no reader. Read in the code, not run; test in Criteria.
+- #1212 (open, minor) · 2026-12-26 · engineer · from REACTIVE-NITS · owner REACTIVE-NITS: refresh_computed repeats while a recovery leaves the computed pending or dirty, and nothing bounds it. There is no proof that it ends for a getter that fails and succeeds in turn, and no repro.
+- #1202 (fixed, minor) · 2026-12-26 · codex · from EFFECT-LOST-WRITES · owner REACTIVE-NITS: Runtime.queued holds bare slots, not ids with a generation. run() skips a slot that holds no effect or render (D526), but an entry of a disposed effect whose slot a new effect took still reaches the new one, and FlushGuard sets WATCHING and RECURSED on whatever holds a queued slot when a panic ends a flush. Read in the code, not run. Fix: queue NodeId (notify, flush, FlushGuard, the cold log). The change for #1205 closes this one too. | 2026-12-26 engineer: the queue names nodes by id (D530); test an_effect_made_in_a_queued_ones_slot_waits_for_its_own_turn
+- #1205 (fixed, systemic) · 2026-12-26 · reviewer · from EFFECT-LOST-WRITES · owner REACTIVE-NITS: A bare slot is used after app code ran, so what was made in a disposed effect's slot is taken for that effect. Older than D526; read in the code, not run. (1) run(i) after check_dirty_of(i): a getter run by the check disposes the effect and makes a computed in its slot; the else branch sets that computed's flags to WATCHING, it loses MUTABLE, and its readers lose writes. (2) run(i) after settle(): a cleanup disposes the effect and makes another in its slot, and run_effect_body(i) runs the new one a second time. (3) active_sub is a bare slot: an effect disposes itself mid-run, something takes its slot, and later tracked reads of the old run link to the new node; RunGuard.node and prev_sub have the same shape. Fix: run takes the id on entry and checks rt.live(id) after check_dirty_of and after settle(); active_sub, prev_sub and RunGuard.node hold NodeId, and the queue too, which closes #1202. Tests in Criteria, with a warning about one that may not end. | 2026-12-26 engineer: every step after app code asks for the node by id, a check whose links were freed walks again, and a node disposed as it runs lets go of its last run's reads too (D530); tests and seeded_slots in reactive/tests.rs, every place listed in docs/research-2026-12-25-t094.md
 - #1203 (open, minor) · 2026-12-26 · codex · from EFFECT-LOST-WRITES · owner REACTIVE-NITS: Runtime.recoveries counts every recovery, so an effect that writes what it read runs once more when an unrelated computed recovered during its run. Read in the code, not run; it was so before D526. Test: a computed `unrelated` that panics the first time and then gives 42, read once under catch_unwind; n = Signal::new(0_u32); Effect::new(move || { n.set(n.get().saturating_add(1)); unrelated.get_untracked(); }); n should be 1, 2 predicted.
 - #1204 (open, minor) · 2026-12-26 · codex · from EFFECT-LOST-WRITES · owner REACTIVE-NITS: The first run of an effect made in a batch settles what it wrote (D526), which spends the signal's value from before the batch, so a later write back of that value wakes its other readers once for nothing. Their values are right, and ADR-0012 says so. Read in the code, not run. Test: x = Signal::new(0); an effect reads x and counts its runs; batch(|| { Effect::new(move || { x.get(); x.set(1); }).dispose(); x.set(0); }); the count should be 1, 2 predicted.
 - #31 (open, minor) · 2026-11-27 · orchestrator · from K4b · owner REACTIVE-NITS: On a node's first mount, bind_flags writes disabled=false then true in the same resolve (patch.rs resolve_own); sources registered on that handle's disabled flag may wake one extra time. Harmless for cold parity. | 2026-12-07 orchestrator: re-homed M13->POST-RELEASE: user-approved triage 2026-12-07: owner milestone has no ledger task (old M-plan, BACKLOG, F3/F4, text/a11y); field data ranks it after release | 2026-12-26 triage: re-homed POST-RELEASE->REACTIVE-NITS; kept open, needs a run or a closer read to confirm

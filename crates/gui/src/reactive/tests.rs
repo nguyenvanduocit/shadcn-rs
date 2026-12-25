@@ -3769,6 +3769,623 @@ fn a_watch_whose_comparison_panicked_keeps_the_last_value() {
 }
 
 #[test]
+fn a_getter_that_disposes_the_effect_checked_leaves_the_computed_in_its_slot_whole() {
+    let go = Signal::new(false);
+    let src = Signal::new(0_u32);
+    let me = Rc::new(Cell::new(None::<Effect>));
+    let made = Rc::new(Cell::new(None::<Computed<u32>>));
+    let (m, out) = (Rc::clone(&me), Rc::clone(&made));
+    let c = Computed::new(move || {
+        if go.get() {
+            m.get().unwrap().dispose();
+            let k = Computed::new(move || src.get());
+            k.get_untracked();
+            out.set(Some(k));
+        }
+        0_u32
+    });
+    me.set(Some(Effect::new(move || {
+        c.get();
+    })));
+    go.set(true);
+    let k = made.get().unwrap();
+    let seen = counter();
+    let s = Rc::clone(&seen);
+    Effect::new(move || s.set(k.get()));
+    src.set(7);
+    assert_eq!(seen.get(), 7);
+}
+
+#[test]
+fn a_cleanup_that_replaces_its_effect_runs_the_new_one_once() {
+    let go = Signal::new(false);
+    let me = Rc::new(Cell::new(None::<Effect>));
+    let runs = counter();
+    let (m, r) = (Rc::clone(&me), Rc::clone(&runs));
+    me.set(Some(Effect::new(move || {
+        go.get();
+        let (m, r) = (Rc::clone(&m), Rc::clone(&r));
+        on_cleanup(move || {
+            m.get().unwrap().dispose();
+            Effect::new(move || bump(&r));
+        });
+    })));
+    go.set(true);
+    assert_eq!(runs.get(), 1);
+}
+
+#[test]
+fn what_a_disposed_run_reads_is_not_read_by_what_takes_its_slot() {
+    let go = Signal::new(false);
+    let z = Signal::new(0_i32);
+    let me = Rc::new(Cell::new(None::<Effect>));
+    let runs = counter();
+    let (m, r) = (Rc::clone(&me), Rc::clone(&runs));
+    me.set(Some(Effect::new(move || {
+        if go.get() {
+            m.get().unwrap().dispose();
+            let r = Rc::clone(&r);
+            Effect::new(move || bump(&r));
+            z.get();
+        }
+    })));
+    go.set(true);
+    z.set(1);
+    assert_eq!(runs.get(), 1);
+}
+
+/// An effect that disposes itself has read, in that run, only part of what its
+/// last run read: the rest is let go too.
+#[test]
+fn what_the_last_run_of_a_disposed_effect_read_does_not_wake_what_takes_its_slot() {
+    let go = Signal::new(false);
+    let z = Signal::new(0_i32);
+    let me = Rc::new(Cell::new(None::<Effect>));
+    let runs = counter();
+    let (m, r) = (Rc::clone(&me), Rc::clone(&runs));
+    me.set(Some(Effect::new(move || {
+        if go.get() {
+            m.get().unwrap().dispose();
+            let r = Rc::clone(&r);
+            Effect::new(move || bump(&r));
+        } else {
+            z.get();
+        }
+    })));
+    go.set(true);
+    assert_eq!(graph().subscriptions, 0);
+    z.set(1);
+    assert_eq!(runs.get(), 1);
+}
+
+/// The same as the check walks: the getter, two computeds below the effect,
+/// frees the links the walk stands on, and what is made next takes them.
+#[test]
+fn a_getter_that_disposes_the_effect_checked_ends_the_walk_there() {
+    let go = Signal::new(false);
+    let src = Signal::new(0_u32);
+    let me = Rc::new(Cell::new(None::<Effect>));
+    let made = Rc::new(Cell::new(None::<Computed<u32>>));
+    let (m, out) = (Rc::clone(&me), Rc::clone(&made));
+    let c = Computed::new(move || {
+        if go.get() {
+            m.get().unwrap().dispose();
+            let low = Computed::new(move || src.get());
+            let k = Computed::new(move || low.get());
+            k.get_untracked();
+            out.set(Some(k));
+            return 1_u32;
+        }
+        0
+    });
+    let mid = Computed::new(move || c.get());
+    let top = Computed::new(move || mid.get());
+    me.set(Some(Effect::new(move || {
+        top.get();
+    })));
+    go.set(true);
+    let k = made.get().unwrap();
+    let seen = counter();
+    let s = Rc::clone(&seen);
+    Effect::new(move || s.set(k.get()));
+    src.set(7);
+    assert_eq!(seen.get(), 7);
+}
+
+/// A computed that disposes what its last run made and fails each time does
+/// not keep the check of its reader going.
+#[test]
+fn a_check_ends_though_a_getter_disposes_its_own_nodes_and_fails_each_time() {
+    let s = Signal::new(0_i32);
+    let runs = counter();
+    let r = Rc::clone(&runs);
+    let c = Computed::new(move || {
+        bump(&r);
+        let own = Computed::new(move || s.get());
+        assert!(own.get() == 0, "fails from now on");
+        0
+    });
+    Effect::new(move || {
+        let _read = caught(|| c.get());
+    });
+    s.set(1);
+    s.set(2);
+    assert!(runs.get() <= 9, "ran {}", runs.get());
+}
+
+/// The check stands on what a computed read, and the getter it runs disposes
+/// the computed's only reader: the computed lets go of all it read.
+#[test]
+fn a_check_whose_getter_disposes_the_only_reader_still_sees_later_deps() {
+    let go = Signal::new(false);
+    let b = Signal::new(0_i32);
+    let me = Rc::new(Cell::new(None::<Effect>));
+    let m = Rc::clone(&me);
+    let c = Computed::new(move || {
+        if go.get()
+            && let Some(e) = m.take()
+        {
+            e.dispose();
+        }
+        0_i32
+    });
+    let x = Computed::new(move || c.get().saturating_add(b.get()));
+    me.set(Some(Effect::new(move || {
+        x.get();
+    })));
+    let mut got = 0;
+    batch(|| {
+        b.set(7);
+        go.set(true);
+        got = x.get();
+    });
+    assert_eq!(got, 7);
+}
+
+/// The same, and what the getter makes next takes the link the check stands
+/// on: that a link is there does not make it the one it was.
+#[test]
+fn a_check_whose_link_was_freed_and_taken_again_is_cut() {
+    let go = Signal::new(false);
+    let b = Signal::new(0_i32);
+    let (p, q) = (Signal::new(0_i32), Signal::new(0_i32));
+    let me = Rc::new(Cell::new(None::<Effect>));
+    let m = Rc::clone(&me);
+    let c = Computed::new(move || {
+        if go.get()
+            && let Some(e) = m.take()
+        {
+            e.dispose();
+            let k = Computed::new(move || p.get().saturating_add(q.get()));
+            k.get_untracked();
+        }
+        0_i32
+    });
+    let x = Computed::new(move || c.get().saturating_add(b.get()));
+    me.set(Some(Effect::new(move || {
+        x.get();
+    })));
+    let mut got = 0;
+    batch(|| {
+        b.set(7);
+        go.set(true);
+        got = x.get();
+    });
+    assert_eq!(got, 7);
+}
+
+#[test]
+fn a_reader_of_a_computed_disposed_as_it_is_checked_computes_again() {
+    let s = Signal::new(0_i32);
+    let cur = Rc::new(Cell::new(None::<Computed<i32>>));
+    let take = Rc::clone(&cur);
+    let c = Computed::new(move || {
+        let v = s.get();
+        if v > 0
+            && let Some(p) = take.take()
+        {
+            p.dispose();
+        }
+        v
+    });
+    let handed = Cell::new(false);
+    let q = Computed::new(move || {
+        let p = Computed::new(move || c.get());
+        if !handed.replace(true) {
+            cur.set(Some(p));
+        }
+        p.get()
+    });
+    let seen = Rc::new(Cell::new(-1_i32));
+    let r = Rc::clone(&seen);
+    Effect::new(move || r.set(q.get()));
+    s.set(1);
+    assert_eq!(seen.get(), 1);
+}
+
+#[test]
+fn a_signal_disposed_by_its_own_comparison_writes_nothing_to_its_slot() {
+    #[derive(Clone)]
+    struct V(Rc<dyn Fn()>);
+    impl PartialEq for V {
+        fn eq(&self, _: &Self) -> bool {
+            (self.0)();
+            false
+        }
+    }
+    let x = Signal::new(0_i32);
+    let runs = counter();
+    let me = Rc::new(Cell::new(None::<Signal<V>>));
+    let (m, r) = (Rc::clone(&me), Rc::clone(&runs));
+    let hook: Rc<dyn Fn()> = Rc::new(move || {
+        if let Some(s) = m.take() {
+            s.dispose();
+            let r = Rc::clone(&r);
+            Effect::new(move || {
+                x.get();
+                bump(&r);
+            });
+        }
+    });
+    let s = Signal::new(V(Rc::clone(&hook)));
+    me.set(Some(s));
+    s.set(V(hook));
+    x.set(1);
+    assert_eq!(runs.get(), 2);
+}
+
+/// The queue names effects by id (#1202): one disposed before its turn does
+/// not give that turn to what took its slot.
+#[test]
+fn an_effect_made_in_a_queued_ones_slot_waits_for_its_own_turn() {
+    let s = Signal::new(0_i32);
+    let t = Signal::new(0_i32);
+    let ran = Rc::new(RefCell::new(Vec::new()));
+    let gone = Effect::new(move || {
+        s.get();
+    });
+    let r = Rc::clone(&ran);
+    Effect::new(move || {
+        s.get();
+        r.borrow_mut().push("queued after it");
+    });
+    batch(|| {
+        s.set(1);
+        gone.dispose();
+        let r = Rc::clone(&ran);
+        Effect::new(move || {
+            t.get();
+            r.borrow_mut().push("in its slot");
+        });
+        ran.borrow_mut().clear();
+        t.set(1);
+    });
+    assert_eq!(*ran.borrow(), ["queued after it", "in its slot"]);
+}
+
+/// A reader of the sum of a computed and, after it, a source. As the check
+/// runs that computed it frees the links the check stands on, sometimes makes
+/// a computed that takes them again, and the node checked lives on.
+struct Cut {
+    /// Whether what it disposes is the only reader of what is checked; else a
+    /// computed in the middle of the chain.
+    only_reader: bool,
+    changes: bool,
+    source: usize,
+    go: Signal<i64>,
+    armed: Rc<Cell<bool>>,
+    read: Computed<i64>,
+    fired: bool,
+    seen: Rc<Cell<i64>>,
+    runs: Rc<Cell<u32>>,
+}
+
+impl Cut {
+    fn new(rng: &mut Rng, scope: Scope, sources: &[Signal<i64>]) -> Self {
+        let (only_reader, changes) = (rng.below(2) == 0, rng.below(2) == 0);
+        let takes_again = rng.below(2) == 0;
+        let source = rng.below(sources.len());
+        let after = sources[source];
+        let armed = Rc::new(Cell::new(false));
+        let middle = Rc::new(Cell::new(None::<Computed<i64>>));
+        let reader = Rc::new(Cell::new(None::<Effect>));
+        let go = scope.run(|| Signal::new(0_i64));
+        // Never written: read only to take two links.
+        let (p, q) = scope.run(|| (Signal::new(0_i64), Signal::new(0_i64)));
+        let (a, m, e) = (Rc::clone(&armed), Rc::clone(&middle), Rc::clone(&reader));
+        let swapping = scope.run(|| {
+            Computed::new(move || {
+                let v = go.get();
+                if a.replace(false) {
+                    if let Some(middle) = m.take() {
+                        middle.dispose();
+                    }
+                    if let Some(reader) = e.take() {
+                        reader.dispose();
+                    }
+                    if takes_again {
+                        let k = Computed::new(move || p.get().saturating_add(q.get()));
+                        k.get_untracked();
+                    }
+                }
+                if changes { v } else { 0 }
+            })
+        });
+        let sum = move || swapping.get().saturating_add(after.get());
+        let mut read = scope.run(|| {
+            if only_reader {
+                Computed::new(sum)
+            } else {
+                Computed::new(move || {
+                    let made = Computed::new(sum);
+                    middle.set(Some(made));
+                    made.get()
+                })
+            }
+        });
+        for _ in 0..rng.below(3) {
+            let below = read;
+            read = scope.run(|| Computed::new(move || below.get()));
+        }
+        let cut = Self {
+            only_reader,
+            changes,
+            source,
+            go,
+            armed,
+            read,
+            fired: false,
+            seen: Rc::new(Cell::new(-1)),
+            runs: counter(),
+        };
+        let effect = scope.run(|| cut.reader());
+        if only_reader {
+            reader.set(Some(effect));
+        }
+        cut
+    }
+
+    fn reader(&self) -> Effect {
+        let (read, seen, runs) = (self.read, Rc::clone(&self.seen), Rc::clone(&self.runs));
+        Effect::new(move || {
+            bump(&runs);
+            seen.set(read.get());
+        })
+    }
+
+    /// Its source written and the links freed in one batch. An only reader
+    /// that goes is followed there by one that reads the same.
+    fn fire(&mut self, scope: Scope, source: Signal<i64>, value: i64) {
+        self.armed.set(true);
+        self.fired = true;
+        batch(|| {
+            source.set(value);
+            self.go.set(1);
+            if self.only_reader {
+                scope.run(|| self.reader());
+            }
+        });
+    }
+
+    /// What a cold rebuild gives it.
+    fn want(&self, values: &[i64]) -> i64 {
+        values[self.source].saturating_add(i64::from(self.fired && self.changes))
+    }
+}
+
+/// When a host's effect gives its slot away: in a getter run by its check,
+/// in its cleanup, or in its body.
+#[derive(Clone, Copy, Debug)]
+enum Moment {
+    Check,
+    Cleanup,
+    Body,
+}
+
+#[test]
+fn seeded_slots_that_change_hands_run_only_what_holds_them() {
+    crate::testing::run_seeded(GRAPHS, &[], seeded_slots);
+}
+
+/// Effects whose slot changes hands while they are checked, cleaned up or
+/// run: each disposes itself then, and makes a computed or an effect, which
+/// takes the slot.
+///
+/// The referee keeps the sources by arithmetic. What was made there has seen
+/// its source's value after every step, and has run once when that changed
+/// and not otherwise: a write lost, a run too many and a read linked to the
+/// wrong node all show.
+///
+/// Among them, readers whose check has its links freed while the node checked
+/// lives on ([`Cut`]): each has seen the sum of its sources after every step,
+/// and ran once if that changed and not otherwise.
+fn seeded_slots(seed: u64) {
+    struct Host {
+        moment: Moment,
+        go: Signal<i64>,
+        armed: Rc<Cell<bool>>,
+        /// The computed made in the slot, read by an effect made after.
+        made: Rc<Cell<Option<Computed<i64>>>>,
+        reader: Reader,
+    }
+    #[derive(Clone)]
+    struct Reader {
+        source: usize,
+        seen: Rc<Cell<i64>>,
+        runs: Rc<Cell<u32>>,
+    }
+    let mut rng = Rng(seed.wrapping_add(3).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+    let small = |rng: &mut Rng| i64::try_from(rng.below(10)).unwrap();
+    let scope = Scope::new();
+    let mut values: Vec<i64> = (0..3).map(|_| small(&mut rng)).collect();
+    let sources: Vec<Signal<i64>> = scope.run(|| values.iter().map(|&v| Signal::new(v)).collect());
+    // Read by an old run after it gave its slot away: it wakes nothing.
+    let late = scope.run(|| Signal::new(0_i64));
+    let mut hosts: Vec<Host> = Vec::new();
+    for _ in 0..6 {
+        let moment = [Moment::Check, Moment::Cleanup, Moment::Body][rng.below(3)];
+        // A getter makes no effect.
+        let as_computed = matches!(moment, Moment::Check) || rng.below(2) == 0;
+        let go = scope.run(|| Signal::new(0_i64));
+        let armed = Rc::new(Cell::new(false));
+        let made = Rc::new(Cell::new(None::<Computed<i64>>));
+        let reader = Reader {
+            source: rng.below(sources.len()),
+            seen: Rc::new(Cell::new(-1)),
+            runs: counter(),
+        };
+        let me = Rc::new(Cell::new(None::<Effect>));
+        let swap: Rc<dyn Fn()> = {
+            let (armed, made, me, reader) = (Rc::clone(&armed), Rc::clone(&made), Rc::clone(&me), reader.clone());
+            let source = sources[reader.source];
+            Rc::new(move || {
+                if !armed.replace(false) {
+                    return;
+                }
+                me.get().unwrap().dispose();
+                if as_computed {
+                    let k = scope.run(|| Computed::new(move || source.get()));
+                    k.get_untracked();
+                    made.set(Some(k));
+                } else {
+                    let reader = reader.clone();
+                    scope.run(|| {
+                        Effect::new(move || {
+                            bump(&reader.runs);
+                            reader.seen.set(source.get());
+                        })
+                    });
+                }
+            })
+        };
+        // What the check walks: a computed of `go`, and none or a few on it.
+        let changes = rng.below(2) == 0;
+        let in_check = matches!(moment, Moment::Check).then(|| Rc::clone(&swap));
+        let mut read = scope.run(|| {
+            Computed::new(move || {
+                let v = go.get();
+                if let Some(swap) = &in_check {
+                    swap();
+                }
+                if changes { v } else { 0 }
+            })
+        });
+        for _ in 0..rng.below(3) {
+            let below = read;
+            read = scope.run(|| Computed::new(move || below.get()));
+        }
+        let effect = scope.run(|| {
+            Effect::new(move || {
+                read.get();
+                match moment {
+                    Moment::Check => {}
+                    Moment::Cleanup => {
+                        go.get();
+                        let swap = Rc::clone(&swap);
+                        on_cleanup(move || swap());
+                    }
+                    Moment::Body => {
+                        go.get();
+                        swap();
+                        late.get();
+                    }
+                }
+            })
+        });
+        me.set(Some(effect));
+        hosts.push(Host {
+            moment,
+            go,
+            armed,
+            made,
+            reader,
+        });
+    }
+    let mut cuts: Vec<Cut> = (0..4).map(|_| Cut::new(&mut rng, scope, &sources)).collect();
+    let mut readers: Vec<Reader> = Vec::new();
+    for step in 0..40 {
+        let cuts_before: Vec<(i64, u32)> = cuts.iter().map(|c| (c.want(&values), c.runs.get())).collect();
+        let mut fired = None;
+        let before: Vec<u32> = readers.iter().map(|r| r.runs.get()).collect();
+        let mut changed = None;
+        match rng.below(4) {
+            0 if !hosts.is_empty() => {
+                let host = hosts.swap_remove(rng.below(hosts.len()));
+                host.armed.set(true);
+                host.go.set(1);
+                assert!(
+                    !host.armed.get(),
+                    "seed {seed} step {step}: {:?} took place",
+                    host.moment
+                );
+                if let Some(k) = host.made.get() {
+                    let r = host.reader.clone();
+                    scope.run(|| {
+                        Effect::new(move || {
+                            bump(&r.runs);
+                            r.seen.set(k.get());
+                        })
+                    });
+                }
+                let runs = host.reader.runs.get();
+                assert_eq!(
+                    runs, 1,
+                    "seed {seed} step {step}: made in {:?}, first runs",
+                    host.moment
+                );
+                readers.push(host.reader);
+            }
+            1 => late.set(late.get_untracked().wrapping_add(1)),
+            2 if cuts.iter().any(|c| !c.fired) => {
+                let k = cuts.iter().position(|c| !c.fired).unwrap();
+                let s = cuts[k].source;
+                let v = small(&mut rng);
+                if v != values[s] {
+                    changed = Some(s);
+                }
+                values[s] = v;
+                cuts[k].fire(scope, sources[s], v);
+                assert!(!cuts[k].armed.get(), "seed {seed} step {step}: cut {k} took place");
+                fired = Some(k);
+            }
+            _ => {
+                let s = rng.below(sources.len());
+                let v = small(&mut rng);
+                if v != values[s] {
+                    changed = Some(s);
+                }
+                values[s] = v;
+                sources[s].set(v);
+            }
+        }
+        for (k, r) in readers.iter().enumerate() {
+            assert_eq!(r.seen.get(), values[r.source], "seed {seed} step {step}: reader {k}");
+            // One made in this step ran for the first time, judged above.
+            if let Some(before) = before.get(k) {
+                let ran = r.runs.get().saturating_sub(*before);
+                assert_eq!(
+                    ran,
+                    u32::from(changed == Some(r.source)),
+                    "seed {seed} step {step}: runs of reader {k}"
+                );
+            }
+        }
+        for (k, (c, (before, runs))) in cuts.iter().zip(cuts_before).enumerate() {
+            let want = c.want(&values);
+            assert_eq!(c.seen.get(), want, "seed {seed} step {step}: cut {k}");
+            // A new reader takes the place of an only one, and runs once.
+            let made = fired == Some(k) && c.only_reader;
+            assert_eq!(
+                c.runs.get().saturating_sub(runs),
+                u32::from(made || want != before),
+                "seed {seed} step {step}: runs of cut {k}"
+            );
+        }
+    }
+    scope.dispose();
+}
+
+#[test]
 fn seeded_answers_and_clamps_are_heard_from_the_first_run_on() {
     crate::testing::run_seeded(GRAPHS, &[], seeded_answers);
 }

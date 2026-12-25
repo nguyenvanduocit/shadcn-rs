@@ -204,12 +204,11 @@ impl<T: 'static> Signal<T> {
     /// The slot to read, checked first, subscribing the running reader if `track`.
     fn read(&self, track: bool) -> Rc<RefCell<Slot<T>>> {
         let (cell, dirty) = self.slot();
-        let i = self.id.index;
         if dirty {
-            runtime::settle_signal(i);
+            runtime::settle_signal(self.id);
         }
         if track {
-            runtime::track_read(i);
+            runtime::track_read(self.id);
         }
         cell
     }
@@ -392,15 +391,20 @@ impl<T: 'static> Signal<T> {
 }
 
 // Not per `T` (GUI-MONO 2a, D264): what a write does once the value is in.
+// By id: the comparison, an `update`'s closure or the drop of the old value
+// may have disposed the signal, and what is made next takes its slot. Then
+// nothing was written.
 
 /// After a write of signal `id` that changed it.
 fn notify(id: NodeId) {
     #[cfg(all(debug_assertions, any(test, feature = "testing")))]
     crate::testing::ui_written();
-    let i = id.index;
     let flush = runtime::with(|rt| {
-        rt.record_write(i);
-        rt.wrote_signal(i)
+        if rt.live(id).is_none() {
+            return false;
+        }
+        rt.record_write(id.index);
+        rt.wrote_signal(id.index)
     });
     if flush {
         runtime::flush();
@@ -413,10 +417,12 @@ fn notify(id: NodeId) {
 fn notify_forced(id: NodeId, written: bool) {
     #[cfg(all(debug_assertions, any(test, feature = "testing")))]
     crate::testing::ui_written();
-    let i = id.index;
     let flush = runtime::with(|rt| {
-        rt.record_write(i);
-        rt.forced_signal(i, written)
+        if rt.live(id).is_none() {
+            return false;
+        }
+        rt.record_write(id.index);
+        rt.forced_signal(id.index, written)
     });
     if flush {
         runtime::flush();
