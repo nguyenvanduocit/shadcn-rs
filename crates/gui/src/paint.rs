@@ -4194,6 +4194,33 @@ fn record_box(target: &mut Target<'_>, node: &FrameNode, text: &mut TextSystem) 
     }
 }
 
+/// Whether `node` paints a box of its own, one that can be seen apart from
+/// what it holds: what [`record_box`] and the overlay chunk draw for it. A
+/// background or an image clipped to its text is none.
+pub(crate) fn paints_box(node: &FrameNode) -> bool {
+    let look = &node.look;
+    let shows = |c: Option<Color>| c.is_some_and(|c| !c.is_transparent());
+    let shadowed = |s: &crate::style::Shadows| s.iter().any(|s| !s.color.is_transparent());
+    let bordered = |w: Edges<f32>, c| shows(c) && [w.top, w.right, w.bottom, w.left].iter().any(|w| *w > 0.0);
+    let colored = |i: &crate::style::BackgroundImage| {
+        let mut stops = i.gradient.stops.iter();
+        stops.any(|s| shows(Some(s.color.resolve(look.text.color))))
+    };
+    let of = &look.decoration;
+    node.span.is_none()
+        && ((shows(look.background) && of.background_clip != BackgroundClip::Text)
+            || effects::box_background(node).is_some_and(colored)
+            || bordered(look.border, look.border_color)
+            || shadowed(&look.shadows)
+            || look.ring.is_some_and(|r| r.width > 0.0 && shows(Some(r.color)))
+            || of.backdrop.is_some_and(|b| !b.is_identity())
+            || of.edge_bar.is_some_and(|b| b.width > 0.0 && shows(Some(b.color)))
+            || of.overlay.is_some_and(|b| b.width > 0.0 && shows(Some(b.color)))
+            || of.inset.as_ref().is_some_and(|l| {
+                shows(l.background) || bordered(Edges::all(l.border), l.border_color) || shadowed(&l.shadows)
+            }))
+}
+
 /// `b` filled in `color`, its corners of used radii `radius` curving as `k`.
 fn fill(target: &mut Target<'_>, b: Bounds, radius: Corners, k: f32, color: Color) {
     if (k - crate::shape::ROUND).abs() > f32::EPSILON && !radius.is_zero() {

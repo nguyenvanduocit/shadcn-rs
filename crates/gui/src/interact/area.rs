@@ -136,16 +136,45 @@ fn select(frame: &Frame, area: SelectionArea, parts: Vec<Piece>, settled: bool) 
 
 /// The space between part `a` and `b`, the one after it, that is selected
 /// with them: how far below `a`'s text `b`'s starts, in `a`'s own space. 0
-/// for a text beside or above it, or of another group.
+/// for a text beside or above it, of another group, or with the edge of a box
+/// between them ([`open_between`]).
 fn space(frame: &Frame, a: &Piece, b: &Piece) -> f32 {
     let below = || {
         let (i, next) = (frame.index_of(a.id)?, frame.index_of(b.id)?);
+        if !open_between(frame, i, next) {
+            return None;
+        }
         let end = laid_content_box(frame.node(i)?).bottom();
         let next = laid_painted_rect(frame, next, laid_content_box(frame.node(next)?));
         let (_, start) = laid_local_point(frame, i, (next.x, next.y))?;
         Some((start - end).max(0.0))
     };
     (a.group == b.group).then(below).flatten().unwrap_or_default()
+}
+
+/// Whether no edge that shows lies between texts `a` and `b`: no box from
+/// either up to the nearest one that holds both, that one aside, paints itself
+/// or clips. A table's cells, a code block and a quote's bar keep the space
+/// around their text; paragraphs and list items share theirs.
+fn open_between(frame: &Frame, a: usize, b: usize) -> bool {
+    let clipper = |i| frame.node(i).and_then(|n| n.clipper);
+    // From the root down, so that what holds both comes first in each.
+    let down = |i| {
+        let mut path: Vec<usize> = frame.ancestors(i).collect();
+        path.reverse();
+        path
+    };
+    let (to_a, to_b) = (down(a), down(b));
+    let both = to_a.iter().zip(&to_b).take_while(|(a, b)| a == b).count();
+    // A node's clipper is the nearest box above it that clips: one between
+    // them is above one text alone.
+    both > 0
+        && clipper(a) == clipper(b)
+        && !to_a
+            .iter()
+            .skip(both)
+            .chain(to_b.iter().skip(both))
+            .any(|&i| frame.node(i).is_some_and(crate::paint::paints_box))
 }
 
 impl InputState {

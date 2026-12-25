@@ -8,7 +8,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gui::prelude::*;
-use gui::{Color, Element, Scenario, SelectionArea, SelectionGroup, Signal, TextField, div, text, text_input};
+use gui::{Color, Div, Element, Scenario, SelectionArea, SelectionGroup, Signal, TextField, div, text, text_input};
 
 const WIDTH: u32 = 300;
 /// Beside every line's text, inside its box.
@@ -236,4 +236,186 @@ fn the_space_shows_with_the_paragraph_above_it_scrolled_away() {
     s.drag((12.0, 10.0), (20.0, 50.0));
     assert!(s.wheel(28.0), "it scrolled");
     assert_eq!(seen(&mut s, EDGE, 6), Seen::Blue);
+}
+
+/// `block` 10 below a paragraph and 10 above another, all in one group.
+fn between(block: impl Fn() -> Div + 'static) -> Scenario {
+    scenario(move || {
+        let area = SelectionArea::new();
+        div()
+            .selection_area(&area)
+            .selection_group(SelectionGroup::new(1_u64))
+            .child(text("before it"))
+            .child(div().height(10.0))
+            .child(block())
+            .child(div().height(10.0))
+            .child(text("after it"))
+            .into_element()
+    })
+}
+
+#[test]
+fn a_table_is_filled_line_by_line_alike_in_each_column() {
+    let cell = |words: &'static str| div().flex_grow(1.0).flex_basis(0.0).padding(10.0).child(text(words));
+    let row = move |a, b| div().display(Display::Flex).child(cell(a)).child(cell(b));
+    let mut s = between(move || {
+        div()
+            .border(1.0)
+            .border_color(Color::BLACK)
+            .child(row("profile", "time"))
+            .child(row("dev", "6 m").border_top(1.0).border_color(Color::BLACK))
+    });
+    s.drag((12.0, 10.0), (20.0, 133.0));
+    // Beside the words of each column, inside the cell's text.
+    for x in [130, 280] {
+        assert_eq!(seen(&mut s, x, 51), Seen::Blue, "the first row at {x}");
+        assert_eq!(seen(&mut s, x, 92), Seen::Blue, "the second at {x}");
+        assert_eq!(seen(&mut s, x, 66), Seen::Nothing, "below the first row's words at {x}");
+        assert_eq!(seen(&mut s, x, 107), Seen::Nothing, "below the second's at {x}");
+        assert_eq!(seen(&mut s, x, 25), Seen::Nothing, "above the table at {x}");
+        assert_eq!(seen(&mut s, x, 118), Seen::Nothing, "below it at {x}");
+    }
+    assert_eq!(seen(&mut s, EDGE, 10), Seen::Blue, "the line above");
+}
+
+#[test]
+fn a_code_block_is_filled_from_its_first_line_to_its_last() {
+    let mut s = between(|| {
+        div()
+            .background(Color::WHITE)
+            .padding(10.0)
+            .child(text("let a = 1;"))
+            .child(div().height(4.0))
+            .child(text("let b = 2;"))
+    });
+    s.drag((12.0, 10.0), (20.0, 114.0));
+    for (y, what) in [(25, "above it"), (35, "its top"), (89, "its bottom"), (99, "below it")] {
+        assert_eq!(seen(&mut s, 280, y), Seen::Nothing, "{what}");
+    }
+    for (y, what) in [(50, "a line"), (62, "between its lines"), (74, "the next")] {
+        assert_eq!(seen(&mut s, 280, y), Seen::Blue, "{what}");
+    }
+}
+
+#[test]
+fn a_quote_is_filled_inside_its_bar_alone() {
+    let mut s = between(|| {
+        div()
+            .border_left(2.0)
+            .border_color(Color::BLACK)
+            .padding_left(12.0)
+            .child(text("the first"))
+            .child(div().height(10.0))
+            .child(text("the second"))
+    });
+    s.drag((12.0, 10.0), (20.0, 100.0));
+    assert_eq!(seen(&mut s, EDGE, 25), Seen::Nothing, "above it");
+    assert_eq!(seen(&mut s, EDGE, 55), Seen::Blue, "between its paragraphs");
+    assert_eq!(seen(&mut s, EDGE, 85), Seen::Nothing, "below it");
+}
+
+#[test]
+fn a_list_is_filled_as_paragraphs_are() {
+    // The marker is text of its own beside the item's.
+    let item = |marker: &'static str, words: &'static str| {
+        div()
+            .display(Display::Flex)
+            .child(text(marker))
+            .child(div().flex_grow(1.0).child(text(words)))
+    };
+    let mut s = between(move || {
+        div()
+            .child(item("1.", "the first"))
+            .child(div().height(10.0))
+            .child(item("2.", "the second"))
+    });
+    s.drag((12.0, 10.0), (20.0, 100.0));
+    for (y, what) in [(25, "above it"), (55, "between its items"), (85, "below it")] {
+        assert_eq!(seen(&mut s, EDGE, y), Seen::Blue, "{what}");
+    }
+}
+
+#[test]
+fn a_box_that_paints_or_clips_keeps_the_space_around_its_text() {
+    type Way = (&'static str, fn(Div) -> Div, Seen);
+    fn plain(color: Color) -> LinearGradient {
+        let (color, at) = (StopColor::Color(color), Calc::px(0.0));
+        LinearGradient::new(0.0, [Stop { color, at }].into())
+    }
+    let ways: [Way; 15] = [
+        ("nothing", |d| d, Seen::Blue),
+        ("a clear background", |d| d.background(Color::TRANSPARENT), Seen::Blue),
+        ("a border of no colour", |d| d.border(1.0), Seen::Blue),
+        ("a border of no width", |d| d.border_color(Color::BLACK), Seen::Blue),
+        ("a background", |d| d.background(Color::WHITE), Seen::Nothing),
+        (
+            "a border",
+            |d| d.border_left(1.0).border_color(Color::BLACK),
+            Seen::Nothing,
+        ),
+        (
+            "an edge bar",
+            |d| d.edge_bar(EdgeBar::new(gui::Side::Left, 2.0, Color::BLACK)),
+            Seen::Nothing,
+        ),
+        ("an image", |d| d.background_image(plain(Color::WHITE)), Seen::Nothing),
+        (
+            "a clear image",
+            |d| d.background_image(plain(Color::TRANSPARENT)),
+            Seen::Blue,
+        ),
+        (
+            "an image of no stops",
+            |d| d.background_image(LinearGradient::new(0.0, [].into())),
+            Seen::Blue,
+        ),
+        (
+            "an inset layer",
+            |d| d.inset_layer(InsetLayer::default().background(Some(Color::WHITE))),
+            Seen::Nothing,
+        ),
+        (
+            "a border over it",
+            |d| d.overlay_border(OverlayBorder::default().width(1.0).color(Color::BLACK)),
+            Seen::Nothing,
+        ),
+        ("a ring", |d| d.ring(Ring::outline(1.0, Color::BLACK)), Seen::Nothing),
+        (
+            "a shadow",
+            |d| d.shadow(Shadow::new(Color::BLACK).x(-2.0)),
+            Seen::Nothing,
+        ),
+        ("a clip", |d| d.overflow(Overflow::Hidden), Seen::Nothing),
+    ];
+    for (what, way, there) in ways {
+        let mut s = between(move || way(div().padding_y(10.0)).child(text("in it")));
+        s.drag((12.0, 10.0), (20.0, 90.0));
+        assert_eq!(seen(&mut s, 200, 50), Seen::Blue, "{what}: its text");
+        // Above the box, inside it on each side of its text, and below it.
+        for y in [25, 35, 66, 76] {
+            assert_eq!(seen(&mut s, 200, y), there, "{what}: at {y}");
+        }
+    }
+}
+
+#[test]
+fn a_box_painted_while_its_text_is_selected_takes_the_space_back() {
+    let on: Rc<Cell<Option<Signal<bool>>>> = Rc::default();
+    let give = Rc::clone(&on);
+    let mut s = between(move || {
+        let on = Signal::new(false);
+        give.set(Some(on));
+        div()
+            .padding_y(10.0)
+            .background(move || on.get().then_some(Color::WHITE))
+            .child(text("in it"))
+    });
+    let on = on.take().expect("made");
+    s.drag((12.0, 10.0), (20.0, 90.0));
+    assert_eq!(seen(&mut s, 200, 25), Seen::Blue);
+    s.act("paint", || on.set(true));
+    assert_eq!(seen(&mut s, 200, 25), Seen::Nothing, "painted");
+    assert_eq!(seen(&mut s, 200, 65), Seen::Nothing, "painted, below its text");
+    s.act("clear", || on.set(false));
+    assert_eq!(seen(&mut s, 200, 25), Seen::Blue, "and back");
 }
