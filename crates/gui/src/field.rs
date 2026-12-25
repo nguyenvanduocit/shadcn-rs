@@ -1660,6 +1660,59 @@ mod tests {
         fs::remove_dir_all(config.directory).expect("remove fixture");
     }
 
+    /// Class 1: an app's `ime_area` that panics answers nothing. The input
+    /// method is still told of the node that types, by its whole box, and the
+    /// fault names the site.
+    #[test]
+    fn class_1_an_ime_area_that_panics_leaves_the_whole_box() {
+        use crate::{IntoElement, Styled};
+        let (config, header) = fixture("ime-area-panic");
+        let session = Session::start(config.clone(), &header).expect("session");
+        enter_ui(Some(session.sender.clone()));
+        let focus = crate::FocusHandle::new();
+        let mut scenario = crate::Scenario::measuring(
+            move || {
+                crate::div()
+                    .child(
+                        crate::div()
+                            .size(40.0)
+                            .track_focus(focus)
+                            .on_ime(|_| {})
+                            .ime_area(|_| panic!("an ime_area panicked")),
+                    )
+                    .into_element()
+            },
+            80,
+            60,
+            1.0,
+        )
+        .expect("scenario");
+        scenario.settle().expect("frame");
+        scenario.act("focus", || focus.focus());
+        scenario.settle().expect("frame");
+        // Asked inside a turn, so its answer is seen before the turn ends and
+        // raises the panic.
+        let told = std::cell::Cell::new(None);
+        let raised = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            scenario.pipeline_mut().turn(|p| told.set(p.ime_target()));
+        }));
+        LIVE.with_borrow_mut(Option::take);
+        session.finish();
+        let reports = logs(&config.directory);
+        fs::remove_dir_all(config.directory).expect("remove fixture");
+        assert!(raised.is_err(), "the turn raises the panic as it ends");
+        let told = told.get().expect("the input method is told of the node all the same");
+        assert_eq!(told.field, focus.id());
+        assert!(told.composes);
+        assert_eq!((told.area.width, told.area.height), (40.0, 40.0), "its whole box");
+        assert!(
+            reports.iter().any(|r| r
+                .lines()
+                .any(|l| l.contains(" incident panic ") && l.contains(" site Ime "))),
+            "{reports:?}"
+        );
+    }
+
     #[test]
     fn session_start_does_not_wait_for_recovery_lock() {
         let (config, header) = fixture("startup-lock");

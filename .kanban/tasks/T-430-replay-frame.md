@@ -7,6 +7,13 @@
 ## Criteria
 - [ ] Replay and frame timing match the live run in the cases left.
 
+```gherkin
+Scenario: Issue #1206
+  Given a view that shows how many displays gui::window::displays() lists
+  When a display is added
+  Then the view shows the new count, and a replay of the session shows it too
+```
+
 ## Notes
 
 - lane: normal
@@ -15,6 +22,7 @@
 
 ### Open issues
 
+- #1206 (open, systemic) · 2026-12-26 · agent · from cove T-133 · owner REPLAY-FRAME: gui::window::displays() (crates/gui/src/window.rs:2359) reads a process-wide static the platform loop writes. It is no signal and no log records it: a view that reads it is not told of a change, and a replay can see another value. Read in the code at fcebc16f, not reproduced.
 - #147 (open, minor) · 2026-11-30 · orchestrator · from FIELD-REPLAY · owner REPLAY-FRAME: Non-field input-log replay waits a fixed 5 s wall-clock for job mail (crates/gui/src/compositor/replay.rs:1636-1643, non-field branch). This is the same class 25 shape the field path drops in ADR-0040 'Replay watchdog' rule 4: under load a slow but correct job reads as missing mail. It has no watchdog to hand the wait to. Fix it when that path gets one, or use the same cancellable sliced wait. | 2026-11-30 orchestrator: re-homed FIELD-REPLAY->F3: non-field replay 5 s mail wait; outside FIELD-REPLAY's field path (D123 covers the field path) | 2026-12-07 orchestrator: re-homed F3->POST-RELEASE: user-approved triage 2026-12-07: owner milestone has no ledger task (old M-plan, BACKLOG, F3/F4, text/a11y); field data ranks it after release | 2026-12-26 triage: re-homed POST-RELEASE->REPLAY-FRAME; read in the code at a96aefa3, still there
 - #858 (open, minor) · 2026-12-09 · orchestrator · from REPLAY-TURN · owner REPLAY-FRAME: Pre-existing (REPLAY-TURN r1 Claude review): field replay flushes held drag moves at every 'obs diverted' line (compositor/replay.rs:1601-1604 flush(s,&mut held)), but live flushes them only when the render thread sends FromRender::Diverted, which it does only if pulled, gesture or returning is set (compositor/thread.rs:925-931); with a plain pointer drag none is, so live keeps the moves held and resamples them at the next frame turn (window.rs:893) while replay runs the drag handler earlier with the last raw move. Repro: render panic mid-drag (Offscreen::panic_render at move 60 of 240, 0.7 ms apart, on_drag recording clock::current_nanos): Replayed::Clean but the drag callback trace differs in 8/8 rounds (e.g. live drag at 346.372584 ms in the frame turn, replay at 338.639834 ms at the diverted line). Fix direction: log whether the divert handed the UI anything (or carry the line in the Diverted message) and flush in replay only then. | 2026-12-26 triage: re-homed POST-RELEASE->REPLAY-FRAME; kept open, needs a run or a closer read to confirm
 - #859 (open, minor) · 2026-12-10 · orchestrator · from REPLAY-TURN · owner REPLAY-FRAME: Live::idle can execute a devtools request (Attached::run -> Showing::send) without a field boundary record. Its turn is pinned, but replay cannot reproduce the command or its position until devtools actions are represented as input. Codex and Claude REPLAY-TURN r1. Codex offscreen reproduction hits the existing attach mailbox scope assertion first. | 2026-12-26 triage: re-homed POST-RELEASE->REPLAY-FRAME; kept open, needs a run or a closer read to confirm

@@ -5729,7 +5729,10 @@ impl InputState {
             // the focused node.
             let (at, _) = Self::ime_handler(frame, i)?;
             let area = match frame.behaviour(at).and_then(|b| b.handlers.ime_area.clone()) {
-                Some(f) => shown.rect_on_screen(at, f(shown.bounds(at))),
+                Some(f) => {
+                    let whole = shown.bounds(at);
+                    shown.rect_on_screen(at, f(&whole).unwrap_or(whole))
+                }
                 None => shown.rect_on_screen(i, shown.bounds(i)),
             };
             return Some(ImeTarget {

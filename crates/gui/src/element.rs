@@ -52,6 +52,11 @@ pub type PressFocus = Rc<dyn Fn(&crate::events::Modifiers) -> bool>;
 /// pressed itself rather than on a node inside it that takes focus.
 pub type PressFocuses = Rc<dyn Fn() -> Option<crate::focus::FocusHandle>>;
 
+/// The part of a node's box an input method's candidates go by, given the
+/// box; `None`: it has no answer (it panicked, its owner is gone or
+/// leaving, or a fork refused it).
+type ImeArea = Rc<dyn Fn(&crate::Bounds) -> Option<crate::Bounds>>;
+
 /// What a node does when the pointer or keyboard acts on it.
 #[derive(Clone, Default)]
 pub struct Handlers {
@@ -91,8 +96,8 @@ pub struct Handlers {
     /// it is not a text input.
     pub(crate) ime: Option<Handler<crate::events::ImeEvent>>,
     /// Where in its box an input method's candidates go, given the box
-    /// ([`Div::ime_area`]); none: the whole box.
-    pub(crate) ime_area: Option<Rc<dyn Fn(crate::Bounds) -> crate::Bounds>>,
+    /// ([`Div::ime_area`]); none, or no answer: the whole box.
+    pub(crate) ime_area: Option<ImeArea>,
     /// The floating layer whose region it is ([`crate::layer`]).
     pub(crate) layer: Option<Rc<crate::layer::Layer>>,
     /// Told the node's box in window pixels after each layout.
@@ -3208,7 +3213,15 @@ impl<K> Node<K> {
     /// candidates go by the whole box.
     #[must_use]
     pub fn ime_area(mut self, f: impl Fn(crate::Bounds) -> crate::Bounds + 'static) -> Self {
-        self.common.handlers.ime_area = Some(Rc::new(f));
+        let f = self.answered(
+            Site::Ime,
+            move |b: &crate::Bounds| Some(f(*b)),
+            InFork::Refuse {
+                site: "ime_area",
+                inert: None,
+            },
+        );
+        self.common.handlers.ime_area = Some(f);
         self
     }
 
