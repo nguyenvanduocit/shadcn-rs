@@ -27,62 +27,73 @@ use crate::typing::{Doc, Field, Typed, from_utf16, to_utf16};
 /// What the view tells what is typed, with its number.
 type On = Box<dyn Fn(u64, Vec<Typed>)>;
 
-/// The view, in the key window until this is dropped.
-pub(crate) struct Input(Retained<View>);
+/// The view, in the key window until this is dropped. It is beside the app's
+/// own view, not in it: UIKit gives the focus a view lets go of to the
+/// nearest one around it that takes keys, as winit's does, and the keyboard
+/// would stay up for that one.
+pub(crate) struct Input {
+    view: Retained<View>,
+    /// The app's view, whose points a place is in.
+    app: Retained<UIView>,
+}
 
 impl Input {
     pub(crate) fn new(on: On) -> Option<Self> {
         let mtm = MainThreadMarker::new()?;
-        let over = crate::ios::key_window(mtm)?.rootViewController()?.view()?;
+        let window = crate::ios::key_window(mtm)?;
+        let app = window.rootViewController()?.view()?;
         let view = new_view(mtm, on);
         view.setUserInteractionEnabled(false);
-        over.addSubview(&view);
-        Some(Self(view))
+        window.addSubview(&view);
+        Some(Self { view, app })
     }
 
     pub(crate) fn begin(&self) {
-        let v = self.0.ivars();
+        let v = self.view.ivars();
         // What was typed into another input is not the word before this caret.
         let known = v.doc.borrow().is_known();
         if !known {
-            self.0.changing(|| *v.doc.borrow_mut() = Doc::new());
+            self.view.changing(|| *v.doc.borrow_mut() = Doc::new());
         }
-        if !self.0.becomeFirstResponder() {
+        if !self.view.becomeFirstResponder() {
             eprintln!("gui-display: the keyboard's view did not take the focus");
         }
     }
 
     pub(crate) fn end(&self) {
-        self.0.resignFirstResponder();
+        self.view.resignFirstResponder();
     }
 
     pub(crate) fn follow(&self, after: u64, field: Option<&Field>) {
-        let v = self.0.ivars();
+        let v = self.view.ivars();
         // Typed since: another answer comes for that.
         if after != v.told.get() {
             return;
         }
         let differs = v.doc.borrow().differs(field);
         if differs {
-            self.0.changing(|| v.doc.borrow_mut().follow(field));
+            self.view.changing(|| v.doc.borrow_mut().follow(field));
         }
         let secret = field.is_some_and(|f| f.secret);
         if v.secret.replace(secret) != secret {
-            self.0.reloadInputViews();
+            self.view.reloadInputViews();
         }
     }
 
     pub(crate) fn place(&self, [x, y, width, height]: [f64; 4]) {
-        self.0.setFrame(NSRect {
+        let caret = NSRect {
             origin: NSPoint { x, y },
             size: NSSize { width, height },
-        });
+        };
+        let window = self.view.superview();
+        self.view
+            .setFrame(self.app.convertRect_toView(caret, window.as_deref()));
     }
 }
 
 impl Drop for Input {
     fn drop(&mut self) {
-        self.0.removeFromSuperview();
+        self.view.removeFromSuperview();
     }
 }
 

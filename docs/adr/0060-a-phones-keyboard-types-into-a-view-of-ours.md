@@ -1,6 +1,6 @@
 # 0060. A phone's keyboard types into a view of ours
 
-Accepted 2026-12-25 (agent, D518, cove T-149). Built. Adds sites to [0029](0029-one-crate-holds-the-os-display-boundary.md).
+Accepted 2026-12-25 (agent, D518, cove T-149; the view's place D525, cove T-161). Built. Adds sites to [0029](0029-one-crate-holds-the-os-display-boundary.md).
 
 ## Problem
 
@@ -11,9 +11,11 @@ text, got a character every 0.1 s and then whole words.
 
 ## Decision
 
-1. **`gui-display` owns the view the keyboard types into** (`uitext.rs`), a `UITextInput` of its own over winit's view,
-   as Flutter has one beside its drawing view. It draws nothing, takes no touch and lies at the caret. It is the first
-   responder while an input has the focus. winit is not patched.
+1. **`gui-display` owns the view the keyboard types into** (`uitext.rs`), a `UITextInput` of its own in the window,
+   beside winit's view, as Flutter has one beside its drawing view. It draws nothing, takes no touch and lies at the
+   caret. It is the first responder while an input has the focus. winit is not patched.
+   - It is not inside winit's view (D525). UIKit gives the focus a view lets go of to the nearest view around it that
+     takes keys. winit's does, so the keyboard stayed up for it after the input had gone.
 2. **It edits a copy of the text** (`typing.rs`, `Doc`, no UIKit in it). What the keyboard does to the copy goes to the
    app as what a keyboard has always sent: characters, Backspace, the left and right arrows, and composed text. So
    `on_key_down`, undo and a terminal work as before, and the engine has no new input.
