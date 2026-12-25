@@ -16,6 +16,7 @@ ones fail those goals. Hot reload is out of scope.
 
 ## Principles (D116; each line names what enforces it)
 
+`[review checklist]` means no machine checks the line: the reviewer does.
 This section is canonical. If any other text (a skill, a memory, an older decision) disagrees,
 this section wins, and the newer decision wins over the older. The audit behind it is
 [principles-audit](docs/m10/principles-audit.md).
@@ -79,7 +80,7 @@ Process
   [the user, 2026-12-12; [loop breaking](docs/process-loop-breaking.md); review checklist]
 - Out-of-scope findings become issues on the owner's kanban card ("Issues and decisions" below). A task with
   open issues is not done. A re-home names a reason a reviewer can check, not only "later". [review checklist]
-- Test a thing the way peers test it: before writing tests, look up in [references](references/) how the
+- Test a thing the way peers test it: before writing tests, look up in `references/` how the
   closest two or three peers test the same behaviour. OS and platform integration (windows, surfaces, resize,
   displays, input devices) is proved by small property tests plus one live check that drives the real OS path
   (for example rune's `live_resize_check`: real drag events, PASS/FAIL, nonzero exit, under a minute), not by
@@ -116,7 +117,7 @@ Measurement
 
 - State the user-visible goal, the invariant and its owner, the target workload,
   and what evidence would change the decision. For architectural work, read the
-  relevant implementations in [references](references/) and their failure reports.
+  relevant implementations in `references/` and their failure reports.
   Consult relevant specs or papers for hard contracts such as layout, sampling,
   clocks, and concurrency. Record the alternatives, tradeoffs and revisit
   conditions in the ADR. A changed standing decision gets a new ADR that
@@ -131,11 +132,12 @@ Measurement
   Tasks and prompts: [goals](docs/m10/goals-2026-11-29.md).
 - Before coding an engine-lane task, research and test its failure modes first:
   - **Peer research.** If its ADR has no peer section for the contract the task builds, read how the
-    implementations in [references](references/) do it and where they break: issues, tests named after bugs,
+    implementations in `references/` do it and where they break: issues, tests named after bugs,
     crbug links. Record this in `docs/research-<date>-<task>.md` with file:line citations.
-    Search the peers with [refx](tools/refindex/README.md) (MCP server `refindex`, or the CLI
-    `target/refx/release/refx`) before grep. It finds code by meaning and by our
-    vocabulary as well as by name: `refx peers <contract> -a <area>` for the best hits of each peer as
+    `references/` holds local checkouts of the peers and is not in git: when it is missing, read
+    the peers on GitHub. Search it with [refx](https://github.com/nguyenvanduocit/refindex)
+    (MCP server `refindex` in `.mcp.json`, or the `refx` CLI on `PATH`; `refx.toml` configures it) before grep.
+    It finds code by meaning and by our vocabulary as well as by name: `refx peers <contract> -a <area>` for the best hits of each peer as
     citations, `refx class <n>` for peer tests and bug-linked code of a failure class, `refx about
     ADR-0026|K4b|"Leptos #4457"` for everything tied to an ADR, task or peer bug. Use grep for exact strings.
   - **Start from prior art.** Most sub-problems are already solved: node identity, keyed diffing,
@@ -265,8 +267,13 @@ of work follows the `aio-make-it-work` skill (D473).
 ### Issues and decisions
 
 The [kanban board](.kanban/board.md) lists tasks in the columns Backlog, Todo, Doing, Done and Blocked; each
-entry links its card in `.kanban/tasks/`. Edit the board and cards with Edit/Write; `score.py` reads them
-through `tools/kanban.py`, so keep the line formats.
+entry links its card in `.kanban/tasks/`. The board is in git: commit a board edit with the work it records. Edit
+the board and cards with Edit/Write, then run `python3 tools/kanban.py`: it checks the line formats and prints the
+next free issue number. `score.py` reads the board through it. A card with `- lane: critical` in Todo, Doing or
+Blocked holds the release (R2, R7).
+Open issues live only on the board. [issues.tsv](docs/issues.tsv) is the record of issues 1 to 967 as they were
+settled; a row marked `moved` names its card. Numbers 968 to 1199 belonged to an earlier board that was never in
+git and is lost, so take the number `tools/kanban.py` prints and never reuse one of those.
 - **File an issue:** on the owner's card (`Issues assigned to <OWNER>`, or the task's own card), add a line under
   `### Open issues` with the next free number across the board:
   `- #N (open, <systemic|architectural|long-term|minor>) · <date> · <who> · from <TASK> · owner <OWNER>: <text>`,

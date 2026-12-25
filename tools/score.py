@@ -493,13 +493,12 @@ def measure(run: bool, commit: str, only: str | None = None) -> tuple[dict, list
 
 
 def process() -> dict:
-    # The board is not in git, so a fresh checkout has none. One that exists must read cleanly.
+    # A checkout from before the board was committed has none. One that exists must read cleanly.
     if not (ROOT / ".kanban").exists():
         print("process: skipped, no .kanban directory in this checkout (task and issue counts are left blank)")
         return {}
-    from kanban import transaction
-    with transaction(ROOT) as state:
-        tasks, issues = state["tasks"], state["issues"]
+    from kanban import read
+    tasks, issues = read(ROOT)
     crit = {k: t for k, t in tasks.items() if t["lane"] == "critical" and t["status"] != "parked"}
     done = [t for t in crit.values() if t["status"] == "done"]
     last = sorted(done, key=lambda t: t.get("finished", ""))[-5:]
@@ -512,7 +511,7 @@ def process() -> dict:
         except (KeyError, ValueError):
             pass
     blocking = engine_debt = 0
-    for r in issues:
+    for r in issues.values():
         if r.get("status") != "open":
             continue
         if r.get("owner_milestone") in crit and crit[r["owner_milestone"]]["status"] != "done":
