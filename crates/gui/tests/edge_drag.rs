@@ -2,11 +2,7 @@
 //! node ahead of the scrollers inside; a tap there, a pan along the edge or
 //! a pan that starts inside goes to what is under the finger.
 
-#![expect(
-    clippy::expect_used,
-    clippy::arithmetic_side_effects,
-    reason = "a scenario that cannot run is a failed test; offsets are small"
-)]
+#![expect(clippy::expect_used, reason = "a scenario that cannot run is a failed test")]
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -99,7 +95,11 @@ fn a_finger_from_the_edge_drags_the_page_ahead_of_what_scrolls_inside() {
     drags.borrow_mut().clear();
 
     pan(&mut s, touch, (10.0, 400.0), (2.0, -60.0));
-    assert_eq!(down.offset(), (0.0, 60.0), "a pan along the edge scrolls the transcript");
+    assert_eq!(
+        down.offset(),
+        (0.0, 60.0),
+        "a pan along the edge scrolls the transcript"
+    );
     assert!(drags.borrow().is_empty(), "and drags nothing");
 
     contact(&mut s, touch, TouchPhase::Started, (10.0, 220.0));
@@ -142,9 +142,13 @@ fn gesture(s: &mut Scenario, at: (f32, f32), moves: &[(f32, f32)], t0: f32) -> f
     }
     let last = moves.last().copied().unwrap_or_default();
     trackpad(s, at, (0.0, 0.0), WheelPhase::Ended, t);
-    for (k, phase) in [WheelPhase::MomentumBegan, WheelPhase::Momentum, WheelPhase::MomentumEnded]
-        .into_iter()
-        .enumerate()
+    for (k, phase) in [
+        WheelPhase::MomentumBegan,
+        WheelPhase::Momentum,
+        WheelPhase::MomentumEnded,
+    ]
+    .into_iter()
+    .enumerate()
     {
         t += 0.016;
         let fade = if k == 2 { 0.0 } else { 0.5 };
@@ -200,12 +204,22 @@ fn a_trackpad_pull_past_the_start_drags_the_page_and_every_other_gesture_scrolls
     let phases: Vec<DragPhase> = drags.borrow().iter().map(|(p, _)| *p).collect();
     assert_eq!(
         phases,
-        [DragPhase::Start, DragPhase::Move, DragPhase::Move, DragPhase::Move, DragPhase::End],
+        [
+            DragPhase::Start,
+            DragPhase::Move,
+            DragPhase::Move,
+            DragPhase::Move,
+            DragPhase::End
+        ],
         "{:?}",
         drags.borrow()
     );
     let xs: Vec<f32> = drags.borrow().iter().map(|(_, x)| *x).collect();
-    assert_eq!(xs, [200.0, 208.0, 228.0, 258.0, 258.0], "the pointer follows the fingers");
+    assert_eq!(
+        xs,
+        [200.0, 208.0, 228.0, 258.0, 258.0],
+        "the pointer follows the fingers"
+    );
     assert_eq!(down.offset(), (0.0, 0.0), "the transcript did not move");
     drags.borrow_mut().clear();
 
