@@ -50,6 +50,39 @@ struct View {
     long_tasks: u64,
 }
 
+/// The events waiting to be spooled, serialised ([`Rum::take_lines`]).
+#[derive(Default)]
+pub(crate) struct Lines {
+    /// Each view snapshot: its view and its line.
+    snapshots: Vec<(String, String)>,
+    /// Where each view's first snapshot is in `snapshots`.
+    first: BTreeMap<String, usize>,
+    /// Each other event: its view, whether it is an action, and its line.
+    events: Vec<(String, bool, String)>,
+}
+
+impl Lines {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.snapshots.is_empty() && self.events.is_empty()
+    }
+}
+
+/// Which of a [`Lines`] go ([`Rum::decide`]), in its order, and the views they hold a snapshot of.
+pub(crate) struct Decision {
+    snapshots: Vec<bool>,
+    events: Vec<bool>,
+    views: BTreeSet<String>,
+}
+
+/// The id of the view an event is of.
+fn view_id(event: &Value) -> String {
+    event
+        .pointer("/view/id")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned()
+}
+
 #[derive(Clone, Copy)]
 struct Shown {
     ui_commit: Option<u64>,
@@ -458,65 +491,91 @@ impl Rum {
         }
     }
 
-    pub(crate) fn admit_lines(&mut self, mut charge: impl FnMut(usize) -> bool) -> (Vec<String>, BTreeSet<String>) {
-        if self.view_events.is_empty() && self.events.is_empty() {
-            return Default::default();
-        }
-        let mut snapshots = Vec::new();
-        let mut first = BTreeMap::new();
+    /// What waits, serialised for [`Self::decide`] and [`Self::admit_lines`]; the queues are left empty.
+    pub(crate) fn take_lines(&mut self) -> Lines {
+        let mut lines = Lines::default();
         for view in self.view_events.drain(..) {
-            let id = view
-                .pointer("/view/id")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned();
-            first.entry(id.clone()).or_insert(snapshots.len());
-            snapshots.push((id, view.to_string(), false));
+            let id = view_id(&view);
+            lines.first.entry(id.clone()).or_insert(lines.snapshots.len());
+            lines.snapshots.push((id, view.to_string()));
         }
-        let mut actions = Vec::new();
-        let mut new_views = BTreeSet::new();
-        let mut missing = BTreeSet::new();
         for event in self.events.drain(..) {
-            let line = event.to_string();
-            let id = event.pointer("/view/id").and_then(Value::as_str).unwrap_or_default();
-            let needs_view = event.get("type").is_some_and(|kind| kind == "action")
-                && !self.admitted_views.contains_key(id)
-                && !new_views.contains(id);
-            let admitted = if needs_view {
-                if let Some((_, snapshot, paid)) = first.get(id).and_then(|i| snapshots.get_mut(*i))
-                    && charge(snapshot.len().saturating_add(line.len()))
-                {
-                    *paid = true;
-                    new_views.insert(id.to_owned());
-                    true
-                } else {
-                    missing.insert(id.to_owned());
-                    false
+            let action = event.get("type").is_some_and(|kind| kind == "action");
+            lines.events.push((view_id(&event), action, event.to_string()));
+        }
+        lines
+    }
+
+    /// Which of `lines` go, asking `charge` for the bytes of each: events first, an action together with the first
+    /// snapshot of its view when no group holds one yet (D327), then the other snapshots. Changes nothing.
+    pub(crate) fn decide(&self, lines: &Lines, charge: &mut dyn FnMut(usize) -> bool) -> Decision {
+        let mut paid = BTreeSet::new();
+        let mut views = BTreeSet::new();
+        let mut missing = BTreeSet::new();
+        let mut events = Vec::with_capacity(lines.events.len());
+        for (id, action, line) in &lines.events {
+            let needs_view = *action && !self.admitted_views.contains_key(id) && !views.contains(id);
+            events.push(if needs_view {
+                let snapshot = lines
+                    .first
+                    .get(id)
+                    .and_then(|&at| Some((at, &lines.snapshots.get(at)?.1)));
+                match snapshot {
+                    Some((at, snapshot)) if charge(snapshot.len().saturating_add(line.len())) => {
+                        paid.insert(at);
+                        views.insert(id.clone());
+                        true
+                    }
+                    _ => {
+                        missing.insert(id);
+                        false
+                    }
                 }
             } else {
                 charge(line.len())
-            };
-            if admitted {
-                actions.push(line);
-            } else {
-                self.dropped = self.dropped.saturating_add(1);
-            }
+            });
         }
-        let mut lines = Vec::new();
+        let mut snapshots = Vec::with_capacity(lines.snapshots.len());
         #[cfg(test)]
         if broken::drops_views() {
-            snapshots.clear();
+            return Decision {
+                snapshots,
+                events,
+                views,
+            };
         }
-        for (id, line, paid) in snapshots {
-            if paid || ((!missing.contains(&id) || new_views.contains(&id)) && charge(line.len())) {
-                new_views.insert(id);
-                lines.push(line);
+        for (at, (id, line)) in lines.snapshots.iter().enumerate() {
+            let goes = paid.contains(&at) || ((!missing.contains(id) || views.contains(id)) && charge(line.len()));
+            if goes {
+                views.insert(id.clone());
+            }
+            snapshots.push(goes);
+        }
+        Decision {
+            snapshots,
+            events,
+            views,
+        }
+    }
+
+    /// The lines `decision` lets go, view snapshots first, and the views they hold a snapshot of. The rest count as
+    /// dropped.
+    pub(crate) fn admit_lines(&mut self, lines: Lines, decision: Decision) -> (Vec<String>, BTreeSet<String>) {
+        let snapshots = lines
+            .snapshots
+            .into_iter()
+            .map(|(_, line)| line)
+            .zip(decision.snapshots);
+        let events = lines.events.into_iter().map(|(_, _, line)| line).zip(decision.events);
+        let mut out = Vec::new();
+        for (line, goes) in snapshots.chain(events) {
+            if goes {
+                out.push(line);
             } else {
                 self.dropped = self.dropped.saturating_add(1);
             }
         }
-        lines.extend(actions);
-        (lines, new_views)
+        (out, decision.views)
     }
 
     /// The spool admitted a group holding a snapshot of each of `views`.
@@ -935,6 +994,29 @@ mod tests {
             );
         }
         assert_eq!(rum.views.len(), 4_096);
+    }
+
+    /// Every visit is a view or a counted drop when more events wait than the queue holds: 2,001 visits and one long
+    /// task leave the long task, 1,999 views and 2 drops, the oldest visits'.
+    #[test]
+    fn every_visit_past_the_queue_is_a_counted_drop() {
+        let mut rum = rum();
+        for visit in 0..2_001u64 {
+            let head = Head {
+                page: u16::try_from(visit % 2).unwrap(),
+                t0_ns: visit,
+                ..Head::default()
+            };
+            rum.frame(head, || format!("visit {visit}"));
+            if visit == 1_000 {
+                rum.long_task(head, Duration::from_millis(80));
+            }
+        }
+        rum.prepare(true, true, &crate::window::Names::default());
+        assert_eq!(rum.events.len(), 1);
+        assert_eq!(rum.view_events.len(), 1_999);
+        assert_eq!(rum.take_dropped(), 2);
+        assert_eq!(rum.view_events.front().unwrap()["view"]["name"], "visit 2");
     }
 
     #[test]

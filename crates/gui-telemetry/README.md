@@ -123,9 +123,10 @@ Every number is in `src/volume.rs` (D310 for the caps, D304 for the intake's lim
   then detector and jank frames, RUM actions/errors/long tasks, RUM views, app events, and ordinary frames.
   An action and its first pending view snapshot share one admission. Subsequent actions pay only their own bytes.
   Drops count in `dropped.volume`, `dropped.volume_frames` and `dropped.rum`. A refused window takes its frames with it. The day's ledger
-  (`<folder>/spool/volume`) is read just before each log is admitted and written just after, so apps of one install
-  share the cap. Admission uses a nonblocking OS lock and an atomic ledger replacement. Contention or a ledger
-  I/O failure denies admission and counts the log under `dropped.volume`.
+  (`<folder>/spool/volume`) is read just before a group of logs is admitted and written just after, once for the
+  group, so apps of one install share the cap. Admission waits up to 100 ms for an OS lock and replaces the ledger
+  atomically. Past that wait, or on a ledger I/O failure, nothing of the group is admitted and its logs count under
+  `dropped.volume`.
   Name definitions advance on daily admission. A later window can supply names for earlier records in the
   same session. At close, `dropped.pending_names` counts distinct definitions still awaiting admission.
   This is an upper bound on the number of unresolved referenced IDs. Replay sends the stored definitions

@@ -99,6 +99,9 @@ pub(crate) struct Spool {
     cap: u64,
     /// The day (epoch days) and the bytes spooled on it, for D310's daily cap, when there is no folder to keep it in.
     day: (u64, u64),
+    /// Tests: how many times this spool wrote the day's ledger.
+    #[cfg(test)]
+    pub(crate) day_writes: u64,
     /// Logs of the `.tmp` files a crash left, removed at the start: dropped, to be counted.
     stale: u64,
     stale_rum: u64,
@@ -311,6 +314,8 @@ impl Spool {
             seq: 0,
             cap,
             day: (0, 0),
+            #[cfg(test)]
+            day_writes: 0,
             stale,
             stale_rum,
         };
@@ -348,6 +353,10 @@ impl Spool {
     }
 
     fn write_day(&mut self, day: (u64, u64)) -> bool {
+        #[cfg(test)]
+        {
+            self.day_writes = self.day_writes.saturating_add(1);
+        }
         if let Some(dir) = &self.dir {
             let pending = dir.join(DAY_PENDING);
             return fs::write(&pending, format!("{} {}\n", day.0, day.1)).is_ok()
@@ -444,33 +453,50 @@ impl Spool {
         Self::new(folder.join("spool"), tag, SPOOL_BYTES)
     }
 
-    /// Whether a log of `bytes` still fits today's cap (D310), on the epoch day of `now_ms`; counted against it when it
-    /// does. Another holder's turn is waited out (issue 1078); an I/O error, or a holder stopped in its turn, denies
-    /// admission. The stable sidecar protects the ledger across replacement.
+    /// Whether a log of `bytes` still fits today's cap: [`Self::admit_day`] of one log.
     pub(crate) fn take_day(&mut self, now_ms: u64, bytes: usize) -> bool {
-        let _claim = if let Some(dir) = &self.dir {
-            let Some(file) = lock_file_waiting(&dir.join(DAY_LOCK)) else {
-                return false;
-            };
-            Some(file)
-        } else {
-            None
+        self.admit_day(now_ms, |charge| charge(bytes))
+    }
+
+    /// `decide` which logs go today (D310), on the epoch day of `now_ms`: it asks `charge` for each log's bytes, in
+    /// order of interest, and is told whether they still fit the cap; those that do are counted against it. The
+    /// ledger is read once and written once, however many logs it decides on: a file update for each stalled the
+    /// worker long enough for the record pool to fill. `decide` runs under the ledger's lock, which other workers
+    /// wait [`DAY_LOCK_TRIES`] ms for, so it only compares sizes: what it decides on is serialised before.
+    ///
+    /// Another holder's turn is waited out (issue 1078). An I/O error, or a holder stopped in its turn, admits
+    /// nothing: `decide` runs again with every charge refused, so it must change nothing itself. The stable sidecar
+    /// protects the ledger across replacement.
+    pub(crate) fn admit_day<R>(&mut self, now_ms: u64, decide: impl Fn(&mut dyn FnMut(usize) -> bool) -> R) -> R {
+        self.charge_day(now_ms, &decide)
+            .unwrap_or_else(|| decide(&mut |_| false))
+    }
+
+    /// [`Self::admit_day`]; `None` when the ledger could not be locked, read or written.
+    fn charge_day<R>(&mut self, now_ms: u64, decide: impl Fn(&mut dyn FnMut(usize) -> bool) -> R) -> Option<R> {
+        let _claim = match &self.dir {
+            Some(dir) => Some(lock_file_waiting(&dir.join(DAY_LOCK))?),
+            None => None,
         };
         let today = now_ms.checked_div(86_400_000).unwrap_or(0);
-        let Some((day, used)) = self.read_day() else {
-            return false;
-        };
+        let (day, used) = self.read_day()?;
         // The ledger never moves back a day (issue 900): a worker whose clock still reads an earlier day than
         // another already charged (two clocks across midnight) charges the ledger's day, not a fresh one of its own.
         // That floor holds only within the skew it absorbs, one day (class 48): a ledger dated further ahead was
         // written by a clock that jumped, and keeping it would refuse every log until real time reached it.
         let current = day == today || day == today.saturating_add(1);
-        let (day, used) = if current { (day, used) } else { (today, 0) };
-        let after = used.saturating_add(u64::try_from(bytes).unwrap_or(u64::MAX));
-        if after > DAY_BYTES {
-            return false;
-        }
-        self.write_day((day, after))
+        let (day, mut used) = if current { (day, used) } else { (today, 0) };
+        let mut charged = false;
+        let decided = decide(&mut |bytes| {
+            let after = used.saturating_add(u64::try_from(bytes).unwrap_or(u64::MAX));
+            let fits = after <= DAY_BYTES;
+            if fits {
+                used = after;
+                charged = true;
+            }
+            fits
+        });
+        (!charged || self.write_day((day, used))).then_some(decided)
     }
 
     /// Write `lines` (one log each) as a group of `kind`, at `now_ms`: the groups dropped to keep within the cap,
@@ -934,6 +960,27 @@ mod tests {
         let mut again = Spool::new(dir.clone(), "e".to_owned(), SPOOL_BYTES);
         assert!(!again.take_day(day.saturating_add(1), 1));
         assert!(again.take_day(day.saturating_mul(2), 1), "a new day");
+        drop(fs::remove_dir_all(dir));
+    }
+
+    /// Many logs decided in one charge: each is judged by what those before it left, the ledger is written once, and
+    /// one that cannot be written admits none of them.
+    #[test]
+    fn one_charge_decides_many_logs_or_admits_none() {
+        let dir = folder("day-many");
+        let mut spool = Spool::new(dir.clone(), "m".to_owned(), SPOOL_BYTES);
+        let day = 86_400_000u64;
+        assert!(spool.take_day(day, usize::try_from(DAY_BYTES - 9).unwrap()));
+        let before = spool.day_writes;
+        let decide = |charge: &mut dyn FnMut(usize) -> bool| [5, 10, 3].map(&mut *charge);
+        // The ledger's replacement cannot be written: its name is taken by a folder.
+        fs::create_dir(dir.join(DAY_PENDING)).unwrap();
+        assert_eq!(spool.admit_day(day, decide), [false; 3]);
+        assert_eq!(spool.read_day(), Some((1, DAY_BYTES - 9)));
+        fs::remove_dir(dir.join(DAY_PENDING)).unwrap();
+        assert_eq!(spool.admit_day(day, decide), [true, false, true]);
+        assert_eq!(spool.read_day(), Some((1, DAY_BYTES - 1)));
+        assert_eq!(spool.day_writes, before + 2, "one write for each charge of three logs");
         drop(fs::remove_dir_all(dir));
     }
 

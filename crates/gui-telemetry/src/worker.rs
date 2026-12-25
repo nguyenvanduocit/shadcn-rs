@@ -894,6 +894,8 @@ impl Worker {
         lines: &mut Vec<String>,
         window_lost: &mut Option<Loss>,
     ) {
+        // Each log's line, serialised before the day's ledger is locked, and whether it was cut to fit or is lost.
+        let mut waiting: Vec<(String, Result<bool, Loss>)> = Vec::new();
         for mut log in logs {
             if kind == Kind::Window && log.get("kind").is_some_and(|kind| kind == "window") {
                 // RUM can finish actions after the collector built this window.
@@ -908,31 +910,45 @@ impl Worker {
             let Ok(line) = serde_json::to_string(&log) else {
                 continue;
             };
-            if let Some(loss) = *window_lost {
-                self.counters.lose(&[line], loss);
-                continue;
-            }
             let frames_log = log.get("kind").and_then(Value::as_str) == Some("frames");
-            let loss = match cut {
+            waiting.push(match cut {
+                Some(cut) if cut == 0 || !frames_log => (line, Ok(cut > 0)),
                 // Its keys alone pass the limit; a frames log cut loses its records, so it goes whole.
-                None => Some(Loss::Cut),
-                Some(n) if n > 0 && frames_log => Some(Loss::Cut),
-                Some(_) if !self.spool.take_day(now, line.len()) => Some(Loss::Volume),
-                Some(n) => {
-                    if n > 0 {
-                        self.counters.add("cut", 1);
-                    }
-                    None
+                _ => (line, Err(Loss::Cut)),
+            });
+        }
+        if waiting.is_empty() {
+            return;
+        }
+        let window = kind == Kind::Window;
+        let lost_before = *window_lost;
+        let losses = self.spool.admit_day(now, |charge| {
+            let mut lost = lost_before;
+            let mut losses = Vec::with_capacity(waiting.len());
+            for (line, fate) in &waiting {
+                let loss = match (lost, fate) {
+                    (Some(loss), _) => Some(loss),
+                    (None, Err(loss)) => Some(*loss),
+                    (None, Ok(_)) => (!charge(line.len())).then_some(Loss::Volume),
+                };
+                if window {
+                    lost = loss;
                 }
-            };
-            match loss {
-                None => lines.push(line),
-                Some(loss) => {
-                    self.counters.lose(&[line], loss);
-                    if kind == Kind::Window {
-                        *window_lost = Some(loss);
-                    }
+                losses.push(loss);
+            }
+            losses
+        });
+        for ((line, fate), loss) in waiting.into_iter().zip(losses) {
+            if let Some(loss) = loss {
+                self.counters.lose(&[line], loss);
+                if window {
+                    *window_lost = Some(loss);
                 }
+            } else {
+                if fate == Ok(true) {
+                    self.counters.add("cut", 1);
+                }
+                lines.push(line);
             }
         }
     }
@@ -1123,7 +1139,13 @@ impl Worker {
         // the detector/jank frames, before views, app events and ordinary frames (issue 902).
         self.send_incidents(now);
         if let Some(rum) = &mut self.rum {
-            let (lines, views) = rum.admit_lines(|bytes| self.spool.take_day(now, bytes));
+            let waiting = rum.take_lines();
+            let (lines, views) = if waiting.is_empty() {
+                Default::default()
+            } else {
+                let decision = self.spool.admit_day(now, |charge| rum.decide(&waiting, charge));
+                rum.admit_lines(waiting, decision)
+            };
             self.counters.add("rum", rum.take_dropped());
             let pending = rum.pending();
             if self.put(Kind::Rum, &lines, now)
@@ -1526,6 +1548,55 @@ mod tests {
         };
         assert_eq!(prefix(&vec!["x".repeat(1_000_000); 6]), 4);
         assert_eq!(prefix(&vec!["{}".to_owned(); BATCH_LOGS + 1]), BATCH_LOGS);
+    }
+
+    /// One send writes the day's ledger once for its RUM and once for its app events, however many there are: a write
+    /// for each event held the worker long enough for the record pool to fill and drop frames. Every byte is charged.
+    #[test]
+    fn a_send_of_many_events_writes_the_days_ledger_once_per_group() {
+        const MANY: u16 = 300;
+        let dir = crate::testkit::folder("one-charge");
+        let mut config = Config::new(gui::field::App::new("one-charge", "1.0.0"), &dir);
+        config.rum_application = Some("local".to_owned());
+        config.endpoint = "http://127.0.0.1:1".to_owned();
+        let transport = Transport::new(&config).unwrap();
+        let mut worker = Worker::new(
+            config,
+            transport,
+            "one-charge".to_owned(),
+            Arc::default(),
+            Arc::default(),
+            Wall::fixed(0),
+        );
+        let bytes = |worker: &Worker| -> usize {
+            let items = worker.spool.items();
+            let lines = items.iter().flat_map(|item| worker.spool.claim(&item.name).unwrap().1);
+            lines.map(|line| line.len()).sum()
+        };
+        let used = |worker: &Worker| -> usize {
+            let ledger = std::fs::read_to_string(worker.config.directory.join("spool/volume")).unwrap();
+            ledger.trim().split_once(' ').unwrap().1.parse().unwrap()
+        };
+        let (writes, spooled, charged) = (worker.spool.day_writes, bytes(&worker), used(&worker));
+        for visit in 0..MANY {
+            let head = encode::Head {
+                page: visit,
+                t0_ns: u64::from(visit),
+                ..Default::default()
+            };
+            worker.rum.as_mut().unwrap().frame(head, || format!("page {visit}"));
+            worker.events.push(base("event", "many"));
+        }
+        worker.send(true);
+        assert_eq!(worker.spool.day_writes - writes, 2);
+        let logs: u64 = worker.spool.items().iter().map(crate::spool::Item::logs).sum();
+        assert_eq!(
+            logs,
+            1 + 2 * u64::from(MANY),
+            "the session's log, every view and every event"
+        );
+        assert_eq!(used(&worker) - charged, bytes(&worker) - spooled);
+        drop(std::fs::remove_dir_all(&dir));
     }
 
     /// C1, C2 (r1 review): a window log the daily cap refuses gives back the drop counts it carried, so the next
