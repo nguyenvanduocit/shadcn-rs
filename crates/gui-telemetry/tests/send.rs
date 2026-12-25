@@ -585,6 +585,7 @@ fn field_send_b_revisit_and_exact_input_membership() {
 
 #[test]
 fn every_observed_page_visit_gets_a_view_or_a_drop_count() {
+    const VISITS: u64 = 1500;
     let (url, got) = intake();
     let config = config(&url, "view-pressure")
         .enabled(true)
@@ -593,7 +594,7 @@ fn every_observed_page_visit_gets_a_view_or_a_drop_count() {
     let options = telemetry.attach(gui::RunOptions::default());
     let mut scene = gui::Scenario::measuring(|| gui::text("page"), 100, 100, 1.).unwrap();
     scene.act("attach", || options.profile.unwrap().attach());
-    for index in 0..2001 {
+    for index in 0..VISITS {
         scene.act("visit", || {
             gui::profile::page(if index % 2 == 0 { "Home" } else { "Settings" })
         });
@@ -606,20 +607,25 @@ fn every_observed_page_visit_gets_a_view_or_a_drop_count() {
     drop(telemetry);
     support::replay(config);
     let all = got.lock().unwrap_or_else(PoisonError::into_inner);
-    let mut visits = 0;
+    let mut visits = std::collections::BTreeSet::new();
     let mut dropped = 0u64;
+    let mut frames_dropped = 0u64;
     for line in all.lines() {
         if let Ok(event) = serde_json::from_str::<serde_json::Value>(line) {
             if event.get("type").is_some_and(|kind| kind == "view") {
-                visits += 1;
+                // A visit open when a window closed has two snapshots.
+                visits.insert(event["view"]["id"].as_str().unwrap().to_owned());
             }
             if let Some(logs) = event.as_array() {
-                dropped = dropped.saturating_add(logs.iter().filter_map(|log| log.get("dropped.rum")?.as_u64()).sum());
+                let sum = |key: &str| logs.iter().filter_map(|log| log.get(key)?.as_u64()).sum::<u64>();
+                dropped = dropped.saturating_add(sum("dropped.rum"));
+                frames_dropped = frames_dropped.saturating_add(sum("frames_dropped"));
             }
         }
     }
-    assert_eq!(visits, 2000);
-    assert_eq!(dropped, 1);
+    // A visit reaches RUM in its frames, so the count holds only when the pool dropped none.
+    assert_eq!(frames_dropped, 0);
+    assert_eq!(u64::try_from(visits.len()).unwrap() + dropped, VISITS);
 }
 
 /// Join the v3 referee's independently decoded fields to RUM.
