@@ -338,6 +338,16 @@ const MACOS_CALLS: &[(&str, (u32, u32))] = &[
     // The live check reads what the strip answers and whether it may post HID events.
     ("mouseDownCanMoveWindow", (10, 0)),
     ("CGPreflightPostEventAccess", (10, 15)),
+    // The live close check quits by ⌘Q and by the app menu (NSEvent, NSApplication, NSMenu, NSMenuItem).
+    (
+        "keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode",
+        (10, 0),
+    ),
+    ("mainMenu", (10, 0)),
+    ("itemAtIndex", (10, 0)),
+    ("itemArray", (10, 0)),
+    ("keyEquivalent", (10, 0)),
+    ("performActionForItemAtIndex", (10, 0)),
 ];
 
 /// What `macos.rs` must not call at all, and why.

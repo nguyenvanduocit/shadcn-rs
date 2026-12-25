@@ -644,6 +644,24 @@ fn idle_window(telemetry: &Telemetry) -> (Scenario, gui::RunOptions) {
     (s, options)
 }
 
+/// Telemetry goes on when its window has gone, until it is dropped: what the app says of the run's end is kept.
+#[test]
+fn an_event_after_the_window_ended_reaches_the_spool() {
+    let held = Intake::hanging();
+    let dir = folder("after-window");
+    let telemetry = Telemetry::start(config(&held.url, &dir));
+    let (scenario, options) = idle_window(&telemetry);
+    drop((scenario, options));
+    telemetry.events().event("after the window", &[]);
+    drop(telemetry);
+    let spooled = std::fs::read_dir(dir.join("spool"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "jsonl"))
+        .any(|path| std::fs::read_to_string(path).unwrap().contains("after the window"));
+    assert!(spooled);
+}
+
 #[test]
 fn close_does_not_wait_for_a_network_ack() {
     let held = Intake::hanging();

@@ -44,7 +44,7 @@ raw-window-handle = "0.6"
 unicode-segmentation = "1"
 
 [features]
-testing = ["objc2-core-graphics/CGEvent", "objc2-core-graphics/CGEventSource", "objc2-core-graphics/CGEventTypes"]
+testing = ["objc2-app-kit/NSMenu", "objc2-app-kit/NSMenuItem", "objc2-core-graphics/CGEvent", "objc2-core-graphics/CGEventSource", "objc2-core-graphics/CGEventTypes"]
 
 # macOS: AppKit's screens (geometry, refresh range, colour space, EDR headroom),
 # Core Graphics' display modes and Core Video's display link, through objc2's

@@ -60,6 +60,8 @@ pulldown-cmark = { version = "0.13", default-features = false }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 gui-display = { path = "../gui-display", features = ["testing"] }
+# The live close check reads the deflated logs the next run delivers.
+miniz_oxide = "0.9"
 
 # The examples' allocator on musl, whose own serialises every thread on one lock (D235).
 [target.'cfg(target_env = "musl")'.dev-dependencies]

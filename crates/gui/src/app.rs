@@ -2393,6 +2393,49 @@ impl PartialEq for FrameObserver {
 
 impl Eq for FrameObserver {}
 
+type Exit = Box<dyn FnOnce() + Send>;
+
+/// Told once that the process is about to end: [`RunOptions::on_exit`].
+#[derive(Clone)]
+pub struct ExitObserver(Arc<std::sync::Mutex<Option<Exit>>>);
+
+impl ExitObserver {
+    /// Run `observe` as the process ends.
+    #[must_use]
+    pub fn new(observe: impl FnOnce() + Send + 'static) -> Self {
+        Self(Arc::new(std::sync::Mutex::new(Some(Box::new(observe)))))
+    }
+
+    /// Tell it, as the window does: the first call on it or a clone runs it, a later one does nothing. `false` when
+    /// it panicked. One observer calls another through this.
+    pub fn tell(&self) -> bool {
+        let observe = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+        let Some(observe) = observe else { return true };
+        crate::engine::attempt(observe)
+            .map_err(crate::engine::Failed::dismiss)
+            .is_ok()
+    }
+}
+
+/// A panic inside it is caught where it is called, so [`RunOptions`] stays unwind safe.
+impl std::panic::UnwindSafe for ExitObserver {}
+impl std::panic::RefUnwindSafe for ExitObserver {}
+
+impl fmt::Debug for ExitObserver {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("ExitObserver")
+    }
+}
+
+/// Equal when they are clones of one observer.
+impl PartialEq for ExitObserver {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for ExitObserver {}
+
 /// How the app runs in its window.
 #[derive(Clone, Debug, Default, PartialEq)]
 #[non_exhaustive]
@@ -2408,6 +2451,18 @@ pub struct RunOptions {
     pub on_frame: Option<FrameObserver>,
     /// Told of what the user does ([`crate::observe::InputObserver`]).
     pub on_input: Option<crate::observe::InputObserver>,
+    /// Told once, on the platform thread, that the process ends without giving control back to the app: the user quit
+    /// on macOS (⌘Q, the app menu's Quit) or the system ends the app on iOS, where [`run_until_closed`] does not
+    /// return and no destructor on its caller's stack runs; or [`run`] is about to end the process. Not told when
+    /// [`run_until_closed`] returns (the app has control again), by [`offscreen`] or by a replay (`GUI_REPLAY`).
+    ///
+    /// On a quit the app is dropped first, on its UI thread, for at most 1 s; with a field session ([`Self::field`],
+    /// which telemetry turns on) for 45 ms, 80 ms with the recorder. Quitting waits for the observer: keep it short.
+    /// A quit that comes just as the window closes may end the process without telling it.
+    ///
+    /// Telemetry saves what it holds here: one set after `Telemetry::attach` replaces telemetry's, one set before is
+    /// called by it.
+    pub on_exit: Option<ExitObserver>,
     /// Where the UI thread's frame records go (ADR-0051 §4): the UI side
     /// of a [`crate::profile::pool`], attached as the window starts.
     pub profile: Option<crate::profile::Sink>,
@@ -2434,6 +2489,8 @@ impl RunOptions {
         on_input: Option<crate::observe::InputObserver> => [],
         /// Set [`on_frame`](Self::on_frame).
         on_frame: Option<FrameObserver> => [],
+        /// Set [`on_exit`](Self::on_exit).
+        on_exit: Option<ExitObserver> => [],
         /// Set [`debug`](Self::debug).
         debug: DebugTools => [const],
         /// Set [`reduced_motion`](Self::reduced_motion).
@@ -2967,10 +3024,12 @@ where
         crate::field::run_replay(log, setup, options);
     }
     let field = crate::field::FieldConfig::configured(options.field.take());
+    let on_exit = options.on_exit.take();
     window::run_field(
         title,
         window::UiStart::App(Box::new(move || live(setup, options))),
         field,
+        on_exit,
     )
 }
 
@@ -2997,10 +3056,12 @@ where
         crate::field::run_replay(log, setup, options);
     }
     let field = crate::field::FieldConfig::configured(options.field.take());
+    let on_exit = options.on_exit.take();
     window::run_field_until_closed(
         title,
         window::UiStart::App(Box::new(move || live(setup, options))),
         field,
+        on_exit,
     )
 }
 
@@ -3024,10 +3085,12 @@ where
         crate::field::run_replay(log, setup, options);
     }
     let field = crate::field::FieldConfig::configured(options.field.take());
+    let on_exit = options.on_exit.take();
     window::run_field_until_closed_with(
         title,
         window::UiStart::App(Box::new(move || live(setup, options))),
         field,
+        on_exit,
         hooks,
     )
 }

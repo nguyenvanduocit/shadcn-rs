@@ -1477,6 +1477,28 @@ impl Threads {
         session.finish_before(cut, now.checked_add(Duration::from_millis(80)).unwrap_or(now))
     }
 
+    /// The process ends as the platform thread returns: the UI thread is
+    /// asked to end and drop the handler, then the render thread, both
+    /// within `limit`. Straight to the UI, so a stuck render thread cannot
+    /// hold it back. A field session keeps its own bounded drain
+    /// ([`Threads::finish_field`]).
+    fn quit_within(&mut self, limit: Duration) {
+        if self.field.is_some() {
+            self.finish_field();
+            return;
+        }
+        let now = Instant::now();
+        let deadline = now.checked_add(limit).unwrap_or(now);
+        self.to_ui.send(ToUi::Quit).ok();
+        if let Some(ui) = &self.ui {
+            crate::field::wait_until(ui, deadline);
+        }
+        self.to_render.send(ToRender::Quit).ok();
+        if let Some(render) = &self.render {
+            crate::field::wait_until(render, deadline);
+        }
+    }
+
     /// The window has closed: the UI thread ends its loop and drops the
     /// handler (the app and what it owns), then the render thread ends.
     /// Waits for both; `true` when one of them panicked. A field session
@@ -2057,6 +2079,10 @@ pub enum CloseAction {
     Hide,
 }
 
+/// How long a quit waits for the app to drop: a UI thread that hangs cannot
+/// block it.
+const QUIT: Duration = Duration::from_secs(1);
+
 struct Platform {
     title: String,
     hooks: WindowHooks,
@@ -2070,6 +2096,8 @@ struct Platform {
     /// each is sent to it with what it routes.
     recording: bool,
     field: Option<crate::field::FieldConfig>,
+    /// Told on a quit ([`Platform::exiting`]).
+    on_exit: Option<crate::ExitObserver>,
     /// Where the input method was last told it may type.
     ime: Option<ImeTarget>,
     /// The system's magnifier, while a finger selects.
@@ -2128,6 +2156,7 @@ pub fn run(title: &str, start: impl FnOnce() -> Box<dyn WindowHandler> + Send + 
         title,
         UiStart::Custom(Box::new(start)),
         crate::field::FieldConfig::configured(None),
+        None,
     )
 }
 
@@ -2149,6 +2178,7 @@ pub fn run_until_closed(
         title,
         UiStart::Custom(Box::new(start)),
         crate::field::FieldConfig::configured(None),
+        None,
     )
 }
 
@@ -2166,12 +2196,22 @@ pub fn run_until_closed_with(
         title,
         UiStart::Custom(Box::new(start)),
         crate::field::FieldConfig::configured(None),
+        None,
         hooks,
     )
 }
 
-pub(crate) fn run_field(title: &str, start: UiStart, field: Option<crate::field::FieldConfig>) -> ! {
-    match run_field_until_closed(title, start, field) {
+pub(crate) fn run_field(
+    title: &str,
+    start: UiStart,
+    field: Option<crate::field::FieldConfig>,
+    on_exit: Option<crate::ExitObserver>,
+) -> ! {
+    let result = run_field_until_closed(title, start, field, on_exit.clone());
+    if let Some(observer) = on_exit {
+        observer.tell();
+    }
+    match result {
         Ok(()) => std::process::exit(0),
         Err(e) => {
             eprintln!("{e}");
@@ -2184,14 +2224,16 @@ pub(crate) fn run_field_until_closed(
     title: &str,
     start: UiStart,
     field: Option<crate::field::FieldConfig>,
+    on_exit: Option<crate::ExitObserver>,
 ) -> Result<(), String> {
-    run_field_until_closed_with(title, start, field, WindowHooks::default())
+    run_field_until_closed_with(title, start, field, on_exit, WindowHooks::default())
 }
 
 pub(crate) fn run_field_until_closed_with(
     title: &str,
     start: UiStart,
     field: Option<crate::field::FieldConfig>,
+    on_exit: Option<crate::ExitObserver>,
     hooks: WindowHooks,
 ) -> Result<(), String> {
     let event_loop = EventLoop::<UserEvent>::with_user_event()
@@ -2206,6 +2248,7 @@ pub(crate) fn run_field_until_closed_with(
         key_pairs: NativeKeyPairs::default(),
         recording: false,
         field,
+        on_exit,
         ime: None,
         loupe: None,
         typing: None,
@@ -3264,6 +3307,21 @@ fn takes_input_method(target: &ImeTarget) -> bool {
 }
 
 impl ApplicationHandler<UserEvent> for Platform {
+    /// A quit (⌘Q, the app menu's Quit; the system ending the app on iOS):
+    /// the process ends as this returns. After a close, which asked the
+    /// loop to end, [`run_until_closed`] returns instead and joins the threads.
+    fn exiting(&mut self, event_loop: &ActiveEventLoop) {
+        if event_loop.exiting() {
+            return;
+        }
+        if let Some(state) = &mut self.state {
+            state.threads.quit_within(QUIT);
+        }
+        if let Some(observer) = self.on_exit.take() {
+            observer.tell();
+        }
+    }
+
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         let Some(start) = self.start.take() else { return };
         // Hidden until the accessibility adapter is attached, which it must
@@ -4179,6 +4237,67 @@ mod tests {
         assert!(!threads.join(), "both threads ended cleanly");
         assert_eq!(*order.lock().unwrap(), ["app dropped", "render ended"]);
         assert!(threads.ui.is_none() && threads.render.is_none(), "both joined");
+    }
+
+    /// A quit lets the app drop before the process ends, and one that hangs holds it up to the limit only.
+    #[test]
+    fn a_quit_waits_for_the_app_to_drop_up_to_its_limit() {
+        use std::sync::{Arc, Mutex, mpsc};
+        use std::time::{Duration, Instant};
+
+        let quits = |rx: mpsc::Receiver<super::ToUi>| {
+            while let Ok(m) = rx.recv() {
+                if matches!(m, super::ToUi::Quit) {
+                    return;
+                }
+            }
+        };
+        let order = Arc::new(Mutex::new(Vec::new()));
+        let dropped = Arc::clone(&order);
+        let mut threads = closing_threads(
+            move |rx| {
+                quits(rx);
+                dropped.lock().unwrap().push("app dropped");
+            },
+            Arc::clone(&order),
+        );
+        threads.quit_within(Duration::from_secs(10));
+        assert_eq!(*order.lock().unwrap(), ["app dropped", "render ended"]);
+
+        let (release, held) = mpsc::channel::<()>();
+        let mut threads = closing_threads(
+            move |rx| {
+                quits(rx);
+                held.recv().ok();
+            },
+            Arc::default(),
+        );
+        let asked = Instant::now();
+        threads.quit_within(Duration::from_millis(50));
+        let took = asked.elapsed();
+        assert!(
+            took >= Duration::from_millis(50) && took < Duration::from_secs(5),
+            "{took:?}"
+        );
+        release.send(()).unwrap();
+    }
+
+    #[test]
+    fn an_exit_observer_is_told_once() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let told = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&told);
+        let observer = crate::ExitObserver::new(move || {
+            count.fetch_add(1, Ordering::Relaxed);
+        });
+        let clone = observer.clone();
+        assert!(std::thread::spawn(move || clone.tell()).join().unwrap() && observer.tell());
+        assert_eq!(told.load(Ordering::Relaxed), 1, "its clones share the one call");
+        let observer = crate::ExitObserver::new(|| panic!("the app's own exit failed"));
+        assert!(!observer.tell(), "a panic is caught");
+        assert!(observer.tell(), "and it is not called again");
     }
 
     #[test]

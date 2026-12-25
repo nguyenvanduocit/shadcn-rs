@@ -48,16 +48,13 @@ no longer clones its content String; the shadcn-rs-0c handoff is void.
     rather than a new page id, and count the gaps in `dropped.views`. The pool also shows its latest number at close,
     or visits lost at the end stay unseen.
 
-- **Telemetry, the end of a run is lost when the process exits without dropping `Telemetry`:** the open window (frame
-  records, presents, profile, drop counts: at most 10 s of the session, plus frames held for a present) and what RUM
-  and app events queued since the last send (at most the 5 s interval) are only in memory until then.
-  - `gui::run` ends in `std::process::exit` (`crates/gui/src/window.rs:2158`, `run_field`), as
-    `crates/gui-telemetry/src/lib.rs:267` says.
-  - macOS, Cmd+Q and the app menu's Quit, `run_until_closed` included: winit 0.30.13's default menu sends AppKit's
-    `terminate:` (`platform_impl/macos/menu.rs:71`), which exits the process after `applicationWillTerminate`
-    (`app_state.rs:166`), so the event loop never returns and nothing after `run_until_closed` runs. gui handles no
-    `LoopExiting`. Read from the code (2026-12-25), not run.
-  - A place to stop the threads and drop telemetry before that exit is the thing to design.
+- **Telemetry, ends of a run that save nothing:** what is not in the spool yet (at most the open 10 s window and 5 s of
+  RUM and app events) is lost there. From the code (2026-12-25), not run.
+  - iOS, an app killed while in the background: winit sends `LoopExiting` on `applicationWillTerminate`, which a
+    suspended app may never get (winit 0.30.13 `platform/ios.rs:62-68`). Entering the background arrives as
+    `WindowEvent::Occluded(true)` (`crates/gui/src/window.rs`, `window_event`). The step: close the open window and
+    spool it there, the worker kept running. How much time iOS gives in the background is unchecked.
+  - SIGTERM (`kill`, a logout) in an app without its own handler for it: the signal ends the process at once.
 - **Telemetry, lost visits, runs still open (needs a quiet machine on mains power):** the ledger fix is proved by its
   write count (`a_send_of_many_events_writes_the_days_ledger_once_per_group`), not by timing. Not run: 5 window-boundary
   runs before and 5 after it, the same visits in a release build (an earlier count of 1,835 of 2,001 is unexplained),

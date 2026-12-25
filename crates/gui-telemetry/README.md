@@ -6,7 +6,7 @@ Telemetry for gui apps, on by default (D281). An app that runs through `shadcn::
 shadcn::run(gui::field::app!(), "My app", |_events| setup(), gui::RunOptions::default());
 ```
 
-An app that manages telemetry itself keeps it until the window closes. Direct callers of `gui::run` must use its returning variant so telemetry can finish:
+An app that manages telemetry itself attaches it to the window's options and keeps it until the window closes:
 
 ```rust
 use gui_telemetry::{Config, Telemetry};
@@ -17,6 +17,14 @@ let result = gui::run_until_closed("My app", setup, options);
 drop(telemetry);
 result?;
 ```
+
+Where the process ends without giving control back to the app (⌘Q and the app menu's Quit on macOS, `gui::run`), nothing
+is dropped, so `attach` has telemetry save what it holds just before; the app needs no code for it. It uses
+`RunOptions::on_exit`: an observer the app sets before `attach` is called first, one set after `attach` replaces
+telemetry's.
+
+That save, and dropping `Telemetry`, wait at most 1 s for the writes and never for the network. They return as soon as
+the writes are done; what is not in the spool after 1 s (a stalled disk) is lost if the process ends.
 
 `Config::for_app` keeps the field reports and the spool in the app's per-user data folder; `Config::new` takes another
 folder.

@@ -49,7 +49,7 @@ mod worker;
 use std::hash::{BuildHasher, Hasher};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{self, SyncSender};
+use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::sync::{Arc, OnceLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -262,10 +262,57 @@ impl Running {
     }
 }
 
-/// A handle on the telemetry owner. Dropping it persists the final data and joins the owner after its bounded ACK wait.
+/// How long a stop waits for the worker: a worst case for a disk that stalls. A stop returns as soon as the worker is
+/// done, normally once its last writes are.
+const STOP: Duration = Duration::from_secs(1);
+
+/// The worker, and its one stop: the process's end ([`gui::RunOptions::on_exit`]) and the drop of [`Telemetry`] both ask
+/// for it, from any thread. Each waits until the worker is done, so none lets the process end while it still writes.
+struct Stop {
+    running: Arc<Running>,
+    worker: JoinHandle<()>,
+    /// When the wait ends, set by the first to ask.
+    deadline: OnceLock<Instant>,
+}
+
+impl std::fmt::Debug for Stop {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Stop")
+    }
+}
+
+impl Stop {
+    /// Ask the worker to save what it holds and end, and wait for that until `limit` after the first call: whether it
+    /// ended. What it has not spooled by then is lost if the process ends.
+    fn wait(&self, limit: Duration) -> bool {
+        let deadline = *self.deadline.get_or_init(|| {
+            let now = Instant::now();
+            now.checked_add(limit).unwrap_or(now)
+        });
+        let mut asked = false;
+        while !self.worker.is_finished() {
+            if !asked {
+                // X1: woken first, so a worker waiting on the pool drains a queue inputs filled; the stop is tried
+                // until the queue has room; and woken again, so a worker that went back to waiting sees it.
+                self.running.wake();
+                asked = !matches!(self.running.tx.try_send(Message::Stop), Err(TrySendError::Full(_)));
+                self.running.wake();
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            std::thread::sleep(left.min(Duration::from_millis(1)));
+        }
+        true
+    }
+}
+
+/// A handle on the telemetry owner. Dropping it saves the final data and waits for the owner to end, at most 1 s: what
+/// is not in the spool by then is lost if the process ends.
 ///
-/// `gui::run` ends the process when the window closes, so nothing is dropped then: what was spooled goes out on the
-/// next run, incidents included, while the last window, still open, is lost (at most its 10 s).
+/// Where the process ends without giving control back to the app (⌘Q, `gui::run`), nothing is dropped: a window run
+/// with [`Telemetry::attach`]'s options does the same just before.
 #[derive(Debug)]
 pub struct Telemetry {
     state: State,
@@ -274,7 +321,7 @@ pub struct Telemetry {
     app: gui::field::App,
     running: Option<Arc<Running>>,
     record_input: bool,
-    worker: Option<JoinHandle<()>>,
+    stop: Option<Arc<Stop>>,
 }
 
 impl Telemetry {
@@ -307,7 +354,7 @@ impl Telemetry {
             app: config.app,
             running: None,
             record_input: config.record_input,
-            worker: None,
+            stop: None,
         };
         if state != State::Active {
             return this;
@@ -342,8 +389,12 @@ impl Telemetry {
                 worker.run(&rx, owner);
             }) {
             Ok(handle) => {
+                this.stop = Some(Arc::new(Stop {
+                    running: Arc::clone(&running),
+                    worker: handle,
+                    deadline: OnceLock::new(),
+                }));
                 this.running = Some(running);
-                this.worker = Some(handle);
             }
             Err(_) => this.state = State::Failed,
         }
@@ -353,7 +404,9 @@ impl Telemetry {
     /// `options` wired to this telemetry: the field recorder turned on (in this telemetry's directory, unless the app
     /// already chose one or `GUI_FIELD` names one), the window's frame records sent to telemetry's pool
     /// ([`gui::RunOptions::profile`], unless the app gave its own), and, when input is recorded, its inputs observed
-    /// (an input observer the app set is still called). Returned unchanged when telemetry is not active.
+    /// (an input observer the app set is still called). Before a quit or `gui::run` ends the process, telemetry saves
+    /// what it holds ([`gui::RunOptions::on_exit`]), after an exit observer the app set before this; one set after
+    /// this replaces telemetry's. Returned unchanged when telemetry is not active.
     ///
     /// Nothing is added to a frame on the UI thread but the engine's write into the pool: no observer, no lock, no
     /// allocation (D300).
@@ -388,6 +441,16 @@ impl Telemetry {
                     app_alive.store(false, std::sync::atomic::Ordering::Relaxed);
                 }
                 running.send(Message::Input(gui::clock::nanos(Instant::now()), profiled, seen));
+            }));
+        }
+        if let Some(stop) = self.stop.clone() {
+            let app_observer = options.on_exit.take();
+            options.on_exit = Some(gui::ExitObserver::new(move || {
+                // The app's first: what it queues as it ends is saved too.
+                if let Some(observer) = &app_observer {
+                    observer.tell();
+                }
+                stop.wait(STOP);
             }));
         }
         options
@@ -480,15 +543,8 @@ impl Events {
 
 impl Drop for Telemetry {
     fn drop(&mut self) {
-        if let Some(running) = self.running.take() {
-            // X1: woken first, so a worker waiting on the pool drains a queue inputs filled; then the stop, blocking
-            // (it must not be lost to a full queue), and woken again, so a worker that went back to waiting sees it.
-            running.wake();
-            drop(running.tx.send(Message::Stop));
-            running.wake();
-        }
-        if let Some(worker) = self.worker.take() {
-            drop(worker.join());
+        if let Some(stop) = &self.stop {
+            stop.wait(STOP);
         }
     }
 }
@@ -665,6 +721,76 @@ mod tests {
         );
         events.event("closed", &[]);
         assert_eq!(running.counters.take_count("messages"), 1);
+    }
+
+    /// A worker stand-in that ends `work` after it takes its stop; `queue` messages fit its queue.
+    fn stopping(
+        queue: usize,
+        work: impl FnOnce(super::mpsc::Receiver<super::Message>) + Send + 'static,
+    ) -> super::Arc<super::Stop> {
+        let (tx, rx) = super::mpsc::sync_channel(queue);
+        super::Arc::new(super::Stop {
+            running: super::Arc::new(super::Running {
+                tx,
+                counters: Default::default(),
+                wakes: Default::default(),
+                waker: Default::default(),
+            }),
+            worker: std::thread::spawn(move || work(rx)),
+            deadline: Default::default(),
+        })
+    }
+
+    /// Two threads that stop at once (a SIGTERM and a quit): neither returns while the worker still writes.
+    #[test]
+    fn every_stop_waits_for_the_worker_to_finish() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::time::Duration;
+
+        let written = Arc::new(AtomicBool::new(false));
+        let writes = Arc::clone(&written);
+        let (began, writing) = std::sync::mpsc::channel();
+        let stop = stopping(4, move |rx| {
+            while !matches!(rx.recv(), Ok(super::Message::Stop) | Err(_)) {}
+            began.send(()).unwrap();
+            std::thread::sleep(Duration::from_millis(100));
+            writes.store(true, Ordering::Release);
+        });
+        let first = {
+            let (stop, written) = (Arc::clone(&stop), Arc::clone(&written));
+            std::thread::spawn(move || stop.wait(Duration::from_secs(5)) && written.load(Ordering::Acquire))
+        };
+        writing.recv().unwrap();
+        assert!(!written.load(Ordering::Acquire), "the first stop is still waiting");
+        assert!(stop.wait(Duration::from_secs(5)), "the second waits it out");
+        assert!(written.load(Ordering::Acquire), "the second returned after the write");
+        assert!(first.join().unwrap(), "so did the first");
+        assert!(stop.wait(Duration::ZERO), "a stop after it finds the worker ended");
+    }
+
+    /// A worker held up, its queue full: the stop ends at its limit, and a second one shares that limit.
+    #[test]
+    fn a_stop_ends_at_its_limit_when_the_worker_is_stuck() {
+        use std::time::{Duration, Instant};
+
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let stop = stopping(1, move |rx| {
+            held.recv().ok();
+            drop(rx);
+        });
+        stop.running.tx.try_send(super::Message::Answered).unwrap();
+        let limit = Duration::from_millis(50);
+        let asked = Instant::now();
+        assert!(!stop.wait(limit));
+        assert!(asked.elapsed() >= limit);
+        let again = Instant::now();
+        assert!(!stop.wait(Duration::from_secs(5)));
+        assert!(
+            again.elapsed() < Duration::from_secs(1),
+            "the second has the first's deadline"
+        );
+        release.send(()).unwrap();
     }
 
     #[test]

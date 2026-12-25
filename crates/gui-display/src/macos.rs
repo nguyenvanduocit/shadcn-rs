@@ -1310,6 +1310,38 @@ impl ResizeWindow {
         true
     }
 
+    /// Post ⌘Q's key down to AppKit's queue, which takes it as the
+    /// keyboard's: to the key window, then the main menu.
+    pub fn command_q(&self) -> bool {
+        let key = ns_string!("q");
+        let Some(event) = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
+            NSEventType::KeyDown, objc2_foundation::NSPoint::new(0.0, 0.0), NSEventModifierFlags::Command,
+            NSProcessInfo::processInfo().systemUptime(), self.number, None, key, key, false, 12,
+        ) else { return false };
+        post_app_event(self.app, &event);
+        true
+    }
+
+    /// Choose Quit in the app menu, on the main thread's next turn: the
+    /// item whose key is ⌘Q does its action, as a click on it does.
+    pub fn choose_quit(&self) {
+        on_main_queue(|| {
+            let quit = || {
+                let app = NSApplication::sharedApplication(MainThreadMarker::new()?);
+                let menu = app.mainMenu()?.itemAtIndex(0)?.submenu()?;
+                let index = menu
+                    .itemArray()
+                    .iter()
+                    .position(|item| item.keyEquivalent().to_string() == "q")?;
+                menu.performActionForItemAtIndex(isize::try_from(index).ok()?);
+                Some(())
+            };
+            if quit().is_none() {
+                eprintln!("the app menu has no Quit");
+            }
+        });
+    }
+
     /// Post a left mouse event at `(x, y)` (Quartz desktop points) at the
     /// HID tap: the window server takes it as the real pointer's (it moves
     /// the cursor, and a window drag follows it), which needs the process

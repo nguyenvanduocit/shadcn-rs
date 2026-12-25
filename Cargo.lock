@@ -3518,6 +3518,7 @@ dependencies = [
  "irosashi",
  "jiff",
  "mimalloc",
+ "miniz_oxide 0.9.1",
  "primitives",
  "pulldown-cmark",
  "serde_json",
