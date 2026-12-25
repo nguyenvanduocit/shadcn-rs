@@ -231,12 +231,21 @@ pub(crate) fn with_carry(window: &str, carry: &str) -> Option<String> {
     (line.len() < crate::volume::HARD_STOP).then_some(line)
 }
 
-/// Copy borrowed attributes into one allocation on the calling thread. The
-/// worker builds the JSON map, preserving event time across queue delays.
+/// What an app event or log carries besides its name.
+enum Attributes {
+    /// Text pairs, copied into one allocation on the calling thread; the worker builds the JSON map.
+    Text(Vec<u8>),
+    /// Values of the caller's own.
+    Values(Map<String, Value>),
+}
+
+/// An app's event ([`crate::Events::event`]) or log ([`crate::Events::log`]), dated when it was queued.
 pub(crate) struct AppEvent {
-    name: &'static str,
+    kind: &'static str,
+    status: &'static str,
+    message: std::borrow::Cow<'static, str>,
     date: u64,
-    attributes: Vec<u8>,
+    attributes: Attributes,
     // A queued event can still be discarded if the receiver ends after Stop.
     pending: Option<Arc<Counters>>,
 }
@@ -254,26 +263,52 @@ impl AppEvent {
             }
         }
         Self {
-            name,
+            kind: "event",
+            status: "info",
+            message: name.into(),
             date: epoch_millis(),
-            attributes: bytes,
+            attributes: Attributes::Text(bytes),
+            pending: Some(Arc::clone(counters)),
+        }
+    }
+
+    pub(crate) fn with_values(
+        status: &'static str,
+        message: String,
+        values: Map<String, Value>,
+        counters: &Arc<Counters>,
+    ) -> Self {
+        Self {
+            kind: "log",
+            status,
+            message: message.into(),
+            date: epoch_millis(),
+            attributes: Attributes::Values(values),
             pending: Some(Arc::clone(counters)),
         }
     }
 
     fn log(mut self) -> Option<Map<String, Value>> {
-        let mut log = base("event", self.name);
+        let mut log = base(self.kind, &self.message);
+        log.insert("status".to_owned(), self.status.into());
         log.insert("date".to_owned(), self.date.into());
-        let mut at = 0usize;
-        while at < self.attributes.len() {
-            let mut field = || {
-                let len = usize::try_from(encode::get_varint(&self.attributes, &mut at)?).ok()?;
-                let end = at.checked_add(len)?;
-                let text = std::str::from_utf8(self.attributes.get(at..end)?).ok()?;
-                at = end;
-                Some(text)
-            };
-            log.insert(format!("app.{}", field()?), field()?.into());
+        match std::mem::replace(&mut self.attributes, Attributes::Values(Map::new())) {
+            Attributes::Values(values) => {
+                log.extend(values.into_iter().map(|(key, value)| (format!("app.{key}"), value)));
+            }
+            Attributes::Text(bytes) => {
+                let mut at = 0usize;
+                while at < bytes.len() {
+                    let mut field = || {
+                        let len = usize::try_from(encode::get_varint(&bytes, &mut at)?).ok()?;
+                        let end = at.checked_add(len)?;
+                        let text = std::str::from_utf8(bytes.get(at..end)?).ok()?;
+                        at = end;
+                        Some(text)
+                    };
+                    log.insert(format!("app.{}", field()?), field()?.into());
+                }
+            }
         }
         self.pending.take();
         Some(log)

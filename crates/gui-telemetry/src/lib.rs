@@ -419,6 +419,28 @@ impl Telemetry {
     }
 }
 
+/// How grave an app's log is ([`Events::log`]): Datadog's `status`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Severity {
+    /// Something that happened, or a measurement.
+    Info,
+    /// Something went wrong and the app went on.
+    Warn,
+    /// Something the app was asked to do failed.
+    Error,
+}
+
+impl Severity {
+    const fn status(self) -> &'static str {
+        match self {
+            Self::Info => "info",
+            Self::Warn => "warn",
+            Self::Error => "error",
+        }
+    }
+}
+
 /// App events for one session. An inactive session gives an empty handle.
 #[derive(Clone, Debug)]
 pub struct Events(Option<Arc<Running>>);
@@ -429,10 +451,29 @@ impl Events {
     /// Do not include text a user typed.
     pub fn event(&self, name: &'static str, attributes: &[(&'static str, &str)]) {
         if let Some(running) = &self.0 {
-            let event = worker::AppEvent::new(name, attributes, &running.counters);
-            if running.tx.try_send(Message::Event(event)).is_ok() {
-                running.wake();
-            }
+            Self::queue(running, worker::AppEvent::new(name, attributes, &running.counters));
+        }
+    }
+
+    /// Queue a log of the app's own without waiting, for a measurement or a line of the app's log: `kind` is `log`,
+    /// `status` is `severity`, and each value appears under `app.<key>` with its JSON type, so a number can be
+    /// averaged and graphed. Spooled, capped and counted when dropped like [`Self::event`].
+    /// Do not include text a user typed.
+    pub fn log(
+        &self,
+        severity: Severity,
+        message: impl Into<String>,
+        values: serde_json::Map<String, serde_json::Value>,
+    ) {
+        if let Some(running) = &self.0 {
+            let log = worker::AppEvent::with_values(severity.status(), message.into(), values, &running.counters);
+            Self::queue(running, log);
+        }
+    }
+
+    fn queue(running: &Running, event: worker::AppEvent) {
+        if running.tx.try_send(Message::Event(event)).is_ok() {
+            running.wake();
         }
     }
 }

@@ -91,6 +91,9 @@ Every log carries: `ddsource` (`gui`), `service` (app name), `version`, `commit`
   A gesture that ends without a present carries its window and first input sequence.
 - `event` carries attributes passed to `Events::event` under `app.<key>`. Setup receives this handle from
   `shadcn::run` or `shadcn::run_with`. An app that owns its telemetry obtains it from `Telemetry::events()`.
+- `log` is what an app passes to `Events::log`: a line of its own log or a measurement. `status` is the severity it
+  gave (`info`, `warn`, `error`), and the attributes keep their JSON types under `app.<key>`, so numbers can be graphed.
+  A program with no window, such as a daemon, can use `Telemetry` for these alone: it needs no `attach`.
 - RUM (a separate Datadog product, billed apart): one session per run, one view per page visit, frames whose UI
   and render time reach 50 ms as long tasks, incidents as errors, and input (below). The view uses the page name
   and URL `app://<service>/<page>`. The RUM session ID equals the log session ID. Every RUM event carries its
