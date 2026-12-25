@@ -195,6 +195,51 @@ gui_api! {
         pub generation: u64,
         /// Primitives in drawing order within the chunk.
         pub items: Vec<Item>,
+        /// The item the compositor slides, if one.
+        pub(crate) sliding: Option<Sliding>,
+    }
+}
+
+/// A background the compositor moves (a shimmer): its item is recorded with
+/// its gradient where it starts, over the whole box, and drawn
+/// [`EffectNode::slide`] of `room` further right, in its tile alone.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Sliding {
+    /// Its place in [`Display::items`].
+    pub item: usize,
+    /// The background's tile where it starts.
+    pub tile: Bounds,
+    /// How far right of there position 1 is, in logical pixels: below zero
+    /// for a tile wider than its box.
+    pub room: f32,
+}
+
+impl Sliding {
+    /// Its item with the gradient `along` its room, for a draw that reads
+    /// no effect's [`EffectNode::slide`].
+    pub(crate) fn moved(&self, item: &Item, along: f32) -> Item {
+        let Item::Gradient {
+            bounds,
+            radius,
+            gradient,
+        } = item
+        else {
+            return item.clone();
+        };
+        let x = self.room * along;
+        let gradient = match gradient {
+            Gradient::Linear { start, end, stops } => Gradient::Linear {
+                start: (start.0 + x, start.1),
+                end: (end.0 + x, end.1),
+                stops: std::sync::Arc::clone(stops),
+            },
+            solid @ Gradient::Solid(_) => solid.clone(),
+        };
+        Item::Gradient {
+            bounds: bounds.intersect(&self.tile.translated(x, 0.0)),
+            radius: *radius,
+            gradient,
+        }
     }
 }
 
@@ -209,12 +254,14 @@ impl Display {
             generation: crate::engine::unique_id(&GENERATIONS),
             site: crate::profile::site::Site::ROOT,
             items,
+            sliding: None,
         }
     }
 
     /// Empty, under a generation of its own, for a recording made now.
     pub fn renew(&mut self) {
         self.items.clear();
+        self.sliding = None;
         self.site = crate::profile::site::Site::ROOT;
         self.generation = crate::engine::unique_id(&GENERATIONS);
     }
@@ -528,6 +575,9 @@ gui_api! {
         /// A gradient whose alpha scales the filtered group's alpha (window,
         /// logical).
         pub mask: Option<Gradient>,
+        /// How far along its room the background of the group's own box is
+        /// ([`Sliding`]).
+        pub slide: f32,
         /// The transform node its subtree paints under: its own when it moves
         /// or scales or turns, else the one it inherits.
         pub transform: u32,
@@ -560,6 +610,7 @@ impl Default for EffectNode {
             filters: crate::style::Filters::new(),
             blur_motion: false,
             mask: None,
+            slide: 0.0,
             transform: 0,
             transformed: false,
             region: None,

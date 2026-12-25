@@ -451,7 +451,7 @@ impl RecipientGeometry {
 
 gui_api! {
     internal
-    /// A node whose opacity and transform the compositor moves.
+    /// A node whose opacity, transform and background the compositor moves.
     #[derive(Clone, Debug, PartialEq)]
     pub struct MovingNode {
         /// Published identity of the node in the committed tree.

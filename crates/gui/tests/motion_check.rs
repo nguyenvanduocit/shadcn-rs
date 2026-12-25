@@ -716,3 +716,83 @@ fn compositing_and_rest_check_each_channel_with_two_levels_of_tolerance() {
     let rest = check.frame(16, &shown, &shown, Some(&image(8, 19)), None);
     assert!(rest.expect_err("rest drift").contains("rest-cold"));
 }
+
+/// Boxes, text and a turned box whose background is at `at`, or slides from
+/// there to -0.4 in a second, over and over. A tile is narrower or wider
+/// than its box, whose corners do not fit in it.
+#[cfg(debug_assertions)]
+fn backgrounds(at: f32, plays: bool) -> gui::Scenario {
+    use gui::motion::{Keyframe, Pose};
+    use gui::prelude::*;
+    use gui::style::{BackgroundClip, BackgroundImage, Calc, LinearGradient, Stop, StopColor};
+    let image = move |width| {
+        let stop = |color, at| Stop {
+            color: StopColor::Color(color),
+            at: Calc::fraction(at),
+        };
+        let stops = [stop(gui::Color::BLACK, 0.0), stop(gui::Color::hex(0x00ff_0000), 1.0)];
+        let mut image = BackgroundImage::new(LinearGradient::new(70.0, stops.into()))
+            .size([Calc::fraction(width), Calc::fraction(0.7)]);
+        image.position[0] = Calc::fraction(at);
+        image
+    };
+    let slide = move || {
+        let to = Pose::default().background_x(Some(-0.4));
+        plays.then(|| gui::Animation::new(vec![Keyframe::new(1.0, to)], 1.0, gui::Easing::Linear).infinite())
+    };
+    let bar = move |width| {
+        let bar = gui::div()
+            .width(60.5)
+            .height(14.0)
+            .radius(7.0)
+            .background_image(image(width));
+        match slide() {
+            Some(a) => bar.animation(a),
+            None => bar,
+        }
+    };
+    let mut s = gui::Scenario::measuring(
+        move || {
+            let word = gui::text("Sliding")
+                .background_image(image(2.5))
+                .background_clip(BackgroundClip::Text);
+            let word = match slide() {
+                Some(a) => word.animation(a),
+                None => word,
+            };
+            gui::div()
+                .background(gui::Color::WHITE)
+                .padding(9.25)
+                .child(bar(0.4))
+                .child(bar(2.5))
+                .child(word)
+                .child(gui::div().margin_top(20.0).child(bar(0.4).rotate(20.0)))
+        },
+        90,
+        110,
+        1.0,
+    )
+    .expect("window");
+    s.play_motion();
+    s.settle().expect("first frame");
+    s
+}
+
+/// A background the render thread slides looks as one painted where it is.
+#[cfg(debug_assertions)]
+#[test]
+fn a_sliding_background_looks_as_a_still_one() {
+    let mut s = backgrounds(1.0, true);
+    let start = gui::clock::current_nanos();
+    let mut check = MotionCheck::new("background", "slide", 17);
+    for ms in [0_u16, 125, 500, 875] {
+        let at = start.saturating_add(u64::from(ms).saturating_mul(1_000_000));
+        s.check_motion_tick(&mut check, at).expect("slide");
+        let slid = s.shot(false).expect("sliding");
+        let still = backgrounds(1.0 - 1.4 * f32::from(ms) / 1000.0, false)
+            .shot(false)
+            .expect("still");
+        let off = slid.data().iter().zip(still.data()).map(|(a, b)| a.abs_diff(*b)).max();
+        assert!(off <= Some(2), "at {ms} ms a channel is {off:?} off");
+    }
+}

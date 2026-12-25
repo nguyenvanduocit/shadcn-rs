@@ -116,12 +116,12 @@ pub mod scene {
         Renderer, Scene, State, TransformNode,
     };
 
-    pub(crate) use crate::scene_types::Marks;
     #[cfg(not(any(test, feature = "testing")))]
     pub(crate) use crate::scene_types::{
         Changed, Chunk, Clip, ClipNode, Depends, Display, EffectNode, GroupTransform, Groups, LayerStage, Properties,
         Renderer, Scene, State, TransformNode,
     };
+    pub(crate) use crate::scene_types::{Marks, Sliding};
 }
 pub mod scroll;
 pub mod shape;

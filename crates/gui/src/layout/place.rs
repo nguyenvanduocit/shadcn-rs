@@ -1052,6 +1052,7 @@ impl LayoutTree {
             space_content,
             offset,
             translating: ex.translating,
+            slides: ex.curves.as_ref().is_some_and(|curves| curves.slides()),
             moving: ex.curves.as_ref().map(|curves| Moving {
                 curves: std::sync::Arc::clone(curves),
                 transform: ex.style.transform,

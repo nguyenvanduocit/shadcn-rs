@@ -54,6 +54,7 @@ pub(super) const RECORDS: &[Const] = &[
     ("F_RADII", Value::U32(record::F_RADII)),
     ("F_INNER", Value::U32(record::F_INNER)),
     ("F_CURVE", Value::U32(record::F_CURVE)),
+    ("F_SLIDES", Value::U32(record::F_SLIDES)),
     ("HEAD_KIND_MASK", Value::U32(record::HEAD_KIND_MASK)),
     ("ARG_LOW_SHIFT", Value::U32(record::ARG_LOW_SHIFT)),
     ("ARG_HIGH_SHIFT", Value::U32(record::ARG_HIGH_SHIFT)),

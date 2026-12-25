@@ -255,6 +255,11 @@ pub(crate) fn declared(c: &Curves, transform: Transform, now: u64) -> Moment {
             rotate: property(c.own.rotate, c.rotate.as_ref(), p, now, |v| v.rotate),
             ..transform
         },
+        slide: c
+            .own
+            .background_x
+            .filter(|_| c.slides())
+            .map(|own| property(own, None, p, now, |v| v.background_x)),
     }
 }
 

@@ -4,13 +4,15 @@
 //! the same on every machine.
 //!
 //! A new kind of container, or a new way to change one node, is a line in
-//! [`HOLDERS`] or [`EDITS`].
+//! [`HOLDERS`] or [`EDITS`]. And what plays on its own costs the UI thread
+//! nothing (D521): a new property to animate is a line in [`loops`].
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use gui::motion::{Extent, Keyframe, Pose};
 use gui::prelude::*;
-use gui::style::Filter;
-use gui::{Animation, Color, Element, Icon, Scenario, ScrollFade, Signal, div, icon, text, text_bound};
+use gui::style::{BackgroundImage, Calc, Filter, LinearGradient, Stop, StopColor};
+use gui::{Animation, Color, Element, Icon, RunOptions, Scenario, ScrollFade, Signal, div, icon, text, text_bound};
 
 /// A container of the content it is given.
 type Holder = fn(Element) -> Element;
@@ -89,13 +91,33 @@ fn faded(c: Element) -> gui::Div {
 
 /// The small things that change in it, and whether the engine plays the
 /// change by itself (a spinner) rather than a signal making it.
-const EDITS: [(&str, bool); 5] = [
+const EDITS: [(&str, bool); 6] = [
     ("a colour", false),
     ("a word", false),
     ("an opacity", false),
     ("a last row growing", false),
     ("a spinner", true),
+    ("a sliding background", true),
 ];
+
+/// Every property an animation moves, a pose of it, and whether each step
+/// of it needs a frame of the UI thread. The render thread plays a loop
+/// that does not, so the UI thread sleeps while it turns.
+fn loops() -> [(&'static str, bool, Pose); 9] {
+    let rest = Pose::default();
+    [
+        ("opacity", false, rest.opacity(Some(0.2))),
+        ("blur", false, rest.blur(Some(3.0))),
+        ("translate_x", false, rest.translate_x(Some(Calc::px(9.0)))),
+        ("translate_y", false, rest.translate_y(Some(Calc::px(9.0)))),
+        ("toward_anchor", false, rest.toward_anchor(Some(9.0))),
+        ("scale", false, rest.scale(Some(0.5))),
+        ("rotate", false, rest.rotate(Some(90.0))),
+        // What is around it lays out again.
+        ("height", true, rest.height(Some(Extent::Px(9.0)))),
+        ("background_x", false, rest.background_x(Some(1.0))),
+    ]
+}
 
 /// `rows` rows of 10 px, with what `edit` changes in the third (or the last).
 fn content(edit: usize, rows: usize, on: Signal<bool>) -> Element {
@@ -117,9 +139,12 @@ fn content(edit: usize, rows: usize, on: Signal<bool>) -> Element {
                 .opacity(move || if on.get() { 1.0 } else { 0.5 })
                 .into_element(),
             3 => b.into_element(),
-            _ => icon(Icon::LoaderCircle)
+            4 => icon(Icon::LoaderCircle)
                 .size(10.0)
                 .animation(Animation::spin())
+                .into_element(),
+            _ => sliding(b)
+                .animation(looping(Pose::default().background_x(Some(1.0))))
                 .into_element(),
         }
     };
@@ -139,6 +164,24 @@ fn content(edit: usize, rows: usize, on: Signal<bool>) -> Element {
             if i == 2 { row.child(small()) } else { row }
         }))
         .into_element()
+}
+
+/// `b` with a gradient half as wide as it is, at its left.
+fn sliding(b: gui::Div) -> gui::Div {
+    let stop = |color, at| Stop {
+        color: StopColor::Color(color),
+        at: Calc::fraction(at),
+    };
+    let image = BackgroundImage::new(LinearGradient::new(
+        90.0,
+        [stop(Color::BLACK, 0.0), stop(Color::WHITE, 1.0)].into(),
+    ));
+    b.background_image(image.size([Calc::fraction(0.5), Calc::fraction(1.0)]))
+}
+
+/// From a node's own values to `pose`, over and over.
+fn looping(pose: Pose) -> Animation {
+    Animation::new(vec![Keyframe::new(1.0, pose)], 1.0, Easing::Linear).infinite()
 }
 
 /// The work of one frame.
@@ -256,4 +299,66 @@ fn a_growing_row_costs_its_own_size() {
 #[test]
 fn a_spinner_costs_its_own_size() {
     costs_the_same(4);
+}
+
+#[test]
+fn a_sliding_background_costs_its_own_size() {
+    costs_the_same(5);
+}
+
+/// How many of 30 frames in a row the UI thread made, once `pose` loops.
+#[expect(clippy::expect_used, reason = "a window that cannot run is a failed test")]
+fn ui_frames(pose: Pose) -> usize {
+    let w = gui::offscreen(
+        move || {
+            move || {
+                sliding(div().width(40.0).height(20.0))
+                    .animation(looping(pose))
+                    .into_element()
+            }
+        },
+        RunOptions::default(),
+        (100, 100),
+        1.0,
+        Duration::from_millis(16),
+    )
+    .expect("a window");
+    let start = Instant::now();
+    let mut frames = Vec::new();
+    while frames.len() < 40 {
+        assert!(
+            start.elapsed() < Duration::from_secs(20),
+            "it plays: {} frames",
+            frames.len()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+        frames.extend(w.take_frames());
+    }
+    drop(w);
+    // The first ones start it.
+    frames.iter().skip(10).take(30).filter(|f| f.commit.is_some()).count()
+}
+
+/// A loop that wakes the UI thread for each of its frames spends a frame's
+/// build, layout and paint on nothing the app changed.
+#[test]
+fn a_loop_plays_without_the_ui_thread() {
+    let known = loops().map(|(name, ..)| name);
+    let all = format!("{:?}", Pose::default());
+    for name in all.split(['{', ',']).filter_map(|f| Some(f.split_once(':')?.0.trim())) {
+        assert!(known.contains(&name), "`Pose::{name}` is not in `loops`");
+    }
+    let wrong: Vec<String> = std::thread::scope(|s| {
+        loops()
+            .map(|(name, needs, pose)| s.spawn(move || (name, needs, ui_frames(pose))))
+            .into_iter()
+            .filter_map(|t| match t.join() {
+                Ok((name, needs, made)) => {
+                    (needs != (made > 3)).then(|| format!("{name}: the UI thread made {made} of 30 frames"))
+                }
+                Err(_) => Some("a loop did not play".to_owned()),
+            })
+            .collect()
+    });
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

@@ -16,7 +16,7 @@ use super::record::{self, KIND_COLOR, KIND_LCD, KIND_MASK, KIND_MONO};
 use super::words::Span;
 use super::{Extra, GpuRenderer, Page, Texture, image_key, phys, radii, rgba, wants_curves};
 use crate::image::ImageSource;
-use crate::scene::{Chunk, ChunkId, Display, Gradient, Item, PixelRect, Scene};
+use crate::scene::{Chunk, ChunkId, Display, Gradient, Item, PixelRect, Scene, Sliding};
 use crate::text::gamma::MaskGamma;
 use crate::text::{Coverage, Glyphs};
 
@@ -98,9 +98,17 @@ pub(super) struct Encoding {
     pub drawable: bool,
     /// Text-through masks: their region and items.
     pub masks: Vec<(PixelRect, Vec<Item>)>,
+    /// The item that slides, if one.
+    pub sliding: Option<Sliding>,
 }
 
 impl Encoding {
+    /// Item `n`'s tile and room (physical), when it is the one that slides.
+    fn sliding(&self, n: u32, s: f32) -> Option<record::Sliding> {
+        let m = self.sliding.filter(|m| u32::try_from(m.item).is_ok_and(|i| i == n))?;
+        Some((phys(m.tile, s), m.room * s))
+    }
+
     fn record(&mut self, extra: Extra, push: impl FnOnce(&mut Vec<u32>)) {
         let at = u32::try_from(self.words.len()).unwrap_or(u32::MAX);
         push(&mut self.words);
@@ -258,6 +266,7 @@ impl GpuRenderer {
         let slot = old.as_ref().map_or_else(|| self.slots.take(), |k| k.slot);
         let mut enc = Encoding {
             drawable: true,
+            sliding: chunk.display.sliding,
             ..Encoding::default()
         };
         self.encode_items(&chunk.display.items, s, straight, slot, chunk.id, &mut enc, text);
@@ -509,6 +518,7 @@ impl GpuRenderer {
                     let rect = phys(*bounds, s);
                     enc.rect(corners(rect));
                     let (line, stops) = line_and_stops(gradient, s);
+                    let sliding = enc.sliding(n, s);
                     enc.record(Extra::None, |out| {
                         record::Gradient {
                             slot,
@@ -516,6 +526,7 @@ impl GpuRenderer {
                             radii: radii(*radius, *bounds, s),
                             line,
                             stops,
+                            sliding,
                         }
                         .push(out);
                     });
@@ -742,6 +753,7 @@ impl GpuRenderer {
                         region: r,
                         background: background.map(|(b, c)| (rgba(c), phys(b, s))),
                         fill,
+                        sliding: enc.sliding(n, s),
                     };
                     enc.record(Extra::Mask(id, k), |out| through.push(out));
                 }

@@ -103,9 +103,9 @@ if [ "$mode" = "--full" ] || touched gui primitives shadcn || printf '%s\n' "$fi
   cargo test -q --locked -p gui --test component_lints disallowed_types_ || fail=1
 fi
 
-# D519: counts of nodes and pixels, no timing, so it is a rule of every task and not a performance check (D475).
+# D519, D521: counts of nodes, pixels and frames, no timing, so it is a rule of every task and not a performance check (D475).
 if [ "$mode" = "--full" ] || touched gui; then
-  step "a small change costs its own size (D519)"
+  step "a small change costs its own size, a loop no UI frame (D519, D521)"
   cargo test -q --locked -p gui --test small_change || fail=1
 else
   skip "a small change costs its own size" "gui untouched"

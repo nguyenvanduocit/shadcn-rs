@@ -62,6 +62,10 @@ pub(crate) const F_INNER: u32 = 1 << 9;
 /// A solid record's corners curve as CSS's `superellipse(k)`, `k` its last word.
 pub(crate) const F_CURVE: u32 = 1 << 10;
 
+/// A gradient or text-through record's gradient moves: after its stops, its
+/// tile where it starts, then how far position 1 is from there.
+pub(crate) const F_SLIDES: u32 = 1 << 24;
+
 /// `v` as an IEEE half, rounded to nearest, ties to even.
 pub(crate) fn half(v: f32) -> u16 {
     let bits = v.to_bits();
@@ -238,16 +242,33 @@ pub(crate) struct Gradient {
     pub radii: [f32; 4],
     pub line: [f32; 4],
     pub stops: Stops,
+    pub sliding: Option<Sliding>,
+}
+
+/// A gradient's tile where it starts, and how far position 1 is from there.
+pub(crate) type Sliding = ([f32; 4], f32);
+
+fn slides(sliding: Option<Sliding>) -> u32 {
+    sliding.map_or(0, |_| F_SLIDES)
+}
+
+fn push_sliding(out: &mut Vec<u32>, sliding: Option<Sliding>) {
+    if let Some((tile, room)) = sliding {
+        out.extend(f(tile));
+        out.push(room.to_bits());
+    }
 }
 
 impl Gradient {
     pub(crate) fn push(&self, out: &mut Vec<u32>) {
         let n = u32::try_from(self.stops.len().min(255)).unwrap_or(0);
-        out.extend([KIND_GRADIENT | (n << ARG_LOW_SHIFT), self.slot, 0, 0]);
+        let head = KIND_GRADIENT | (n << ARG_LOW_SHIFT) | slides(self.sliding);
+        out.extend([head, self.slot, 0, 0]);
         out.extend(f(self.rect));
         out.extend(f(self.radii));
         out.extend(f(self.line));
         push_stops(out, self.stops.get(..255).unwrap_or(&self.stops));
+        push_sliding(out, self.sliding);
     }
 }
 
@@ -330,6 +351,7 @@ pub(crate) struct TextThrough {
     pub background: Option<([f32; 4], [f32; 4])>,
     /// Where it shows, its line, its stops.
     pub fill: Option<([f32; 4], [f32; 4], Stops)>,
+    pub sliding: Option<Sliding>,
 }
 
 impl TextThrough {
@@ -338,8 +360,10 @@ impl TextThrough {
             .fill
             .as_ref()
             .map_or(0, |f| u32::try_from(f.2.len().min(255)).unwrap_or(0));
-        let flags =
-            self.background.map_or(0, |_| F_RADII) | self.fill.as_ref().map_or(0, |_| F_INNER) | (n << ARG_HIGH_SHIFT);
+        let flags = self.background.map_or(0, |_| F_RADII)
+            | self.fill.as_ref().map_or(0, |_| F_INNER)
+            | (n << ARG_HIGH_SHIFT)
+            | slides(self.sliding);
         let (c, bg) = self.background.unwrap_or(([0.0; 4], [0.0; 4]));
         let [c0, c1] = color(c);
         out.extend([KIND_TEXT_THROUGH | flags, self.slot, c0, c1]);
@@ -349,6 +373,7 @@ impl TextThrough {
         out.extend(f(shown));
         out.extend(f(line));
         push_stops(out, stops.get(..255).unwrap_or(&stops));
+        push_sliding(out, self.sliding);
     }
 }
 

@@ -737,7 +737,10 @@ pub struct FrameNode {
     /// Its translation is moving (a transition or animation): it is in
     /// `offset`, not in `space`.
     pub translating: bool,
-    /// The compositor moves its opacity and transform (ADR-0015).
+    /// The compositor moves its background, which its chunk holds at the
+    /// start of its way.
+    pub(crate) slides: bool,
+    /// The compositor moves its opacity, transform and background (ADR-0015).
     pub moving: Option<Moving>,
     /// The clip within the nearest scroll space, for recording.
     pub(in crate::layout) clip: Option<Bounds>,
@@ -914,6 +917,7 @@ impl FrameNode {
             space_content: self.space_content,
             offset: (0.0, 0.0),
             translating: false,
+            slides: self.slides,
             moving: None,
             clip: None,
             clip_radius: Corners::default(),

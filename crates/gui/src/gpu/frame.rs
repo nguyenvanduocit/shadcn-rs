@@ -203,7 +203,7 @@ impl FrameData {
 
 /// The property tables (`props` in `shaders.wgsl`), kept across frames:
 /// each state slot's transform, clip and effect, each transform's offset,
-/// each clip's rectangle and radii, each effect's folded opacity
+/// each clip's rectangle and radii, each effect's folded opacity and slide
 /// (physical). A frame planned whole writes them whole; a frame planned
 /// from what changed writes the entries that did, and only they go up.
 #[derive(Clone, Default, PartialEq)]
@@ -211,7 +211,7 @@ pub(super) struct Tables {
     slot_states: Vec<[u32; 4]>,
     transforms: Vec<[f32; 2]>,
     clips: Vec<[f32; ENTRY]>,
-    effects: Vec<f32>,
+    effects: Vec<[f32; 2]>,
     /// Where each table started when last laid out whole (vec4s), and the
     /// slots it was laid out for: entries are patched in place while the
     /// shape holds.
@@ -266,8 +266,8 @@ impl Tables {
             words.extend(c.map(f32::to_bits));
         }
         pad(&mut words, bases[3]);
-        for a in &self.effects {
-            words.extend([a.to_bits(), 0, 0, 0]);
+        for [fold, slide] in &self.effects {
+            words.extend([fold.to_bits(), slide.to_bits(), 0, 0]);
         }
         let e = u32::try_from(self.effects.len())
             .unwrap_or(u32::MAX)
@@ -345,13 +345,13 @@ impl Tables {
         self.patch(table, at, &clip.map(f32::to_bits));
     }
 
-    fn set_effect(&mut self, table: &mut Table, id: u32, fold: f32) {
+    fn set_effect(&mut self, table: &mut Table, id: u32, [fold, slide]: [f32; 2]) {
         let Some(e) = usize::try_from(id).ok().and_then(|i| self.effects.get_mut(i)) else {
             return;
         };
-        *e = fold;
+        *e = [fold, slide];
         let at = self.base(3).map(|b| b.saturating_add(id));
-        self.patch(table, at, &[fold.to_bits(), 0, 0, 0]);
+        self.patch(table, at, &[fold.to_bits(), slide.to_bits(), 0, 0]);
     }
 
     /// Every table written from `scene` and `plan` (a frame planned whole),
@@ -367,7 +367,7 @@ impl Tables {
         let s = scene.scale;
         self.transforms = props.transforms.iter().map(|t| transform_entry(t, s)).collect();
         self.clips = tree.entries().collect();
-        self.effects = plan.fx.iter().map(|f| f.fold).collect();
+        self.effects = plan.fx.iter().map(|f| [f.fold, f.slide]).collect();
         for c in &scene.chunks {
             if let Some(k) = kept.get(&c.id) {
                 let Ok(i) = usize::try_from(k.slot) else { continue };
@@ -441,6 +441,8 @@ struct Fx {
     /// The opacity of it and of the effects above it up to the first with
     /// a layer, multiplied into what it holds.
     fold: f32,
+    /// How far along its room its box's background is.
+    slide: f32,
     /// Shows nothing (no opacity, no region).
     skip: bool,
     /// Its own opacity is below one and folded into what it holds.
@@ -453,6 +455,7 @@ impl Default for Fx {
             layered: false,
             has_blur: false,
             fold: 1.0,
+            slide: 0.0,
             skip: false,
             folded: false,
         }
@@ -524,6 +527,17 @@ struct LayerPlan {
     clip: u32,
     /// Its walks' keys, kept while it is ([`ClipTree::key_in`]).
     keys: ClipKeys,
+}
+
+impl Plan {
+    /// What was decided for effect `e`.
+    fn fx_of(&self, e: u32) -> Fx {
+        usize::try_from(e)
+            .ok()
+            .and_then(|e| self.fx.get(e))
+            .copied()
+            .unwrap_or_default()
+    }
 }
 
 /// A frame's decisions, kept across frames: a frame planned from what
@@ -1013,6 +1027,7 @@ impl GpuRenderer {
             layered,
             has_blur,
             fold: 1.0,
+            slide: node.slide,
             skip,
             folded,
         })
@@ -1480,9 +1495,10 @@ impl GpuRenderer {
                     plan.folded.saturating_sub(1)
                 };
             }
-            if next.fold != was.fold {
-                self.tables.set_effect(&mut self.props, e, next.fold);
-                // What it holds draws at another opacity: the chunks drawn
+            if next.fold != was.fold || next.slide != was.slide {
+                self.tables.set_effect(&mut self.props, e, [next.fold, next.slide]);
+                // What it holds draws at another opacity, or its box's
+                // background lies elsewhere: the chunks drawn
                 // under it are signed again (under an effect of its
                 // subtree, they are reached through that one).
                 for &c in plan.by_effect.get(&e).into_iter().flatten() {
@@ -1963,11 +1979,12 @@ impl GpuRenderer {
             }
         }
         let (ox, oy) = offset_of(props, c.state.transform, s);
-        let fold = usize::try_from(c.state.effect)
-            .ok()
-            .and_then(|e| plan.fx.get(e))
-            .map_or(1.0, |f| f.fold);
-        hash_f(&mut h, &[fold]);
+        let fx = plan.fx_of(c.state.effect);
+        hash_f(&mut h, &[fx.fold]);
+        // Its effect's other chunks do not move with it.
+        if self.kept.get(&c.id).is_some_and(|k| k.display.sliding.is_some()) {
+            hash_f(&mut h, &[fx.slide]);
+        }
         match plan.routes.get(i) {
             Some(Route::Matrix { m, .. }) => {
                 let mut g = path::then([1.0, 0.0, 0.0, 1.0, ox, oy], *m);
@@ -3220,10 +3237,7 @@ impl GpuRenderer {
         let Some(c) = scene.chunks.get(i) else { return };
         let Some(k) = self.kept.get(&c.id) else { return };
         let (base, display, slot) = (k.index.map_or(0, |i| i.start), Arc::clone(&k.display), k.slot);
-        let fold = usize::try_from(c.state.effect)
-            .ok()
-            .and_then(|e| plan.fx.get(e))
-            .map_or(1.0, |f| f.fold);
+        let Fx { fold, slide, .. } = plan.fx_of(c.state.effect);
         let off = offset_of(props, c.state.transform, s);
         match plan.routes.get(i).copied().unwrap_or(Route::Skip) {
             Route::Skip => {}
@@ -3268,7 +3282,9 @@ impl GpuRenderer {
                 // Its one chain, across the scales and turns: each clip
                 // tested in its own space.
                 let clip = self.pclip(props, c.state.clip, target);
-                for item in &display.items {
+                for (n, item) in display.items.iter().enumerate() {
+                    let moved = display.sliding.filter(|m| m.item == n).map(|m| m.moved(item, slide));
+                    let item = moved.as_ref().unwrap_or(item);
                     self.matrix_ops(ops, item, s, g, visible, clip, 0, fold, text);
                 }
             }

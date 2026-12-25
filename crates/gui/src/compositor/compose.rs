@@ -303,10 +303,39 @@ pub(super) struct Sources {
     /// A thumb's transform and its offset at the top plus how far it is
     /// along, by its transform: looked up once each (Opus r11 I1).
     thumbs: crate::hash::Map<u32, (f32, f32)>,
-    /// A moving effect's opacity and optional blur.
-    effects: crate::hash::Map<u32, (f32, Option<f32>)>,
+    /// What a moving effect is.
+    effects: crate::hash::Map<u32, Shows>,
     pub(super) moved: Vec<(NodeKey, (f32, f32))>,
     pub(super) turned: Vec<(NodeKey, crate::style::Painted)>,
+}
+
+/// What the compositor makes of an effect: its opacity, and its blur and
+/// its box's background position when they move.
+#[derive(Clone, Copy)]
+struct Shows {
+    opacity: f32,
+    blur: Option<f32>,
+    slide: Option<f32>,
+}
+
+impl Shows {
+    fn of(opacity: f32, moment: &crate::motion::Moment) -> Self {
+        Self {
+            opacity,
+            blur: moment.blur,
+            slide: moment.slide,
+        }
+    }
+
+    fn write(self, effect: &mut crate::scene::EffectNode) {
+        effect.opacity = self.opacity;
+        if let Some(sigma) = self.blur {
+            effect.filters.set_blur(sigma);
+        }
+        if let Some(slide) = self.slide {
+            effect.slide = slide;
+        }
+    }
 }
 
 impl Sources {
@@ -421,7 +450,7 @@ impl Compositor {
             if let Some(e) = m.effect
                 && usize::try_from(e).is_ok_and(|i| i < props.effects.len())
             {
-                src.effects.insert(e, (opacity, moment.blur));
+                src.effects.insert(e, Shows::of(opacity, &moment));
             }
         }
         let ss = &mut self.scroll_shown;
@@ -571,7 +600,12 @@ impl Compositor {
                 // Shown only while it is: at rest it stays as committed (hidden).
                 let shown = self.scrolls.thumb_opacity(s, at);
                 if shown > 0.0 && usize::try_from(t.effect).is_ok_and(|e| e < props.effects.len()) {
-                    src.effects.insert(t.effect, (shown, None));
+                    let shows = Shows {
+                        opacity: shown,
+                        blur: None,
+                        slide: None,
+                    };
+                    src.effects.insert(t.effect, shows);
                 }
             }
         }
@@ -678,12 +712,9 @@ fn displaced_effect(e: &mut crate::scene::EffectNode, d: (f32, f32), k: f32) {
 pub(super) fn whole(scene: &Scene, src: &Sources) -> Properties {
     let mut props = scene.properties.clone();
     let k = scene.scale;
-    for (&e, &(opacity, blur)) in &src.effects {
+    for (&e, shows) in &src.effects {
         if let Some(effect) = usize::try_from(e).ok().and_then(|i| props.effects.get_mut(i)) {
-            effect.opacity = opacity;
-            if let Some(sigma) = blur {
-                effect.filters.set_blur(sigma);
-            }
+            shows.write(effect);
         }
     }
     let total = totals(&props, &src.own);
@@ -811,7 +842,7 @@ pub(crate) fn declared_scene(scene: &Scene, at: u64) -> Scene {
         let moment = crate::motion::declared(&m.moving.curves, m.moving.transform, at);
         let (entry, opacity, _) = super::place_moment(m, moment, scene.scale);
         if let Some(id) = m.effect {
-            sources.effects.insert(id, (opacity, moment.blur));
+            sources.effects.insert(id, Shows::of(opacity, &moment));
         }
         if let Some(id) = m.transform {
             let base = scene.properties.transform(id).offset;
@@ -1283,11 +1314,8 @@ impl Compositor {
                 continue;
             };
             let mut next = base.clone();
-            if let Some(&(opacity, blur)) = src.effects.get(&e) {
-                next.opacity = opacity;
-                if let Some(sigma) = blur {
-                    next.filters.set_blur(sigma);
-                }
+            if let Some(shows) = src.effects.get(&e) {
+                shows.write(&mut next);
             }
             if e != 0 {
                 displaced_effect(&mut next, src.placed(base.transform, total(base.transform, w)), k);

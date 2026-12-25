@@ -81,7 +81,7 @@ pub struct MotionCheck {
     previous: VecDeque<(u64, Pixels, Pixels, bool)>,
     start: Option<(u64, Pixels)>,
     #[cfg(debug_assertions)]
-    samples: crate::hash::Map<crate::compositor::NodeKey, ([f32; 4], [f32; 4])>,
+    samples: crate::hash::Map<crate::compositor::NodeKey, ([f32; 5], [f32; 5])>,
 }
 
 impl MotionCheck {
@@ -133,7 +133,7 @@ impl MotionCheck {
         self.start = Some((at, pixels));
     }
 
-    /// Compare positions and successive changes in opacity, offset and scale.
+    /// Compare positions and successive changes in opacity, offset, scale and slide.
     /// The signed secant of the analytic easing over these exact timestamps
     /// gives a tighter interval than the maximum slope over the entire curve.
     #[cfg(debug_assertions)]
@@ -149,11 +149,17 @@ impl MotionCheck {
                     entry.offset.0,
                     entry.offset.1,
                     entry.matrix.map_or(1.0, |v| v.scale.0),
+                    m.effect.and_then(|id| s.properties.effect(id)).map_or(0.0, |e| e.slide),
                 ]
             };
             let (a, e) = (values(actual), values(expected));
             let previous = self.samples.get(&m.key);
-            for (i, ((a, e), tolerance)) in a.into_iter().zip(e).zip([0.001, 0.004, 0.004, 0.001]).enumerate() {
+            for (i, ((a, e), tolerance)) in a
+                .into_iter()
+                .zip(e)
+                .zip([0.001, 0.004, 0.004, 0.001, 0.001])
+                .enumerate()
+            {
                 if (a - e).abs() > tolerance {
                     return false;
                 }

@@ -662,12 +662,15 @@ impl Animation {
         }
     }
 
-    /// Whether it moves something only a UI frame paints: a height (which
-    /// lays out again) or a background's position.
-    fn paints(&self) -> bool {
-        self.keyframes
-            .iter()
-            .any(|k| k.pose.height.is_some() || k.pose.background_x.is_some())
+    /// Whether it moves something only a UI frame shows: a height, which
+    /// lays out again.
+    fn lays_out(&self) -> bool {
+        self.keyframes.iter().any(|k| k.pose.height.is_some())
+    }
+
+    /// Whether it moves its background's position.
+    fn slides(&self) -> bool {
+        self.keyframes.iter().any(|k| k.pose.background_x.is_some())
     }
 
     fn reads_natural_height(&self) -> bool {
@@ -1247,9 +1250,14 @@ impl Motion {
 
     #[cfg(all(debug_assertions, any(test, feature = "testing")))]
     pub(crate) fn ui_sampled(&self, id: NodeId, at: u64) -> bool {
-        self.nodes
-            .get(&id)
-            .is_some_and(|s| s.runs_paint(at) || (s.busy && s.playing.as_ref().is_some_and(|p| p.animation.paints())))
+        self.nodes.get(&id).is_some_and(|s| {
+            s.runs_paint(at)
+                || (s.busy
+                    && s.curves.is_none()
+                    && s.playing
+                        .as_ref()
+                        .is_some_and(|p| p.animation.lays_out() || p.animation.slides()))
+        })
     }
 
     #[cfg(all(debug_assertions, any(test, feature = "testing")))]
@@ -1402,10 +1410,16 @@ impl Motion {
             }
         }
 
-        // ADR-0015: a node whose opacity and transform alone move is moved by
-        // the compositor at its own frame times; the UI lays it out once more
-        // when it ends. Anything else that moves needs a UI frame each frame.
-        let main = state.runs_paint(now) || playing.as_ref().is_some_and(|p| p.animation.paints());
+        // ADR-0015: a node whose opacity, transform and background position
+        // alone move is moved by the compositor at its own frame times; the
+        // UI lays it out once more when it ends. Anything else that moves
+        // needs a UI frame each frame. A position with pixels or characters
+        // in it is not a fraction the compositor can sample.
+        let main = state.runs_paint(now)
+            || playing.as_ref().is_some_and(|p| {
+                p.animation.lays_out()
+                    || (p.animation.slides() && own.background_x.is_none() && style.effects.background_image.is_some())
+            });
         let transform_space = state.runs_transform(now)
             || playing
                 .as_ref()
@@ -1685,6 +1699,9 @@ crate::engine::engine_local! {
 /// The values the compositor moves: opacity, blur and the transform's parts.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Own {
+    /// Its background's position, when that is a fraction of the room the
+    /// tile moves in alone.
+    background_x: Option<f32>,
     opacity: f32,
     blur: Option<f32>,
     translate: [Calc; 2],
@@ -1709,7 +1726,11 @@ impl Own {
 
     fn of(style: &Style) -> Self {
         let t = style.transform;
+        let position = style.effects.background_image.as_ref().map(|image| image.position);
         Self {
+            background_x: position
+                .filter(|[x, _]| *x == Calc::fraction(x.fraction))
+                .map(|[x, _]| x.fraction),
             opacity: style.opacity,
             blur: style.effects.filters.blur().map(crate::style::blur_sigma),
             translate: t.translate,
@@ -1735,6 +1756,11 @@ impl Own {
 
     /// Set what keyframes `frames` animate at `progress`.
     fn keyframed(&mut self, frames: &[Keyframe], progress: f32, easing: Easing) {
+        if let Some(own) = self.background_x
+            && let Some(v) = keyframed(frames, |k| k.background_x, own, progress, easing)
+        {
+            self.background_x = Some(v);
+        }
         if let Some(v) = keyframed(frames, |k| k.opacity, self.opacity, progress, easing) {
             self.opacity = v;
         }
@@ -1765,8 +1791,8 @@ pub(crate) struct Sampled {
     /// Its translation moves (a transition, an animation or the compositor
     /// sets it apart from its own value): paint applies it as a transform.
     pub translating: bool,
-    /// Only its opacity and transform move, and the compositor moves them
-    /// by these at its own frame times (ADR-0015).
+    /// Only its opacity, transform and background position move, and the
+    /// compositor moves them by these at its own frame times (ADR-0015).
     pub curves: Option<Arc<Curves>>,
     /// Motion keeps a state for the node.
     pub kept: bool,
@@ -1774,8 +1800,8 @@ pub(crate) struct Sampled {
     pub measures: bool,
 }
 
-/// A node's moving opacity and transform as plain data the render thread
-/// samples at each frame's present time (ADR-0015), by the code the layout
+/// A node's moving opacity, transform and background position as plain data
+/// the render thread samples at each frame's present time (ADR-0015), by the code the layout
 /// samples them with: the values with nothing running, the transitions that
 /// run and the animation that plays.
 #[derive(Clone, Debug, PartialEq)]
@@ -1819,11 +1845,20 @@ pub struct Moment {
     pub blur: Option<f32>,
     /// Transform sampled at the same time as the opacity.
     pub transform: crate::style::Transform,
+    /// Background position sampled at the same time, a fraction of the room
+    /// its tile moves in, when an animation moves it.
+    pub slide: Option<f32>,
 }
 
 impl Curves {
     pub(crate) fn blurs(&self) -> bool {
         self.playing.as_ref().is_some_and(|p| p.animation.blurs())
+    }
+
+    /// Whether it moves the node's background, which is then recorded at
+    /// its start and drawn moved ([`crate::scene::Sliding`]).
+    pub(crate) fn slides(&self) -> bool {
+        self.own.background_x.is_some() && self.playing.as_ref().is_some_and(|p| p.animation.slides())
     }
 
     pub(crate) fn track_end(&self) -> Option<u64> {
@@ -1881,6 +1916,7 @@ impl Curves {
         }
         let o = self.own;
         let mut v = Own {
+            background_x: o.background_x,
             opacity: run(self.opacity.as_ref(), o.opacity, now),
             blur: o.blur,
             translate: [
@@ -1904,6 +1940,7 @@ impl Curves {
             opacity: v.opacity,
             blur: v.blur,
             transform: v.transform(transform),
+            slide: v.background_x.filter(|_| self.slides()),
         }
     }
 }

@@ -751,8 +751,13 @@ fn key(id: NodeId, role: Role) -> u64 {
 }
 
 /// Whether the look paints the same, its opacity, transform, mask and
-/// filters aside (properties of the effect and transform trees).
-fn same_look(a: &Look, b: &Look) -> bool {
+/// filters aside (properties of the effect and transform trees), and so its
+/// background's position when it `slides`.
+fn same_look(a: &Look, b: &Look, slides: bool) -> bool {
+    let same_image = match (&a.effects.background_image, &b.effects.background_image) {
+        (Some(a), Some(b)) if slides => a.gradient == b.gradient && a.size == b.size && a.position[1] == b.position[1],
+        (a, b) => a == b,
+    };
     a.background == b.background
         && a.border == b.border
         && a.border_color == b.border_color
@@ -762,7 +767,7 @@ fn same_look(a: &Look, b: &Look) -> bool {
         && a.ring == b.ring
         && a.decoration == b.decoration
         && a.invisible == b.invisible
-        && a.effects.background_image == b.effects.background_image
+        && same_image
         && a.text == b.text
 }
 
@@ -817,6 +822,11 @@ fn bare_in_space(node: &FrameNode) -> FrameNode {
     };
     look.effects.filters.clear();
     look.effects.mask = None;
+    if node.slides
+        && let Some(image) = &mut look.effects.background_image
+    {
+        image.position[0] = crate::style::Calc::default();
+    }
     node.in_space(look)
 }
 
@@ -3403,6 +3413,10 @@ impl Painter {
                     filters: node.look.effects.filters.clone(),
                     blur_motion,
                     mask: effects::mask_gradient(node),
+                    slide: match &node.look.effects.background_image {
+                        Some(image) if node.slides => image.position[0].fraction,
+                        _ => 0.0,
+                    },
                     transform,
                     transformed: matrix.is_some(),
                     region,
@@ -3552,7 +3566,8 @@ impl Painter {
                     false => was.content == node.content && was.text_marks == node.text_marks,
                 }
                 && was.span == node.span
-                && same_look(&was.look, &node.look);
+                && was.slides == node.slides
+                && same_look(&was.look, &node.look, node.slides);
             let needed = if interest.is_some() { band } else { visible };
             let within = match (cull, needed) {
                 (None, _) => true,
@@ -3646,6 +3661,11 @@ impl Painter {
         } else {
             record_node(&view, &mut target, text, cull, caret);
         }
+        let sliding = if overlay {
+            None
+        } else {
+            effects::sliding(&view, target.items, text)
+        };
         let recorded = target.items.len();
         // It stays steady while the display taken for what it held the
         // last time holds what it recorded now, and the other way round
@@ -3678,6 +3698,7 @@ impl Painter {
         self.recording = scratch;
         if let Some(d) = Arc::get_mut(&mut display) {
             d.site = node.charged.site;
+            d.sliding = sliding;
         }
         if op.active() {
             op.unchanged(self.chunks.get(&id).is_some_and(|r| r.display.items == display.items));

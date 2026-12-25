@@ -312,11 +312,15 @@ compositing tables), `interact.rs` (`shift_of`, `hit_shifted`, `apply_scroll`), 
 - `Compositor::compose(at)` writes, over the committed property trees:
   - each scroll container's synced offset, snapped to device pixels as paint snaps them (ADR-0020);
   - its thumb's position;
-  - each moving node's opacity and transform at `at`.
+  - each moving node's opacity, transform and background position at `at`.
 - The moving values are sampled by the same code layout uses: `motion::Curves`, the node's transition runs and
   keyframed animation, with `Own::keyframed` and `progress`. A node is moved by the compositor when its motion
-  touches only opacity and transform, and it lays nothing out while it runs. Its end wakes the UI through
-  `Motion::wake_at`.
+  touches only opacity, transform and background position, and it lays nothing out while it runs. Its end wakes the
+  UI through `Motion::wake_at`.
+- A background that slides (a shimmer; 2026-12-25, D521) is recorded once, where it starts, with its tile and the
+  room it moves in (`scene::Sliding`). `EffectNode::slide` says how far along that room it is, the effect table hands
+  it to the shader, and the shader moves the gradient. Only a position that is a fraction of the room moves so: with
+  pixels or characters in it, the UI paints each step.
 - A transform's offset is the whole way to the window, so a shift reaches every descendant transform (`totals`),
   clip, effect region and mask.
 - When the UI misses the deadline, scroll, fling and motion still move.

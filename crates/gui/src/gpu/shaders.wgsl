@@ -76,7 +76,7 @@ fn step_at(at: u32) -> u32 {
 @group(0) @binding(2) var<storage, read> index: array<u32>;
 // The property tables: a slot is (transform, clip, effect) ids; a
 // transform its offset; a clip its entry (`PCLIP` vec4s, `common.wgsl`);
-// an effect its alpha.
+// an effect its alpha and how far along its room its background is.
 @group(0) @binding(3) var<storage, read> props: array<vec4<f32>>;
 // Atlas pages (ADR-0016): coverage (glyphs, icons), and colour or subpixel.
 @group(0) @binding(4) var mono_atlas: texture_2d_array<f32>;
@@ -147,6 +147,8 @@ struct Varying {
     @location(2) @interpolate(flat) alpha: f32,
     // Its clip, 0 when the quad needs none.
     @location(3) @interpolate(flat) clip: u32,
+    // How far along its room its effect's background is.
+    @location(4) @interpolate(flat) slide: f32,
 }
 
 @vertex
@@ -155,7 +157,8 @@ fn vs_main(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance
     let kind = word(at) & HEAD_KIND_MASK;
     let slot = bitcast<vec4<u32>>(props[globals.bases.x + word(at + 1u)]);
     let offset = props[globals.bases.y + slot.x].xy;
-    let alpha = props[globals.bases.w + slot.z].x;
+    let effect = props[globals.bases.w + slot.z];
+    let alpha = effect.x;
     var quad = quad_of(at, kind);
     quad = vec4<f32>(quad.xy + offset, quad.zw);
     var clip = 0u;
@@ -205,6 +208,7 @@ fn vs_main(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance
     out.offset = offset;
     out.alpha = alpha;
     out.clip = clip;
+    out.slide = effect.y;
     return out;
 }
 
@@ -316,6 +320,34 @@ fn record_gradient(first: u32, count: u32, p: vec2<f32>, line: vec4<f32>) -> vec
     return color;
 }
 
+// How far right gradient record `at`, whose last stop ends at word `end`,
+// is moved: nothing when it does not slide.
+fn slid_by(head: u32, end: u32, slide: f32) -> f32 {
+    if ((head & F_SLIDES) == 0u) {
+        return 0.0;
+    }
+    return wf(end + 4u) * slide;
+}
+
+// The part of `rect` its tile, moved by `by`, lies over.
+fn slid_over(head: u32, end: u32, rect: vec4<f32>, by: f32) -> vec4<f32> {
+    if ((head & F_SLIDES) == 0u) {
+        return rect;
+    }
+    let tile = w4(end) + vec4<f32>(by, 0.0, 0.0, 0.0);
+    let lo = max(rect.xy, tile.xy);
+    let hi = min(rect.xy + rect.zw, tile.xy + tile.zw);
+    return vec4<f32>(lo, max(hi - lo, vec2<f32>(0.0)));
+}
+
+// `radii` as used in a box of `size` they were not fitted to: a side holds
+// both its corners (`Shape::used`).
+fn fitted(radii: vec4<f32>, size: vec2<f32>) -> vec4<f32> {
+    let sums = max(radii + radii.yzwx, vec4<f32>(0.0001));
+    let fit = size.xyxy / sums;
+    return radii * saturate(min(min(fit.x, fit.y), min(fit.z, fit.w)));
+}
+
 // A box of corners `superellipse(k)` (not round) blurred by `sigma`: the
 // rectangle's blur, exact and separable, cut where the curve is by the
 // blur of the edge nearest (an approximation the draft leaves open; a
@@ -402,11 +434,14 @@ fn shade(input: Varying) -> Shaded {
         }
         case KIND_GRADIENT: {
             let count = (head >> ARG_LOW_SHIFT) & ARG_MASK;
-            var g = premul(record_gradient(at + 16u, count, p, w4(at + 12u)));
+            let end = at + 16u + count * 3u;
+            let by = slid_by(head, end, input.slide);
+            var g = premul(record_gradient(at + 16u, count, p - vec2<f32>(by, 0.0), w4(at + 12u)));
             if (count > 1u) {
                 g = dithered(g, window);
             }
-            out = g * rrect_cov(p, w4(at + 4u), w4(at + 8u));
+            let box = slid_over(head, end, w4(at + 4u), by);
+            out = g * rrect_cov(p, box, fitted(w4(at + 8u), box.zw));
         }
         case KIND_MONO, KIND_MASK, KIND_COLOR, KIND_LCD: {
             let page = i32((head >> ARG_LOW_SHIFT) & ARG_MASK);
@@ -480,11 +515,13 @@ fn shade(input: Varying) -> Shaded {
             }
             if ((head & F_INNER) != 0u) {
                 let count = (head >> ARG_HIGH_SHIFT) & ARG_MASK;
-                var g = premul(record_gradient(at + 20u, count, p, w4(at + 16u)));
+                let end = at + 20u + count * 3u;
+                let by = slid_by(head, end, input.slide);
+                var g = premul(record_gradient(at + 20u, count, p - vec2<f32>(by, 0.0), w4(at + 16u)));
                 if (count > 1u) {
                     g = dithered(g, window);
                 }
-                g = g * rrect_cov(p, w4(at + 12u), vec4<f32>(0.0));
+                g = g * rrect_cov(p, slid_over(head, end, w4(at + 12u), by), vec4<f32>(0.0));
                 fill = g + fill * (1.0 - g.a);
             }
             let texel = vec2<i32>(floor(p - a.xy));

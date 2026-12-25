@@ -7,8 +7,8 @@
 use crate::color::Color;
 use crate::convert::f32_to_i32;
 use crate::geometry::Bounds;
-use crate::layout::FrameNode;
-use crate::scene::{Gradient, Item, PixelRect};
+use crate::layout::{Content, FrameNode};
+use crate::scene::{Gradient, Item, PixelRect, Sliding};
 use crate::style::{
     Axis, BackgroundClip, BackgroundImage, Corners, Direction, LinearGradient, MaskImage, ResolvedText,
 };
@@ -57,10 +57,44 @@ pub(crate) fn gradient(g: &LinearGradient, tile: Bounds, current: Color, ch: f32
     })
 }
 
+/// The box a background is placed in: `node`'s padding box.
+fn padding_box(node: &FrameNode) -> Bounds {
+    let b = node.look.border;
+    node.bounds(SIGHT).inset(b.top, b.right, b.bottom, b.left)
+}
+
+/// Where of `within` a background in `tile` is recorded: all of it when the
+/// tile slides.
+fn shown_in(node: &FrameNode, within: Bounds, tile: &Bounds) -> Bounds {
+    if node.slides { within } else { within.intersect(tile) }
+}
+
+/// How the background of `node`, recorded in `items`, slides. A box's is
+/// under all the node holds, so its gradient is the first there.
+pub(crate) fn sliding(node: &FrameNode, items: &[Item], text: &mut TextSystem) -> Option<Sliding> {
+    let img = node.look.effects.background_image.as_ref().filter(|_| node.slides)?;
+    img.gradient.stops.first()?;
+    let (item, style) = match &node.content {
+        Content::Text { text, .. } if node.look.decoration.background_clip == BackgroundClip::Text => {
+            (items.iter().position(|i| matches!(i, Item::TextThrough { .. }))?, text)
+        }
+        _ => {
+            box_background(node)?;
+            let item = items.iter().position(|i| matches!(i, Item::Gradient { .. }))?;
+            (item, &node.look.text)
+        }
+    };
+    let tile = tile(img, node, ch(text, style));
+    Some(Sliding {
+        item,
+        tile,
+        room: padding_box(node).width - tile.width,
+    })
+}
+
 /// Where the background tile sits in `node`'s padding box.
 fn tile(img: &BackgroundImage, node: &FrameNode, ch: f32) -> Bounds {
-    let b = node.look.border;
-    let area = node.bounds(SIGHT).inset(b.top, b.right, b.bottom, b.left);
+    let area = padding_box(node);
     let [w, h] = img.size;
     let [x, y] = img.position;
     let (width, height) = (w.resolve(area.width, ch), h.resolve(area.height, ch));
@@ -95,7 +129,7 @@ pub(crate) fn record_background(
     };
     let (at, radius) = clip;
     target.items.push(Item::Gradient {
-        bounds: at.intersect(&tile),
+        bounds: shown_in(node, at, &tile),
         radius,
         gradient,
     });
@@ -191,7 +225,7 @@ pub(crate) fn record_text_through(
     let fill = node.look.effects.background_image.as_ref().and_then(|img| {
         let ch = ch(text, t);
         let tile = tile(img, node, ch);
-        gradient(&img.gradient, tile, t.color, ch).map(|g| (g, node.bounds(SIGHT).intersect(&tile)))
+        gradient(&img.gradient, tile, t.color, ch).map(|g| (g, shown_in(node, node.bounds(SIGHT), &tile)))
     });
     target.items.push(Item::TextThrough {
         region,
