@@ -142,6 +142,7 @@
 #[non_exhaustive] pub struct shadcn::DrawerProps
 #[non_exhaustive] pub struct shadcn::EmptyContentScope
 #[non_exhaustive] pub struct shadcn::EmptyScope
+#[non_exhaustive] pub struct shadcn::HandleEvents
 #[non_exhaustive] pub struct shadcn::ItemContentScope(_)
 #[non_exhaustive] pub struct shadcn::ItemGroupScope
 #[non_exhaustive] pub struct shadcn::MenuItem
@@ -274,6 +275,7 @@
 #[non_exhaustive] pub struct shadcn::questionnaire::QuestionnaireItem
 #[non_exhaustive] pub struct shadcn::questionnaire::QuestionnaireProgressState
 #[non_exhaustive] pub struct shadcn::questionnaire::QuestionnaireProps
+#[non_exhaustive] pub struct shadcn::resizable::HandleEvents
 #[non_exhaustive] pub struct shadcn::resizable::PanelEvents
 #[non_exhaustive] pub struct shadcn::sidebar::SidebarMenuButtonProps
 #[non_exhaustive] pub struct shadcn::sidebar::SidebarProps
@@ -282,6 +284,7 @@
 #[non_exhaustive] pub struct shadcn::stepper::StepOptions
 #[non_exhaustive] pub struct shadcn::stepper::StepperOptions
 #[non_exhaustive] pub struct shadcn::theme::Colors
+#[non_exhaustive] pub struct shadcn::theme::FontWeights
 #[non_exhaustive] pub struct shadcn::theme::Fonts
 #[non_exhaustive] pub struct shadcn::theme::LeadingScale
 #[non_exhaustive] pub struct shadcn::theme::Menu
@@ -349,6 +352,8 @@ impl !core::marker::Send for shadcn::FieldLegend
 impl !core::marker::Send for shadcn::FieldLegend
 impl !core::marker::Send for shadcn::FieldStack
 impl !core::marker::Send for shadcn::FieldStack
+impl !core::marker::Send for shadcn::HandleEvents
+impl !core::marker::Send for shadcn::HandleEvents
 impl !core::marker::Send for shadcn::HoverCardRoot
 impl !core::marker::Send for shadcn::HoverCardRoot
 impl !core::marker::Send for shadcn::Input
@@ -459,6 +464,7 @@ impl !core::marker::Send for shadcn::TraceCollapsible
 impl !core::marker::Send for shadcn::TraceCollapsible
 impl !core::marker::Send for shadcn::TraceTrigger
 impl !core::marker::Send for shadcn::TraceTrigger
+impl !core::marker::Send for shadcn::syntax::Highlighted
 impl !core::marker::Sync for shadcn::AlertDialogProps
 impl !core::marker::Sync for shadcn::AlertDialogProps
 impl !core::marker::Sync for shadcn::Attachment
@@ -511,6 +517,8 @@ impl !core::marker::Sync for shadcn::FieldLegend
 impl !core::marker::Sync for shadcn::FieldLegend
 impl !core::marker::Sync for shadcn::FieldStack
 impl !core::marker::Sync for shadcn::FieldStack
+impl !core::marker::Sync for shadcn::HandleEvents
+impl !core::marker::Sync for shadcn::HandleEvents
 impl !core::marker::Sync for shadcn::HoverCardRoot
 impl !core::marker::Sync for shadcn::HoverCardRoot
 impl !core::marker::Sync for shadcn::Input
@@ -621,6 +629,7 @@ impl !core::marker::Sync for shadcn::TraceCollapsible
 impl !core::marker::Sync for shadcn::TraceCollapsible
 impl !core::marker::Sync for shadcn::TraceTrigger
 impl !core::marker::Sync for shadcn::TraceTrigger
+impl !core::marker::Sync for shadcn::syntax::Highlighted
 impl !core::panic::unwind_safe::RefUnwindSafe for shadcn::AlertDialogProps
 impl !core::panic::unwind_safe::RefUnwindSafe for shadcn::AlertDialogProps
 impl !core::panic::unwind_safe::RefUnwindSafe for shadcn::Attachment
@@ -671,6 +680,8 @@ impl !core::panic::unwind_safe::RefUnwindSafe for shadcn::FieldLegend
 impl !core::panic::unwind_safe::RefUnwindSafe for shadcn::FieldLegend
 impl !core::panic::unwind_safe::RefUnwindSafe for shadcn::FieldStack
 impl !core::panic::unwind_safe::RefUnwindSafe for shadcn::FieldStack
+impl !core::panic::unwind_safe::RefUnwindSafe for shadcn::HandleEvents
+impl !core::panic::unwind_safe::RefUnwindSafe for shadcn::HandleEvents
 impl !core::panic::unwind_safe::RefUnwindSafe for shadcn::HoverCardRoot
 impl !core::panic::unwind_safe::RefUnwindSafe for shadcn::HoverCardRoot
 impl !core::panic::unwind_safe::RefUnwindSafe for shadcn::Input
@@ -775,6 +786,7 @@ impl !core::panic::unwind_safe::RefUnwindSafe for shadcn::TraceCollapsible
 impl !core::panic::unwind_safe::RefUnwindSafe for shadcn::TraceCollapsible
 impl !core::panic::unwind_safe::RefUnwindSafe for shadcn::TraceTrigger
 impl !core::panic::unwind_safe::RefUnwindSafe for shadcn::TraceTrigger
+impl !core::panic::unwind_safe::RefUnwindSafe for shadcn::syntax::Highlighted
 impl !core::panic::unwind_safe::UnwindSafe for shadcn::AlertDialogProps
 impl !core::panic::unwind_safe::UnwindSafe for shadcn::AlertDialogProps
 impl !core::panic::unwind_safe::UnwindSafe for shadcn::Attachment
@@ -825,6 +837,8 @@ impl !core::panic::unwind_safe::UnwindSafe for shadcn::FieldLegend
 impl !core::panic::unwind_safe::UnwindSafe for shadcn::FieldLegend
 impl !core::panic::unwind_safe::UnwindSafe for shadcn::FieldStack
 impl !core::panic::unwind_safe::UnwindSafe for shadcn::FieldStack
+impl !core::panic::unwind_safe::UnwindSafe for shadcn::HandleEvents
+impl !core::panic::unwind_safe::UnwindSafe for shadcn::HandleEvents
 impl !core::panic::unwind_safe::UnwindSafe for shadcn::HoverCardRoot
 impl !core::panic::unwind_safe::UnwindSafe for shadcn::HoverCardRoot
 impl !core::panic::unwind_safe::UnwindSafe for shadcn::Input
@@ -929,6 +943,7 @@ impl !core::panic::unwind_safe::UnwindSafe for shadcn::TraceCollapsible
 impl !core::panic::unwind_safe::UnwindSafe for shadcn::TraceCollapsible
 impl !core::panic::unwind_safe::UnwindSafe for shadcn::TraceTrigger
 impl !core::panic::unwind_safe::UnwindSafe for shadcn::TraceTrigger
+impl !core::panic::unwind_safe::UnwindSafe for shadcn::syntax::Highlighted
 impl core::clone::Clone for shadcn::AlertDialogProps
 impl core::clone::Clone for shadcn::AlertDialogProps
 impl core::clone::Clone for shadcn::AlertVariant
@@ -1025,6 +1040,8 @@ impl core::clone::Clone for shadcn::FieldOrientation
 impl core::clone::Clone for shadcn::FieldOrientation
 impl core::clone::Clone for shadcn::FloatingCodeActions
 impl core::clone::Clone for shadcn::FloatingCodeActions
+impl core::clone::Clone for shadcn::HandleEvents
+impl core::clone::Clone for shadcn::HandleEvents
 impl core::clone::Clone for shadcn::Input
 impl core::clone::Clone for shadcn::Input
 impl core::clone::Clone for shadcn::InputGroupAlign
@@ -1183,6 +1200,8 @@ impl core::clone::Clone for shadcn::ToastDescription
 impl core::clone::Clone for shadcn::ToastDescription
 impl core::clone::Clone for shadcn::ToastKind
 impl core::clone::Clone for shadcn::ToastKind
+impl core::clone::Clone for shadcn::ToasterPosition
+impl core::clone::Clone for shadcn::ToasterPosition
 impl core::clone::Clone for shadcn::Toggle
 impl core::clone::Clone for shadcn::Toggle
 impl core::clone::Clone for shadcn::ToggleGroupItem
@@ -1296,6 +1315,7 @@ impl core::clone::Clone for shadcn::theme::Accent
 impl core::clone::Clone for shadcn::theme::BaseColor
 impl core::clone::Clone for shadcn::theme::ColorRole
 impl core::clone::Clone for shadcn::theme::Font
+impl core::clone::Clone for shadcn::theme::FontWeights
 impl core::clone::Clone for shadcn::theme::Fonts
 impl core::clone::Clone for shadcn::theme::Heading
 impl core::clone::Clone for shadcn::theme::Ink
@@ -1457,6 +1477,8 @@ impl core::clone::TrivialClone for shadcn::ThemeHandle
 impl core::clone::TrivialClone for shadcn::ThemeHandle
 impl core::clone::TrivialClone for shadcn::ToastKind
 impl core::clone::TrivialClone for shadcn::ToastKind
+impl core::clone::TrivialClone for shadcn::ToasterPosition
+impl core::clone::TrivialClone for shadcn::ToasterPosition
 impl core::clone::TrivialClone for shadcn::ToggleSize
 impl core::clone::TrivialClone for shadcn::ToggleSize
 impl core::clone::TrivialClone for shadcn::ToggleVariant
@@ -1562,6 +1584,7 @@ impl core::clone::TrivialClone for shadcn::theme::Accent
 impl core::clone::TrivialClone for shadcn::theme::BaseColor
 impl core::clone::TrivialClone for shadcn::theme::ColorRole
 impl core::clone::TrivialClone for shadcn::theme::Font
+impl core::clone::TrivialClone for shadcn::theme::FontWeights
 impl core::clone::TrivialClone for shadcn::theme::Fonts
 impl core::clone::TrivialClone for shadcn::theme::Heading
 impl core::clone::TrivialClone for shadcn::theme::Ink
@@ -1597,8 +1620,6 @@ impl core::cmp::Eq for shadcn::BadgeVariant
 impl core::cmp::Eq for shadcn::BadgeVariant
 impl core::cmp::Eq for shadcn::BubbleAlign
 impl core::cmp::Eq for shadcn::BubbleAlign
-impl core::cmp::Eq for shadcn::BubbleProps
-impl core::cmp::Eq for shadcn::BubbleProps
 impl core::cmp::Eq for shadcn::BubbleReactionsSide
 impl core::cmp::Eq for shadcn::BubbleReactionsSide
 impl core::cmp::Eq for shadcn::BubbleVariant
@@ -1703,6 +1724,8 @@ impl core::cmp::Eq for shadcn::StepperOptions
 impl core::cmp::Eq for shadcn::StepperOptions
 impl core::cmp::Eq for shadcn::ToastKind
 impl core::cmp::Eq for shadcn::ToastKind
+impl core::cmp::Eq for shadcn::ToasterPosition
+impl core::cmp::Eq for shadcn::ToasterPosition
 impl core::cmp::Eq for shadcn::ToggleSize
 impl core::cmp::Eq for shadcn::ToggleSize
 impl core::cmp::Eq for shadcn::ToggleVariant
@@ -1729,6 +1752,7 @@ impl core::cmp::Eq for shadcn::theme::Accent
 impl core::cmp::Eq for shadcn::theme::BaseColor
 impl core::cmp::Eq for shadcn::theme::ColorRole
 impl core::cmp::Eq for shadcn::theme::Font
+impl core::cmp::Eq for shadcn::theme::FontWeights
 impl core::cmp::Eq for shadcn::theme::Fonts
 impl core::cmp::Eq for shadcn::theme::Heading
 impl core::cmp::Eq for shadcn::theme::Menu
@@ -1901,6 +1925,8 @@ impl core::cmp::PartialEq for shadcn::StepperOptions
 impl core::cmp::PartialEq for shadcn::StepperOptions
 impl core::cmp::PartialEq for shadcn::ToastKind
 impl core::cmp::PartialEq for shadcn::ToastKind
+impl core::cmp::PartialEq for shadcn::ToasterPosition
+impl core::cmp::PartialEq for shadcn::ToasterPosition
 impl core::cmp::PartialEq for shadcn::ToggleSize
 impl core::cmp::PartialEq for shadcn::ToggleSize
 impl core::cmp::PartialEq for shadcn::ToggleVariant
@@ -2008,6 +2034,7 @@ impl core::cmp::PartialEq for shadcn::theme::Accent
 impl core::cmp::PartialEq for shadcn::theme::BaseColor
 impl core::cmp::PartialEq for shadcn::theme::ColorRole
 impl core::cmp::PartialEq for shadcn::theme::Font
+impl core::cmp::PartialEq for shadcn::theme::FontWeights
 impl core::cmp::PartialEq for shadcn::theme::Fonts
 impl core::cmp::PartialEq for shadcn::theme::Heading
 impl core::cmp::PartialEq for shadcn::theme::Ink
@@ -2113,6 +2140,8 @@ impl core::default::Default for shadcn::EmptyMediaVariant
 impl core::default::Default for shadcn::EmptyMediaVariant
 impl core::default::Default for shadcn::FieldOrientation
 impl core::default::Default for shadcn::FieldOrientation
+impl core::default::Default for shadcn::HandleEvents
+impl core::default::Default for shadcn::HandleEvents
 impl core::default::Default for shadcn::InputGroupAlign
 impl core::default::Default for shadcn::InputGroupAlign
 impl core::default::Default for shadcn::InputGroupButtonSize
@@ -2185,6 +2214,8 @@ impl core::default::Default for shadcn::StepperOptions
 impl core::default::Default for shadcn::StepperOptions
 impl core::default::Default for shadcn::ToastKind
 impl core::default::Default for shadcn::ToastKind
+impl core::default::Default for shadcn::ToasterPosition
+impl core::default::Default for shadcn::ToasterPosition
 impl core::default::Default for shadcn::ToggleSize
 impl core::default::Default for shadcn::ToggleSize
 impl core::default::Default for shadcn::ToggleVariant
@@ -2265,6 +2296,7 @@ impl core::default::Default for shadcn::design::TraceParts
 impl core::default::Default for shadcn::icons::IconSet
 impl core::default::Default for shadcn::icons::IconSet
 impl core::default::Default for shadcn::theme::BaseColor
+impl core::default::Default for shadcn::theme::FontWeights
 impl core::default::Default for shadcn::theme::Fonts
 impl core::default::Default for shadcn::theme::Heading
 impl core::default::Default for shadcn::theme::LeadingScale
@@ -2443,6 +2475,8 @@ impl core::fmt::Debug for shadcn::ThemeHandle
 impl core::fmt::Debug for shadcn::ThemeHandle
 impl core::fmt::Debug for shadcn::ToastKind
 impl core::fmt::Debug for shadcn::ToastKind
+impl core::fmt::Debug for shadcn::ToasterPosition
+impl core::fmt::Debug for shadcn::ToasterPosition
 impl core::fmt::Debug for shadcn::ToggleSize
 impl core::fmt::Debug for shadcn::ToggleSize
 impl core::fmt::Debug for shadcn::ToggleVariant
@@ -2550,6 +2584,7 @@ impl core::fmt::Debug for shadcn::theme::Accent
 impl core::fmt::Debug for shadcn::theme::BaseColor
 impl core::fmt::Debug for shadcn::theme::ColorRole
 impl core::fmt::Debug for shadcn::theme::Font
+impl core::fmt::Debug for shadcn::theme::FontWeights
 impl core::fmt::Debug for shadcn::theme::Fonts
 impl core::fmt::Debug for shadcn::theme::Heading
 impl core::fmt::Debug for shadcn::theme::Ink
@@ -2577,6 +2612,8 @@ impl core::hash::Hash for shadcn::Scheme
 impl core::hash::Hash for shadcn::Scheme
 impl core::hash::Hash for shadcn::ToastKind
 impl core::hash::Hash for shadcn::ToastKind
+impl core::hash::Hash for shadcn::ToasterPosition
+impl core::hash::Hash for shadcn::ToasterPosition
 impl core::hash::Hash for shadcn::design::AlertKind
 impl core::hash::Hash for shadcn::design::BadgeKind
 impl core::hash::Hash for shadcn::design::Case
@@ -2746,6 +2783,8 @@ impl core::marker::Copy for shadcn::ThemeHandle
 impl core::marker::Copy for shadcn::ThemeHandle
 impl core::marker::Copy for shadcn::ToastKind
 impl core::marker::Copy for shadcn::ToastKind
+impl core::marker::Copy for shadcn::ToasterPosition
+impl core::marker::Copy for shadcn::ToasterPosition
 impl core::marker::Copy for shadcn::ToggleSize
 impl core::marker::Copy for shadcn::ToggleSize
 impl core::marker::Copy for shadcn::ToggleVariant
@@ -2851,6 +2890,7 @@ impl core::marker::Copy for shadcn::theme::Accent
 impl core::marker::Copy for shadcn::theme::BaseColor
 impl core::marker::Copy for shadcn::theme::ColorRole
 impl core::marker::Copy for shadcn::theme::Font
+impl core::marker::Copy for shadcn::theme::FontWeights
 impl core::marker::Copy for shadcn::theme::Fonts
 impl core::marker::Copy for shadcn::theme::Heading
 impl core::marker::Copy for shadcn::theme::Ink
@@ -3014,6 +3054,8 @@ impl core::marker::Freeze for shadcn::FieldStack
 impl core::marker::Freeze for shadcn::FieldStack
 impl core::marker::Freeze for shadcn::FloatingCodeActions
 impl core::marker::Freeze for shadcn::FloatingCodeActions
+impl core::marker::Freeze for shadcn::HandleEvents
+impl core::marker::Freeze for shadcn::HandleEvents
 impl core::marker::Freeze for shadcn::HoverCardRoot
 impl core::marker::Freeze for shadcn::HoverCardRoot
 impl core::marker::Freeze for shadcn::Input
@@ -3220,6 +3262,8 @@ impl core::marker::Freeze for shadcn::ToastDescription
 impl core::marker::Freeze for shadcn::ToastDescription
 impl core::marker::Freeze for shadcn::ToastKind
 impl core::marker::Freeze for shadcn::ToastKind
+impl core::marker::Freeze for shadcn::ToasterPosition
+impl core::marker::Freeze for shadcn::ToasterPosition
 impl core::marker::Freeze for shadcn::Toggle
 impl core::marker::Freeze for shadcn::Toggle
 impl core::marker::Freeze for shadcn::ToggleGroupItem
@@ -3334,10 +3378,12 @@ impl core::marker::Freeze for shadcn::icons::IconRole
 impl core::marker::Freeze for shadcn::icons::IconRole
 impl core::marker::Freeze for shadcn::icons::IconSet
 impl core::marker::Freeze for shadcn::icons::IconSet
+impl core::marker::Freeze for shadcn::syntax::Highlighted
 impl core::marker::Freeze for shadcn::theme::Accent
 impl core::marker::Freeze for shadcn::theme::BaseColor
 impl core::marker::Freeze for shadcn::theme::ColorRole
 impl core::marker::Freeze for shadcn::theme::Font
+impl core::marker::Freeze for shadcn::theme::FontWeights
 impl core::marker::Freeze for shadcn::theme::Fonts
 impl core::marker::Freeze for shadcn::theme::Heading
 impl core::marker::Freeze for shadcn::theme::Ink
@@ -3559,6 +3605,8 @@ impl core::marker::Send for shadcn::TabsParent
 impl core::marker::Send for shadcn::TabsParent
 impl core::marker::Send for shadcn::ToastKind
 impl core::marker::Send for shadcn::ToastKind
+impl core::marker::Send for shadcn::ToasterPosition
+impl core::marker::Send for shadcn::ToasterPosition
 impl core::marker::Send for shadcn::ToggleSize
 impl core::marker::Send for shadcn::ToggleSize
 impl core::marker::Send for shadcn::ToggleVariant
@@ -3667,6 +3715,7 @@ impl core::marker::Send for shadcn::theme::Accent
 impl core::marker::Send for shadcn::theme::BaseColor
 impl core::marker::Send for shadcn::theme::ColorRole
 impl core::marker::Send for shadcn::theme::Font
+impl core::marker::Send for shadcn::theme::FontWeights
 impl core::marker::Send for shadcn::theme::Fonts
 impl core::marker::Send for shadcn::theme::Heading
 impl core::marker::Send for shadcn::theme::Ink
@@ -3842,6 +3891,8 @@ impl core::marker::StructuralPartialEq for shadcn::StepperOptions
 impl core::marker::StructuralPartialEq for shadcn::StepperOptions
 impl core::marker::StructuralPartialEq for shadcn::ToastKind
 impl core::marker::StructuralPartialEq for shadcn::ToastKind
+impl core::marker::StructuralPartialEq for shadcn::ToasterPosition
+impl core::marker::StructuralPartialEq for shadcn::ToasterPosition
 impl core::marker::StructuralPartialEq for shadcn::ToggleSize
 impl core::marker::StructuralPartialEq for shadcn::ToggleSize
 impl core::marker::StructuralPartialEq for shadcn::ToggleVariant
@@ -3949,6 +4000,7 @@ impl core::marker::StructuralPartialEq for shadcn::theme::Accent
 impl core::marker::StructuralPartialEq for shadcn::theme::BaseColor
 impl core::marker::StructuralPartialEq for shadcn::theme::ColorRole
 impl core::marker::StructuralPartialEq for shadcn::theme::Font
+impl core::marker::StructuralPartialEq for shadcn::theme::FontWeights
 impl core::marker::StructuralPartialEq for shadcn::theme::Fonts
 impl core::marker::StructuralPartialEq for shadcn::theme::Heading
 impl core::marker::StructuralPartialEq for shadcn::theme::Ink
@@ -4170,6 +4222,8 @@ impl core::marker::Sync for shadcn::TabsParent
 impl core::marker::Sync for shadcn::TabsParent
 impl core::marker::Sync for shadcn::ToastKind
 impl core::marker::Sync for shadcn::ToastKind
+impl core::marker::Sync for shadcn::ToasterPosition
+impl core::marker::Sync for shadcn::ToasterPosition
 impl core::marker::Sync for shadcn::ToggleSize
 impl core::marker::Sync for shadcn::ToggleSize
 impl core::marker::Sync for shadcn::ToggleVariant
@@ -4278,6 +4332,7 @@ impl core::marker::Sync for shadcn::theme::Accent
 impl core::marker::Sync for shadcn::theme::BaseColor
 impl core::marker::Sync for shadcn::theme::ColorRole
 impl core::marker::Sync for shadcn::theme::Font
+impl core::marker::Sync for shadcn::theme::FontWeights
 impl core::marker::Sync for shadcn::theme::Fonts
 impl core::marker::Sync for shadcn::theme::Heading
 impl core::marker::Sync for shadcn::theme::Ink
@@ -4445,6 +4500,8 @@ impl core::marker::Unpin for shadcn::FieldStack
 impl core::marker::Unpin for shadcn::FieldStack
 impl core::marker::Unpin for shadcn::FloatingCodeActions
 impl core::marker::Unpin for shadcn::FloatingCodeActions
+impl core::marker::Unpin for shadcn::HandleEvents
+impl core::marker::Unpin for shadcn::HandleEvents
 impl core::marker::Unpin for shadcn::HoverCardRoot
 impl core::marker::Unpin for shadcn::HoverCardRoot
 impl core::marker::Unpin for shadcn::Input
@@ -4651,6 +4708,8 @@ impl core::marker::Unpin for shadcn::ToastDescription
 impl core::marker::Unpin for shadcn::ToastDescription
 impl core::marker::Unpin for shadcn::ToastKind
 impl core::marker::Unpin for shadcn::ToastKind
+impl core::marker::Unpin for shadcn::ToasterPosition
+impl core::marker::Unpin for shadcn::ToasterPosition
 impl core::marker::Unpin for shadcn::Toggle
 impl core::marker::Unpin for shadcn::Toggle
 impl core::marker::Unpin for shadcn::ToggleGroupItem
@@ -4765,10 +4824,12 @@ impl core::marker::Unpin for shadcn::icons::IconRole
 impl core::marker::Unpin for shadcn::icons::IconRole
 impl core::marker::Unpin for shadcn::icons::IconSet
 impl core::marker::Unpin for shadcn::icons::IconSet
+impl core::marker::Unpin for shadcn::syntax::Highlighted
 impl core::marker::Unpin for shadcn::theme::Accent
 impl core::marker::Unpin for shadcn::theme::BaseColor
 impl core::marker::Unpin for shadcn::theme::ColorRole
 impl core::marker::Unpin for shadcn::theme::Font
+impl core::marker::Unpin for shadcn::theme::FontWeights
 impl core::marker::Unpin for shadcn::theme::Fonts
 impl core::marker::Unpin for shadcn::theme::Heading
 impl core::marker::Unpin for shadcn::theme::Ink
@@ -4936,6 +4997,8 @@ impl core::marker::UnsafeUnpin for shadcn::FieldStack
 impl core::marker::UnsafeUnpin for shadcn::FieldStack
 impl core::marker::UnsafeUnpin for shadcn::FloatingCodeActions
 impl core::marker::UnsafeUnpin for shadcn::FloatingCodeActions
+impl core::marker::UnsafeUnpin for shadcn::HandleEvents
+impl core::marker::UnsafeUnpin for shadcn::HandleEvents
 impl core::marker::UnsafeUnpin for shadcn::HoverCardRoot
 impl core::marker::UnsafeUnpin for shadcn::HoverCardRoot
 impl core::marker::UnsafeUnpin for shadcn::Input
@@ -5142,6 +5205,8 @@ impl core::marker::UnsafeUnpin for shadcn::ToastDescription
 impl core::marker::UnsafeUnpin for shadcn::ToastDescription
 impl core::marker::UnsafeUnpin for shadcn::ToastKind
 impl core::marker::UnsafeUnpin for shadcn::ToastKind
+impl core::marker::UnsafeUnpin for shadcn::ToasterPosition
+impl core::marker::UnsafeUnpin for shadcn::ToasterPosition
 impl core::marker::UnsafeUnpin for shadcn::Toggle
 impl core::marker::UnsafeUnpin for shadcn::Toggle
 impl core::marker::UnsafeUnpin for shadcn::ToggleGroupItem
@@ -5256,10 +5321,12 @@ impl core::marker::UnsafeUnpin for shadcn::icons::IconRole
 impl core::marker::UnsafeUnpin for shadcn::icons::IconRole
 impl core::marker::UnsafeUnpin for shadcn::icons::IconSet
 impl core::marker::UnsafeUnpin for shadcn::icons::IconSet
+impl core::marker::UnsafeUnpin for shadcn::syntax::Highlighted
 impl core::marker::UnsafeUnpin for shadcn::theme::Accent
 impl core::marker::UnsafeUnpin for shadcn::theme::BaseColor
 impl core::marker::UnsafeUnpin for shadcn::theme::ColorRole
 impl core::marker::UnsafeUnpin for shadcn::theme::Font
+impl core::marker::UnsafeUnpin for shadcn::theme::FontWeights
 impl core::marker::UnsafeUnpin for shadcn::theme::Fonts
 impl core::marker::UnsafeUnpin for shadcn::theme::Heading
 impl core::marker::UnsafeUnpin for shadcn::theme::Ink
@@ -5491,6 +5558,8 @@ impl core::panic::unwind_safe::RefUnwindSafe for shadcn::ThemeHandle
 impl core::panic::unwind_safe::RefUnwindSafe for shadcn::ThemeHandle
 impl core::panic::unwind_safe::RefUnwindSafe for shadcn::ToastKind
 impl core::panic::unwind_safe::RefUnwindSafe for shadcn::ToastKind
+impl core::panic::unwind_safe::RefUnwindSafe for shadcn::ToasterPosition
+impl core::panic::unwind_safe::RefUnwindSafe for shadcn::ToasterPosition
 impl core::panic::unwind_safe::RefUnwindSafe for shadcn::ToggleSize
 impl core::panic::unwind_safe::RefUnwindSafe for shadcn::ToggleSize
 impl core::panic::unwind_safe::RefUnwindSafe for shadcn::ToggleVariant
@@ -5599,6 +5668,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for shadcn::theme::Accent
 impl core::panic::unwind_safe::RefUnwindSafe for shadcn::theme::BaseColor
 impl core::panic::unwind_safe::RefUnwindSafe for shadcn::theme::ColorRole
 impl core::panic::unwind_safe::RefUnwindSafe for shadcn::theme::Font
+impl core::panic::unwind_safe::RefUnwindSafe for shadcn::theme::FontWeights
 impl core::panic::unwind_safe::RefUnwindSafe for shadcn::theme::Fonts
 impl core::panic::unwind_safe::RefUnwindSafe for shadcn::theme::Heading
 impl core::panic::unwind_safe::RefUnwindSafe for shadcn::theme::Ink
@@ -5828,6 +5898,8 @@ impl core::panic::unwind_safe::UnwindSafe for shadcn::ThemeHandle
 impl core::panic::unwind_safe::UnwindSafe for shadcn::ThemeHandle
 impl core::panic::unwind_safe::UnwindSafe for shadcn::ToastKind
 impl core::panic::unwind_safe::UnwindSafe for shadcn::ToastKind
+impl core::panic::unwind_safe::UnwindSafe for shadcn::ToasterPosition
+impl core::panic::unwind_safe::UnwindSafe for shadcn::ToasterPosition
 impl core::panic::unwind_safe::UnwindSafe for shadcn::ToggleSize
 impl core::panic::unwind_safe::UnwindSafe for shadcn::ToggleSize
 impl core::panic::unwind_safe::UnwindSafe for shadcn::ToggleVariant
@@ -5936,6 +6008,7 @@ impl core::panic::unwind_safe::UnwindSafe for shadcn::theme::Accent
 impl core::panic::unwind_safe::UnwindSafe for shadcn::theme::BaseColor
 impl core::panic::unwind_safe::UnwindSafe for shadcn::theme::ColorRole
 impl core::panic::unwind_safe::UnwindSafe for shadcn::theme::Font
+impl core::panic::unwind_safe::UnwindSafe for shadcn::theme::FontWeights
 impl core::panic::unwind_safe::UnwindSafe for shadcn::theme::Fonts
 impl core::panic::unwind_safe::UnwindSafe for shadcn::theme::Heading
 impl core::panic::unwind_safe::UnwindSafe for shadcn::theme::Ink
@@ -5958,6 +6031,10 @@ impl core::panic::unwind_safe::UnwindSafe for shadcn::theme::TrackingScale
 impl core::panic::unwind_safe::UnwindSafe for shadcn::theme::TypeScale
 impl core::panic::unwind_safe::UnwindSafe for shadcn::theme::TypeStep
 impl core::str::traits::FromStr for shadcn::theme::ThemeSpec
+impl gui::component::control::Choice for shadcn::CalendarLayout
+impl gui::component::control::Choice for shadcn::CalendarLayout
+impl gui::component::control::Choice for shadcn::TraceStatus
+impl gui::component::control::Choice for shadcn::TraceStatus
 impl gui::element::IntoElement for shadcn::AvatarRoot
 impl gui::element::IntoElement for shadcn::AvatarRoot
 impl gui::element::IntoElement for shadcn::Badge
@@ -6250,6 +6327,8 @@ impl shadcn::FormControl for shadcn::Switch
 impl shadcn::FormControl for shadcn::Switch
 impl shadcn::FormControl for shadcn::Switch
 impl shadcn::FormControl for shadcn::Switch
+impl shadcn::HandleEvents
+impl shadcn::HandleEvents
 impl shadcn::HoverCardRoot
 impl shadcn::HoverCardRoot
 impl shadcn::HoverPanel<'_>
@@ -6521,10 +6600,12 @@ impl shadcn::icons::IconRole
 impl shadcn::icons::IconRole
 impl shadcn::icons::IconSet
 impl shadcn::icons::IconSet
+impl shadcn::syntax::Highlighted
 impl shadcn::theme::Accent
 impl shadcn::theme::BaseColor
 impl shadcn::theme::ColorRole
 impl shadcn::theme::Font
+impl shadcn::theme::FontWeights
 impl shadcn::theme::Fonts
 impl shadcn::theme::Fonts
 impl shadcn::theme::Ink
@@ -7866,6 +7947,8 @@ pub const fn shadcn::AttachmentProps::state(self, shadcn::AttachmentState) -> Se
 pub const fn shadcn::AttachmentProps::state(self, shadcn::AttachmentState) -> Self
 pub const fn shadcn::BubbleProps::align(self, shadcn::BubbleAlign) -> Self
 pub const fn shadcn::BubbleProps::align(self, shadcn::BubbleAlign) -> Self
+pub const fn shadcn::BubbleProps::max_width(self, f32) -> Self
+pub const fn shadcn::BubbleProps::max_width(self, f32) -> Self
 pub const fn shadcn::BubbleProps::variant(self, shadcn::BubbleVariant) -> Self
 pub const fn shadcn::BubbleProps::variant(self, shadcn::BubbleVariant) -> Self
 pub const fn shadcn::CalendarLook::cell_size(self, f32) -> Self
@@ -7900,6 +7983,8 @@ pub const fn shadcn::ChartXy::x_tick_margin(self, core::option::Option<f32>) -> 
 pub const fn shadcn::ChartXy::x_tick_margin(self, core::option::Option<f32>) -> Self
 pub const fn shadcn::ChartXy::y_axis(self, bool) -> Self
 pub const fn shadcn::ChartXy::y_axis(self, bool) -> Self
+pub const fn shadcn::ChartXy::y_ticks(self, u8) -> Self
+pub const fn shadcn::ChartXy::y_ticks(self, u8) -> Self
 pub const fn shadcn::CodeBlockContentProps::line_numbers(self, bool) -> Self
 pub const fn shadcn::CodeBlockContentProps::line_numbers(self, bool) -> Self
 pub const fn shadcn::CodeBlockContentProps::start_line(self, usize) -> Self
@@ -8337,6 +8422,10 @@ pub const fn shadcn::theme::BaseColor::name(self) -> &'static str
 pub const fn shadcn::theme::ColorRole::css_name(self) -> &'static str
 pub const fn shadcn::theme::Font::family(self) -> gui::style::FontFamily
 pub const fn shadcn::theme::Font::name(self) -> &'static str
+pub const fn shadcn::theme::FontWeights::bold(self, u16) -> Self
+pub const fn shadcn::theme::FontWeights::medium(self, u16) -> Self
+pub const fn shadcn::theme::FontWeights::regular(self, u16) -> Self
+pub const fn shadcn::theme::FontWeights::semibold(self, u16) -> Self
 pub const fn shadcn::theme::Fonts::heading(self, shadcn::theme::Heading) -> Self
 pub const fn shadcn::theme::Fonts::heading_family(&self) -> gui::style::FontFamily
 pub const fn shadcn::theme::Fonts::mono(self, gui::style::FontFamily) -> Self
@@ -8433,6 +8522,7 @@ pub const shadcn::theme::Accent::ALL: [Self; 17]
 pub const shadcn::theme::BaseColor::ALL: [Self; 7]
 pub const shadcn::theme::ColorRole::ALL: [Self; 33]
 pub const shadcn::theme::Font::ALL: [Self; 24]
+pub const shadcn::theme::FontWeights::CSS: Self
 pub const shadcn::theme::REM: f32
 pub const shadcn::theme::ThemeSpec::KEYS: [&'static str; 8]
 pub const shadcn::theme::Tone::CLEAR: Self
@@ -8457,6 +8547,7 @@ pub enum shadcn::SidebarParent
 pub enum shadcn::StepParent
 pub enum shadcn::TabsParent
 pub enum shadcn::ToastDescription
+pub enum shadcn::ToasterPosition
 pub enum shadcn::TraceStatus
 pub enum shadcn::accordion::SectionParent
 pub enum shadcn::calendar::CalendarHeadingParent
@@ -8475,6 +8566,7 @@ pub enum shadcn::select::SelectParent
 pub enum shadcn::separator::Orientation
 pub enum shadcn::sidebar::SidebarParent
 pub enum shadcn::sonner::ToastDescription
+pub enum shadcn::sonner::ToasterPosition
 pub enum shadcn::stepper::StepParent
 pub enum shadcn::tabs::TabsParent
 pub enum shadcn::theme::Scheme
@@ -8506,6 +8598,8 @@ pub fn shadcn::AlertDialogProps::clone(&self) -> shadcn::AlertDialogProps
 pub fn shadcn::AlertDialogProps::clone(&self) -> shadcn::AlertDialogProps
 pub fn shadcn::AlertDialogProps::default() -> shadcn::AlertDialogProps
 pub fn shadcn::AlertDialogProps::default() -> shadcn::AlertDialogProps
+pub fn shadcn::AlertDialogProps::in_place(self, bool) -> Self
+pub fn shadcn::AlertDialogProps::in_place(self, bool) -> Self
 pub fn shadcn::AlertDialogProps::veto(self, core::option::Option<primitives::dialog::Veto>) -> Self
 pub fn shadcn::AlertDialogProps::veto(self, core::option::Option<primitives::dialog::Veto>) -> Self
 pub fn shadcn::AlertVariant::assert_fields_are_eq(&self)
@@ -8676,8 +8770,6 @@ pub fn shadcn::BubbleAlign::eq(&self, &shadcn::BubbleAlign) -> bool
 pub fn shadcn::BubbleAlign::eq(&self, &shadcn::BubbleAlign) -> bool
 pub fn shadcn::BubbleAlign::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn shadcn::BubbleAlign::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub fn shadcn::BubbleProps::assert_fields_are_eq(&self)
-pub fn shadcn::BubbleProps::assert_fields_are_eq(&self)
 pub fn shadcn::BubbleProps::clone(&self) -> shadcn::BubbleProps
 pub fn shadcn::BubbleProps::clone(&self) -> shadcn::BubbleProps
 pub fn shadcn::BubbleProps::default() -> shadcn::BubbleProps
@@ -9014,8 +9106,6 @@ pub fn shadcn::ChartXy::new(shadcn::ChartMark, alloc::vec::Vec<shadcn::ChartSeri
 pub fn shadcn::ChartXy::new(shadcn::ChartMark, alloc::vec::Vec<shadcn::ChartSeries>, alloc::vec::Vec<shadcn::ChartRow>) -> Self
 pub fn shadcn::ChartXy::rows(self, alloc::vec::Vec<shadcn::ChartRow>) -> Self
 pub fn shadcn::ChartXy::rows(self, alloc::vec::Vec<shadcn::ChartRow>) -> Self
-pub fn shadcn::ChartXy::y_ticks(self, core::option::Option<f32>) -> Self
-pub fn shadcn::ChartXy::y_ticks(self, core::option::Option<f32>) -> Self
 pub fn shadcn::Checkbox::checked<M>(self, impl gui::value::IntoValue<primitives::checkbox::CheckedState, M>) -> Self
 pub fn shadcn::Checkbox::checked<M>(self, impl gui::value::IntoValue<primitives::checkbox::CheckedState, M>) -> Self
 pub fn shadcn::Checkbox::class(self, impl core::ops::function::Fn(gui::element::Div) -> gui::element::Div + 'static) -> Self
@@ -9387,6 +9477,8 @@ pub fn shadcn::DialogProps::clone(&self) -> shadcn::DialogProps
 pub fn shadcn::DialogProps::clone(&self) -> shadcn::DialogProps
 pub fn shadcn::DialogProps::default() -> Self
 pub fn shadcn::DialogProps::default() -> Self
+pub fn shadcn::DialogProps::in_place(self, bool) -> Self
+pub fn shadcn::DialogProps::in_place(self, bool) -> Self
 pub fn shadcn::DialogProps::modal(self, gui::value::Value<bool>) -> Self
 pub fn shadcn::DialogProps::modal(self, gui::value::Value<bool>) -> Self
 pub fn shadcn::DialogProps::veto(self, core::option::Option<primitives::dialog::Veto>) -> Self
@@ -9500,6 +9592,12 @@ pub fn shadcn::FloatingCodeActions::clone(&self) -> shadcn::FloatingCodeActions
 pub fn shadcn::FloatingCodeActions::copy_button<M>(self, impl gui::value::IntoValue<alloc::string::String, M>) -> shadcn::CodeBlockCopyButton
 pub fn shadcn::FloatingCodeActions::copy_button<M>(self, impl gui::value::IntoValue<alloc::string::String, M>) -> shadcn::CodeBlockCopyButton
 pub fn shadcn::FormControl::invalid<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
+pub fn shadcn::HandleEvents::clone(&self) -> shadcn::HandleEvents
+pub fn shadcn::HandleEvents::clone(&self) -> shadcn::HandleEvents
+pub fn shadcn::HandleEvents::default() -> shadcn::HandleEvents
+pub fn shadcn::HandleEvents::default() -> shadcn::HandleEvents
+pub fn shadcn::HandleEvents::on_double_click(self, core::option::Option<gui::component::Callback<()>>) -> Self
+pub fn shadcn::HandleEvents::on_double_click(self, core::option::Option<gui::component::Callback<()>>) -> Self
 pub fn shadcn::HoverCardRoot::close_delay(self, core::time::Duration) -> Self
 pub fn shadcn::HoverCardRoot::close_delay(self, core::time::Duration) -> Self
 pub fn shadcn::HoverCardRoot::default_open(self, bool) -> Self
@@ -9947,8 +10045,12 @@ pub fn shadcn::ModalRoot<P>::trigger(self, impl core::convert::Into<gui::element
 pub fn shadcn::ModalRoot<P>::trigger(self, impl core::convert::Into<gui::element::Div>) -> Self
 pub fn shadcn::ModalRoot<P>::trigger_when(self, impl core::ops::function::Fn() -> bool + 'static, impl core::convert::Into<gui::element::Div>) -> Self
 pub fn shadcn::ModalRoot<P>::trigger_when(self, impl core::ops::function::Fn() -> bool + 'static, impl core::convert::Into<gui::element::Div>) -> Self
+pub fn shadcn::ModalRoot<shadcn::AlertDialogProps>::in_place(self) -> Self
+pub fn shadcn::ModalRoot<shadcn::AlertDialogProps>::in_place(self) -> Self
 pub fn shadcn::ModalRoot<shadcn::AlertDialogProps>::on_dismiss(self, impl core::convert::Into<primitives::dialog::Veto>) -> Self
 pub fn shadcn::ModalRoot<shadcn::AlertDialogProps>::on_dismiss(self, impl core::convert::Into<primitives::dialog::Veto>) -> Self
+pub fn shadcn::ModalRoot<shadcn::DialogProps>::in_place(self) -> Self
+pub fn shadcn::ModalRoot<shadcn::DialogProps>::in_place(self) -> Self
 pub fn shadcn::ModalRoot<shadcn::DialogProps>::modal<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
 pub fn shadcn::ModalRoot<shadcn::DialogProps>::modal<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
 pub fn shadcn::ModalRoot<shadcn::DialogProps>::on_dismiss(self, impl core::convert::Into<primitives::dialog::Veto>) -> Self
@@ -10015,8 +10117,8 @@ pub fn shadcn::NavigationItem::child(self, impl core::convert::Into<shadcn::Navi
 pub fn shadcn::NavigationItem::child(self, impl core::convert::Into<shadcn::NavigationItemPart>) -> Self
 pub fn shadcn::NavigationItem::clone(&self) -> shadcn::NavigationItem
 pub fn shadcn::NavigationItem::clone(&self) -> shadcn::NavigationItem
-pub fn shadcn::NavigationItem::content_view<K: core::clone::Clone + core::cmp::Eq + core::fmt::Debug + 'static>(self, impl core::ops::function::Fn() -> K + core::clone::Clone + 'static, impl core::ops::function::Fn(&K) -> shadcn::NavigationContent + core::clone::Clone + 'static) -> Self
-pub fn shadcn::NavigationItem::content_view<K: core::clone::Clone + core::cmp::Eq + core::fmt::Debug + 'static>(self, impl core::ops::function::Fn() -> K + core::clone::Clone + 'static, impl core::ops::function::Fn(&K) -> shadcn::NavigationContent + core::clone::Clone + 'static) -> Self
+pub fn shadcn::NavigationItem::content_view<K: gui::component::control::Choice>(self, impl core::ops::function::Fn() -> K + core::clone::Clone + 'static, impl core::ops::function::Fn(&K) -> shadcn::NavigationContent + core::clone::Clone + 'static) -> Self
+pub fn shadcn::NavigationItem::content_view<K: gui::component::control::Choice>(self, impl core::ops::function::Fn() -> K + core::clone::Clone + 'static, impl core::ops::function::Fn(&K) -> shadcn::NavigationContent + core::clone::Clone + 'static) -> Self
 pub fn shadcn::NavigationItemPart::clone(&self) -> shadcn::NavigationItemPart
 pub fn shadcn::NavigationItemPart::clone(&self) -> shadcn::NavigationItemPart
 pub fn shadcn::NavigationItemPart::from(shadcn::NavigationContent) -> Self
@@ -10167,8 +10269,8 @@ pub fn shadcn::PopoverPanel<'_>::style_and_bindings(&mut self) -> (&mut gui::sty
 pub fn shadcn::PopoverPanel<'_>::style_and_bindings(&mut self) -> (&mut gui::style::Style, core::option::Option<&mut gui::value::Bindings>)
 pub fn shadcn::PopoverRoot::anchor(self, gui::element::Div) -> Self
 pub fn shadcn::PopoverRoot::anchor(self, gui::element::Div) -> Self
-pub fn shadcn::PopoverRoot::anchor_by<K: core::clone::Clone + core::cmp::Eq + core::fmt::Debug + 'static>(self, impl core::ops::function::Fn() -> K + 'static, impl core::ops::function::Fn(&K) -> gui::element::Div + 'static) -> Self
-pub fn shadcn::PopoverRoot::anchor_by<K: core::clone::Clone + core::cmp::Eq + core::fmt::Debug + 'static>(self, impl core::ops::function::Fn() -> K + 'static, impl core::ops::function::Fn(&K) -> gui::element::Div + 'static) -> Self
+pub fn shadcn::PopoverRoot::anchor_by<K: gui::component::control::Choice>(self, impl core::ops::function::Fn() -> K + 'static, impl core::ops::function::Fn(&K) -> gui::element::Div + 'static) -> Self
+pub fn shadcn::PopoverRoot::anchor_by<K: gui::component::control::Choice>(self, impl core::ops::function::Fn() -> K + 'static, impl core::ops::function::Fn(&K) -> gui::element::Div + 'static) -> Self
 pub fn shadcn::PopoverRoot::default_open(self, bool) -> Self
 pub fn shadcn::PopoverRoot::default_open(self, bool) -> Self
 pub fn shadcn::PopoverRoot::into_element(self) -> gui::element::Element
@@ -10441,6 +10543,8 @@ pub fn shadcn::ResizableCx<'s>::group(&self, impl core::ops::function::FnOnce(gu
 pub fn shadcn::ResizableCx<'s>::group(&self, impl core::ops::function::FnOnce(gui::element::Div) -> gui::element::Div, impl core::iter::traits::collect::IntoIterator<Item = shadcn::ResizablePart<'s>>) -> gui::element::Div
 pub fn shadcn::ResizableCx<'s>::handle<G, D>(&self, usize, impl gui::value::IntoValue<bool, G>, impl gui::value::IntoValue<bool, D>) -> shadcn::ResizablePart<'s>
 pub fn shadcn::ResizableCx<'s>::handle<G, D>(&self, usize, impl gui::value::IntoValue<bool, G>, impl gui::value::IntoValue<bool, D>) -> shadcn::ResizablePart<'s>
+pub fn shadcn::ResizableCx<'s>::handle_with<G, D>(&self, usize, impl gui::value::IntoValue<bool, G>, impl gui::value::IntoValue<bool, D>, shadcn::HandleEvents) -> shadcn::ResizablePart<'s>
+pub fn shadcn::ResizableCx<'s>::handle_with<G, D>(&self, usize, impl gui::value::IntoValue<bool, G>, impl gui::value::IntoValue<bool, D>, shadcn::HandleEvents) -> shadcn::ResizablePart<'s>
 pub fn shadcn::ResizableCx<'s>::on_layout(&mut self, impl core::convert::Into<gui::component::Callback<alloc::vec::Vec<f64>>>)
 pub fn shadcn::ResizableCx<'s>::on_layout(&mut self, impl core::convert::Into<gui::component::Callback<alloc::vec::Vec<f64>>>)
 pub fn shadcn::ResizableCx<'s>::panel<M>(&self, usize, impl gui::value::IntoValue<primitives::splitter::Constraints, M>, impl gui::element::IntoElement) -> shadcn::ResizablePart<'s>
@@ -10556,6 +10660,8 @@ pub fn shadcn::SelectRoot<M>::default_open(self, bool) -> Self
 pub fn shadcn::SelectRoot<M>::default_open(self, bool) -> Self
 pub fn shadcn::SelectRoot<M>::disabled<K>(self, impl gui::value::IntoValue<bool, K>) -> Self
 pub fn shadcn::SelectRoot<M>::disabled<K>(self, impl gui::value::IntoValue<bool, K>) -> Self
+pub fn shadcn::SelectRoot<M>::indicator<K>(self, impl gui::value::IntoValue<bool, K>) -> Self
+pub fn shadcn::SelectRoot<M>::indicator<K>(self, impl gui::value::IntoValue<bool, K>) -> Self
 pub fn shadcn::SelectRoot<M>::into_element(self) -> gui::element::Element
 pub fn shadcn::SelectRoot<M>::into_element(self) -> gui::element::Element
 pub fn shadcn::SelectRoot<M>::invalid<K>(self, impl gui::value::IntoValue<bool, K>) -> Self
@@ -11029,6 +11135,8 @@ pub fn shadcn::ThemeHandle::type_scale(self) -> shadcn::theme::TypeScale
 pub fn shadcn::ThemeHandle::type_scale(self) -> shadcn::theme::TypeScale
 pub fn shadcn::ThemeHandle::update(self, impl core::ops::function::FnOnce(&mut shadcn::theme::Theme))
 pub fn shadcn::ThemeHandle::update(self, impl core::ops::function::FnOnce(&mut shadcn::theme::Theme))
+pub fn shadcn::ThemeHandle::weights(self) -> shadcn::theme::FontWeights
+pub fn shadcn::ThemeHandle::weights(self) -> shadcn::theme::FontWeights
 pub fn shadcn::TimeInput::availability<M>(self, impl gui::value::IntoValue<primitives::availability::Availability, M>) -> Self
 pub fn shadcn::TimeInput::availability<M>(self, impl gui::value::IntoValue<primitives::availability::Availability, M>) -> Self
 pub fn shadcn::TimeInput::clone(&self) -> shadcn::TimeInput
@@ -11069,6 +11177,8 @@ pub fn shadcn::Toast::from(alloc::string::String) -> Self
 pub fn shadcn::Toast::from(alloc::string::String) -> Self
 pub fn shadcn::Toast::kind(self, shadcn::ToastKind) -> Self
 pub fn shadcn::Toast::kind(self, shadcn::ToastKind) -> Self
+pub fn shadcn::Toast::lifetime(self, primitives::toast::Lifetime) -> Self
+pub fn shadcn::Toast::lifetime(self, primitives::toast::Lifetime) -> Self
 pub fn shadcn::Toast::new(shadcn::ToastKind, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn shadcn::Toast::new(shadcn::ToastKind, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn shadcn::Toast::title(self, alloc::string::String) -> Self
@@ -11095,6 +11205,18 @@ pub fn shadcn::ToastKind::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt
 pub fn shadcn::ToastKind::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn shadcn::ToastKind::hash<__H: core::hash::Hasher>(&self, &mut __H)
 pub fn shadcn::ToastKind::hash<__H: core::hash::Hasher>(&self, &mut __H)
+pub fn shadcn::ToasterPosition::assert_fields_are_eq(&self)
+pub fn shadcn::ToasterPosition::assert_fields_are_eq(&self)
+pub fn shadcn::ToasterPosition::clone(&self) -> shadcn::ToasterPosition
+pub fn shadcn::ToasterPosition::clone(&self) -> shadcn::ToasterPosition
+pub fn shadcn::ToasterPosition::default() -> shadcn::ToasterPosition
+pub fn shadcn::ToasterPosition::default() -> shadcn::ToasterPosition
+pub fn shadcn::ToasterPosition::eq(&self, &shadcn::ToasterPosition) -> bool
+pub fn shadcn::ToasterPosition::eq(&self, &shadcn::ToasterPosition) -> bool
+pub fn shadcn::ToasterPosition::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn shadcn::ToasterPosition::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn shadcn::ToasterPosition::hash<__H: core::hash::Hasher>(&self, &mut __H)
+pub fn shadcn::ToasterPosition::hash<__H: core::hash::Hasher>(&self, &mut __H)
 pub fn shadcn::Toggle::child(self, impl gui::element::IntoElement) -> Self
 pub fn shadcn::Toggle::child(self, impl gui::element::IntoElement) -> Self
 pub fn shadcn::Toggle::clone(&self) -> shadcn::Toggle
@@ -12115,6 +12237,7 @@ pub fn shadcn::sonner::toast::success(impl core::convert::Into<alloc::string::St
 pub fn shadcn::sonner::toast::update(primitives::toast::ToastId, impl core::convert::Into<shadcn::Toast>)
 pub fn shadcn::sonner::toast::warning(impl core::convert::Into<alloc::string::String>) -> primitives::toast::ToastId
 pub fn shadcn::sonner::toaster() -> gui::element::Element
+pub fn shadcn::sonner::toaster_at(shadcn::ToasterPosition) -> gui::element::Element
 pub fn shadcn::spinner() -> gui::element::IconElement
 pub fn shadcn::spinner::spinner() -> gui::element::IconElement
 pub fn shadcn::spinner::spinner_of(gui::icon::Icon) -> gui::element::IconElement
@@ -12131,6 +12254,11 @@ pub fn shadcn::stepper_separator(shadcn::StepperItem) -> gui::element::Div
 pub fn shadcn::stepper_title<M>(shadcn::StepperItem, impl gui::value::IntoValue<alloc::string::String, M>) -> gui::element::Text
 pub fn shadcn::switch() -> shadcn::Switch
 pub fn shadcn::switch::switch() -> shadcn::Switch
+pub fn shadcn::syntax::Highlighted::advance(&mut self, usize) -> bool
+pub fn shadcn::syntax::Highlighted::colors(&self, shadcn::Scheme) -> gui::text_engine::colors::LineColors
+pub fn shadcn::syntax::Highlighted::new(core::option::Option<&str>) -> Self
+pub fn shadcn::syntax::Highlighted::set_text(&mut self, &str)
+pub fn shadcn::syntax::language_of_path(&str) -> core::option::Option<&'static str>
 pub fn shadcn::table() -> gui::element::Div
 pub fn shadcn::table::table() -> gui::element::Div
 pub fn shadcn::table::table_body(impl core::iter::traits::collect::IntoIterator<Item = shadcn::TableRow>) -> gui::element::Div
@@ -12163,6 +12291,8 @@ pub fn shadcn::tags_input(shadcn::TagsInputInput) -> shadcn::TagsInputRoot
 pub fn shadcn::tags_input::tags_input(shadcn::TagsInputInput) -> shadcn::TagsInputRoot
 pub fn shadcn::tags_input::tags_input_input() -> shadcn::TagsInputInput
 pub fn shadcn::tags_input_input() -> shadcn::TagsInputInput
+pub fn shadcn::text_menu::text_menu_bar() -> gui::element::Element
+pub fn shadcn::text_menu_bar() -> gui::element::Element
 pub fn shadcn::textarea() -> shadcn::Input
 pub fn shadcn::textarea::textarea() -> shadcn::Input
 pub fn shadcn::theme() -> shadcn::Colors
@@ -12189,6 +12319,12 @@ pub fn shadcn::theme::Font::clone(&self) -> shadcn::theme::Font
 pub fn shadcn::theme::Font::eq(&self, &shadcn::theme::Font) -> bool
 pub fn shadcn::theme::Font::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn shadcn::theme::Font::hash<__H: core::hash::Hasher>(&self, &mut __H)
+pub fn shadcn::theme::FontWeights::assert_fields_are_eq(&self)
+pub fn shadcn::theme::FontWeights::clone(&self) -> shadcn::theme::FontWeights
+pub fn shadcn::theme::FontWeights::default() -> Self
+pub fn shadcn::theme::FontWeights::drawn(self, u16) -> u16
+pub fn shadcn::theme::FontWeights::eq(&self, &shadcn::theme::FontWeights) -> bool
+pub fn shadcn::theme::FontWeights::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn shadcn::theme::Fonts::assert_fields_are_eq(&self)
 pub fn shadcn::theme::Fonts::clone(&self) -> shadcn::theme::Fonts
 pub fn shadcn::theme::Fonts::default() -> Self
@@ -12348,6 +12484,8 @@ pub fn shadcn::theme::Theme::shadows(self, shadcn::theme::ShadowScale) -> Self
 pub fn shadcn::theme::Theme::shadows(self, shadcn::theme::ShadowScale) -> Self
 pub fn shadcn::theme::Theme::type_scale(self, shadcn::theme::TypeScale) -> Self
 pub fn shadcn::theme::Theme::type_scale(self, shadcn::theme::TypeScale) -> Self
+pub fn shadcn::theme::Theme::weights(self, shadcn::theme::FontWeights) -> Self
+pub fn shadcn::theme::Theme::weights(self, shadcn::theme::FontWeights) -> Self
 pub fn shadcn::theme::ThemeSpec::assert_fields_are_eq(&self)
 pub fn shadcn::theme::ThemeSpec::clone(&self) -> shadcn::theme::ThemeSpec
 pub fn shadcn::theme::ThemeSpec::default() -> Self
@@ -12390,6 +12528,7 @@ pub fn shadcn::toast::success(impl core::convert::Into<alloc::string::String>) -
 pub fn shadcn::toast::update(primitives::toast::ToastId, impl core::convert::Into<shadcn::Toast>)
 pub fn shadcn::toast::warning(impl core::convert::Into<alloc::string::String>) -> primitives::toast::ToastId
 pub fn shadcn::toaster() -> gui::element::Element
+pub fn shadcn::toaster_at(shadcn::ToasterPosition) -> gui::element::Element
 pub fn shadcn::toggle::toggle<V, S>(impl gui::value::IntoValue<shadcn::ToggleVariant, V>, impl gui::value::IntoValue<shadcn::ToggleSize, S>) -> shadcn::Toggle
 pub fn shadcn::toggle::toggle_variants<V, S, O>(impl gui::value::IntoValue<shadcn::ToggleVariant, V>, impl gui::value::IntoValue<shadcn::ToggleSize, S>, impl gui::value::IntoValue<bool, O>) -> gui::element::Div
 pub fn shadcn::toggle<V, S>(impl gui::value::IntoValue<shadcn::ToggleVariant, V>, impl gui::value::IntoValue<shadcn::ToggleSize, S>) -> shadcn::Toggle
@@ -12492,9 +12631,11 @@ pub mod shadcn::sonner::toast
 pub mod shadcn::spinner
 pub mod shadcn::stepper
 pub mod shadcn::switch
+pub mod shadcn::syntax
 pub mod shadcn::table
 pub mod shadcn::tabs
 pub mod shadcn::tags_input
+pub mod shadcn::text_menu
 pub mod shadcn::textarea
 pub mod shadcn::theme
 pub mod shadcn::toast
@@ -12502,6 +12643,7 @@ pub mod shadcn::toggle
 pub mod shadcn::toggle_group
 pub mod shadcn::tooltip
 pub mod shadcn::trace
+pub shadcn::AlertDialogProps::in_place: bool
 pub shadcn::AlertDialogProps::veto: core::option::Option<primitives::dialog::Veto>
 pub shadcn::AlertVariant::Default
 pub shadcn::AlertVariant::Destructive
@@ -12530,6 +12672,7 @@ pub shadcn::BadgeVariant::Secondary
 pub shadcn::BubbleAlign::End
 pub shadcn::BubbleAlign::Start
 pub shadcn::BubbleProps::align: shadcn::BubbleAlign
+pub shadcn::BubbleProps::max_width: core::option::Option<f32>
 pub shadcn::BubbleProps::variant: shadcn::BubbleVariant
 pub shadcn::BubbleReactionsSide::Bottom
 pub shadcn::BubbleReactionsSide::Top
@@ -12595,7 +12738,7 @@ pub shadcn::ChartXy::mark: shadcn::ChartMark
 pub shadcn::ChartXy::rows: alloc::vec::Vec<shadcn::ChartRow>
 pub shadcn::ChartXy::x_tick_margin: core::option::Option<f32>
 pub shadcn::ChartXy::y_axis: bool
-pub shadcn::ChartXy::y_ticks: core::option::Option<f32>
+pub shadcn::ChartXy::y_ticks: u8
 pub shadcn::CodeBlockContentProps::line_numbers: bool
 pub shadcn::CodeBlockContentProps::start_line: usize
 pub shadcn::CodeBlockContentProps::wrap: bool
@@ -12630,6 +12773,7 @@ pub shadcn::Design::size: shadcn::design::BySize<f32>
 pub shadcn::Design::space: shadcn::design::Space
 pub shadcn::Design::spacing: shadcn::design::Spacing
 pub shadcn::Design::text: shadcn::design::TextRoles
+pub shadcn::DialogProps::in_place: bool
 pub shadcn::DialogProps::modal: gui::value::Value<bool>
 pub shadcn::DialogProps::veto: core::option::Option<primitives::dialog::Veto>
 pub shadcn::DrawerProps::direction: primitives::drawer::SwipeDirection
@@ -12646,6 +12790,7 @@ pub shadcn::FieldLegendVariant::Legend
 pub shadcn::FieldOrientation::Horizontal
 pub shadcn::FieldOrientation::Responsive
 pub shadcn::FieldOrientation::Vertical
+pub shadcn::HandleEvents::on_double_click: core::option::Option<gui::component::Callback<()>>
 pub shadcn::IconRole::ArrowDown
 pub shadcn::IconRole::Check
 pub shadcn::IconRole::ChevronDown
@@ -12803,10 +12948,12 @@ pub shadcn::Theme::radius: f32
 pub shadcn::Theme::scheme: shadcn::Scheme
 pub shadcn::Theme::shadows: shadcn::theme::ShadowScale
 pub shadcn::Theme::type_scale: shadcn::theme::TypeScale
+pub shadcn::Theme::weights: shadcn::theme::FontWeights
 pub shadcn::Toast::action: core::option::Option<shadcn::ToastAction>
 pub shadcn::Toast::class: core::option::Option<shadcn::ToastClass>
 pub shadcn::Toast::description: core::option::Option<shadcn::ToastDescription>
 pub shadcn::Toast::kind: shadcn::ToastKind
+pub shadcn::Toast::lifetime: primitives::toast::Lifetime
 pub shadcn::Toast::title: alloc::string::String
 pub shadcn::ToastAction::label: primitives::toast::Spoken
 pub shadcn::ToastAction::on_click: gui::component::Callback<()>
@@ -12818,6 +12965,12 @@ pub shadcn::ToastKind::Info
 pub shadcn::ToastKind::Loading
 pub shadcn::ToastKind::Success
 pub shadcn::ToastKind::Warning
+pub shadcn::ToasterPosition::BottomCenter
+pub shadcn::ToasterPosition::BottomLeft
+pub shadcn::ToasterPosition::BottomRight
+pub shadcn::ToasterPosition::TopCenter
+pub shadcn::ToasterPosition::TopLeft
+pub shadcn::ToasterPosition::TopRight
 pub shadcn::ToggleSize::Default
 pub shadcn::ToggleSize::Lg
 pub shadcn::ToggleSize::Sm
@@ -12829,6 +12982,7 @@ pub shadcn::TraceStatus::Pending
 pub shadcn::TraceStatus::Running
 pub shadcn::alert::AlertVariant::Default
 pub shadcn::alert::AlertVariant::Destructive
+pub shadcn::alert_dialog::AlertDialogProps::in_place: bool
 pub shadcn::alert_dialog::AlertDialogProps::veto: core::option::Option<primitives::dialog::Veto>
 pub shadcn::attachment::AttachmentMediaVariant::Icon
 pub shadcn::attachment::AttachmentMediaVariant::Image
@@ -12855,6 +13009,7 @@ pub shadcn::badge::BadgeVariant::Secondary
 pub shadcn::bubble::BubbleAlign::End
 pub shadcn::bubble::BubbleAlign::Start
 pub shadcn::bubble::BubbleProps::align: shadcn::BubbleAlign
+pub shadcn::bubble::BubbleProps::max_width: core::option::Option<f32>
 pub shadcn::bubble::BubbleProps::variant: shadcn::BubbleVariant
 pub shadcn::bubble::BubbleReactionsSide::Bottom
 pub shadcn::bubble::BubbleReactionsSide::Top
@@ -12920,7 +13075,7 @@ pub shadcn::chart::ChartXy::mark: shadcn::ChartMark
 pub shadcn::chart::ChartXy::rows: alloc::vec::Vec<shadcn::ChartRow>
 pub shadcn::chart::ChartXy::x_tick_margin: core::option::Option<f32>
 pub shadcn::chart::ChartXy::y_axis: bool
-pub shadcn::chart::ChartXy::y_ticks: core::option::Option<f32>
+pub shadcn::chart::ChartXy::y_ticks: u8
 pub shadcn::code_block::CodeBlockContentProps::line_numbers: bool
 pub shadcn::code_block::CodeBlockContentProps::start_line: usize
 pub shadcn::code_block::CodeBlockContentProps::wrap: bool
@@ -13381,6 +13536,7 @@ pub shadcn::design::Tracking::Tighter
 pub shadcn::design::Tracking::Wide
 pub shadcn::design::Tracking::Wider
 pub shadcn::design::Tracking::Widest
+pub shadcn::dialog::DialogProps::in_place: bool
 pub shadcn::dialog::DialogProps::modal: gui::value::Value<bool>
 pub shadcn::dialog::DialogProps::veto: core::option::Option<primitives::dialog::Veto>
 pub shadcn::drawer::DrawerProps::direction: primitives::drawer::SwipeDirection
@@ -13505,6 +13661,7 @@ pub shadcn::questionnaire::QuestionnaireShortcuts::Numbers
 pub shadcn::questionnaire::QuestionnaireStatus::Answered
 pub shadcn::questionnaire::QuestionnaireStatus::Skipped
 pub shadcn::questionnaire::QuestionnaireStatus::Unanswered
+pub shadcn::resizable::HandleEvents::on_double_click: core::option::Option<gui::component::Callback<()>>
 pub shadcn::resizable::PanelEvents::id: core::option::Option<alloc::rc::Rc<str>>
 pub shadcn::resizable::PanelEvents::on_collapse: core::option::Option<gui::component::Callback<()>>
 pub shadcn::resizable::PanelEvents::on_expand: core::option::Option<gui::component::Callback<()>>
@@ -13545,6 +13702,7 @@ pub shadcn::sonner::Toast::action: core::option::Option<shadcn::ToastAction>
 pub shadcn::sonner::Toast::class: core::option::Option<shadcn::ToastClass>
 pub shadcn::sonner::Toast::description: core::option::Option<shadcn::ToastDescription>
 pub shadcn::sonner::Toast::kind: shadcn::ToastKind
+pub shadcn::sonner::Toast::lifetime: primitives::toast::Lifetime
 pub shadcn::sonner::Toast::title: alloc::string::String
 pub shadcn::sonner::ToastAction::label: primitives::toast::Spoken
 pub shadcn::sonner::ToastAction::on_click: gui::component::Callback<()>
@@ -13556,6 +13714,12 @@ pub shadcn::sonner::ToastKind::Info
 pub shadcn::sonner::ToastKind::Loading
 pub shadcn::sonner::ToastKind::Success
 pub shadcn::sonner::ToastKind::Warning
+pub shadcn::sonner::ToasterPosition::BottomCenter
+pub shadcn::sonner::ToasterPosition::BottomLeft
+pub shadcn::sonner::ToasterPosition::BottomRight
+pub shadcn::sonner::ToasterPosition::TopCenter
+pub shadcn::sonner::ToasterPosition::TopLeft
+pub shadcn::sonner::ToasterPosition::TopRight
 pub shadcn::stepper::StepOptions::completed: bool
 pub shadcn::stepper::StepOptions::disabled: bool
 pub shadcn::stepper::StepperItem::step: usize
@@ -13644,6 +13808,10 @@ pub shadcn::theme::Font::Roboto
 pub shadcn::theme::Font::RobotoSlab
 pub shadcn::theme::Font::SourceSans3
 pub shadcn::theme::Font::SpaceGrotesk
+pub shadcn::theme::FontWeights::bold: u16
+pub shadcn::theme::FontWeights::medium: u16
+pub shadcn::theme::FontWeights::regular: u16
+pub shadcn::theme::FontWeights::semibold: u16
 pub shadcn::theme::Fonts::heading: shadcn::theme::Heading
 pub shadcn::theme::Fonts::mono: gui::style::FontFamily
 pub shadcn::theme::Fonts::sans: gui::style::FontFamily
@@ -13766,6 +13934,7 @@ pub shadcn::theme::Theme::radius: f32
 pub shadcn::theme::Theme::scheme: shadcn::Scheme
 pub shadcn::theme::Theme::shadows: shadcn::theme::ShadowScale
 pub shadcn::theme::Theme::type_scale: shadcn::theme::TypeScale
+pub shadcn::theme::Theme::weights: shadcn::theme::FontWeights
 pub shadcn::theme::ThemeSpec::accent: core::option::Option<shadcn::theme::Accent>
 pub shadcn::theme::ThemeSpec::base: shadcn::theme::BaseColor
 pub shadcn::theme::ThemeSpec::font: shadcn::theme::Font
@@ -14071,6 +14240,7 @@ pub struct shadcn::stepper::StepperCx<'s>
 pub struct shadcn::stepper::StepperItem
 pub struct shadcn::stepper::StepperItemParts
 pub struct shadcn::switch::Switch
+pub struct shadcn::syntax::Highlighted
 pub struct shadcn::table::TableRow
 pub struct shadcn::tabs::TabsContent<'s, T: 'static>
 pub struct shadcn::tabs::TabsCx<'s, T: 'static>
@@ -14177,6 +14347,7 @@ pub use shadcn::FormEntry
 pub use shadcn::FormField
 pub use shadcn::FormValue
 pub use shadcn::Hidden
+pub use shadcn::Lifetime
 pub use shadcn::MonthWidth
 pub use shadcn::NumberFormat
 pub use shadcn::NumberStyle
@@ -14184,6 +14355,7 @@ pub use shadcn::OnChange
 pub use shadcn::OtpPattern
 pub use shadcn::PaginationOptions
 pub use shadcn::PanelConstraints
+pub use shadcn::PanelUnit
 pub use shadcn::PinKind
 pub use shadcn::Pressing
 pub use shadcn::RangeDay
@@ -14249,7 +14421,9 @@ pub use shadcn::range_calendar::RangeDay
 pub use shadcn::range_calendar::RangeEnd
 pub use shadcn::range_calendar::RangeOptions
 pub use shadcn::resizable::PanelConstraints
+pub use shadcn::resizable::PanelUnit
 pub use shadcn::resizable::ResizableOptions
+pub use shadcn::sonner::Lifetime
 pub use shadcn::sonner::ToastId
 pub use shadcn::stepper::StepState
 pub use shadcn::tags_input::Delimiter
@@ -14336,6 +14510,7 @@ shape enum shadcn::sidebar::SidebarSide non_exhaustive
 shape enum shadcn::sidebar::SidebarVariant non_exhaustive
 shape enum shadcn::sonner::ToastDescription exhaustive
 shape enum shadcn::sonner::ToastKind non_exhaustive
+shape enum shadcn::sonner::ToasterPosition exhaustive
 shape enum shadcn::stepper::StepParent exhaustive
 shape enum shadcn::tabs::TabsParent exhaustive
 shape enum shadcn::theme::Accent non_exhaustive
@@ -14570,6 +14745,7 @@ shape struct shadcn::questionnaire::QuestionnaireProps non_exhaustive
 shape struct shadcn::questionnaire::QuestionnaireRoot opaque private_fields
 shape struct shadcn::radio_group::RadioGroupRoot opaque private_fields
 shape struct shadcn::range_calendar::RangeCalendarSettings opaque private_fields
+shape struct shadcn::resizable::HandleEvents non_exhaustive
 shape struct shadcn::resizable::PanelEvents non_exhaustive
 shape struct shadcn::resizable::ResizableCx opaque private_fields
 shape struct shadcn::scroll_area::ScrollAreaRoot opaque private_fields
@@ -14596,6 +14772,7 @@ shape struct shadcn::stepper::StepperItem opaque private_fields
 shape struct shadcn::stepper::StepperItemParts opaque private_fields
 shape struct shadcn::stepper::StepperOptions non_exhaustive
 shape struct shadcn::switch::Switch opaque private_fields
+shape struct shadcn::syntax::Highlighted opaque private_fields
 shape struct shadcn::table::TableRow opaque private_fields
 shape struct shadcn::tabs::TabsContent opaque private_fields
 shape struct shadcn::tabs::TabsCx opaque private_fields
@@ -14605,6 +14782,7 @@ shape struct shadcn::tabs::TabsTrigger opaque private_fields
 shape struct shadcn::tags_input::TagParts opaque private_fields
 shape struct shadcn::tags_input::TagsInputInput opaque private_fields
 shape struct shadcn::tags_input::TagsInputRoot opaque private_fields
+shape struct shadcn::theme::FontWeights non_exhaustive
 shape struct shadcn::theme::Fonts non_exhaustive
 shape struct shadcn::theme::LeadingScale non_exhaustive
 shape struct shadcn::theme::Menu non_exhaustive
@@ -14855,6 +15033,12 @@ shape variant shadcn::sonner::ToastKind::Info exhaustive plain
 shape variant shadcn::sonner::ToastKind::Loading exhaustive plain
 shape variant shadcn::sonner::ToastKind::Success exhaustive plain
 shape variant shadcn::sonner::ToastKind::Warning exhaustive plain
+shape variant shadcn::sonner::ToasterPosition::BottomCenter exhaustive plain
+shape variant shadcn::sonner::ToasterPosition::BottomLeft exhaustive plain
+shape variant shadcn::sonner::ToasterPosition::BottomRight exhaustive plain
+shape variant shadcn::sonner::ToasterPosition::TopCenter exhaustive plain
+shape variant shadcn::sonner::ToasterPosition::TopLeft exhaustive plain
+shape variant shadcn::sonner::ToasterPosition::TopRight exhaustive plain
 shape variant shadcn::theme::Accent::Amber exhaustive plain
 shape variant shadcn::theme::Accent::Blue exhaustive plain
 shape variant shadcn::theme::Accent::Cyan exhaustive plain

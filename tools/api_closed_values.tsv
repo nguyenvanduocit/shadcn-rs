@@ -2,6 +2,7 @@
 gui::LineBox	D258 defines a visual line by its index, top, height and baseline.
 gui::RangeRect	D258 defines a visual fragment by its bounds, line and reading direction.
 gui::TextRange	D258 defines a logical range by its two byte offsets and optional value revision.
+gui::clipboard::Image	An encoded file and its MIME type are all a clipboard image is.
 gui::color::Color	Red, green, blue and alpha channels define the colour.
 gui::geometry::Bounds	Origin and extents define an axis-aligned rectangle.
 gui::grid::Cursor	ADR-0057: its cell, shape, colour, visibility and blinking are what a grid draws of a cursor.

@@ -1934,12 +1934,13 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
 
     /// The out-of-flow boxes it is the containing block of, as its view names
     /// them: the tests compare them with a cold rebuild's.
+    #[cfg(any(test, feature = "testing"))]
     #[must_use]
     pub fn hoisted(&self) -> &[NodeId] {
         &self.hoisted
     }
 
-    /// Whether one of [`Self::hoisted`] lies deeper than its own children
+    /// Whether one of its `hoisted` boxes lies deeper than its own children
     /// (below a static box, or it is the root): a run of this node moved it
     /// with no mark on the nodes between. One that is a child of its own
     /// says it moved itself ([`Self::moved`], [`Self::run`]).

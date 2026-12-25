@@ -1998,6 +1998,7 @@ impl NativeKeyPairs {
 /// `unsafe`, so that code lives in the app). Each runs on the platform
 /// thread, the one that called [`run_until_closed_with`].
 #[derive(Default)]
+#[non_exhaustive]
 pub struct WindowHooks {
     /// Show the window without activating it, so opening it leaves the
     /// foreground window where it is.

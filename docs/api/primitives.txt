@@ -3117,6 +3117,7 @@ impl core::panic::unwind_safe::UnwindSafe for primitives::tree::TreeConfig
 impl core::panic::unwind_safe::UnwindSafe for primitives::typeahead::Typeahead
 impl core::panic::unwind_safe::UnwindSafe for primitives::typeahead::Typeahead
 impl core::panic::unwind_safe::UnwindSafe for primitives::visually_hidden::Hidden
+impl gui::component::control::Choice for primitives::stepper::StepState
 impl gui::engine::FreshValue for primitives::context::MissingRoot
 impl gui::engine::FreshValue for primitives::number_format::NumberStyle
 impl gui::list::virtual_list::windowed::ListRows for primitives::command::CommandList
@@ -3779,6 +3780,7 @@ pub const fn primitives::accordion::SectionItem<T>::keep_mounted(self, core::opt
 pub const fn primitives::accordion::SectionItem<T>::new(T) -> Self
 pub const fn primitives::alert_dialog::AlertDialogOptions::close_auto_focus(self, bool) -> Self
 pub const fn primitives::alert_dialog::AlertDialogOptions::described(self, bool) -> Self
+pub const fn primitives::alert_dialog::AlertDialogOptions::in_place(self, bool) -> Self
 pub const fn primitives::alert_dialog::AlertDialogOptions::keep_mounted(self, bool) -> Self
 pub const fn primitives::alert_dialog::AlertDialogOptions::open_auto_focus(self, bool) -> Self
 pub const fn primitives::availability::Availability::actionable(self) -> bool
@@ -3856,6 +3858,7 @@ pub const fn primitives::date_field::Steps::second(self, u8) -> Self
 pub const fn primitives::date_field::Steps::year(self, u16) -> Self
 pub const fn primitives::dialog::DialogOptions::close_auto_focus(self, bool) -> Self
 pub const fn primitives::dialog::DialogOptions::described(self, bool) -> Self
+pub const fn primitives::dialog::DialogOptions::in_place(self, bool) -> Self
 pub const fn primitives::dialog::DialogOptions::keep_mounted(self, bool) -> Self
 pub const fn primitives::dialog::DialogOptions::modal(self, bool) -> Self
 pub const fn primitives::dialog::DialogOptions::open_auto_focus(self, bool) -> Self
@@ -4104,10 +4107,12 @@ pub const primitives::splitter::PRECISION: i32
 pub const primitives::splitter::SAVE_DELAY: core::time::Duration
 pub const primitives::splitter::UNRELIABLE_SIZE: f32
 pub const primitives::toast::DURATION: core::time::Duration
+pub const primitives::toast::FLICK_DISTANCE: f32
 pub const primitives::toast::POSITIONER: primitives::popper::Popper
 pub const primitives::toast::SWIPE_START_MOUSE: f32
 pub const primitives::toast::SWIPE_START_TOUCH: f32
 pub const primitives::toast::SWIPE_THRESHOLD: f32
+pub const primitives::toast::SWIPE_VELOCITY: f32
 pub const primitives::tooltip::DELAY: core::time::Duration
 pub const primitives::tooltip::SKIP_DELAY: core::time::Duration
 pub const primitives::typeahead::RESET: core::time::Duration
@@ -5123,6 +5128,7 @@ pub fn primitives::dialog::Dialog::description<K>(self, gui::element::Node<K>) -
 pub fn primitives::dialog::Dialog::eq(&self, &Self) -> bool
 pub fn primitives::dialog::Dialog::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn primitives::dialog::Dialog::has_overlay(self) -> bool
+pub fn primitives::dialog::Dialog::in_place(self) -> bool
 pub fn primitives::dialog::Dialog::is_open(self) -> bool
 pub fn primitives::dialog::Dialog::missing(self) -> primitives::dialog::Missing
 pub fn primitives::dialog::Dialog::modal(self) -> bool
@@ -6328,6 +6334,7 @@ pub fn primitives::splitter::Splitter::layout(self) -> alloc::vec::Vec<f64>
 pub fn primitives::splitter::Splitter::move_handle(self, usize, f64, primitives::splitter::Trigger)
 pub fn primitives::splitter::Splitter::native_constraints(self) -> alloc::vec::Vec<primitives::splitter::Constraints>
 pub fn primitives::splitter::Splitter::new(impl primitives::listbox::Held<alloc::vec::Vec<f64>>, impl core::ops::function::Fn() -> primitives::splitter::SplitterOptions + 'static, impl core::convert::Into<primitives::direction::ReadDirection>) -> Self
+pub fn primitives::splitter::Splitter::on_double_click(self, usize, gui::component::Callback<()>)
 pub fn primitives::splitter::Splitter::on_layout(self, impl core::convert::Into<gui::component::Callback<alloc::vec::Vec<f64>>>) -> Self
 pub fn primitives::splitter::Splitter::options(self) -> primitives::splitter::SplitterOptions
 pub fn primitives::splitter::Splitter::panel(self, gui::element::Div, usize) -> gui::element::Div
@@ -6625,8 +6632,8 @@ pub fn primitives::toast::ToastSwipe::clone(&self) -> primitives::toast::ToastSw
 pub fn primitives::toast::ToastSwipe::eq(&self, &primitives::toast::ToastSwipe) -> bool
 pub fn primitives::toast::ToastSwipe::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn primitives::toast::ToastSwipe::moved(&mut self, (f32, f32)) -> primitives::toast::SwipeStep
-pub fn primitives::toast::ToastSwipe::new(primitives::toast::SwipeWay, (f32, f32), bool) -> Self
-pub fn primitives::toast::ToastSwipe::release(self) -> bool
+pub fn primitives::toast::ToastSwipe::new(primitives::toast::SwipeWay, (f32, f32), bool, core::time::Duration) -> Self
+pub fn primitives::toast::ToastSwipe::release(self, core::time::Duration) -> bool
 pub fn primitives::toast::Toaster<T>::action(self, gui::element::Div, primitives::toast::ToastId, &primitives::toast::Spoken, impl core::convert::Into<gui::component::Callback<()>>) -> gui::element::Div
 pub fn primitives::toast::Toaster<T>::at(self, core::option::Option<primitives::toast::ToastAnchor>) -> alloc::vec::Vec<primitives::toast::Shown<T>>
 pub fn primitives::toast::Toaster<T>::clone(&self) -> Self
@@ -6927,6 +6934,7 @@ pub primitives::accordion::SectionItem::keep_mounted: core::option::Option<bool>
 pub primitives::accordion::SectionItem::value: T
 pub primitives::alert_dialog::AlertDialogOptions::close_auto_focus: bool
 pub primitives::alert_dialog::AlertDialogOptions::described: bool
+pub primitives::alert_dialog::AlertDialogOptions::in_place: bool
 pub primitives::alert_dialog::AlertDialogOptions::keep_mounted: bool
 pub primitives::alert_dialog::AlertDialogOptions::open_auto_focus: bool
 pub primitives::alert_dialog::AlertDialogOptions::veto: core::option::Option<primitives::dialog::Veto>
@@ -7203,6 +7211,7 @@ pub primitives::date_picker::DateRangePicker::end: primitives::date_field::DateF
 pub primitives::date_picker::DateRangePicker::start: primitives::date_field::DateField
 pub primitives::dialog::DialogOptions::close_auto_focus: bool
 pub primitives::dialog::DialogOptions::described: bool
+pub primitives::dialog::DialogOptions::in_place: bool
 pub primitives::dialog::DialogOptions::keep_mounted: bool
 pub primitives::dialog::DialogOptions::modal: bool
 pub primitives::dialog::DialogOptions::open_auto_focus: bool
