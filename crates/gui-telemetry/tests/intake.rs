@@ -836,20 +836,21 @@ fn a_log_never_passes_the_hard_stop() {
     );
 }
 
-/// D304: a request holds at most 5 MB of uncompressed JSON and 1,000 logs. A spool filled offline (150 logs of
-/// 48 KB, 1,100 small) goes out on the next run in requests within both limits, every log once.
+/// D304: a request holds at most 5 MB of uncompressed JSON and 1,000 logs. A spool filled offline (6 logs of
+/// 900 KB, 1,014 small) goes out on the next run in requests within both limits, each of which splits it, every log
+/// once.
 #[test]
 fn requests_stay_under_five_megabytes_and_a_thousand_logs() {
+    // Fewer than the worker's queue holds (1,024), so none is dropped however slow the worker is.
+    const EVENTS: u32 = 1020;
     let dir = folder("batches");
-    let offline = Telemetry::start(config("http://127.0.0.1:1", &dir));
-    let big = "b".repeat(48 * 1024);
-    for i in 0..1250u32 {
+    // Nothing goes before the stop, so the events are one group.
+    let offline = Telemetry::start(config("http://127.0.0.1:1", &dir).interval(Duration::from_secs(3600)));
+    let big = "b".repeat(900_000);
+    for i in 0..EVENTS {
         let n = i.to_string();
-        let payload = if i < 150 { big.as_str() } else { "s" };
+        let payload = if i < 6 { big.as_str() } else { "s" };
         offline.events().event("batch", &[("n", &n), ("payload", payload)]);
-        if i % 50 == 0 {
-            std::thread::sleep(Duration::from_millis(5));
-        }
     }
     drop(offline);
     assert!(!spooled(&dir).is_empty(), "the logs wait in the spool");
@@ -861,7 +862,7 @@ fn requests_stay_under_five_megabytes_and_a_thousand_logs() {
             .flat_map(Got::logs)
             .filter(|l| kind(l) == "event")
             .count()
-            >= 1250
+            >= 1020
     });
     drop(online);
     let requests: Vec<Got> = intake.requests().into_iter().filter(Got::is_logs).collect();
@@ -876,11 +877,14 @@ fn requests_stay_under_five_megabytes_and_a_thousand_logs() {
         .map(|l| l["app.n"].as_str().unwrap().parse().unwrap())
         .collect();
     seen.sort_unstable();
-    assert_eq!(seen, (0..1250).collect::<Vec<_>>(), "every log once");
-    assert!(requests.len() >= 2, "{} requests", requests.len());
+    assert_eq!(seen, (0..EVENTS).collect::<Vec<_>>(), "every log once");
     assert!(
-        requests.iter().any(|g| g.body.len() > BATCH_BYTES / 2),
-        "the byte cap was what split the big logs"
+        requests.iter().any(|g| g.body.len() > BATCH_BYTES - 900_000),
+        "the byte cap split the big logs"
+    );
+    assert!(
+        requests.iter().any(|g| g.logs().len() == BATCH_LOGS),
+        "the log cap split the small ones"
     );
 }
 
