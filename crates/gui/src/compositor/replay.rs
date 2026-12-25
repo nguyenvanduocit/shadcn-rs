@@ -1402,9 +1402,29 @@ struct RecordedPresentation {
 struct RecordedFrames {
     window: std::collections::VecDeque<RecordedPresentation>,
     evicted: Option<u64>,
+    /// The first frame the log draws, and what was on screen before it.
+    start: Option<(u64, Shown)>,
 }
 
 impl RecordedFrames {
+    /// The frames of `log`, replayed from `shown`. A log begun while a
+    /// frame was on screen has input over that frame and no line drawing
+    /// it. One begun before the app's first commit had none to route by.
+    fn starting(log: &InputLog, shown: Shown) -> Self {
+        let first = log.observed.iter().find_map(|o| match o.what {
+            Observation::Uncommitted => Some(None),
+            Observation::Drawn(n, _) => Some(Some(n)),
+            _ => None,
+        });
+        Self {
+            start: first
+                .flatten()
+                .filter(|_| matches!(shown, Shown::Frame(_)))
+                .map(|first| (first, shown)),
+            ..Self::default()
+        }
+    }
+
     fn enter(&mut self, frame: RecordedPresentation) {
         super::enter_presentation(
             &mut self.window,
@@ -1416,7 +1436,13 @@ impl RecordedFrames {
 
     fn resolve(&self, n: u64) -> Result<(Shown, bool), String> {
         let Some(frame) = self.window.iter().rev().find(|p| p.number == n) else {
-            return Ok((Shown::Gone(n), false));
+            // Older than any the log draws: what it began on. One missing
+            // for any other reason is gone.
+            let start = self
+                .start
+                .as_ref()
+                .filter(|(first, _)| n < *first && self.evicted.is_none());
+            return Ok((start.map_or(Shown::Gone(n), |(_, shown)| shown.clone()), false));
         };
         debug_assert!(frame.shown.is_some(), "released replay frame {n} before its last read");
         frame
@@ -1597,7 +1623,7 @@ fn play_lines(
     let mut drawn_for = 0_u64;
     // Numbered presentations still needed by this log, including whether
     // each was an empty window drawn before the first commit.
-    let mut frames = RecordedFrames::default();
+    let mut frames = RecordedFrames::starting(log, s.shown());
     let offset = if field.is_some() { 0.0 } else { 1.0 };
     let nanos = |seconds: f64| {
         Duration::try_from_secs_f64((seconds + offset).max(0.0))
@@ -3605,6 +3631,52 @@ fn a_render_thread_held_up_mid_fling_is_waited_for() {
     let held_up = run_faulted(&[(28, Fault::Stall)], usize::MAX - 2).expect("a run");
     assert_eq!((clean.unsettled, held_up.unsettled), (Vec::new(), Vec::new()));
     assert_eq!(held_up.calls, clean.calls, "{}", held_up.text);
+}
+
+/// The page's calls after `body`, a hand-written log's lines, is replayed,
+/// and a click on the bar noting where the lists are.
+#[cfg(test)]
+fn heard(body: &str) -> Vec<String> {
+    let text = format!("gui-input-log 2\nplatform other\nwindow 300 300 1\nsource test\n{body}");
+    let log = InputLog::parse(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+    let calls: std::sync::Arc<std::sync::Mutex<Vec<String>>> = std::sync::Arc::default();
+    let page = a_faulted_page(std::sync::Arc::clone(&calls), std::sync::Arc::default());
+    let mut s = Scenario::measuring(page, 300, 300, 1.0).expect("a scenario");
+    s.settle().expect("a frame");
+    replay_observed(&mut s, &log);
+    calls.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+}
+
+/// The fault matrix, case 52: recording began once frame 1 was drawn, so
+/// the log has input over frame 1 and no line drawing it. That frame is
+/// what the replay starts from, and the wheels over it land.
+#[test]
+fn input_over_the_frame_shown_as_the_log_began_lands() {
+    let calls = heard(
+        "1 obs seen 1\n1 move 100 150\n2 wheel lines 0 -1 none\n3 wheel lines 0 -1 none\n\
+         8 obs drawn 2 16\n500 obs drawn 3 508\n600 obs seen 3\n\
+         600 move 50 10\n601 down\n602 up\n",
+    );
+    assert!(
+        calls.last().is_some_and(|c| c.starts_with("click inner (0.0, 80.0)")),
+        "both notches count: {calls:?}"
+    );
+}
+
+/// A frame the log should have drawn and did not is a fault in the log:
+/// input over it lands nowhere, not in the frame the log began on.
+#[test]
+fn input_over_a_frame_missing_inside_the_log_lands_nowhere() {
+    let calls = heard(
+        "1 obs drawn 1 8\n9 obs drawn 3 16\n20 obs seen 2\n20 move 100 150\n\
+         21 wheel lines 0 -1 none\n22 wheel lines 0 -1 none\n\
+         30 obs drawn 4 38\n500 obs drawn 5 508\n600 obs seen 5\n\
+         600 move 50 10\n601 down\n602 up\n",
+    );
+    assert!(
+        calls.last().is_some_and(|c| c.starts_with("click inner (0.0, 0.0)")),
+        "no notch counts: {calls:?}"
+    );
 }
 
 /// The user's ask (2026-11-25, the fault matrix): a render thread that
