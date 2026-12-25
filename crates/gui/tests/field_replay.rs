@@ -1527,7 +1527,7 @@ fn replay_cli_exports_a_test_and_reads_a_bench() {
     };
     let test = dir.join("click.rs");
     let report = run(&input, Some(format!("test:{}", test.display())), false, true);
-    assert!(report.contains("reproduced 1ba4976151f161c2"), "{report}");
+    assert!(report.contains("reproduced 623ee0420a719e93"), "{report}");
     assert_eq!(
         std::fs::read_to_string(&test).expect("generated test"),
         include_str!("field_generated/click.rs")

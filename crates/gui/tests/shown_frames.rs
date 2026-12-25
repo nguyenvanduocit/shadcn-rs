@@ -230,6 +230,10 @@ fn a_click_queued_under_a_picks_the_span_a_showed() {
     );
 }
 
+/// Longer than a double click: the next press at one spot is a single click,
+/// which puts the caret there and selects no word.
+const RUN_OVER: Duration = Duration::from_millis(501);
+
 /// A click queued under frame A puts the caret where A showed the text,
 /// though the field's type was enlarged before it is handled.
 #[test]
@@ -253,13 +257,24 @@ fn a_click_queued_under_a_puts_the_caret_where_a_showed_the_text() {
     s.frame("A").unwrap();
     s.click(50., 15.);
     let expected = field.edit.with_untracked(|e| e.caret);
+    s.wait(RUN_OVER);
     let down = s.queue(Input::MouseDown { x: 50., y: 15. });
     let up = s.queue(Input::MouseUp { x: 50., y: 15. });
-    s.act("enlarge type", || wide.set(true));
+    s.act("enlarge type, the caret at the start", || {
+        wide.set(true);
+        field.edit.update(|e| e.place(0, false));
+    });
     s.frame("B").unwrap();
     s.handle(down);
     s.handle(up);
     assert_eq!(field.edit.with_untracked(|e| e.caret), expected);
+    s.wait(RUN_OVER);
+    s.click(50., 15.);
+    assert_ne!(
+        field.edit.with_untracked(|e| e.caret),
+        expected,
+        "the frame on screen has another letter there"
+    );
 }
 
 /// A click queued under a frame puts the caret where that frame showed
@@ -282,13 +297,24 @@ fn a_click_queued_under_a_frame_puts_the_caret_in_the_text_that_frame_showed() {
     s.frame("B").unwrap();
     s.click(50., 15.);
     let expected = field.edit.with_untracked(|e| e.caret);
+    s.wait(RUN_OVER);
     let down = s.queue(Input::MouseDown { x: 50., y: 15. });
     let up = s.queue(Input::MouseUp { x: 50., y: 15. });
-    s.act("widen the text", || field.set_text("WWWWWWWWWWWWWWWWWWWW"));
+    s.act("widen the text, the caret at the start", || {
+        field.set_text("WWWWWWWWWWWWWWWWWWWW");
+        field.edit.update(|e| e.place(0, false));
+    });
     s.frame("C").unwrap();
     s.handle(down);
     s.handle(up);
     assert_eq!(field.edit.with_untracked(|e| e.caret), expected, "queued under B");
+    s.wait(RUN_OVER);
+    s.click(50., 15.);
+    assert_ne!(
+        field.edit.with_untracked(|e| e.caret),
+        expected,
+        "the frame on screen has another letter there"
+    );
 }
 
 /// A modifier stamped with an older frame does not roll hover and the
@@ -452,16 +478,29 @@ fn field_typed(f: gui::TextField, masked: Signal<bool>) -> Scenario {
 #[test]
 fn a_press_queued_under_a_masked_frame_puts_the_caret_where_it_showed() {
     let masked = Signal::new(true);
-    let f = gui::TextField::new("abcdefghijklmnopqrst");
+    // Wide letters: a bullet is about as wide as a common one, and the caret
+    // would fall at the same letter in both frames.
+    let f = gui::TextField::new("WWWWWWWWWWWWWWWWWWWW");
     let mut s = field_typed(f, masked);
     s.frame("masked").expect("frame");
     s.click(50., 15.);
     let expected = f.edit.with_untracked(|e| e.caret);
+    s.wait(RUN_OVER);
     let down = s.queue(Input::MouseDown { x: 50., y: 15. });
-    s.act("reveal unchanged value", || masked.set(false));
+    s.act("reveal unchanged value, the caret at the start", || {
+        masked.set(false);
+        f.edit.update(|e| e.place(0, false));
+    });
     s.frame("revealed").expect("frame");
     s.handle(down);
     assert_eq!(f.edit.with_untracked(|e| e.caret), expected);
+    s.wait(RUN_OVER);
+    s.click(50., 15.);
+    assert_ne!(
+        f.edit.with_untracked(|e| e.caret),
+        expected,
+        "the frame on screen has another letter there"
+    );
 }
 
 /// Opus r10 I2: the same as a click (down and up), on a field of ten
@@ -469,18 +508,29 @@ fn a_press_queued_under_a_masked_frame_puts_the_caret_where_it_showed() {
 #[test]
 fn a_click_queued_under_a_password_frame_puts_the_caret_where_a_showed_it() {
     let masked = Signal::new(true);
-    let f = gui::TextField::new("abcdefghij");
+    let f = gui::TextField::new("WWWWWWWWWW");
     let mut s = field_typed(f, masked);
     s.frame("A").expect("frame");
     s.click(25., 15.);
     let expected = f.edit.with_untracked(|e| e.caret);
+    s.wait(RUN_OVER);
     let down = s.queue(Input::MouseDown { x: 25., y: 15. });
     let up = s.queue(Input::MouseUp { x: 25., y: 15. });
-    s.act("show the password", || masked.set(false));
+    s.act("show the password, the caret at the start", || {
+        masked.set(false);
+        f.edit.update(|e| e.place(0, false));
+    });
     s.frame("B").expect("frame");
     s.handle(down);
     s.handle(up);
     assert_eq!(f.edit.with_untracked(|e| e.caret), expected);
+    s.wait(RUN_OVER);
+    s.click(25., 15.);
+    assert_ne!(
+        f.edit.with_untracked(|e| e.caret),
+        expected,
+        "the frame on screen has another letter there"
+    );
 }
 
 /// The other way: a click queued under a frame that showed the value in
@@ -489,18 +539,29 @@ fn a_click_queued_under_a_password_frame_puts_the_caret_where_a_showed_it() {
 #[test]
 fn a_click_queued_under_a_clear_frame_puts_the_caret_where_it_showed_after_masking() {
     let masked = Signal::new(false);
-    let f = gui::TextField::new("abcdefghijklmnopqrst");
+    let f = gui::TextField::new("WWWWWWWWWWWWWWWWWWWW");
     let mut s = field_typed(f, masked);
     s.frame("A").expect("frame");
     s.click(50., 15.);
     let expected = f.edit.with_untracked(|e| e.caret);
+    s.wait(RUN_OVER);
     let down = s.queue(Input::MouseDown { x: 50., y: 15. });
     let up = s.queue(Input::MouseUp { x: 50., y: 15. });
-    s.act("mask the value", || masked.set(true));
+    s.act("mask the value, the caret at the start", || {
+        masked.set(true);
+        f.edit.update(|e| e.place(0, false));
+    });
     s.frame("B").expect("frame");
     s.handle(down);
     s.handle(up);
     assert_eq!(f.edit.with_untracked(|e| e.caret), expected);
+    s.wait(RUN_OVER);
+    s.click(50., 15.);
+    assert_ne!(
+        f.edit.with_untracked(|e| e.caret),
+        expected,
+        "the frame on screen has another letter there"
+    );
 }
 
 /// Review r10, Codex 1: a press queued under a frame that showed a
@@ -529,10 +590,23 @@ fn a_press_queued_under_a_composing_frame_puts_the_caret_where_it_showed() {
     let down = s.queue(Input::MouseDown { x: 30., y: 15. });
     s.click(30., 15.);
     assert_eq!(f.edit.with_untracked(|e| e.caret), 0);
-    s.act("cancel composition", || f.edit.update(|e| e.end_composition()));
+    s.act("cancel composition, the caret elsewhere", || {
+        f.edit.update(|e| {
+            e.end_composition();
+            e.place(5, false);
+        });
+    });
     s.frame("cancelled").expect("frame");
+    s.wait(RUN_OVER);
     s.handle(down);
     assert_eq!(f.edit.with_untracked(|e| e.caret), 0);
+    s.wait(RUN_OVER);
+    s.click(30., 15.);
+    assert_ne!(
+        f.edit.with_untracked(|e| e.caret),
+        0,
+        "the frame on screen has another letter there"
+    );
 }
 
 /// Review r10, Codex 2: a resting pointer over a `Grab` box; the box's

@@ -30,19 +30,44 @@ use std::path::{Path, PathBuf};
 /// the file (from the workspace root), the name, and why.
 const ALLOWED: &[(&str, &str, &str)] = &[
     (
+        "crates/gui/src/gpu/batch.rs",
+        "ON",
+        "GUI_DRAW_BOUND as the process began, read once: a diagnostic switch",
+    ),
+    (
+        "crates/gui/src/text/cells.rs",
+        "CELLS",
+        "cell metrics by font family and size, a function of the font files alone: a hit and a miss answer the same",
+    ),
+    (
+        "crates/gui/src/window.rs",
+        "DISPLAYS",
+        "the outputs the platform loop last told; a reader is not told of a change and a replay does not have it (issue #1206)",
+    ),
+    (
+        "crates/gui/src/profile/span.rs",
+        "AT",
+        "the clock of the unit test of nested windows, set by that test",
+    ),
+    (
+        "crates/gui/src/profile/span.rs",
+        "READS",
+        "the clock of the unit test of sibling boundaries, 10 ns on at each read",
+    ),
+    (
+        "crates/gui/src/profile/tally.rs",
+        "NOW",
+        "the clock of the unit test of the tally at 125/3, set by that test",
+    ),
+    (
+        "crates/gui/src/profile/tests.rs",
+        "T",
+        "a clock of its own for each use of the profile tests' `ticking!`",
+    ),
+    (
         "crates/gui/src/clock.rs",
         "EPOCH",
         "The process wall-clock epoch is initialized once.",
-    ),
-    (
-        "crates/gui/src/field/replay.rs",
-        "ORIGINS",
-        "The serialized replay session publishes this origin to its driver and workers.",
-    ),
-    (
-        "crates/gui/src/field/replay.rs",
-        "REPLAYING",
-        "Cross-thread flag identifying a running replay under SERIAL.",
     ),
     (
         "crates/gui/src/field/replay.rs",
@@ -395,6 +420,21 @@ const IMMUTABLE: &[&str] = &[
 /// name in two files are two entries). `ListState`, `ScrollHandle` and
 /// `Columns` are ids now (rule 4) and do not appear.
 const HANDLES: &[(&str, &str, &str)] = &[
+    (
+        "crates/gui/src/component/control.rs",
+        "Rows",
+        "A clone copies the rows by value and starts with no `retired` list, so the shared cell stays with the live store.",
+    ),
+    (
+        "crates/gui/src/engine/turn.rs",
+        "Here",
+        "A weak handle to the window its work was admitted in: an identity, by which a fork finds the same window; what changes there is signals, which fork.",
+    ),
+    (
+        "crates/shadcn/src/sidebar.rs",
+        "SidebarState",
+        "A Copy bundle of signal ids. The page claim behind `page` is world cells, which refuse a check's write.",
+    ),
     (
         "crates/gui/src/component.rs",
         "ContextValues",
@@ -823,6 +863,56 @@ fn policy_before(before: &str) -> Option<String> {
 /// rest mint only through `engine::unique_id` (ADR-0028, rule 3).
 const COUNTS: &[(&str, &str, &str)] = &[
     (
+        "crates/gui/src/app.rs",
+        "FEEDBACK_PASSES",
+        "the layout feedback passes a list test counts; no identity, and a fork's go with it",
+    ),
+    (
+        "crates/gui/src/app.rs",
+        "HANDLE_VISITS",
+        "the scroll handles a feedback pass looked at, for a list cost test; no identity, and a fork's go with it",
+    ),
+    (
+        "crates/gui/src/canvas/mod.rs",
+        "CANDIDATES",
+        "the tree nodes and shapes a canvas hit examined, for a cost test; no identity, and a fork's go with it",
+    ),
+    (
+        "crates/gui/src/clip.rs",
+        "BUILDS",
+        "the hit indexes made from nothing, for a cost test; no identity, and a fork's go with it",
+    ),
+    (
+        "crates/gui/src/clip.rs",
+        "SPACES",
+        "the hit spaces packed, for a cost test; no identity, and a fork's go with it",
+    ),
+    (
+        "crates/gui/src/clock.rs",
+        "LAST_FRAME",
+        "when the last live frame began or ended, on the frame clock: a time, not an identity",
+    ),
+    (
+        "crates/gui/src/clock.rs",
+        "WALL_FROM",
+        "the clock's time from which the wall epoch holds, one past the last frame: a time that dates field data, not an identity",
+    ),
+    (
+        "crates/gui/src/list/virtual_list.rs",
+        "LIST_STEPS",
+        "the times a list took a layout in, for a cost test; no identity, and a fork's go with it",
+    ),
+    (
+        "crates/gui/src/paint.rs",
+        "ENDPOINT_CHECKS",
+        "the nodes a patch of the compositor's tables looked at, for a cost test; no identity, and a fork's go with it",
+    ),
+    (
+        "crates/gui/src/paint.rs",
+        "TABLE_WALKS",
+        "the walks of a whole frame for the compositor's tables, for a cost test; no identity, and a fork's go with it",
+    ),
+    (
         "crates/gui/src/interact.rs",
         "SWEEP_AT",
         "Waiter sweep threshold recalculated from the surviving count; it issues no identity and a fork saves the scalar by value.",
@@ -904,11 +994,6 @@ const COUNTS: &[(&str, &str, &str)] = &[
         "a count of scroll container identities the compositor's passes visited that a cost test reads: no identity, and a fork's go with it",
     ),
     (
-        "crates/gui/src/app.rs",
-        "HANDLE_COMPARES",
-        "a count of scroll handles after_layout looked up that a cost test reads: no identity, and a fork's go with it",
-    ),
-    (
         "crates/gui/src/compositor/mod.rs",
         "TABLE_READS",
         "a count of the render thread's lookups in its tables' index that a cost test reads: no identity, and a fork's go with it",
@@ -942,11 +1027,6 @@ const COUNTS: &[(&str, &str, &str)] = &[
         "crates/gui/src/scroll.rs",
         "State.wheels",
         "a count of the scrolls a handle took, that its scrollbar reads: no identity, and a fork's go with it",
-    ),
-    (
-        "crates/gui/src/scroll.rs",
-        "State.generation",
-        "a handle's jump count, read by the compositor from live commits only (a fork commits nothing, rule 5): no identity a fork hands out",
     ),
     (
         "crates/gui/src/list/view.rs",
@@ -1235,6 +1315,81 @@ fn advanced_by_hand(src: &str, f: &str) -> bool {
 /// immutable once made (ADR-0028), as a fork neither enters nor puts it
 /// back, so what one wrote there would stand live.
 const SHARED_CELLS: &[(&str, &str, &str)] = &[
+    (
+        "crates/gui/src/compositor/present.rs",
+        "SERVED",
+        "a weak handle to the window's render thread, written once by `serve` before the app is made",
+    ),
+    (
+        "crates/gui/src/field/replay.rs",
+        "MEMBER",
+        "which replay the thread is of: written once as the thread starts, before app code; the replay's own `ended` flag ends it",
+    ),
+    (
+        "crates/gui/src/focus.rs",
+        "NOWHERE",
+        "the thread's own window, made once and never closed: what changes in it is signals, which fork",
+    ),
+    (
+        "crates/gui/src/layout/engine/trace.rs",
+        "CURRENT",
+        "the layout pass a trace follows: put in by a scope and put back as it drops, in a fork too",
+    ),
+    (
+        "crates/gui/src/list/virtual_list.rs",
+        "BOUND",
+        "test-only: set by the slow path while a test records window computations; the list never reads it",
+    ),
+    (
+        "crates/gui/src/list/virtual_list.rs",
+        "BROKEN",
+        "test-only: which fault a test injects into the window choice, set by the test and the same for live and cold",
+    ),
+    (
+        "crates/gui/src/list/virtual_list.rs",
+        "EVICT_HOOK",
+        "test-only: a test's model of the eviction, set by the test and told what a measure write left",
+    ),
+    (
+        "crates/gui/src/list/virtual_list.rs",
+        "RUN_CAP",
+        "test-only: a smaller cap on a list's runs, set by the test alone, so live and cold read one value",
+    ),
+    (
+        "crates/gui/src/list/virtual_list.rs",
+        "SAMPLES",
+        "test-only: the window computations a test records; the list never reads them",
+    ),
+    (
+        "crates/gui/src/list/virtual_list.rs",
+        "SEEKS",
+        "test-only: a count of viewport seeks, read as a difference; the list never reads it",
+    ),
+    (
+        "crates/gui/src/list/virtual_list.rs",
+        "UNPLACED",
+        "test-only: a broken eviction's own note that it skipped its placement, taken by the next pass",
+    ),
+    (
+        "crates/gui/src/list/virtual_list.rs",
+        "WALK",
+        "test-only: a count of the runs a window choice walks, read as a difference; the list never reads it",
+    ),
+    (
+        "crates/gui/src/testing.rs",
+        "RESIZE_ROWS",
+        "testing builds only: the row layouts of the resize fixture's live list, set to zero before each resize",
+    ),
+    (
+        "crates/gui/src/testing/phase.rs",
+        "PROBE",
+        "a test's instruction counter for the thread that armed it: it measures frames and changes none",
+    ),
+    (
+        "crates/primitives/src/tooltip.rs",
+        "WINDOW",
+        "the window's provider: ids of signals, made once by a fixed init and never written after; the signals fork",
+    ),
     (
         "crates/gui/src/gpu/mod.rs",
         "FOREIGN",
@@ -1982,6 +2137,17 @@ fn unlisted_handles(found: &[(String, String)]) -> Vec<String> {
 /// only through `engine::call_out`). A new one fails until it is reviewed
 /// and listed here (Codex 1, Opus nit 3, F1 review 6).
 const CLOSURES: &[&str] = &[
+    "crates/gui/src/app.rs | Exit | Taken out and called once, on the platform thread, as the process ends; no fork runs there and `attempt` catches its panic.",
+    "crates/gui/src/element.rs | ImeArea | Which part of the box an input method's candidates go by: gated by `Div::ime_area` (Site::Ime), no answer taken as the whole box.",
+    "crates/gui/src/grid/mod.rs | Handler | A grid's mouse, size and scroll callbacks, called from handlers the grid gives its own node, which are gated.",
+    "crates/gui/src/grid/mod.rs | KeyHandler | A grid's key callback, called from its node's gated `on_key_down`.",
+    "crates/gui/src/grid/mod.rs | TextHandler | A grid's text callback, called from its node's gated `on_ime`.",
+    "crates/gui/src/layer.rs | KeyAnswer | A layer's answer to each key, kept with its owner's gate (`Kept`) and called through it in the key's dispatch.",
+    "crates/gui/src/list/virtual_list.rs | EvictHook | Test-only: a test's model of the eviction, called by the measure write it checks.",
+    "crates/gui/src/open.rs | Answer | Built only by `url`, which a fork never passes: posts how the open ended to the caller's port.",
+    "crates/gui/src/window.rs | WindowHooks.on_open | Called once on the platform thread, where no fork runs, before the window shows; a panic in it is not caught (issue #1207).",
+    "crates/gui/src/window.rs | WindowHooks.on_typing | Called on the platform thread, where no fork runs, as an input takes or leaves the focus; a panic in it is not caught (issue #1207).",
+    "crates/shadcn/src/dropdown_menu.rs | MenuRowIf.when | Asked once, untracked, as an opening menu builds the row, in the build's panic boundary.",
     "crates/gui/src/app.rs | FrameObserver.0 | UI-thread report observer runs after the live turn; a panic is caught and disables it.",
     "crates/gui/src/pick.rs | Answer | Built only by `files`: posts the paths and the caller's context to a port, in a UI turn of its own.",
     "crates/gui/src/observe.rs | InputObserver.0 | Live input notification outside dispatch; attempt catches a panic and Watch removes the observer.",

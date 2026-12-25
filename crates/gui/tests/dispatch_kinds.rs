@@ -1090,6 +1090,21 @@ fn every_kind_the_engine_stores_is_a_case() {
 /// UI thread's path from a turn to user code (ADR-0015, the turn rule).
 const CATCHES: &[(&str, usize, &str)] = &[
     (
+        "clip/index_gen.rs",
+        2,
+        "test code: the whole file is a test module, whose judge takes a panic of the index as a finding, told with its seed",
+    ),
+    (
+        "paint.rs",
+        3,
+        "unit tests alone (`mod tests`): each catches a paint's panic to assert it, or hands it back to the test that does",
+    ),
+    (
+        "list/virtual_list/windowed.rs",
+        1,
+        "debug builds only: the check of the whole source for groups that are not contiguous drops a panic of the app's own rows, untold (issue #1213)",
+    ),
+    (
         "compositor/thread.rs",
         3,
         "the render thread: no UI turn runs there; a panic of its own becomes the thread's failure, told to the UI",

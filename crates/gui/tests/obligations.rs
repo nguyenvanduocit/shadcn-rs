@@ -824,9 +824,27 @@ fn is_clone(code: &str, ty: &str) -> bool {
     false
 }
 
-/// Whether `ty` is named behind a shared pointer anywhere in `code`:
-/// `Rc<ty>`, `Arc<RefCell<ty>>`, `Weak<path::ty<..>>`, `Rc::new(ty {`.
-fn shared(code: &str, ty: &str) -> bool {
+/// Whether the `ty` that `file` declares is named behind a shared pointer
+/// anywhere in `libs` (path, code): `Rc<ty>`, `Arc<RefCell<ty>>`,
+/// `Weak<path::ty<..>>`, `Rc::new(ty {`. A file that declares a `ty` of its
+/// own means that one where it names it with no path; every other mention
+/// counts.
+fn shared(libs: &[(&str, String)], file: &str, ty: &str) -> bool {
+    libs.iter()
+        .any(|(path, code)| shared_in(code, ty, *path != file && declares(code, ty)))
+}
+
+/// Whether `code` declares a type named `ty`.
+fn declares(code: &str, ty: &str) -> bool {
+    ["struct ", "enum ", "type ", "union "].iter().any(|kw| {
+        code.match_indices(kw)
+            .any(|(at, _)| !code[..at].chars().next_back().is_some_and(is_ident) && ident(&code[at + kw.len()..]) == ty)
+    })
+}
+
+/// Whether `code` names a `ty` behind a shared pointer; `own`: it has one of
+/// its own, so only a mention with a path counts.
+fn shared_in(code: &str, ty: &str, own: bool) -> bool {
     for ptr in ["Rc<", "Arc<", "Weak<", "Rc::new(", "Arc::new("] {
         let mut from = 0;
         while let Some(at) = code[from..].find(ptr) {
@@ -843,7 +861,7 @@ fn shared(code: &str, ty: &str) -> bool {
             }
             let path_end = rest.find(|c: char| !is_ident(c) && c != ':').unwrap_or(rest.len());
             let last = rest[..path_end].rsplit("::").next().unwrap_or("");
-            if last == ty {
+            if last == ty && !(own && last == &rest[..path_end]) {
                 return true;
             }
         }
@@ -856,7 +874,6 @@ fn shared(code: &str, ty: &str) -> bool {
 fn audit(files: &[(String, String)], listed: &[Entry]) -> Vec<String> {
     let mut problems = Vec::new();
     let libs: Vec<(&str, String)> = files.iter().map(|(p, s)| (p.as_str(), library(s))).collect();
-    let all: String = libs.iter().map(|(_, c)| c.as_str()).collect::<Vec<_>>().join("\n");
     let mut found: Vec<(&str, String, usize)> = Vec::new();
     for (path, c) in &libs {
         for (ty, at) in drops(c) {
@@ -899,7 +916,7 @@ fn audit(files: &[(String, String)], listed: &[Entry]) -> Vec<String> {
                         entry.file, entry.ty
                     ));
                 }
-                if shared(&all, entry.ty) {
+                if shared(&libs, entry.file, entry.ty) {
                     problems.push(format!(
                         "{}: `{}` is listed Guard but is named behind a shared pointer: a count a check holds \
                          outlives the stack it guards; classify it again (ADR-0035, D2)",
@@ -1268,6 +1285,24 @@ fn the_lint_catches_unlisted_gone_and_misclassified_drops() {
         );
     }
     assert_eq!(problems.len(), expect.len(), "{problems:#?}");
+    // A guard's name in another file: that file's own type of the name is
+    // another type, a mention by path or of the one it imports is the guard.
+    let guard = "struct Step;\nimpl Drop for Step { fn drop(&mut self) {} }\n";
+    for (other, caught) in [
+        ("struct Step { text: String }\nstruct Undo(Vec<Arc<Step>>);\n", false),
+        (
+            "struct Step { text: String }\nstruct Undo(Vec<Arc<crate::fixture::Step>>);\n",
+            true,
+        ),
+        ("use crate::fixture::Step;\nstruct Undo(Vec<Arc<Step>>);\n", true),
+    ] {
+        let files = [
+            (path.to_owned(), guard.to_owned()),
+            ("crates/gui/src/undo.rs".to_owned(), other.to_owned()),
+        ];
+        let problems = audit(&files, &[e(path, "Step", Guard, "a guard")]);
+        assert_eq!(problems.len(), usize::from(caught), "{other}{problems:#?}");
+    }
     // A Test entry not under `#[cfg(test)]` is caught.
     let plain = "struct P;\nimpl Drop for P { fn drop(&mut self) {} }\n";
     let problems = audit(&[(path.to_owned(), plain.to_owned())], &[e(path, "P", Test, "a probe")]);
@@ -1702,7 +1737,7 @@ const REGISTRARS: &[(&str, &str)] = &[
     ("crates/gui/src/clock.rs", "after"),
     ("crates/gui/src/component.rs", "after_layout"),
     ("crates/gui/src/component.rs", "on_mounted"),
-    ("crates/gui/src/reactive/effect.rs", "new"),
+    ("crates/gui/src/reactive/effect.rs", "make"),
     ("crates/gui/src/reactive/effect.rs", "on_cleanup"),
     ("crates/gui/src/clipboard.rs", "answered"),
     ("crates/gui/src/engine.rs", "own"),
@@ -1719,8 +1754,8 @@ const REGISTRARS: &[(&str, &str)] = &[
 /// - **Every registrar admits:** a `fn` whose body asks an owner, keeps a
 ///   closure in a `Stored` or reads the window's ambient signals to write
 ///   them goes through the admission in the same body (or was handed its
-///   proof); reads of ambient signals are named as such (`.get()` on
-///   them, nothing else) and pass.
+///   proof); reads of ambient signals are named as such (`.get()` or
+///   `.get_untracked()` on them, nothing else) and pass.
 /// - **The listed public registrars** ([`REGISTRARS`]) each ask it.
 fn registrars(files: &[(String, String)], listed: &[(&str, &str)]) -> Vec<String> {
     let mut problems = Vec::new();
@@ -1740,7 +1775,8 @@ fn registrars(files: &[(String, String)], listed: &[(&str, &str)]) -> Vec<String
                     // nothing; only a write registers.
                     *r != "window_signals()." || {
                         let field = &body[i + r.len()..];
-                        !field[ident(field).len()..].starts_with(".get()")
+                        let call = &field[ident(field).len()..];
+                        ![".get()", ".get_untracked()"].iter().any(|read| call.starts_with(read))
                     }
                 })
             });
@@ -1795,6 +1831,7 @@ fn the_registrar_lint_catches_one_that_skips_the_admission() {
         }
         pub fn every(f: impl Fn() + 'static) { let o = crate::engine::owner(); keep(o, f); }
         fn read() -> bool { crate::focus::window_signals().visible.get() }
+        fn peek() -> bool { crate::focus::window_signals().visible.get_untracked() }
         fn write(v: bool) { let s = crate::focus::window_signals().visible; s.put(v); }
         fn sneak() { let h = Here::now(); }
     ";
@@ -1811,6 +1848,9 @@ fn the_registrar_lint_catches_one_that_skips_the_admission() {
     assert!(named("`write` registers"), "{problems:#?}");
     assert!(named("`sneak` asks `Here::now`"), "{problems:#?}");
     assert!(named("`gone` is gone"), "{problems:#?}");
-    assert!(!named("`after`") && !named("`read`"), "{problems:#?}");
+    assert!(
+        !named("`after`") && !named("`read`") && !named("`peek`"),
+        "{problems:#?}"
+    );
     assert_eq!(problems.len(), 4, "{problems:#?}");
 }

@@ -102,6 +102,25 @@ const CANVAS_BODY: &str = "each object's body (`canvas::Placed`): a path's flatt
 /// `T`'s own fields that does (Codex K4g r3 h3 3): `(hit, why)`.
 #[rustfmt::skip]
 const SIGNAL_CELLS: &[(&str, &str)] = &[
+    ("gui:text/ranges.rs: Signal<Option<Rc<Attached>>>: Attached.geometry", "the laid-out text a reference points at: its one cell, `DisplayText::source_graphemes`, is filled before the geometry is made and cannot change after; new geometry goes through the signal"),
+    ("primitives:menu.rs: Signal<Level>: Level.opened_at", "where the pointer was as the level opened: written as it opens, read as a press is let go, to tell the press that opened it"),
+    ("primitives:menu.rs: Signal<Level>: Level.owner_is_trigger", "whether the level's owner is its trigger: written while the root is set up and read as its content is made"),
+    ("primitives:menu.rs: Signal<Level>: Level.subs", "the menus opened from this one: a `gui::Registry`, whose entries are a signal of their own that tells its readers; its cells are the bookkeeping listed under `Entries`"),
+    ("primitives:navigation_menu.rs: Signal<Nav>: Nav.subs", "the menus nested in this one, in a `gui::Registry`: asked untracked as focus moves and as a value is set, and its own signal tells whoever tracks it"),
+    ("primitives:select.rs: Signal<Rc<Parts>>: Parts.by_keyboard", "whether the opening under way came from a key: written by `open` and taken by the content as it takes the focus"),
+    ("primitives:select.rs: Signal<Rc<Parts>>: Parts.list_box", "the list's box as last measured: read by the pointer handler that tells inside from outside"),
+    ("primitives:select.rs: Signal<Rc<Parts>>: Parts.pending_reveal", "whether the highlight a key moved is still to be scrolled to: taken once by the reveal"),
+    ("primitives:select.rs: Signal<Rc<Parts>>: Parts.scroll_down_box", "the down button's box as last measured: read by the reveal and the pointer handler"),
+    ("primitives:select.rs: Signal<Rc<Parts>>: Parts.scroll_up_box", "the up button's box as last measured: read by the reveal and the pointer handler"),
+    ("primitives:select.rs: Signal<Rc<Parts>>: Parts.stepping", "the timer of a held scroll button, kept to be cancelled"),
+    ("primitives:select.rs: Signal<Rc<Parts>>: Parts.viewport_box", "the viewport's box as last measured: read by the reveal and the pointer handler"),
+    ("primitives:splitter.rs: Signal<State>: State.double_clicks", "what a double click on each handle runs: written as the parts are set up, read by the pointer handler"),
+    ("primitives:splitter.rs: Signal<State>: State.family", "the groups laid out in one another's panels, shared by them all: its members are a `gui::Registry`, which tells its own readers, and what a drag crosses is a signal"),
+    ("shadcn:theme/handle.rs: Signal<Groups>: Groups.corners", "the theme's radius as one `gui` Group: its cells keep the value as last read and the nodes that wait on it, and the group wakes those as the radius changes"),
+    ("shadcn:theme/handle.rs: Signal<Groups>: Groups.inks", "the scheme and palette as one `gui` Group, which reads them again when a signal they read changes and wakes the nodes whose colours follow"),
+    ("shadcn:theme/handle.rs: Signal<Groups>: Groups.layers", "the shadow scale as one `gui` Group: a cache of what its computed holds, with the list of nodes it wakes"),
+    ("shadcn:sidebar.rs: Signal<std::rc::Rc<PageClaim>>: PageClaim.holder", "which menu button labelled the page last: read and written by the buttons' effects and cleanups alone; its going is told by `epoch`"),
+    ("shadcn:sidebar.rs: Signal<std::rc::Rc<PageClaim>>: PageClaim.issued", "the last number given to a menu button: read and written as a button is set up"),
     ("primitives:accordion.rs: Signal<State<T>>: State.triggers", MEMBERS),
     ("primitives:listbox.rs: Signal<Rc<ListParts<T>>>: ListParts.items", MEMBERS),
     ("primitives:menubar.rs: Signal<Bar>: Bar.menus", "the bar's menus, a `gui::Registry` of their handles (its entries are a signal of their own, which tells its readers as menus register); each menu's `Level` is that menu's own state in world cells and a membership handle (ADR-0034 S7), each with its own owner; the bar's signal holds the registry and never changes inside it"),
@@ -113,7 +132,6 @@ const SIGNAL_CELLS: &[(&str, &str)] = &[
     ("primitives:carousel.rs: Signal<Members<SlideKey>>: Members.0", MEMBERS),
     ("primitives:command.rs: Signal<Members<CommandList>>: Members.0", MEMBERS),
     ("primitives:roving.rs: Signal<State<T>>: State.items", MEMBERS),
-    ("primitives:select.rs: Signal<Rc<Parts<T>>>: Parts.items", MEMBERS),
     ("primitives:splitter.rs: Signal<State>: State.handles", MEMBERS),
     ("primitives:navigation_menu.rs: Signal<Nav>: Nav.order", MEMBERS),
     ("primitives:navigation_menu.rs: Signal<Nav>: Nav.top", MEMBERS),
@@ -169,14 +187,7 @@ const SIGNAL_CELLS: &[(&str, &str)] = &[
     ("primitives:navigation_menu.rs: Signal<Nav>: Nav.timer", WORLD_CELLS),
     ("primitives:roving.rs: Signal<State<T>>: State.pending", WORLD_CELLS),
     ("primitives:roving.rs: Signal<State<T>>: State.stop", WORLD_CELLS),
-    ("primitives:scroll_area.rs: Signal<State>: State.focused_row", WORLD_CELLS),
     ("primitives:scroll_area.rs: Signal<State>: State.sized", WORLD_CELLS),
-    ("primitives:select.rs: Signal<Rc<Parts<T>>>: Parts.boxes", WORLD_CELLS),
-    ("primitives:select.rs: Signal<Rc<Parts<T>>>: Parts.buttons", WORLD_CELLS),
-    ("primitives:select.rs: Signal<Rc<Parts<T>>>: Parts.by_keyboard", WORLD_CELLS),
-    ("primitives:select.rs: Signal<Rc<Parts<T>>>: Parts.list_box", WORLD_CELLS),
-    ("primitives:select.rs: Signal<Rc<Parts<T>>>: Parts.replaced", WORLD_CELLS),
-    ("primitives:select.rs: Signal<Rc<Parts<T>>>: Parts.stepping", WORLD_CELLS),
     ("primitives:splitter.rs: Signal<State>: State.before_collapse", WORLD_CELLS),
     ("primitives:splitter.rs: Signal<State>: State.bounds", WORLD_CELLS),
     ("primitives:splitter.rs: Signal<State>: State.content", WORLD_CELLS),
@@ -463,9 +474,18 @@ impl Defs {
         defs
     }
 
+    /// The definition module `module` brings in as `name` with a `use`
+    /// (`gui::Members`, which gui's root re-exports from its own module).
+    fn imported(&self, module: &Module, name: &str) -> Option<usize> {
+        self.uses
+            .iter()
+            .filter(|(at, _)| file_module(at).0 == module.0)
+            .find_map(|(at, uses)| self.resolve(uses.scope(&module.1).get(name)?, module, at))
+    }
+
     /// The definition `name` names, seen from `at`, when no path says
-    /// which (a glob import, a re-export): its own file's, else the only
-    /// one of that name.
+    /// which (a glob import): its own file's, else the only one of that
+    /// name.
     fn find(&self, name: &str, at: &str) -> Option<usize> {
         let all = self.by_name.get(name)?;
         all.iter()
@@ -517,7 +537,9 @@ impl Defs {
                 }
             }
         }?;
-        exact(&module.0, module.1).or_else(|| self.find(name, at))
+        exact(&module.0, module.1.clone())
+            .or_else(|| self.imported(&module, name))
+            .or_else(|| self.find(name, at))
     }
 
     /// Every way `t`, written in module `from` of file `at` (its `use`
@@ -1742,6 +1764,20 @@ fn the_lints_see_the_r2_spellings() {
     };
     assert_eq!(src(&user), 1, "tabs' State holds a cell");
     assert_eq!(src(&plain), 0, "the other State does not");
+    // A crate's re-export names the module it is from, though another module
+    // has a type of the name.
+    let user = fixture("use gui::State; struct V { s: Signal<State> }");
+    let from = |root: &str| {
+        signal_hits(&[
+            ("gui:lib.rs".into(), &fixture(root)),
+            ("gui:tabs.rs".into(), &tabs),
+            ("gui:other.rs".into(), &other),
+            ("primitives:user.rs".into(), &user),
+        ])
+        .len()
+    };
+    assert_eq!(from("pub mod tabs; mod other; pub use tabs::State;"), 1);
+    assert_eq!(from("mod tabs; pub mod other; pub use other::State;"), 0);
     // A renamed `Signal`; a once-cell or lazy value.
     for src in [
         "use gui::Signal as S; struct V { s: S<std::cell::Cell<u8>> }",

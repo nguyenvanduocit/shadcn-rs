@@ -346,10 +346,13 @@ fn a_node_runs_each_binding_on_its_own_flags() {
 }
 
 /// A part a render makes again with a new handle each time (a table row,
-/// a checkbox's box) makes no signal: its node's flags were made once, and
-/// each new handle is bound to them, reading the node as it is.
+/// a checkbox's box) keeps its node's flags: they were made once, and each
+/// new handle is bound to them, reading the node as it is. The one signal a
+/// tracked handle waits on goes with it, so the signals held follow the rows,
+/// not the renders.
 #[test]
-fn a_render_makes_no_signal_for_its_handles() {
+fn renders_leave_no_signals_of_their_handles_behind() {
+    const ROWS: usize = 20;
     let tick = gui::Signal::new(0_u32);
     let seen = Rc::new(Cell::new(None::<Interaction>));
     let keep = Rc::clone(&seen);
@@ -357,7 +360,7 @@ fn a_render_makes_no_signal_for_its_handles() {
         move || {
             div()
                 .padding(10.0)
-                .children((0..20).map(|r| {
+                .children((0..ROWS).map(|r| {
                     let keep = Rc::clone(&keep);
                     gui::component::dynamic_view(
                         move || tick.get(),
@@ -386,7 +389,7 @@ fn a_render_makes_no_signal_for_its_handles() {
     let (x, y) = s.locate("part 0").unwrap();
     s.hover(x, y);
     s.settle().unwrap();
-    let mut signals = None;
+    let mounted = gui::reactive::graph().signals;
     for n in 1..=10 {
         let before = seen.get();
         s.act("tick", || tick.set(n));
@@ -395,8 +398,10 @@ fn a_render_makes_no_signal_for_its_handles() {
         assert_ne!(Some(i), before, "each render makes a new handle");
         assert!(i.hovered(), "bound to the node's flags, as the node is");
         assert!(before.is_some_and(|b| !b.hovered()), "the last one reads off");
-        let now = gui::reactive::graph().signals;
-        assert_eq!(*signals.get_or_insert(now), now, "render {n} made no signal");
+        // Those nothing reads are swept once the held are twice the read, so
+        // a row has two at most; a leak would add one a row at each render.
+        let more = gui::reactive::graph().signals.saturating_sub(mounted);
+        assert!(more <= 2 * ROWS, "{more} signals more after render {n}");
     }
 }
 

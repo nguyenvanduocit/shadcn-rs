@@ -6,4 +6,4 @@ wall 1234
 10 move 10 10
 11 down
 12 up
-12 incident panic 1ba4976151f161c2 frame 1 site Click phase idle location "crates/gui/tests/field_replay.rs:42" "content" "app"
+12 incident panic 623ee0420a719e93 frame 2 site Click phase idle location "crates/gui/tests/field_replay.rs:42" "content" "app"

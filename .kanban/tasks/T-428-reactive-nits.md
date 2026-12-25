@@ -11,7 +11,7 @@
 Scenario: Issue #1210
   Given 20 dynamic_view rows, each with with_interaction, the pointer resting on the first
   When their data changes ten times
-  Then the count of signals in the graph is the same after each change
+  Then the graph holds at most two signals a row more than when they were mounted, after every change
 
 Scenario: Issue #1202
   Given effect A is queued in a batch and then disposed, and a new effect takes its slot
@@ -83,7 +83,7 @@ fn a_reader_of_a_computed_disposed_after_a_write_reached_it_computes_again() {
 
 ### Open issues
 
-- #1210 (open, minor) · 2026-12-26 · engineer · from #187 · owner REACTIVE-NITS: interaction.rs a_render_makes_no_signal_for_its_handles fails: with 20 dynamic_view rows the graph holds 216 signals after one change of data and 236 after a later one, one more per row. Whether it goes on growing with each render (a leak) or settles is not known; the commit that brought it is not known.
+- #1210 (fixed, minor) · 2026-12-26 · engineer · from #187 · owner REACTIVE-NITS: interaction.rs a_render_makes_no_signal_for_its_handles fails: with 20 dynamic_view rows the graph holds 216 signals after one change of data and 236 after a later one, one more per row. Whether it goes on growing with each render (a leak) or settles is not known; the commit that brought it is not known. | 2026-12-26 agent: it settles: de8a2ab0 gave each tracked handle one waiter signal, and sweep_waiters drops the unread ones once those held are twice those read, so a row has two at most; the test asserts that bound over ten renders (renders_leave_no_signals_of_their_handles_behind), which a leak of one a row goes over at the third
 - #528 (open, minor) · 2026-12-05 · orchestrator · from CHATCN-B17 · owner REACTIVE-NITS: Uptime strip exposes a stale keyed each on a mounted signal update. Reproduced in uptime_strip_keeps_the_active_day_by_date_when_a_day_arrives using the retained 19-test observability executable. Changing day count from 10 to 12 updates the summary to 99.62 percent but keeps 10 rows. GUI_COLD_CHECK=1 reports two missing rows and ten stale row widths on frame 5. Re-run cargo test -p chatcn --test observability uptime_strip_keeps_the_active_day_by_date_when_a_day_arrives plain and cold. | 2026-12-26 triage: re-homed POST-RELEASE->EFFECT-LOST-WRITES; kept open, needs a run or a closer read to confirm | 2026-12-26 engineer: re-homed EFFECT-LOST-WRITES->REACTIVE-NITS: its test is in the chatcn crate, which is not in this repo (no crates/chatcn), so it cannot be run here
 - #1211 (open, systemic) · 2026-12-26 · engineer · from REACTIVE-NITS · owner REACTIVE-NITS: A computed disposed after a write reached it and before any check leaves a reader that is pending through it alone with its old value, for good: the reader is pending with no deps, and the check answers "no change". During a check the same reader is made dirty (#1205). Left out of #1205: waking the readers of every disposed pending node changes the contract that a disposal wakes no reader. Read in the code, not run; test in Criteria.
 - #1212 (open, minor) · 2026-12-26 · engineer · from REACTIVE-NITS · owner REACTIVE-NITS: refresh_computed repeats while a recovery leaves the computed pending or dirty, and nothing bounds it. There is no proof that it ends for a getter that fails and succeeds in turn, and no repro.

@@ -1,6 +1,6 @@
-// field: 1ba4976151f161c2
+// field: 623ee0420a719e93
 #[test]
-fn field_1ba4976151f161c2() {
+fn field_623ee0420a719e93() {
     let result = gui::field::replay(include_str!("click.log"), super::setup);
     assert_eq!(result, gui::field::Replayed::Clean);
 }
