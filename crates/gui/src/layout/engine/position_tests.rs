@@ -94,14 +94,14 @@ fn a_box_is_hoisted_from_below_only_past_a_static_one() {
         let mut root = container(Display::Flex, Position::Relative, vec![middle]);
         root.recount();
         layout(&mut root);
-        assert_eq!((root.hoisted().len(), root.hoists_from_below()), (own, from_below));
+        assert_eq!((root.hoisted.len(), root.hoists_from_below()), (own, from_below));
         assert!(!root.children[0].hoists_from_below());
     }
     // A child of its own is no such box.
     let mut root = container(Display::Flex, Position::Relative, vec![fixed(65.0, Position::Absolute)]);
     root.recount();
     layout(&mut root);
-    assert_eq!((root.hoisted().len(), root.hoists_from_below()), (1, false));
+    assert_eq!((root.hoisted.len(), root.hoists_from_below()), (1, false));
 }
 
 #[test]

@@ -1932,13 +1932,8 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
         self.children.get_mut(usize::try_from(id).ok()?)
     }
 
-    /// The out-of-flow boxes it is the containing block of, as its view names them.
-    #[must_use]
-    pub fn hoisted(&self) -> &[NodeId] {
-        &self.hoisted
-    }
-
-    /// Whether one of [`Self::hoisted`] lies deeper than its own children
+    /// Whether an out-of-flow box it is the containing block of lies deeper
+    /// than its own children
     /// (below a static box, or it is the root): a run of this node moved it
     /// with no mark on the nodes between. One that is a child of its own
     /// says it moved itself ([`Self::moved`], [`Self::run`]).
