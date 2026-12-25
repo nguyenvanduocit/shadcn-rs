@@ -493,6 +493,10 @@ def measure(run: bool, commit: str, only: str | None = None) -> tuple[dict, list
 
 
 def process() -> dict:
+    # The board is not in git, so a fresh checkout has none. One that exists must read cleanly.
+    if not (ROOT / ".kanban").exists():
+        print("process: skipped, no .kanban directory in this checkout (task and issue counts are left blank)")
+        return {}
     from kanban import transaction
     with transaction(ROOT) as state:
         tasks, issues = state["tasks"], state["issues"]
@@ -713,7 +717,7 @@ def readiness(row: dict) -> list[tuple[str, bool, str]]:
         ("R5 verdict at floor", vd is not None and fl is not None and vd >= fl, f"{vd}/{fl}, {row['verdict_age']}"),
         ("R6 no measure regress", row.get("measure_regress") == row.get("measure_failed_cmds") == "0",
          f"{row.get('measure_cases', '?')} cases, run --measure to check, mono_amp {row.get('mono_amp') or '-'}"),
-        ("R7 no open issue on the path", row.get("issues_on_path") == "0", f"{row.get('issues_on_path')} open"),
+        ("R7 no open issue on the path", row.get("issues_on_path") == "0", f"{row.get('issues_on_path', '?')} open"),
         ("R8 build, fmt, clippy, docs", False, "checked by the RELEASE task, not here"),
     ]
 
@@ -787,8 +791,8 @@ def main(argv: list[str]) -> int:
     print(f"  bench     p95 max {row.get('p95_max_ms', '-')} ms, allocs/frame {row.get('allocs_per_frame', '-')}, "
           f"commit allocs {row.get('commit_allocs', '-')}, file {row['bench_age']}")
     print(f"  process   critical {row.get('critical_done', '-')}, last 5 done: {row.get('rounds_last5', '-')} rounds, "
-          f"{row.get('days_last5', '-')} days; open issues on the path {row.get('issues_on_path')}, "
-          f"engine debt {row.get('engine_debt')}")
+          f"{row.get('days_last5', '-')} days; open issues on the path {row.get('issues_on_path', '-')}, "
+          f"engine debt {row.get('engine_debt', '-')}")
     problems = ratchets(row, prev)
     for w in [*problems, *mnotes, *mono_notes]:
         print("  " + w)
