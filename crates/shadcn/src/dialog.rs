@@ -620,6 +620,8 @@ pub(crate) fn centred_surface() -> Div {
         .duration_ms(200.0)
         .background(t.bind_ink(crate::theme::Tone::role(ColorRole::Background)))
         .display(Display::Grid)
+        // One column as wide as the panel: an implicit `auto` one grows to a truncated line's full length.
+        .grid_columns(vec![gui::Track::Fr(1.0)])
         // `w-full max-w-[calc(100%-2rem)] sm:max-w-lg`: the window less
         // 1rem a side, at most 32rem (where the window is narrower than
         // `sm`, the calc is the smaller of the two, as in CSS).
@@ -715,6 +717,41 @@ mod tests {
                 .bounds(gui::inspect::OUTSIDE);
             assert_eq!((glyph.width, glyph.height), (glyph_side, glyph_side));
             assert_eq!(gui::component::stats(), mounted);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_long_line_truncates_inside_a_modal() -> Result<(), gui::ScenarioError> {
+        for surface in ["dialog-content", "alert-dialog-content"] {
+            for width in [1280, 390] {
+                let body = || {
+                    let line = gui::text("a line far longer than the panel is wide ".repeat(8));
+                    div()
+                        .named("body")
+                        .display(Display::Flex)
+                        .child(line.truncate(true).min_width(0.0).flex_grow(1.0))
+                };
+                let mut scene = Scenario::measuring(
+                    move || match surface {
+                        "dialog-content" => dialog("Title", |p| p.child(body())).default_open(true).into_element(),
+                        _ => crate::alert_dialog("Title", |p| p.child(body()))
+                            .default_open(true)
+                            .into_element(),
+                    },
+                    width,
+                    800,
+                    1.0,
+                )?;
+                scene.settle()?;
+                let rect = |name| {
+                    let node = scene.last().walk().find(|n| n.name == Some(name));
+                    node.map(|n| n.bounds(gui::inspect::OUTSIDE))
+                        .ok_or_else(|| gui::ScenarioError::TextNotFound(name.into()))
+                };
+                let (panel, body) = (rect(surface)?, rect("body")?);
+                assert_eq!(body.right(), panel.right() - 25.0, "{surface} at {width}");
+            }
         }
         Ok(())
     }
