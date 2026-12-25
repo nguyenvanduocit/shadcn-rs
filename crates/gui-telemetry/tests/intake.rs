@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use gui::prelude::*;
 use gui::{Element, Scenario, Signal, div, once, text};
-use gui_telemetry::{Config, State, Telemetry};
+use gui_telemetry::{Config, Severity, State, Telemetry};
 use serde_json::Value;
 mod support;
 use support::spooled;
@@ -593,6 +593,34 @@ fn a_stop_while_the_window_draws_sends_its_open_window() {
     gui::profile::pool().0.attach();
     drop(s);
     drop(options);
+}
+
+/// A log of the app's own reaches the intake with its severity as `status` and each value's JSON type kept.
+#[test]
+fn a_log_keeps_its_severity_and_the_types_of_its_values() {
+    let intake = Intake::start(&[]);
+    let dir = folder("log");
+    let telemetry = Telemetry::start(config(&intake.url, &dir));
+    let values = serde_json::json!({"rows": 12, "ratio": 0.5, "cached": true, "source": "disk"});
+    for severity in [Severity::Info, Severity::Warn, Severity::Error] {
+        telemetry
+            .events()
+            .log(severity, format!("{severity:?}"), values.as_object().unwrap().clone());
+    }
+    drop(telemetry);
+    support::replay(config(&intake.url, &dir));
+    let logs = intake.logs();
+    for (message, status) in [("Info", "info"), ("Warn", "warn"), ("Error", "error")] {
+        let sent: Vec<_> = logs.iter().filter(|l| l["message"] == message).collect();
+        let [log] = sent.as_slice() else {
+            panic!("{message} is sent once: {logs:#?}");
+        };
+        assert_eq!(kind(log), "log");
+        assert_eq!(log["status"], status);
+        for (key, value) in values.as_object().unwrap() {
+            assert_eq!(log[format!("app.{key}")], *value, "{key}");
+        }
+    }
 }
 
 /// A window drawing a few frames, then idle, with telemetry's pool attached: the scenario keeps the pool's UI side.
