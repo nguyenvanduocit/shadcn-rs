@@ -66,7 +66,8 @@ Not covered: Windows, Linux, Android (D302).
 3. **Values came from the web libraries.** The 0 ms tooltip, opening on click, one step per wheel event and the 40 px
    drawer are shadcn's or reka's. They are right for a browser page and wrong in an app. Changing them departs from
    the port, so each needs a row in `docs/decisions.tsv`.
-4. **winit's text input is thin.** iPhone 8 and Mac 4 and 10 cannot be fixed above it.
+4. **winit's text input is thin.** iPhone 8 and Mac 4 and 10 cannot be fixed above it. On iOS `gui-display` now has a
+   text input view of its own (ADR-0060), which the rest of iPhone 8 can build on.
 
 ## The rest, by component
 
@@ -137,7 +138,7 @@ number or of tabs, a context menu opening, a drawer's stop.
   - Should a press on a button or on empty space leave the text field focused? iOS and macOS do; the web does not. It
     keeps the keyboard up after Send.
   - Should the project carry a patched winit, as it carries a patched wgpu? Mac 4 and 10 need it (winit #4478 and
-    #4749), and iPhone 8 needs a text view of our own in `gui-display`.
+    #4749).
 - **To try on an iPhone**: how far from a button a finger may be let go (Flutter has 70 px), the rate a glide slows
   at (Flutter has 0.998 per ms), when a native sheet closes, whether Telex types at all, haptic strengths.
 - **To try on a Mac**: whether Return is lost after a Telex word; whether menus stay open after Cmd-Tab; how native

@@ -9,7 +9,7 @@
 /// declarations (extern blocks, impls, functions) it may hold. Each of them
 /// is lifted by one `#[expect(unsafe_code, …)]` on its own function or
 /// extern block, so the count of those is the sum.
-const SITES: [(&str, &str, usize, usize); 16] = [
+const SITES: [(&str, &str, usize, usize); 18] = [
     ("lib.rs", include_str!("../src/lib.rs"), 0, 0),
     ("app.rs", include_str!("../src/app.rs"), 0, 0),
     // Site 21: the thread_selfcounts declaration.
@@ -40,9 +40,18 @@ const SITES: [(&str, &str, usize, usize); 16] = [
     // title-bar action queued on the main operation queue (28). Site 24, the reopen handler's class, is objc2's
     // `define_class!` syntax, which the lint does not see.
     ("macos.rs", include_str!("../src/macos.rs"), 23, 2),
+    ("typing.rs", include_str!("../src/typing.rs"), 0, 0),
+    // Sites 48 to 51: a text position, a text range, the keyboard's view and its tokenizer made. (Sites 45 to 47,
+    // the three classes, are objc2's `define_class!` syntax, which the lint does not see: `CLASS_PROTOCOLS`.)
+    ("uitext.rs", include_str!("../src/uitext.rs"), 4, 0),
     // Xlib's XCB connection, and adopting it (ADR-0029's table, 10 and 11).
     ("x11.rs", include_str!("../src/x11.rs"), 2, 0),
 ];
+
+/// The `unsafe impl`s of a file that say, inside `define_class!`, which
+/// protocols a class answers: the macro's syntax, which takes no `#[expect]`.
+/// ADR-0029's table has the class.
+const CLASS_PROTOCOLS: [(&str, usize); 1] = [("uitext.rs", 4)];
 
 /// The code of a line: what comes before a `//` comment, with what string
 /// literals hold blanked (a string may name a function it does not call).
@@ -83,7 +92,12 @@ fn the_unsafe_sites_are_the_ones_listed() {
             found_blocks, blocks,
             "{file}: unsafe blocks; a new site needs ADR-0029's review"
         );
-        assert_eq!(found_declarations, declarations, "{file}: unsafe declarations");
+        let protocols = CLASS_PROTOCOLS.iter().find(|(f, _)| *f == file).map_or(0, |(_, n)| *n);
+        assert_eq!(
+            found_declarations,
+            declarations + protocols,
+            "{file}: unsafe declarations"
+        );
     }
 }
 

@@ -397,6 +397,31 @@ fn a_long_press_of_its_own_nearer_than_the_input_wins() {
     }
 }
 
+/// A phone's keyboard reads what it types into: the text with what is composed
+/// in it, told again only as it changes.
+#[test]
+fn the_keyboard_is_told_the_text_it_types_into() {
+    let mut p = plain("alpha ");
+    assert_eq!(p.s.typed_into(), None, "nothing has the focus");
+    p.finger(TouchPhase::Started, (150.0, 8.0));
+    p.finger(TouchPhase::Ended, (150.0, 8.0));
+    let told = |p: &mut Page| {
+        let into = p.s.typed_into()?.field?;
+        Some((into.text, into.selection, into.marked, into.secret))
+    };
+    assert_eq!(told(&mut p), Some(("alpha ".to_owned(), (6, 6), None, false)));
+    assert_eq!(p.s.typed_into(), None, "as it was");
+    p.s.send(Input::Ime(ImeEvent::Preedit(
+        gui::Preedit::default().text("ni".to_owned()).cursor(Some((0, 2))),
+    )));
+    p.s.settle().expect("composing");
+    assert_eq!(told(&mut p), Some(("alpha ni".to_owned(), (6, 8), Some((6, 8)), false)));
+    let field = p.field;
+    p.s.act("sent", move || field.set_text(""));
+    p.s.settle().expect("cleared");
+    assert_eq!(told(&mut p), Some((String::new(), (0, 0), None, false)));
+}
+
 /// What an input method composes takes the place of a selection, so a word
 /// selected under it would go with the next commit.
 #[test]

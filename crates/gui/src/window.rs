@@ -52,7 +52,7 @@ use crate::convert::{f64_to_f32, u32_to_f32};
 use crate::events::{ImeEvent, KeyEvent, Modifiers, TouchEvent};
 use crate::gpu::GpuRenderer;
 use crate::image::Pixels;
-use crate::interact::{ImeTarget, Loupe};
+use crate::interact::{ImeTarget, Loupe, TypedInto};
 use crate::priority::{self, Applied, ThreadType};
 use crate::scene::{Drawn, Held, Scene};
 use crate::style::Cursor;
@@ -246,6 +246,13 @@ pub trait WindowHandler {
     /// Where an input method may type, after the last frame; `None` turns
     /// the input method off.
     fn ime_target(&mut self) -> Option<ImeTarget>;
+    /// All that a phone's keyboard typed up to `number` was handled.
+    fn typed(&mut self, _number: u64) {}
+    /// The text a phone's keyboard types into, after the last frame; `None`
+    /// where it is as it was last told.
+    fn typed_into(&mut self) -> Option<TypedInto> {
+        None
+    }
     /// What the system's magnifier shows as a finger selects text, after the
     /// last frame; `None` while none does.
     fn loupe(&mut self) -> Option<Loupe> {
@@ -410,6 +417,9 @@ pub(crate) enum ToPlatform {
     SelectionHaptic,
     /// Show the system's magnifier there, or put it away.
     Loupe(Option<Loupe>),
+    /// A phone's keyboard types into this text now, told before the
+    /// [`Self::Ime`] that brings the keyboard up.
+    TypedInto(TypedInto),
 }
 
 /// What reaches the event loop from elsewhere: the accessibility adapter,
@@ -438,6 +448,9 @@ pub(crate) enum UserEvent {
     /// The on-screen keyboard moved to this frame on the screen
     /// ([`gui_display::watch_keyboard`]).
     Keyboard(gui_display::KeyboardFrame),
+    /// The on-screen keyboard typed this, the thing of this number
+    /// ([`gui_display::typing`]).
+    Typed(u64, Vec<gui_display::typing::Typed>),
     /// The user asked the running app to reopen, a click on its Dock icon
     /// ([`gui_display::on_reopen`]): a hidden window shows again.
     Reopen,
@@ -857,6 +870,12 @@ fn run_turns(
             platform(ToPlatform::Cursor(c));
         }
         let target = handler.ime_target();
+        // Only iOS's keyboard reads what it types into.
+        if cfg!(target_os = "ios")
+            && let Some(into) = handler.typed_into()
+        {
+            platform(ToPlatform::TypedInto(into));
+        }
         if ime.as_ref() != Some(&target) {
             *ime = Some(target);
             platform(ToPlatform::Ime(target));
@@ -1247,6 +1266,7 @@ fn run_turns(
                         handler.renderer_lost();
                         wants = true;
                     }
+                    Said::Typed(number) => handler.typed(number),
                     // The press moved the window: the UI holds no press
                     // state for it (class 37), so nothing is done.
                     Said::Settings(_)
@@ -2029,6 +2049,8 @@ struct Platform {
     ime: Option<ImeTarget>,
     /// The system's magnifier, while a finger selects.
     loupe: Option<gui_display::Loupe>,
+    /// The view iOS's keyboard types into, once there was an input.
+    typing: Option<gui_display::typing::TextInput>,
     proxy: EventLoopProxy<UserEvent>,
     /// What the adapter last said: whether a screen reader listens.
     listening: bool,
@@ -2161,6 +2183,7 @@ pub(crate) fn run_field_until_closed_with(
         field,
         ime: None,
         loupe: None,
+        typing: None,
         proxy: event_loop.create_proxy(),
         listening: false,
         failed: false,
@@ -3130,6 +3153,18 @@ impl Platform {
         }
     }
 
+    /// The view iOS's keyboard types into, made when first asked for; `None`
+    /// on every other system.
+    fn typing(&mut self) -> Option<&gui_display::typing::TextInput> {
+        if self.typing.is_none() {
+            let wake = self.proxy.clone();
+            self.typing = gui_display::typing::TextInput::new(move |number, typed| {
+                wake.send_event(UserEvent::Typed(number, typed)).ok();
+            });
+        }
+        self.typing.as_ref()
+    }
+
     /// Show the system's magnifier for `at`, or put it away.
     fn magnify(&mut self, at: Option<Loupe>) {
         let Some(at) = at else {
@@ -3150,8 +3185,7 @@ impl Platform {
     /// caret, and started afresh when focus moves to another input, or the
     /// app ended a composition itself, so one never carries over.
     fn follow_ime(&mut self, target: Option<ImeTarget>) {
-        let Some(state) = self.state.as_ref() else { return };
-        if target == self.ime {
+        if self.state.is_none() || target == self.ime {
             return;
         }
         if target.is_some() != self.ime.is_some()
@@ -3159,16 +3193,27 @@ impl Platform {
         {
             on_typing(target.is_some());
         }
+        // iOS's keyboard has a view of its own to type into. A composition
+        // the app ended is gone from the text it is told.
+        if self.typing().is_some() {
+            let moved = target.map(|t| t.field) != self.ime.map(|t| t.field);
+            self.ime = target;
+            let Some(keys) = &self.typing else { return };
+            match target {
+                Some(t) => {
+                    keys.place([t.area.x, t.area.y, t.area.width, t.area.height].map(f64::from));
+                    if moved {
+                        keys.begin();
+                    }
+                }
+                None => keys.end(),
+            }
+            return;
+        }
+        let Some(state) = self.state.as_ref() else { return };
         let on = target.filter(takes_input_method);
         let was = self.ime.filter(takes_input_method);
         let moved = on.map(|t| (t.field, t.run)) != was.map(|t| (t.field, t.run));
-        // A phone's keyboard keeps no composition to end, and turned off
-        // and on it would go down and up again.
-        let moved = if cfg!(target_os = "ios") {
-            on.map(|t| t.field) != was.map(|t| t.field)
-        } else {
-            moved
-        };
         if moved && was.is_some() {
             state.window.set_ime_allowed(false);
             // winit forgets the marked text; the input method does too.
@@ -3460,6 +3505,14 @@ impl ApplicationHandler<UserEvent> for Platform {
                 self.keyboard = Some(frame);
                 self.follow_chrome();
             }
+            UserEvent::Typed(number, typed) => {
+                let composes = self.ime.is_none_or(|t| t.composes);
+                let at = Instant::now();
+                for event in typed.into_iter().flat_map(|t| input_log::from_typed(t, composes)) {
+                    self.forward(event, at);
+                }
+                self.tell(Said::Typed(number));
+            }
             UserEvent::Reopen => self.show(true),
             // The window may have closed or hidden since the press (class
             // 3): the action then finds no shown window and does nothing.
@@ -3506,6 +3559,11 @@ impl ApplicationHandler<UserEvent> for Platform {
             UserEvent::Ui(ToPlatform::Ime(target)) => self.follow_ime(target),
             UserEvent::Ui(ToPlatform::SelectionHaptic) => gui_display::selection_haptic(),
             UserEvent::Ui(ToPlatform::Loupe(at)) => self.magnify(at),
+            UserEvent::Ui(ToPlatform::TypedInto(into)) => {
+                if let Some(keys) = self.typing() {
+                    keys.follow(into.after, into.field.as_ref());
+                }
+            }
             // With the window gone, no one waits for the answer.
             UserEvent::Ui(ToPlatform::OpenUrl(id, url)) => {
                 if let Some(s) = &self.state {

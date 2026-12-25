@@ -1350,6 +1350,7 @@ dependencies = [
  "objc2-ui-kit 0.3.2",
  "objc2-uniform-type-identifiers 0.3.2",
  "raw-window-handle",
+ "unicode-segmentation",
  "wgpu",
  "x11-dl",
  "x11rb",

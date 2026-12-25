@@ -45,6 +45,9 @@ pub mod pick;
 pub mod presented;
 mod scroll;
 mod ticks;
+pub mod typing;
+#[cfg(target_os = "ios")]
+mod uitext;
 #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
 mod x11;
 

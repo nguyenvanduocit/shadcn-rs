@@ -24,7 +24,7 @@ use crate::events::{ImeEvent, Key, KeyEvent, Modifiers, NamedKey};
 use crate::gpu::GpuRenderer;
 use crate::heap;
 use crate::inspect::{self, Footprint, FrameReport, LayoutDiff, Spread, Timings, ms};
-use crate::interact::{self, ImeTarget, InputState, Outcome};
+use crate::interact::{self, ImeTarget, InputState, Outcome, TypedInto};
 use crate::layout::{Frame, LayoutTree};
 use crate::mailbox;
 use crate::motion::Motion;
@@ -774,6 +774,18 @@ impl Pipeline {
     pub fn ime_target(&mut self) -> Option<ImeTarget> {
         self.turn(|p| p.input_state.ime_target(p.tree.frame(), &mut p.text))
             .flatten()
+    }
+
+    /// What a phone's keyboard types into, for it to read, with the number of
+    /// the last thing typed that is in it; `None` where it is as last told
+    /// ([`gui_display::typing`]).
+    pub fn typed_into(&mut self) -> Option<TypedInto> {
+        self.turn(|p| p.input_state.typed_into(p.tree.frame())).flatten()
+    }
+
+    /// The UI has handled all that was typed up to `number`.
+    pub(crate) fn typed(&mut self, number: u64) {
+        self.input_state.typed(number);
     }
 
     /// What the system's magnifier shows as a finger selects, after the last
@@ -2741,6 +2753,14 @@ impl WindowHandler for Live {
         self.pipeline.ime_target()
     }
 
+    fn typed(&mut self, number: u64) {
+        self.pipeline.typed(number);
+    }
+
+    fn typed_into(&mut self) -> Option<TypedInto> {
+        self.pipeline.typed_into()
+    }
+
     fn loupe(&mut self) -> Option<crate::interact::Loupe> {
         self.pipeline.loupe()
     }
@@ -3926,7 +3946,8 @@ impl Scenario {
             | Told::Paste { .. }
             | Told::PasteImage(_)
             | Told::PasteFiles(_)
-            | Told::WindowDrag { .. } => {}
+            | Told::WindowDrag { .. }
+            | Told::Typed(_) => {}
         }
         Ok(())
     }
@@ -3986,6 +4007,13 @@ impl Scenario {
     /// Where an input method may type now ([`Pipeline::ime_target`]).
     pub fn ime_target(&mut self) -> Option<ImeTarget> {
         self.pipeline.ime_target()
+    }
+
+    /// What a phone's keyboard types into, if it changed since the last call
+    /// ([`Pipeline::typed_into`]).
+    pub fn typed_into(&mut self) -> Option<TypedInto> {
+        self.pipeline.ime_target();
+        self.pipeline.typed_into()
     }
 
     /// What the system's magnifier shows now ([`Pipeline::loupe`]).

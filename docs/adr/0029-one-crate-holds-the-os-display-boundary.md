@@ -296,6 +296,11 @@ running app, as the live check does not create a window.
 | 42 | `loaded_error` (`pick.rs`) | `Retained::retain` of the error that block is handed | as site 41 |
 | 43 | `set_delegate` (`pick.rs`) | `msg_send!` of `setDelegate:` on either chooser | both pickers declare a weak object `delegate` property; the delegate is kept alive by a main-thread `thread_local` while the chooser shows |
 | 44 | `Delegate` (`pick.rs`) | `define_class!` of the choosers' delegate: an `NSObject` subclass, main thread only, with the two pickers' delegate methods (not their protocols: UIKit calls them by selector), and `+new` | no ivars, no `Drop`; each method has its protocol's signature |
+| 45, 46 | `Position`, `Range` (`uitext.rs`) | `define_class!` of the places and ranges of the text a keyboard edits (ADR-0060): subclasses of `UITextPosition` and `UITextRange`, main thread only | both are made to be subclassed; each holds offsets alone; the range's three methods have the header's signatures |
+| 47 | `View` (`uitext.rs`) | `define_class!` of the view a phone's keyboard types into: a `UIView` that conforms to `UITextInputTraits`, `UIKeyInput` and `UITextInput` | every required method is there, with the signature objc2's trait holds; no `Drop`; each borrow of its state ends before UIKit is called |
+| 48, 49 | `position`, `new_range` (`uitext.rs`) | `init` of the two on their superclass | it takes nothing and returns the object |
+| 50 | `new_view` (`uitext.rs`) | `initWithFrame:` of the view on `UIView` | its designated initializer, given a `CGRect` |
+| 51 | `new_tokenizer` (`uitext.rs`) | `UITextInputStringTokenizer initWithTextInput:` | the view conforms to `UITextInput`; the tokenizer keeps it weakly and the view owns the tokenizer |
 | – | declaration | `unsafe extern "C"` for the one ColorSync function no binding crate in the tree has | its C signature from `ColorSyncDevice.h` |
 
 Everything else goes through objc2's generated bindings, which check each message's signature.

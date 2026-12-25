@@ -1293,6 +1293,10 @@ pub struct InputState {
     ime_text: Option<ImeText>,
     /// Where an input method was last told to type ([`Self::ime_target`]).
     ime_told: Option<ImeTarget>,
+    /// The number of the last thing a phone's keyboard typed that is handled,
+    /// and the text it was last told it types into ([`Self::typed_into`]).
+    typed: u64,
+    typed_told: Option<typing::Told>,
     /// [`ImeTarget::run`].
     ime_run: u64,
     /// The scroll container the wheel's gesture under way latched to, by
@@ -1553,9 +1557,11 @@ mod in_view;
 mod loupe;
 pub(crate) mod shown;
 mod touch;
+mod typing;
 pub use loupe::Loupe;
 use shown::{HitKeys, Shown, ShownField, laid_bounds, laid_content_box, laid_scroll, painted, shown_node};
 pub(crate) use shown::{laid_local_point, laid_painted_rect};
+pub use typing::TypedInto;
 
 /// The part of the input method's area a field's shown text alone decides
 /// ([`InputState::ime_target`]), kept by the record it was worked out of.

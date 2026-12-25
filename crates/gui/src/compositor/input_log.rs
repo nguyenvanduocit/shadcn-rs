@@ -257,6 +257,10 @@ pub enum Told {
         /// The press's click count: 1, or 2 for a double click.
         clicks: u8,
     },
+    /// The keys and the composed text before it are all that a phone's
+    /// keyboard typed up to this number ([`gui_display::typing`]): the text
+    /// typed into is told back with it. No input: a replay has the keys.
+    Typed(u64),
 }
 
 /// A wheel's delta as winit gives it, positive moving the content down and
@@ -966,6 +970,7 @@ fn told_text(t: &Told) -> String {
         }
         Told::Quit => "quit".to_owned(),
         Told::WindowDrag { clicks } => format!("window-drag {clicks}"),
+        Told::Typed(number) => format!("typed {number}"),
     }
 }
 
@@ -1074,6 +1079,7 @@ fn parse_told(w: &[&str]) -> Result<Option<Told>, String> {
         ["window-drag", clicks] => Told::WindowDrag {
             clicks: clicks.parse().map_err(|_| format!("not a click count: {clicks}"))?,
         },
+        ["typed", number] => Told::Typed(number.parse().map_err(|_| format!("not a number: {number}"))?),
         _ => return Ok(None),
     }))
 }
@@ -1796,6 +1802,39 @@ fn named(key: Key) -> Key {
         Key::Character(c) if matches!(c.as_str(), "\n" | "\r") => Key::Named(NamedKey::Enter),
         Key::Character(c) if c == "\t" => Key::Named(NamedKey::Tab),
         _ => key,
+    }
+}
+
+/// The input in what a phone's keyboard typed, `composes` where the input
+/// takes composed text: a character is a key pressed and let go, as winit
+/// tells one; a word at once (dictated, or suggested) is composed text.
+pub(crate) fn from_typed(typed: gui_display::typing::Typed, composes: bool) -> Vec<Event> {
+    use gui_display::typing::Typed;
+    let press = |key: Key, text: Option<String>| {
+        [
+            Event::Key {
+                key: key.clone(),
+                text,
+                repeat: false,
+            },
+            Event::KeyUp { key },
+        ]
+    };
+    let named_key = |key| press(Key::Named(key), None).into();
+    match typed {
+        Typed::Text(text) if composes && text.chars().nth(1).is_some() => vec![Event::Commit(text)],
+        Typed::Text(text) => text
+            .chars()
+            .flat_map(|c| press(named(Key::Character(c.to_string().into())), Some(c.to_string())))
+            .collect(),
+        Typed::Backspace => named_key(NamedKey::Backspace),
+        Typed::Left => named_key(NamedKey::ArrowLeft),
+        Typed::Right => named_key(NamedKey::ArrowRight),
+        Typed::Compose(text, cursor) => vec![Event::Preedit(Preedit {
+            text,
+            cursor: Some(cursor),
+        })],
+        Typed::Commit(text) => vec![Event::Commit(text)],
     }
 }
 
@@ -2714,6 +2753,7 @@ mod tests {
             Told::PasteImage(Some(image(Some(vec![0x89, 0x50, 0x0a])))),
             Told::PasteFiles(None),
             Told::PasteFiles(Some(vec!["/tmp/a b.txt".into(), "/tmp/c".into()])),
+            Told::Typed(7),
         ] {
             let event = Event::Told(told);
             assert_eq!(round_trip(event.clone()), event);
