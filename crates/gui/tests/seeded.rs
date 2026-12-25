@@ -9,6 +9,7 @@
 )]
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use gui::testing::{RandomTree, Rng, Topology, run_seeded};
@@ -202,13 +203,65 @@ fn matches_random_model(scenario: &Scenario, tree: Signal<RandomTree>, fonts: &m
         &mut gui::motion::Motion::default(),
         fonts,
     );
-    let live = &scenario.last().walk().cloned().collect::<Vec<_>>();
-    live.len() == fresh.walk().len()
-        && live.iter().zip(fresh.walk()).all(|(a, b)| {
-            a.parent == b.parent
-                && a.bounds(gui::inspect::OUTSIDE) == b.bounds(gui::inspect::OUTSIDE)
-                && a.content == b.content
+    same_tree(scenario.last(), &fresh)
+}
+
+/// Both frames show the same nodes in the same order, each in the same box
+/// and under the same parent.
+fn same_tree(live: &gui::layout::Frame, fresh: &gui::layout::Frame) -> bool {
+    live.walk().len() == fresh.walk().len() && parents(live) == parents(fresh) && same_boxes(live, fresh)
+}
+
+fn same_boxes(live: &gui::layout::Frame, fresh: &gui::layout::Frame) -> bool {
+    live.walk()
+        .zip(fresh.walk())
+        .all(|(a, b)| a.bounds(gui::inspect::OUTSIDE) == b.bounds(gui::inspect::OUTSIDE) && a.content == b.content)
+}
+
+/// Each node's parent by its place in paint order. `FrameNode::parent` is a
+/// slot of its own frame: a live frame keeps its slots through edits, a fresh
+/// one numbers them as it goes, so the numbers differ for equal trees.
+fn parents(frame: &gui::layout::Frame) -> Vec<Option<usize>> {
+    let places: BTreeMap<usize, usize> = frame
+        .walk()
+        .enumerate()
+        .map(|(place, node)| (frame.index_of(node.id).expect("a node's slot"), place))
+        .collect();
+    frame
+        .walk()
+        .map(|node| {
+            node.parent
+                .map(|slot| *places.get(&slot).expect("a parent in the frame"))
         })
+        .collect()
+}
+
+#[test]
+fn random_tree_referee_rejects_a_node_under_the_wrong_parent() {
+    use gui::prelude::*;
+    let frame = |inside: bool| {
+        let mut flat = gui::div().width(10.0).height(0.0);
+        let leaf = gui::div().width(10.0).height(10.0);
+        let mut outer = gui::div().width(10.0).height(10.0);
+        if inside {
+            flat = flat.child(leaf);
+            outer = outer.child(flat);
+        } else {
+            outer = outer.child(flat).child(leaf);
+        }
+        gui::layout::layout(
+            &gui::div().child(outer).into_element(),
+            800.0,
+            600.0,
+            &gui::layout::UiState::default(),
+            &mut gui::motion::Motion::default(),
+            &mut gui::text::TextSystem::new(),
+        )
+    };
+    let (beside, inside) = (frame(false), frame(true));
+    assert!(same_tree(&beside, &frame(false)));
+    assert!(same_boxes(&beside, &inside), "only the leaf's parent differs");
+    assert!(!same_tree(&beside, &inside), "the leaf is under another parent");
 }
 
 #[test]
