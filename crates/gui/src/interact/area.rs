@@ -9,7 +9,7 @@ use crate::element::Handlers;
 use crate::events::{Key, KeyEvent, NamedKey, PointerId, TouchEvent};
 use crate::geometry::{Bounds, NodeId};
 use crate::layout::{Content, Frame};
-use crate::selection::{InArea, Part, SelectionArea, SelectionGroup};
+use crate::selection::{InArea, Piece, SelectionArea, SelectionGroup};
 use crate::text::handle::with_knobs;
 use crate::text::unit::{Grain, Place, Unit};
 use crate::text::{Caret, Paragraph, Step, TextSystem};
@@ -56,13 +56,13 @@ fn texts(frame: &Frame, area: SelectionArea) -> Vec<usize> {
 }
 
 /// The bytes `from..to` of text `i`.
-fn part(frame: &Frame, i: usize, from: usize, to: Option<usize>) -> Option<Part> {
+fn part(frame: &Frame, i: usize, from: usize, to: Option<usize>) -> Option<Piece> {
     let node = frame.node(i)?;
     let Content::Text { content, .. } = &node.content else {
         return None;
     };
     let within = text_in(frame, i)?;
-    Some(Part {
+    Some(Piece {
         id: node.id,
         group: within.group.clone(),
         lines: within.lines,
@@ -73,7 +73,7 @@ fn part(frame: &Frame, i: usize, from: usize, to: Option<usize>) -> Option<Part>
 }
 
 /// All that Select all takes in `area`: the texts of `group`, or every text.
-fn whole(frame: &Frame, area: SelectionArea, group: Option<&SelectionGroup>) -> Vec<Part> {
+fn whole(frame: &Frame, area: SelectionArea, group: Option<&SelectionGroup>) -> Vec<Piece> {
     texts(frame, area)
         .into_iter()
         .filter(|&i| group.is_none() || text_in(frame, i).is_some_and(|t| t.group.as_ref() == group))
@@ -104,7 +104,7 @@ fn note_ends(frame: &Frame, area: Option<SelectionArea>) {
         .filter(SelectionArea::is_alive)
         .map(|a| a.parts())
         .unwrap_or_default();
-    let path = |part: &Part| frame.index_of(part.id).map(|i| frame.path_of(i));
+    let path = |part: &Piece| frame.index_of(part.id).map(|i| frame.path_of(i));
     let ends = match (parts.first(), parts.last()) {
         (Some(first), Some(last)) => match (path(first), path(last)) {
             (Some(first), Some(last)) => Some((first, last)),
@@ -121,7 +121,7 @@ fn note_ends(frame: &Frame, area: Option<SelectionArea>) {
 }
 
 /// Select `parts` of the texts of `area`.
-fn select(frame: &Frame, area: SelectionArea, parts: Vec<Part>, settled: bool) {
+fn select(frame: &Frame, area: SelectionArea, parts: Vec<Piece>, settled: bool) {
     let group = parts.first().and_then(|p| p.group.clone());
     let whole = group.is_some()
         && parts.iter().all(|p| p.group == group && p.is_whole())
@@ -137,7 +137,7 @@ fn select(frame: &Frame, area: SelectionArea, parts: Vec<Part>, settled: bool) {
 /// The space between part `a` and `b`, the one after it, that is selected
 /// with them: how far below `a`'s text `b`'s starts, in `a`'s own space. 0
 /// for a text beside or above it, or of another group.
-fn space(frame: &Frame, a: &Part, b: &Part) -> f32 {
+fn space(frame: &Frame, a: &Piece, b: &Piece) -> f32 {
     let below = || {
         let (i, next) = (frame.index_of(a.id)?, frame.index_of(b.id)?);
         let end = laid_content_box(frame.node(i)?).bottom();
@@ -212,7 +212,7 @@ impl InputState {
                 .fold(byte, usize::saturating_add)
         };
         let parts = area.parts();
-        let end = |part: Option<&Part>, byte: fn(&Part) -> usize| {
+        let end = |part: Option<&Piece>, byte: fn(&Piece) -> usize| {
             let part = part?;
             Some((frame.index_of(part.id)?, byte(part)))
         };
@@ -630,9 +630,9 @@ impl InputState {
         {
             press.filled = Some(frame.epoch());
             let order = texts(frame, press.area);
-            let place = |p: &Part| order.iter().position(|&i| frame.node(i).is_some_and(|n| n.id == p.id));
+            let place = |p: &Piece| order.iter().position(|&i| frame.node(i).is_some_and(|n| n.id == p.id));
             let between = place(first).zip(place(last)).and_then(|(a, b)| order.get(a..=b));
-            let now: Vec<Part> = between
+            let now: Vec<Piece> = between
                 .unwrap_or_default()
                 .iter()
                 .filter_map(|&i| {

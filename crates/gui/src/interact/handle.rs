@@ -67,7 +67,7 @@ impl InputState {
     pub(super) fn handle_at(&self, frame: &Frame, h: Option<usize>, at: (f32, f32)) -> Option<Grab> {
         let area = self.area_at_rest().map(|area| {
             let parts = area.parts();
-            let node = |part: Option<&crate::selection::Part>| frame.index_of(part?.id);
+            let node = |part: Option<&crate::selection::Piece>| frame.index_of(part?.id);
             (Of::Area(area), node(parts.first()), node(parts.last()))
         });
         let field = self

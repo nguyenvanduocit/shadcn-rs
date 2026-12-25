@@ -82,7 +82,7 @@ impl std::fmt::Debug for TextAction {
 /// What an area has selected.
 #[derive(Clone, Default, PartialEq)]
 struct Held {
-    parts: Rc<[Part]>,
+    parts: Rc<[Piece]>,
     /// What is painted as selected of each text: each asks for its own.
     bands: Rc<Map<NodeId, Band>>,
     /// They are one group, all of it.
@@ -137,7 +137,7 @@ impl Held {
 
 /// The part of one text that is selected.
 #[derive(Clone, PartialEq)]
-pub(crate) struct Part {
+pub(crate) struct Piece {
     pub(crate) id: NodeId,
     pub(crate) group: Option<SelectionGroup>,
     /// The node it is a line of ([`crate::Div::selection_lines`]).
@@ -149,7 +149,7 @@ pub(crate) struct Part {
     pub(crate) to: usize,
 }
 
-impl Part {
+impl Piece {
     fn text(&self) -> std::borrow::Cow<'_, str> {
         crate::text::readable(self.content.get(self.from..self.to).unwrap_or_default())
     }
@@ -312,7 +312,13 @@ impl SelectionArea {
 
     /// Select `parts`, in reading order, with the `gap` there is from one to
     /// the next below it; `whole_group`: they are all of one group.
-    pub(crate) fn select(&self, parts: Vec<Part>, gap: impl Fn(&Part, &Part) -> f32, whole_group: bool, settled: bool) {
+    pub(crate) fn select(
+        &self,
+        parts: Vec<Piece>,
+        gap: impl Fn(&Piece, &Piece) -> f32,
+        whole_group: bool,
+        settled: bool,
+    ) {
         let bands = bands(&parts, gap);
         let (same, revision, handles) = self.held.with_untracked(|held| {
             let same = *held.parts == *parts && held.whole_group == whole_group;
@@ -338,7 +344,7 @@ impl SelectionArea {
 
     /// Take the `gap` there is now from one part to the next: the selection
     /// stays the one it is.
-    pub(crate) fn space(&self, gap: impl Fn(&Part, &Part) -> f32) {
+    pub(crate) fn space(&self, gap: impl Fn(&Piece, &Piece) -> f32) {
         let bands = bands(&self.parts(), gap);
         if self.held.with_untracked(|held| *held.bands != bands) {
             self.held.update(|held| held.bands = Rc::new(bands));
@@ -346,7 +352,7 @@ impl SelectionArea {
     }
 
     /// The parts selected, one with no bytes for a place alone (not tracked).
-    pub(crate) fn parts(&self) -> Rc<[Part]> {
+    pub(crate) fn parts(&self) -> Rc<[Piece]> {
         self.held.with_untracked(|held| Rc::clone(&held.parts))
     }
 
@@ -378,7 +384,7 @@ impl SelectionArea {
     }
 
     /// Clear the selection unless `stands` holds for each of its parts.
-    pub(crate) fn keep(&self, stands: impl FnMut(&Part) -> bool) {
+    pub(crate) fn keep(&self, stands: impl FnMut(&Piece) -> bool) {
         if self.held.with_untracked(|held| !held.parts.iter().all(stands)) {
             self.clear();
         }
@@ -386,7 +392,7 @@ impl SelectionArea {
 }
 
 /// What is painted as selected of each of `parts`.
-fn bands(parts: &[Part], gap: impl Fn(&Part, &Part) -> f32) -> Map<NodeId, Band> {
+fn bands(parts: &[Piece], gap: impl Fn(&Piece, &Piece) -> f32) -> Map<NodeId, Band> {
     let mut bands = Map::default();
     for (n, part) in parts.iter().enumerate() {
         let next = parts.get(n.saturating_add(1));
@@ -410,9 +416,9 @@ fn bands(parts: &[Part], gap: impl Fn(&Part, &Part) -> f32) -> Map<NodeId, Band>
 
 /// The text of `parts` as it shows: paragraphs a blank line apart, the lines
 /// of one text ([`crate::Div::selection_lines`]) a line apart.
-fn joined(parts: &[Part]) -> String {
+fn joined(parts: &[Piece]) -> String {
     let mut all = String::new();
-    let mut before: Option<&Part> = None;
+    let mut before: Option<&Piece> = None;
     for part in parts {
         let text = part.text();
         if text.is_empty() {
