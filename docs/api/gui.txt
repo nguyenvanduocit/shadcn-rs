@@ -22327,7 +22327,7 @@ shape struct gui::style::FontFamily non_exhaustive
 shape struct gui::style::GridSpan literal
 shape struct gui::style::LinearGradient non_exhaustive
 shape struct gui::style::Painted non_exhaustive
-shape struct gui::style::ResolvedText non_exhaustive
+shape struct gui::style::ResolvedText non_exhaustive private_fields
 shape struct gui::style::Ring non_exhaustive
 shape struct gui::style::ScrollFade non_exhaustive
 shape struct gui::style::Shadow non_exhaustive

@@ -7,6 +7,13 @@
 ## Criteria
 - [ ] Performance work, taken only when 1.0.0 is cut (D475).
 
+```gherkin
+Scenario: Issue #1209
+  Given a warm page of rows with labels, spans or chunks
+  When the pointer hovers a row, or a click recipient's width changes
+  Then the UI thread allocates nothing for the frame
+```
+
 ## Notes
 
 - lane: normal
@@ -16,6 +23,7 @@
 
 ### Open issues
 
+- #1209 (open, minor) · 2026-12-26 · engineer · from #187 · owner PERF-1: a warm frame allocates where the tests want nothing: the *_allocates_nothing tests of crates/gui/tests/interaction.rs (16 bytes each) and presented_routing.rs recipient_width_edit_keeps_paint_allocation_count (one allocation per width edit). The commit that brought it is not known.
 - #55 (open, long-term) · 2026-11-27 · orchestrator · from K4e · owner PERF-1: A resolve of a node with n children allocates a count growing with log2 n (n=10: 6, 80: 9, 640: 12, 5000: 15 per pass; a Vec of ~160-byte items rebuilt from empty each layout, likely the flex item list in layout/engine/flex.rs). Hide/reveal adds a constant on top (test hide_and_reveal_allocate_alike_at_ten_and_a_thousand_nodes). Keep a per-node scratch for it. | 2026-11-29: L2 replaces the flex item list; L2 should keep this at zero. | 2026-12-07 orchestrator: re-homed M14->POST-RELEASE: user-approved triage 2026-12-07: owner milestone has no ledger task (old M-plan, BACKLOG, F3/F4, text/a11y); field data ranks it after release | 2026-12-26 triage: re-homed POST-RELEASE->PERF-1; kept open, needs a run or a closer read to confirm
 - #179 (open, long-term) · 2026-11-30 · owner · from GATE-LAY · owner PERF-1: GATE-LAY (D133, 6cc17ae8, loaded): instructions vs B0 (1010dd0a) rose engine-wide: badge control +61.1% (0.04M->0.06M), tabs +52.3%, select +30.7%, command +110.5%; allocations at or below B0, all PASS, run B within noise of run A. Not slice-specific (control rose), so not a GATE-LAY blocker; bisect since 1010dd0a with --baseline= before RELEASE bench (extends issue 146). | 2026-12-07 orchestrator: re-homed M12->POST-RELEASE: user-approved triage 2026-12-07: owner milestone has no ledger task (old M-plan, BACKLOG, F3/F4, text/a11y); field data ranks it after release | 2026-12-26 triage: re-homed POST-RELEASE->PERF-1; kept open, needs a run or a closer read to confirm
 - #189 (open, long-term) · 2026-11-30 · orchestrator · from LAY-DIRTY · owner PERF-1: LAY-DIRTY r1 review (Claude), measured: a one-row in-box rename (label 28->56 px, no geometry change elsewhere) inside a CSS grid column of N flex rows reruns grid track sizing over every item: layout_calls 415 / 4015 / 40015 at n=100/1k/10k (misses constant 8, layout_scan constant 4, cold-equal). Typed, flex, block, baseline and wrap containers stay constant. Grid algorithm, not dirty discovery; needs per-track contribution reuse if grid lists must scale. | 2026-12-01 owner: re-homed RELEASE->POST-RELEASE: triage: long-term grid track reuse; typed, flex, block and wrap stay constant | 2026-12-26 triage: re-homed POST-RELEASE->PERF-1; kept open, needs a run or a closer read to confirm

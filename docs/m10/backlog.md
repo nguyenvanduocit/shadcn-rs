@@ -62,6 +62,15 @@ no longer clones its content String; the shadcn-rs-0c handoff is void.
 - **Telemetry wakeups (performance pass, D475):** `idle_wakeups` in FIELD-OBS-MEASURE reads `Feed::wakes`, which counts
   only the wakes the UI side asks for. A wake by the worker's own timer does not show there; `Telemetry::wakes` counts
   every wake. Measure D300's "0 per idle second, at most 4 per active second" with that.
+- **Verdict's 2x reference (the user decides):** it is emulated (`set viewport 1280 900 2` in shoot.mjs), and 38 of 80
+  plain text boxes sit one device pixel from where a real 2x browser puts them. Moving the reference means rounding all
+  text in device pixels and new baselines in 8 styles ([D529](../research-2026-12-26-input-text-place.md)). An input
+  that sets no width differs too: `INPUT_WIDTH_EMS` (layout/leaf.rs) was measured in CSS pixels, and in a browser
+  started at 2x NumberFieldDemo's box is 7px narrower (180 against 187), so its score there is 56, not 98.
+- **#187, verdict in the other styles:** the input text change (D529) was judged in Vega only. Nova, Maia, Lyra, Mira,
+  Luma, Rhea and Sera were not run.
+- **Input caret height (Chrome parity):** Chrome's caret is as tall as the font's own line, ours as tall as the line
+  height; seen in auto and stretched inputs (14px text on a 20px line: 17px against 20px).
 
 ## Verify, then drop or file
 

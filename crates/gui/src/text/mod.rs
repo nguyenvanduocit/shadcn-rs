@@ -295,6 +295,8 @@ struct StyleKey {
     italic: bool,
     tracking: u32,
     tabular_nums: bool,
+    /// The scale an input's line is sized at ([`crate::style::InputLine`]).
+    input_scale: Option<u32>,
 }
 
 impl StyleKey {
@@ -307,6 +309,7 @@ impl StyleKey {
             italic: t.italic,
             tracking: t.tracking.to_bits(),
             tabular_nums: t.tabular_nums,
+            input_scale: t.input_line.map(|l| l.scale.to_bits()),
         }
     }
 }
@@ -1901,6 +1904,27 @@ impl TextSystem {
         self.shaped.get(&hash).map_or(0.0, |s| s.layout.width())
     }
 
+    /// `t` with the line height its one line has in an input
+    /// ([`crate::style::InputLine`]): its style's, or its font's own,
+    /// Blink's `normal`, each metric of it a whole number of device pixels.
+    pub(crate) fn sized_input_line(&mut self, t: &ResolvedText) -> ResolvedText {
+        let Some(line) = t.input_line.filter(|l| l.normal) else {
+            return t.clone();
+        };
+        let probe = self.piece(Paragraph::from(PROBE), t, 0, PROBE.len());
+        self.break_piece(probe, Breaking::ONE_LINE);
+        let height = self.shaped.get(&probe).and_then(|s| {
+            let m = s.layout.root_span_metrics()?;
+            let device = |v: f32| (v * line.scale).round();
+            let gap = line_gap(&s.layout, t.size);
+            Some((device(m.ascent) + device(m.descent) + device(gap)) / line.scale)
+        });
+        ResolvedText {
+            line_height: height.unwrap_or(t.line_height),
+            ..t.clone()
+        }
+    }
+
     /// The size `p` takes in style `t`, wrapped to `width` when given: its
     /// widest line (the text, not where alignment put it) and its lines'
     /// height, up to a line clamp.
@@ -3013,7 +3037,11 @@ impl TextSystem {
                 }
                 // Blink lays decorations out on the unrounded baseline.
                 let line_base = origin.1 + line_top + row.baseline;
-                let device = baseline(line_base, scale);
+                let device = if t.input_line.is_some() {
+                    input_baseline(line_base, scale)
+                } else {
+                    baseline(line_base, scale)
+                };
                 let base = device / scale;
                 // A cut line is placed with its ellipsis (css-overflow-4).
                 let x0 = origin.0 + cut_line.map_or(s.shift, |c| c.dx);
@@ -4876,10 +4904,13 @@ impl Row {
 /// (`CalculateLeadingSpace`); how far it reaches above and below its
 /// baseline. Its baseline so lies a whole number of pixels below its top
 /// (measured in Chrome: Geist Mono at 14px on a 22.75px line has its 18px
-/// content box 2px below each line's top, not 2.375px).
-fn blink_box(m: parley::SpanMetrics, line_height: f32) -> (f32, f32) {
-    let (ascent, descent) = (m.ascent.round(), m.descent.round());
-    let over = ((line_height - (ascent + descent)) / 2.0).floor() + ascent;
+/// content box 2px below each line's top, not 2.375px). An input's line
+/// (`input_scale`) is sized so in device pixels, as Blink does all text.
+fn blink_box(m: parley::SpanMetrics, line_height: f32, input_scale: Option<f32>) -> (f32, f32) {
+    // A half of the leading found a hair short of a whole pixel by its way through logical pixels is one.
+    let (scale, short) = input_scale.map_or((1.0, 0.0), |s| (s, SHORT / LAYOUT_UNITS));
+    let (ascent, descent) = ((m.ascent * scale).round(), (m.descent * scale).round());
+    let over = (((line_height * scale - (ascent + descent)) / 2.0 + short).floor() + ascent) / scale;
     (over, line_height - over)
 }
 
@@ -4901,19 +4932,20 @@ fn rows(layout: &Layout<u32>, key: &ShapeKey, out: &mut Vec<Row>) {
         };
         f32::from_bits(style.line_height)
     };
+    let input_scale = key.base.input_scale.map(f32::from_bits);
     let primary = layout.root_span_metrics();
     let mut top = 0.0;
     out.clear();
     for line in layout.lines() {
         let m = line.metrics();
         let (mut over, mut under) = match primary {
-            Some(p) => blink_box(p, line_height_of(0)),
+            Some(p) => blink_box(p, line_height_of(0), input_scale),
             None => (m.baseline - m.block_min_coord, m.block_max_coord - m.baseline),
         };
         for item in line.items() {
             match item {
                 PositionedLayoutItem::GlyphRun(run) => {
-                    let (o, u) = blink_box(run.span_metrics(), line_height_of(run.style().brush));
+                    let (o, u) = blink_box(run.span_metrics(), line_height_of(run.style().brush), input_scale);
                     // How far its baseline is above the line's.
                     let shift = m.baseline - run.baseline();
                     over = over.max(o + shift);
@@ -5026,12 +5058,37 @@ fn baseline(y: f32, scale: f32) -> f32 {
     (y * scale + 0.5).floor()
 }
 
+/// How far short of a value in Blink's layout units, in those units, one found by way of logical pixels is still it.
+const SHORT: f32 = 0.25;
+
+/// [`baseline`] of an input's line, cut to Blink's layout units: a half found by way of logical pixels falls
+/// [`SHORT`] of one at a scale such as 1.5, and a value truly below a half stays there.
+fn input_baseline(y: f32, scale: f32) -> f32 {
+    baseline((y * scale * LAYOUT_UNITS + SHORT).floor() / LAYOUT_UNITS, 1.0)
+}
+
+/// The line gap of the font `layout` starts in, at `size`, in logical pixels: Parley's metrics leave it out.
+fn line_gap(layout: &Layout<u32>, size: f32) -> f32 {
+    use skrifa::MetadataProvider;
+    layout
+        .lines()
+        .next()
+        .and_then(|l| {
+            let run = l.runs().next()?;
+            let font = run.font();
+            let font = skrifa::FontRef::from_index(font.data.data(), font.index).ok()?;
+            let at = skrifa::instance::Size::new(size);
+            Some(font.metrics(at, skrifa::instance::LocationRef::default()).leading)
+        })
+        .unwrap_or(0.0)
+}
+
 /// The baseline of an empty piece's one line: its primary font's, by
 /// Blink's rounding ([`blink_box`]), else at the line's bottom.
 fn empty_baseline(layout: &Layout<u32>, t: &ResolvedText) -> f32 {
-    layout
-        .root_span_metrics()
-        .map_or(t.line_height, |m| blink_box(m, t.line_height).0)
+    layout.root_span_metrics().map_or(t.line_height, |m| {
+        blink_box(m, t.line_height, t.input_line.map(|l| l.scale)).0
+    })
 }
 
 /// How many lines `layout` breaks into at `width`, counted to `cap` and

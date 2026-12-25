@@ -8,6 +8,11 @@
 - [ ] Small precision and bookkeeping faults in the reactive core.
 
 ```gherkin
+Scenario: Issue #1210
+  Given 20 dynamic_view rows, each with with_interaction, the pointer resting on the first
+  When their data changes ten times
+  Then the count of signals in the graph is the same after each change
+
 Scenario: Issue #1202
   Given effect A is queued in a batch and then disposed, and a new effect takes its slot
   When the batch ends
@@ -113,6 +118,7 @@ fn what_a_disposed_run_reads_is_not_read_by_what_takes_its_slot() {
 
 ### Open issues
 
+- #1210 (open, minor) · 2026-12-26 · engineer · from #187 · owner REACTIVE-NITS: interaction.rs a_render_makes_no_signal_for_its_handles fails: with 20 dynamic_view rows the graph holds 216 signals after one change of data and 236 after a later one, one more per row. Whether it goes on growing with each render (a leak) or settles is not known; the commit that brought it is not known.
 - #528 (open, minor) · 2026-12-05 · orchestrator · from CHATCN-B17 · owner REACTIVE-NITS: Uptime strip exposes a stale keyed each on a mounted signal update. Reproduced in uptime_strip_keeps_the_active_day_by_date_when_a_day_arrives using the retained 19-test observability executable. Changing day count from 10 to 12 updates the summary to 99.62 percent but keeps 10 rows. GUI_COLD_CHECK=1 reports two missing rows and ten stale row widths on frame 5. Re-run cargo test -p chatcn --test observability uptime_strip_keeps_the_active_day_by_date_when_a_day_arrives plain and cold. | 2026-12-26 triage: re-homed POST-RELEASE->EFFECT-LOST-WRITES; kept open, needs a run or a closer read to confirm | 2026-12-26 engineer: re-homed EFFECT-LOST-WRITES->REACTIVE-NITS: its test is in the chatcn crate, which is not in this repo (no crates/chatcn), so it cannot be run here
 - #1202 (open, minor) · 2026-12-26 · codex · from EFFECT-LOST-WRITES · owner REACTIVE-NITS: Runtime.queued holds bare slots, not ids with a generation. run() skips a slot that holds no effect or render (D526), but an entry of a disposed effect whose slot a new effect took still reaches the new one, and FlushGuard sets WATCHING and RECURSED on whatever holds a queued slot when a panic ends a flush. Read in the code, not run. Fix: queue NodeId (notify, flush, FlushGuard, the cold log). The change for #1205 closes this one too.
 - #1205 (open, systemic) · 2026-12-26 · reviewer · from EFFECT-LOST-WRITES · owner REACTIVE-NITS: A bare slot is used after app code ran, so what was made in a disposed effect's slot is taken for that effect. Older than D526; read in the code, not run. (1) run(i) after check_dirty_of(i): a getter run by the check disposes the effect and makes a computed in its slot; the else branch sets that computed's flags to WATCHING, it loses MUTABLE, and its readers lose writes. (2) run(i) after settle(): a cleanup disposes the effect and makes another in its slot, and run_effect_body(i) runs the new one a second time. (3) active_sub is a bare slot: an effect disposes itself mid-run, something takes its slot, and later tracked reads of the old run link to the new node; RunGuard.node and prev_sub have the same shape. Fix: run takes the id on entry and checks rt.live(id) after check_dirty_of and after settle(); active_sub, prev_sub and RunGuard.node hold NodeId, and the queue too, which closes #1202. Tests in Criteria, with a warning about one that may not end.

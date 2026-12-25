@@ -325,7 +325,10 @@ pub(super) fn compute_recording(
     let scrollable_overflow_rect = cover_padding_box(content_rect, size, border, scrollbar_gutter.into());
 
     // Baselines from the top of the border box.
-    let top = padding_border.top;
+    let mut top = padding_border.top;
+    if reads.centred {
+        top += (size.height - content_box_inset.vertical_axis_sum() - measured_size.height) / 2.0;
+    }
     let baselines = Baselines {
         first: measured.baselines.first.map(|b| b + top),
         last: measured.baselines.last.map(|b| b + top),

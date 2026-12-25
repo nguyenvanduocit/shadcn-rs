@@ -372,6 +372,10 @@ pub struct MeasureReads {
     pub width_reads_height: bool,
     /// Either content baseline depends on the known or available height.
     pub baseline_reads_height: bool,
+    /// Its content stands in the middle of its content box, out of it by as
+    /// much above as below where it is the taller: the engine moves its
+    /// baselines there, once the box has its height.
+    pub centred: bool,
     /// Its whole answer is a function of width. The leaf measures once
     /// per width, with a distinct key for known widths if it
     /// [`reads them differently`](Measure::reads_known_width).
@@ -399,6 +403,7 @@ impl MeasureReads {
         available_height: true,
         width_reads_height: true,
         baseline_reads_height: true,
+        centred: false,
         width_alone: false,
     };
     /// It reads no height: neither the available one, nor, for its width,
@@ -407,6 +412,7 @@ impl MeasureReads {
         available_height: false,
         width_reads_height: false,
         baseline_reads_height: false,
+        centred: false,
         width_alone: false,
     };
     /// Text: it breaks lines in the width it is given and reads no height.
@@ -414,6 +420,7 @@ impl MeasureReads {
         available_height: false,
         width_reads_height: false,
         baseline_reads_height: false,
+        centred: false,
         width_alone: true,
     };
 }

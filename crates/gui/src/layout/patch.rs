@@ -1225,7 +1225,7 @@ impl LayoutTree {
         }
         // The content provided to it with what it provides itself, in its
         // direction (which alone flows to every node).
-        let text = ResolvedText {
+        let mut text = ResolvedText {
             direction: style.direction.unwrap_or(inherit.text.direction),
             ..style.content_in(&inherit.text)
         };
@@ -1590,6 +1590,9 @@ impl LayoutTree {
                     Default::default()
                 };
                 let handles = alive && n.kind.field.edit.with_untracked(crate::edit::TextEdit::has_handles);
+                if !multiline {
+                    text.input_line = Some(crate::style::InputLine::of(&text, style.height, pass.state.scale));
+                }
                 let placeholder: Arc<str> = placeholder.into();
                 // An empty multiline field is as tall as the lines of its
                 // placeholder, which it shows in place of text.

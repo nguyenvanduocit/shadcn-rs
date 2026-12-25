@@ -19,6 +19,7 @@ impl Measure for Label {
                 available_height: true,
                 width_reads_height: false,
                 baseline_reads_height: true,
+                centred: false,
                 width_alone: false,
             },
             _ => MeasureReads::TEXT,

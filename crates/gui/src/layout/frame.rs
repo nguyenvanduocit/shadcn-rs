@@ -797,9 +797,10 @@ impl PartialEq for Charged {
 }
 
 // ADR-0045 keeps sticky state off every non-sticky frame node; FIELD-ATTR
-// adds its 16-byte attribution ([`Charged`], ADR-0051 §3.1).
+// adds its 16-byte attribution ([`Charged`], ADR-0051 §3.1). Each of its two
+// resolved texts has 8 bytes for how an input's line is sized (D529).
 #[cfg(target_pointer_width = "64")]
-const _: [(); 1768] = [(); std::mem::size_of::<FrameNode>()];
+const _: [(); 1784] = [(); std::mem::size_of::<FrameNode>()];
 
 /// A reader allowed a laid-out node's geometry (ADR-0015, "One reader of
 /// what was shown"): its boxes, its offset, its clip and its scroll, and

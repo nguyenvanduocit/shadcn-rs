@@ -1937,6 +1937,19 @@ impl LayoutTree {
             for u in scrollers {
                 self.mark(u, need::PLACE);
             }
+            // A single line input's line is sized in device pixels (D529).
+            let inputs: Vec<u32> = self
+                .by_id
+                .values()
+                .map(|&(u, _)| u)
+                .filter(|&u| {
+                    self.extra(u)
+                        .is_some_and(|e| matches!(&e.content, Pending::Input(p) if !p.multiline))
+                })
+                .collect();
+            for u in inputs {
+                self.mark(u, need::RESOLVE);
+            }
         }
         self.seen = Some(seen);
     }

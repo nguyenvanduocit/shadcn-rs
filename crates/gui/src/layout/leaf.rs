@@ -252,13 +252,20 @@ impl Measure for Leaf {
             // Lines break in the width given; the height is what they take.
             // A known width and a definite available one are the same
             // width to it, and it reads no height (`measure` below).
-            Self::Text { .. } | Self::Input { .. } => MeasureReads::TEXT,
+            Self::Text { .. } | Self::Input { multiline: true, .. } => MeasureReads::TEXT,
+            // Its one line is centred ([`super::input_text`]).
+            Self::Input { multiline: false, .. } => MeasureReads {
+                baseline_reads_height: true,
+                centred: true,
+                ..MeasureReads::TEXT
+            },
             // A definite height sizes an image whose style sets its height,
             // and its width follows from its height by its ratio.
             Self::Image(image) => MeasureReads {
                 available_height: image.sized.1,
                 width_reads_height: true,
                 baseline_reads_height: false,
+                centred: false,
                 width_alone: false,
             },
         }
@@ -397,8 +404,9 @@ impl Measure for Leaf {
                 } else {
                     // A browser `<input>` is `size=20` wide: 171px of content
                     // for Inter at 14px, measured in Chrome (NumberFieldDemo: 168 = 166 + border).
-                    // Its one line, `line_height` tall, has its primary
-                    // font's baseline whatever it holds.
+                    // Its one line has its primary font's baseline whatever
+                    // it holds.
+                    let t = &text.sized_input_line(t);
                     let m = text.metrics(" ", t, None);
                     let one = TextMetrics {
                         last_baseline: m.first_baseline,

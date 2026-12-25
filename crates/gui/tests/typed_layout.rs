@@ -157,6 +157,7 @@ impl Measure for Leaf {
                 available_height: true,
                 width_reads_height: true,
                 baseline_reads_height: false,
+                centred: false,
                 width_alone: false,
             },
             _ => MeasureReads::TEXT,

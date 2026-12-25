@@ -131,7 +131,10 @@ pub(crate) fn input_text(
             origin: (area.x + scroll.0, area.y + scroll.1),
         };
     }
-    let y = area.y + ((area.height - t.line_height) / 2.0).max(0.0) + scroll.1;
+    // Its line in the middle of its box, out of it by as much above as below
+    // where it is the taller, as Chrome centres an input's inner box.
+    let t = &text.sized_input_line(t);
+    let y = area.y + (area.height - t.line_height) / 2.0 + scroll.1;
     // Not being edited, a truncating one is cut at its box with an
     // ellipsis, as Chrome's `text-overflow` cuts an unfocused input.
     if t.truncate {

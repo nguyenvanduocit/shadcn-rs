@@ -8,6 +8,7 @@ use crate::prelude::*;
 use crate::reactive::Signal;
 use crate::styled::Styled;
 
+mod input_line;
 mod peer;
 
 fn frame(root: impl IntoElement) -> Frame {

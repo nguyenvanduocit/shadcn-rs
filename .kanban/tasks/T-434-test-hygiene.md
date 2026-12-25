@@ -7,6 +7,13 @@
 ## Criteria
 - [ ] Generators, lints and test helpers catch what reviews found.
 
+```gherkin
+Scenario: Issue #1208
+  Given a test in shown_frames.rs that clicks an input and queues a second press at the same point
+  When the test runs
+  Then the second press counts as a single click and the caret is where the shown frame puts it
+```
+
 ## Notes
 
 - lane: normal
@@ -15,6 +22,7 @@
 
 ### Open issues
 
+- #1208 (open, minor) · 2026-12-26 · engineer · from #187 · owner TEST-HYGIENE: six tests of crates/gui/tests/shown_frames.rs fail (the a_click_queued_under_* and a_press_queued_under_* ones that expect a caret). Each clicks an input and then queues a press at the same point with no time between them, so since 7ffc1f25 (D502) the second press is a double click and selects the word. The engine is right and the tests are stale: with `s.wait(Duration::from_millis(501))` after the first click, a_click_queued_under_a_puts_the_caret_where_a_showed_the_text passes.
 - #1009 (open, minor) · 2026-12-11 · triage · from GPU-QUICK · owner TEST-HYGIENE: compositor/thread.rs wayland_callbacks_a_present_answers_at_once_set_the_refresh asserts wall time and fails now and then on a loaded machine (docs/m10/list-heap-growth-handoff.md:95). | 2026-12-26 triage: rebuilt from docs/m10 and the commits, the old wording is lost; kept open, needs a run or a closer read to confirm
 - #5 (open, minor) · 2026-11-26 · orchestrator · from SCROLL · owner TEST-HYGIENE: Round-14 leftovers: per-route latency samples, wheel logged before dispatch, a permanent test of UI take while a rebuild is held, nits, platform timing before the send. | 2026-11-29 re-homed K4d->K4GREEN (triage). | 2026-11-29 engineer: re-homed K4GREEN->V6: SCROLL round-14 leftovers are measurement and logging work (per-route latency samples, wheel logged before dispatch, platform timing before the send) plus one permanent test of UI take during a held rebuild; none is a CI red; they belong with re-measuring the target table | 2026-12-26 triage: re-homed V6->TEST-HYGIENE; kept open, needs a run or a closer read to confirm
 - #41 (open, minor) · 2026-11-27 · orchestrator · from K4g · owner TEST-HYGIENE: component_lints signal-cell allowlist keys by the Signal's own field (Type.field); a new cell added deeper inside an already-listed field's types (e.g. inside a struct PartProps.list holds) shares that key and passes. Full ownership-path keys would catch it but make entries long chains (Row > Div > Node > ...). | 2026-11-29 re-homed M11->S14R (lints). | 2026-12-26 triage: re-homed S14R->TEST-HYGIENE; kept open, needs a run or a closer read to confirm

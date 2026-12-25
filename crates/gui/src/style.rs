@@ -1665,6 +1665,36 @@ pub struct ResolvedText {
     pub wrap_style: WrapStyle,
     /// Width and height of an icon that sets no size of its own.
     pub icon_size: f32,
+    /// How the one line of a single line input is sized: none of any other text.
+    pub(crate) input_line: Option<InputLine>,
+}
+
+/// The line of a single line input (D529), as Blink sizes it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct InputLine {
+    /// Device pixels per logical pixel: its font's metrics and its baseline are whole device pixels.
+    pub scale: f32,
+    /// It is as tall as its font asks (`line-height: normal`), not as its style says.
+    pub normal: bool,
+}
+
+impl InputLine {
+    /// The line of an input whose `height` its style asks for, in the text `t`, at `scale` (zero: one). The rule is
+    /// Blink's `TextControlInnerEditorElement::CreateInnerEditorStyle`: the font's own line where the style names a
+    /// height that is a percentage or longer than the line, or the line is no taller than the font size. An input of
+    /// `auto` height keeps the style's line, stretched or not.
+    pub(crate) fn of(t: &ResolvedText, height: Length, scale: f32) -> Self {
+        let scale = if scale > 0.0 { scale } else { 1.0 };
+        // Blink's computed line height is a whole number of device pixels.
+        let line = (t.line_height * scale).trunc();
+        let normal = t.size * scale >= line
+            || match height {
+                Length::Auto | Length::FitContent => false,
+                Length::Px(h) => h * scale > line,
+                Length::Fraction(_) | Length::Calc { .. } => true,
+            };
+        Self { scale, normal }
+    }
 }
 
 impl ResolvedText {
@@ -1738,6 +1768,7 @@ impl ResolvedText {
             wrap_style: WrapStyle::Auto,
             // Lucide's own 24-unit grid drawn at 16px.
             icon_size: 16.0,
+            input_line: None,
         }
     }
 
@@ -1799,6 +1830,7 @@ impl ResolvedText {
             line_clamp: t.line_clamp.or(self.line_clamp),
             wrap_style: t.wrap_style.unwrap_or(self.wrap_style),
             icon_size: own.icon_size.unwrap_or(self.icon_size),
+            input_line: None,
         };
         // CSS draws a decoration by the box that declares it (its
         // decorating box) over all that box holds: in its colour, by its
