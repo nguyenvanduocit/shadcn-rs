@@ -42,7 +42,8 @@ pub fn body() -> Element {
     let figures = div()
         .named("figures")
         .display(Display::Grid)
-        .grid_columns(Tracks::repeat(4, Track::Fr(1.0)))
+        // Two by two: four across leave a card narrower than its title in the docs' column.
+        .grid_columns(Tracks::repeat(2, Track::Fr(1.0)))
         .gap(16.0)
         .children(FIGURES.map(|(title, value, change)| figure(title, value, change)));
     let last = Signal::labeled("last activity action", String::from("none"));
