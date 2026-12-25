@@ -16,6 +16,8 @@ use gui::window::Input;
 use gui_telemetry::{Config, State, Telemetry};
 use serde_json::Value;
 
+#[path = "support/intake.rs"]
+pub mod local;
 mod support;
 
 fn folder(name: &str) -> PathBuf {
@@ -162,22 +164,23 @@ fn a_batch_prefix_is_not_accepted_twice() {
     drop(offline);
     // The session is a separate group. Accept it and the events' first prefix,
     // refuse the suffix once, then let the next run retry what remains.
-    let (url, got) = intake(&[202, 202, 500]);
-    let first = Telemetry::start(config(&url, &dir, "review"));
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    while !got.lock().unwrap().iter().any(|log| log["kind"] == "event") {
-        assert!(std::time::Instant::now() < deadline);
-        thread::sleep(Duration::from_millis(5));
-    }
+    let intake = local::Intake::start(&[202, 202, 500]);
+    let first = Telemetry::start(config(&intake.url, &dir, "review"));
+    // The first run takes the refusal: a run refused with nothing else to send leaves the suffix to the next one.
+    intake.wait_for("the refused suffix", |got| got.iter().any(|g| g.status == 500));
     drop(first);
-    let next = Telemetry::start(config(&url, &dir, "review"));
-    while got.lock().unwrap().iter().filter(|log| log["kind"] == "event").count() < 10 {
-        assert!(std::time::Instant::now() < deadline);
-        thread::sleep(Duration::from_millis(5));
-    }
+    let next = Telemetry::start(config(&intake.url, &dir, "review"));
+    intake.wait_for("every event", |got| {
+        got.iter()
+            .filter(|g| g.accepted())
+            .flat_map(local::Got::logs)
+            .filter(|log| log["kind"] == "event")
+            .count()
+            >= 10
+    });
     drop(next);
     let mut counts = [0u32; 10];
-    for log in got.lock().unwrap().iter().filter(|l| l["kind"] == "event") {
+    for log in intake.logs().iter().filter(|l| l["kind"] == "event") {
         let id: usize = log["app.id"].as_str().unwrap().parse().unwrap();
         counts[id] = counts[id].saturating_add(1);
     }
