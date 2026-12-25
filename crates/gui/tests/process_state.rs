@@ -2139,6 +2139,7 @@ fn unlisted_handles(found: &[(String, String)]) -> Vec<String> {
 const CLOSURES: &[&str] = &[
     "crates/gui/src/app.rs | Exit | Taken out and called once, on the platform thread, as the process ends; no fork runs there and `attempt` catches its panic.",
     "crates/gui/src/element.rs | ImeArea | Which part of the box an input method's candidates go by: gated by `Div::ime_area` (Site::Ime), no answer taken as the whole box.",
+    "crates/gui/src/element.rs | DragAlong | Which axis a finger drags a node along: gated by `Div::drag_along` (Site::Drag), no answer taken as whichever way it goes.",
     "crates/gui/src/grid/mod.rs | Handler | A grid's mouse, size and scroll callbacks, called from handlers the grid gives its own node, which are gated.",
     "crates/gui/src/grid/mod.rs | KeyHandler | A grid's key callback, called from its node's gated `on_key_down`.",
     "crates/gui/src/grid/mod.rs | TextHandler | A grid's text callback, called from its node's gated `on_ime`.",

@@ -4429,10 +4429,12 @@ impl InputState {
             let across = |d: usize| {
                 use crate::style::Axis;
                 let along = frame.behaviour(d).and_then(|b| b.handlers.drag_along.clone());
-                along.is_some_and(|along| match crate::untracked(|| along()) {
-                    Axis::Horizontal => pan.1.abs() >= pan.0.abs(),
-                    Axis::Vertical => pan.0.abs() > pan.1.abs(),
-                }) && hit.is_some_and(|h| self.pan_scrolls(frame, h, pan))
+                let across = match along.and_then(|along| crate::untracked(|| along(&()))) {
+                    Some(Axis::Horizontal) => pan.1.abs() >= pan.0.abs(),
+                    Some(Axis::Vertical) => pan.0.abs() > pan.1.abs(),
+                    None => false,
+                };
+                across && hit.is_some_and(|h| self.pan_scrolls(frame, h, pan))
             };
             let drags = hit
                 .and_then(|h| Reach::Gesture.target(frame, h, drags_anywhere))

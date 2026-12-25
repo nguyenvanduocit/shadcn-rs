@@ -57,6 +57,10 @@ pub type PressFocuses = Rc<dyn Fn() -> Option<crate::focus::FocusHandle>>;
 /// leaving, or a fork refused it).
 type ImeArea = Rc<dyn Fn(&crate::Bounds) -> Option<crate::Bounds>>;
 
+/// The axis a finger drags a node along; `None`: it has no answer, as
+/// [`ImeArea`] has none.
+type DragAlong = Rc<dyn Fn(&()) -> Option<crate::style::Axis>>;
+
 /// What a node does when the pointer or keyboard acts on it.
 #[derive(Clone, Default)]
 pub struct Handlers {
@@ -110,8 +114,9 @@ pub struct Handlers {
     /// A finger drags it only once held into a long press; its quicker
     /// pans scroll ([`Div::drag_after_long_press`]).
     pub(crate) drag_after_long_press: bool,
-    /// The axis a finger drags it along ([`Div::drag_along`]).
-    pub(crate) drag_along: Option<Rc<dyn Fn() -> crate::style::Axis>>,
+    /// The axis a finger drags it along ([`Div::drag_along`]); none, or no
+    /// answer: whichever way it goes.
+    pub(crate) drag_along: Option<DragAlong>,
     /// Its drag starts only from a finger at this edge ([`Div::edge_drag`]).
     pub(crate) edge_drag: Option<Side>,
     /// The component instance whose render made it: its handlers run
@@ -2958,7 +2963,15 @@ impl<K> Node<K> {
     /// lets it. A mouse or a pen drags it whichever way it goes.
     #[must_use]
     pub fn drag_along(mut self, axis: impl Fn() -> crate::style::Axis + 'static) -> Self {
-        self.common.handlers.drag_along = Some(Rc::new(axis));
+        let axis = self.answered(
+            Site::Drag,
+            move |(): &()| Some(axis()),
+            InFork::Refuse {
+                site: "drag_along",
+                inert: None,
+            },
+        );
+        self.common.handlers.drag_along = Some(axis);
         self
     }
 

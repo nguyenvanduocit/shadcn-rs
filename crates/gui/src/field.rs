@@ -1713,6 +1713,75 @@ mod tests {
         );
     }
 
+    /// Class 1: an app's `drag_along` that panics names no axis. The finger
+    /// drags the node whichever way it goes, as one without a `drag_along`,
+    /// to its lift, and the fault names the site.
+    #[test]
+    fn class_1_a_drag_along_that_panics_leaves_the_drag() {
+        use crate::{DragPhase, IntoElement, PointerKind, Styled, TouchEvent, TouchPhase};
+        let (config, header) = fixture("drag-along-panic");
+        let session = Session::start(config.clone(), &header).expect("session");
+        enter_ui(Some(session.sender.clone()));
+        let page = crate::ScrollHandle::new();
+        let phases: std::rc::Rc<RefCell<Vec<DragPhase>>> = std::rc::Rc::default();
+        let told = std::rc::Rc::clone(&phases);
+        let mut scenario = crate::Scenario::measuring(
+            move || {
+                let told = std::rc::Rc::clone(&told);
+                crate::div()
+                    .size(100.0)
+                    .overflow_y(crate::Overflow::Scroll)
+                    .track_scroll(&page)
+                    .child(
+                        crate::div()
+                            .height(400.0)
+                            .drag_along(|| panic!("a drag_along panicked"))
+                            .on_drag(move |e| told.borrow_mut().push(e.phase)),
+                    )
+                    .into_element()
+            },
+            100,
+            100,
+            1.0,
+        )
+        .expect("scenario");
+        scenario.settle().expect("frame");
+        let mut finger = |phase, y| {
+            let touch = TouchEvent::for_test(1, PointerKind::Touch, phase, 50.0, y);
+            let raised = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                scenario.send(crate::window::Input::Touch(touch));
+            }))
+            .is_err();
+            scenario.settle().expect("frame");
+            raised
+        };
+        // Up the page, which a node dragged sideways would leave to it.
+        let raised = [
+            finger(TouchPhase::Started, 90.0),
+            finger(TouchPhase::Moved, 60.0),
+            finger(TouchPhase::Moved, 50.0),
+            finger(TouchPhase::Ended, 50.0),
+        ];
+        let offset = scenario.read(|| page.offset().1);
+        LIVE.with_borrow_mut(Option::take);
+        session.finish();
+        let reports = logs(&config.directory);
+        fs::remove_dir_all(config.directory).expect("remove fixture");
+        assert_eq!(
+            *phases.borrow(),
+            [DragPhase::Start, DragPhase::Move, DragPhase::Move, DragPhase::End],
+            "the finger drags it to its lift"
+        );
+        assert_eq!(offset, 0.0, "the page keeps still under the drag");
+        assert_eq!(raised, [false, true, false, false], "asked once, as the pan began");
+        assert!(
+            reports.iter().any(|r| r
+                .lines()
+                .any(|l| l.contains(" incident panic ") && l.contains(" site Drag "))),
+            "{reports:?}"
+        );
+    }
+
     #[test]
     fn session_start_does_not_wait_for_recovery_lock() {
         let (config, header) = fixture("startup-lock");
