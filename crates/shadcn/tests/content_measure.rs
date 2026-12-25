@@ -233,7 +233,6 @@ fn resting_chart_pointer(resize: bool) -> Result<(), ScenarioError> {
                 .map(|i| ChartRow::new(f32::from(i), i.to_string(), format!("Group {i}"), vec![1.0]))
                 .collect(),
         )
-        .y_ticks(None)
         .crosshair(Some(ChartCrosshair::default()))
     };
     let make = move || {
@@ -354,9 +353,9 @@ fn signed_chart_lines_and_areas_cross_zero() -> Result<(), ScenarioError> {
         scene.settle()?;
         let picture = scene.shot(false)?;
         let red = |x, y| picture.pixel(x, y).is_some_and(|[r, g, b, _]| r > g && r > b);
-        // The axis runs from -12 to 12: the line is at 6 and -6 there.
-        assert!((22..29).any(|y| red(50, y)), "{mark:?} above zero");
-        assert!((72..79).any(|y| red(150, y)), "{mark:?} below zero");
+        // The axis runs from -10 to 10: the line is at 6 and -6 there.
+        assert!((17..24).any(|y| red(50, y)), "{mark:?} above zero");
+        assert!((77..84).any(|y| red(150, y)), "{mark:?} below zero");
         assert_eq!(red(150, 65), mark == ChartMark::Area, "{mark:?} negative fill");
     }
     Ok(())
@@ -420,8 +419,8 @@ fn signed_chart_stacked_area_splits_at_its_zero_crossing() -> Result<(), Scenari
     )?;
     scene.settle()?;
     let picture = scene.shot(false)?;
-    // The axis runs from -8 to 16: zero is at y 67 and the second area ends at 77.
-    let pixels = (picture.pixel(142, 64), picture.pixel(142, 72));
+    // The axis runs from -5 to 15: zero is at y 75 and the second area ends at 87.
+    let pixels = (picture.pixel(142, 64), picture.pixel(142, 80));
     assert!(
         matches!(pixels, (Some([255, g1, b1, _]), Some([r2, g2, 255, _])) if g1 == b1 && g1 < 255 && r2 == g2 && r2 < 255),
         "at 75% of the segment, the first area remains red and the second fills below zero: {pixels:?}"
@@ -708,7 +707,6 @@ fn grouped_bars_fill_their_slot_and_keep_the_plot_when_data_changes() -> Result<
                 })
                 .collect(),
         )
-        .y_ticks(None)
         .crosshair(Some(ChartCrosshair::default()))
     };
     let make = move || {
@@ -840,7 +838,6 @@ fn chart_ticks_keep_their_data_positions_through_resize() -> Result<(), Scenario
                         .x_tick_margin(Some(12.0))
                         .y_axis(true)
                         .horizontal_grid(true)
-                        .y_ticks(Some(3.0))
                         .crosshair(None),
                     )
                     .width(move || f32::from(width.get()))
@@ -936,7 +933,6 @@ fn adding_a_chart_point() -> Result<(), ScenarioError> {
                 .x_tick_margin(Some(12.0))
                 .y_axis(true)
                 .horizontal_grid(true)
-                .y_ticks(Some(3.0))
                 .crosshair(None)
             })
             .height(180.0)
@@ -959,11 +955,14 @@ fn adding_a_chart_point() -> Result<(), ScenarioError> {
             .collect::<Vec<_>>()
     };
     let previous = ticks(&scene);
+    // Five evenly spaced ticks over a 150 px plot, whatever the values: 0 to 2, then 0 to 3.
     let has_rule =
         |pixels: &gui::Pixels, y: u32| (y - 1..=y + 1).any(|row| pixels.pixel(10, row) != pixels.pixel(10, 10));
-    let initial = scene.shot(false)?;
-    assert!(has_rule(&initial, 38));
-    assert!(!has_rule(&initial, 51));
+    let has_the_rules = |pixels: &gui::Pixels| {
+        [38, 75, 113].into_iter().all(|y| has_rule(pixels, y))
+            && [25, 56, 94, 130].into_iter().all(|y| !has_rule(pixels, y))
+    };
+    assert!(has_the_rules(&scene.shot(false)?));
     let before = gui::component::stats();
     scene.act("append a point", || rows.update(|r| r.push(point(2.0))));
     let frame = scene.frame("point")?;
@@ -972,7 +971,7 @@ fn adding_a_chart_point() -> Result<(), ScenarioError> {
     let unmounts = after.unmounts - before.unmounts;
     let bindings = frame.bindings;
     println!("\nCONTENT-MEASURE point: setups {setups} unmounts {unmounts} bindings {bindings}");
-    // This append moves the existing x ticks and y grid and adds the third x label.
+    // This append moves the existing x ticks and adds the third x label.
     assert_eq!((setups, unmounts, bindings), (0, 0, 1));
     let now = ticks(&scene);
     assert_eq!(previous.len(), 2);
@@ -984,9 +983,7 @@ fn adding_a_chart_point() -> Result<(), ScenarioError> {
     for ((_, x), expected) in now.iter().zip([22.5, 153.25, 284.0]) {
         assert!((x - expected).abs() <= 1.0, "tick at {x}, expected {expected}");
     }
-    let updated = scene.shot(false)?;
-    assert!(has_rule(&updated, 51));
-    assert!(!has_rule(&updated, 38));
+    assert!(has_the_rules(&scene.shot(false)?));
     assert!(scene.last().walk().any(|node| matches!(&node.content,
         gui::layout::Content::Text {content, ..} if content.as_ref() == "2")));
     Ok(())

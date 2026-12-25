@@ -135,7 +135,6 @@ pub fn render() -> Render {
             .x_tick_margin(Some(12.0))
             .y_axis(true)
             .horizontal_grid(true)
-            .y_ticks(Some(3.0))
             .crosshair(Some(
                 ChartCrosshair::default().indicator(indicator).hide_label(hide_label),
             ))

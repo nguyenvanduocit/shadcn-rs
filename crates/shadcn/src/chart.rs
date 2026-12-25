@@ -160,10 +160,11 @@ pub struct ChartXy {
     pub y_axis: bool,
     /// Draw horizontal grid lines across the plot.
     pub horizontal_grid: bool,
-    /// For area and line charts, the y axis' `num-ticks`. `None` derives it
-    /// from the plot height. The grid draws twice as many lines.
-    /// Bar charts use five evenly spaced ticks on their rounded domain.
-    pub y_ticks: Option<f32>,
+    /// How many ticks the y axis has in all, five by default (Recharts' `tickCount`). They
+    /// are evenly spaced on round values, and the grid draws a line at each. The axis always
+    /// has a tick at each of its ends and at zero: a count below those (two for data on one
+    /// side of zero, three for data on both) gives those alone.
+    pub y_ticks: u8,
     /// What hovering a row shows; `None` for a chart that only draws.
     pub crosshair: Option<ChartCrosshair>,
 }
@@ -179,7 +180,7 @@ impl ChartXy {
             x_tick_margin: None,
             y_axis: false,
             horizontal_grid: false,
-            y_ticks: None,
+            y_ticks: 5,
             crosshair: None,
         }
     }
@@ -187,12 +188,12 @@ impl ChartXy {
         x_tick_margin: Option<f32>,
         y_axis: bool,
         horizontal_grid: bool,
+        y_ticks: u8,
     );
     setters!(
         mark: ChartMark,
         config: Vec<ChartSeries>,
         rows: Vec<ChartRow>,
-        y_ticks: Option<f32>,
         crosshair: Option<ChartCrosshair>,
     );
 }
@@ -705,8 +706,9 @@ fn grid_lines(g: Computed<Geometry>, values: Computed<Vec<f32>>, theme: crate::T
     let top = Computed::new(move || g.with(|g| values.with(|v| v.last().map_or(g.bottom, |&v| g.y(v)))));
     let bottom = Computed::new(move || g.with(|g| g.slot.1 - values.with(|v| v.first().map_or(g.bottom, |&v| g.y(v)))));
     let lines = each(
-        move || values.with(|values| values.iter().map(|v| v.to_bits()).collect()),
-        |bits| *bits,
+        // The ticks are evenly spaced, so a rule keeps its place when their values change.
+        move || values.with(|values| (0..values.len()).collect()),
+        |place| *place,
         |_| {
             // A single currentColor stop resolves to a solid fill. Newly visible
             // rules inherit the grid's ink just as tick labels inherit theirs.
@@ -1090,6 +1092,8 @@ struct Geometry {
     min: f32,
     /// The largest value the y axis reaches.
     max: f32,
+    /// The y axis' ticks, from `min` to `max`.
+    ticks: Vec<f32>,
     /// Width of one category band. Zero for areas and lines.
     band: f32,
     /// The x of each row.
@@ -1121,14 +1125,12 @@ impl Geometry {
             .fold((0.0_f32, 0.0_f32), |(min, max), (_, value)| {
                 (min.min(value), max.max(value))
             });
-        // Every mark's axis ends on a tick, as Recharts' default `[0, 'auto']` domain. The
-        // room above the data also holds a smoothed curve, which rises past its own points.
-        let min = if min < 0.0 { -rounded_domain(-min) } else { 0.0 };
-        let max = if max > 0.0 || min == 0.0 {
-            rounded_domain(max)
-        } else {
-            0.0
-        };
+        // Every mark's axis ends on ticks, where the grid draws its outer lines. The room this
+        // leaves above most data also holds a smoothed curve, which rises past its own points;
+        // a peak that is itself a tick has none.
+        let ticks = axis_ticks(min, max, chart.y_ticks);
+        let min = ticks.first().copied().unwrap_or(min);
+        let max = ticks.last().copied().unwrap_or(max);
         let (band, xs) = if bars {
             let band = width / count(chart.rows.len().max(1));
             let xs = (0..chart.rows.len()).map(|i| left + (count(i) + 0.5) * band).collect();
@@ -1160,6 +1162,7 @@ impl Geometry {
             height,
             min,
             max,
+            ticks,
             band,
             xs,
         }
@@ -1191,49 +1194,13 @@ impl Geometry {
         Some((left, right))
     }
 
-    /// Bars use Recharts' five ticks over the rounded domain. Continuous
-    /// charts use d3's ticks, twice the y axis' `num-ticks`.
+    /// A grid line lies at every tick of the y axis.
     fn grid_values(&self) -> Vec<f32> {
-        if !self.chart.horizontal_grid {
-            return Vec::new();
-        }
-        if matches!(self.chart.mark, ChartMark::Bar { .. }) {
-            return [0.0, 0.25, 0.5, 0.75, 1.0]
-                .map(|fraction| (1.0 - fraction) * self.min + fraction * self.max)
-                .to_vec();
-        }
-        let ticks = self
-            .chart
-            .y_ticks
-            .unwrap_or_else(|| (self.height.powf(0.85) / 25.0).max(1.0));
-        let divisor = 2.0 * ticks;
-        let raw = self.max / divisor - self.min / divisor;
-        let power = 10_f32.powf(raw.log10().floor());
-        let error = raw / power;
-        let factor = if error >= 50_f32.sqrt() {
-            10.0
-        } else if error >= 10_f32.sqrt() {
-            5.0
-        } else if error >= 2_f32.sqrt() {
-            2.0
+        if self.chart.horizontal_grid {
+            self.ticks.clone()
         } else {
-            1.0
-        };
-        let step = power * factor;
-        let ascending = || {
-            std::iter::successors(Some(0.0_f32), |v| {
-                let next = v + step;
-                (next.is_finite() && next > *v).then_some(next)
-            })
-        };
-        let mut values: Vec<_> = ascending()
-            .skip(1)
-            .take_while(|v| -*v >= self.min * 1.000_001)
-            .map(|v| -v)
-            .collect();
-        values.reverse();
-        values.extend(ascending().take_while(|v| *v <= self.max * 1.000_001));
-        values
+            Vec::new()
+        }
     }
 
     /// The plot's x domain, aligned with the row positions in [`Self::xs`].
@@ -1297,16 +1264,40 @@ impl Geometry {
     }
 }
 
-/// Recharts' adaptive tick step for a domain starting at zero, with four intervals.
-#[expect(clippy::as_conversions, reason = "the rounded finite domain is capped at f32::MAX")]
-fn rounded_domain(max: f32) -> f32 {
-    if max <= 0.0 {
-        return 4.0;
-    }
-    let rough = f64::from(max.min(f32::MAX)) / 4.0;
+/// The y axis' ticks, lowest first, over data from `min` (zero or less) to `max` (zero or more):
+/// Recharts' `getNiceTickValues`. One step serves both sides of zero, so zero is always a tick and
+/// the ticks are evenly spaced. They are `count` in all, or the axis' ends and zero alone when
+/// `count` is fewer than those.
+#[expect(clippy::as_conversions, reason = "a tick is capped at f32's range")]
+fn axis_ticks(min: f32, max: f32, count: u8) -> Vec<f32> {
+    // The decimal a value was written as: 0.3 as an f32 is a little more than 0.3, and would take a further step.
+    let decimal = |v: f32| v.to_string().parse().unwrap_or(f64::from(v));
+    let count = count.max(if min < 0.0 && max > 0.0 { 3 } else { 2 });
+    let intervals = f64::from(count) - 1.0;
+    let (low, high) = if min < 0.0 || max > 0.0 {
+        (decimal(min), decimal(max))
+    } else {
+        (0.0, intervals)
+    };
+    let rough = (high - low) / intervals;
     let magnitude = rough.log10().floor();
     let quantum = 10_f64.powf(magnitude) * if magnitude == 0.0 { 1.0 } else { 0.5 };
-    ((rough / quantum).ceil() * quantum * 4.0).min(f64::from(f32::MAX)) as f32
+    // A quotient's own rounding error is not a further step.
+    let steps = |v: f64| (v - 1e-9).ceil().max(0.0);
+    let mut quanta = steps(rough / quantum);
+    let (step, below) = loop {
+        let step = quanta * quantum;
+        let (below, above) = (steps(-low / step), steps(high / step));
+        let spare = intervals - below - above;
+        if spare >= 0.0 {
+            // Spare ticks go above, or below when no value is above zero.
+            break (step, if high > 0.0 { below } else { below + spare });
+        }
+        quanta += 1.0;
+    };
+    (0..count)
+        .map(|i| ((f64::from(i) - below) * step).clamp(f64::from(f32::MIN), f64::from(f32::MAX)) as f32)
+        .collect()
 }
 
 impl PlotShape {
@@ -1427,6 +1418,126 @@ mod tests {
         assert_eq!(geometry.y(80.0), 90.0);
     }
 
+    /// The lines of Recharts 3.8.0 in Chrome, from the plot's top, in a plot 189 px high: `chart-area-stacked`,
+    /// `chart-line-default`, and signed rows in a line and a bar chart of the same settings.
+    #[test]
+    fn every_marks_grid_lies_where_recharts_draws_it() {
+        let bar = ChartMark::Bar {
+            group_padding: 0.2,
+            bar_padding: 4.0,
+            radius: Corners::all(0.0),
+        };
+        let counted = |mark, rows: &[&[f32]], ticks| {
+            let rows = (0_u8..)
+                .zip(rows)
+                .map(|(x, values)| ChartRow::new(f32::from(x), String::new(), String::new(), values.to_vec()))
+                .collect();
+            let chart = ChartXy::new(mark, Vec::new(), rows)
+                .horizontal_grid(true)
+                .y_ticks(ticks);
+            let g = Geometry::new(Rc::new(chart), (390.0, 189.0));
+            g.grid_values()
+                .into_iter()
+                .rev()
+                .map(|v| (v, g.y(v)))
+                .collect::<Vec<_>>()
+        };
+        let lines = |mark, rows: &[&[f32]]| counted(mark, rows, 5);
+        let stacked: [&[f32]; 6] = [
+            &[80.0, 186.0],
+            &[200.0, 305.0],
+            &[120.0, 237.0],
+            &[190.0, 73.0],
+            &[130.0, 209.0],
+            &[140.0, 214.0],
+        ];
+        let desktop: [&[f32]; 6] = [&[186.0], &[305.0], &[237.0], &[73.0], &[209.0], &[214.0]];
+        let at = |values: [f32; 5]| {
+            values
+                .into_iter()
+                .zip([0.0, 47.25, 94.5, 141.75, 189.0])
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(lines(ChartMark::Area, &stacked), at([600.0, 450.0, 300.0, 150.0, 0.0]));
+        assert_eq!(lines(ChartMark::Line, &desktop), at([320.0, 240.0, 160.0, 80.0, 0.0]));
+        assert_eq!(
+            lines(ChartMark::Line, &[&[10.0], &[-10.0], &[4.0]]),
+            at([10.0, 5.0, 0.0, -5.0, -10.0])
+        );
+        assert_eq!(
+            lines(bar, &[&[-10.0], &[20.0], &[5.0]]),
+            at([30.0, 20.0, 10.0, 0.0, -10.0])
+        );
+        // `chart-area-axes`: `tickCount={3}`.
+        assert_eq!(
+            counted(ChartMark::Area, &stacked, 3),
+            [(600.0, 0.0), (300.0, 94.5), (0.0, 189.0)]
+        );
+    }
+
+    /// What Recharts 3.8.0's `getNiceTickValues([min, max], count, true, 'adaptive')` returns.
+    #[test]
+    fn axis_ticks_are_recharts_nice_ticks() {
+        let table: &[(f32, f32, u8, &[f32])] = &[
+            (0.0, 505.0, 5, &[0.0, 150.0, 300.0, 450.0, 600.0]),
+            (0.0, 505.0, 3, &[0.0, 300.0, 600.0]),
+            (0.0, 305.0, 2, &[0.0, 350.0]),
+            (0.0, 90.875, 5, &[0.0, 25.0, 50.0, 75.0, 100.0]),
+            (0.0, 100.0, 5, &[0.0, 25.0, 50.0, 75.0, 100.0]),
+            (0.0, 7.0, 4, &[0.0, 3.0, 6.0, 9.0]),
+            (0.0, 99999.0, 6, &[0.0, 20000.0, 40000.0, 60000.0, 80000.0, 100000.0]),
+            (
+                0.0,
+                1234.0,
+                10,
+                &[0.0, 150.0, 300.0, 450.0, 600.0, 750.0, 900.0, 1050.0, 1200.0, 1350.0],
+            ),
+            (0.0, 0.3, 5, &[0.0, 0.075, 0.15, 0.225, 0.3]),
+            (0.0, 0.7, 8, &[0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7]),
+            (0.0, 1.1, 5, &[0.0, 0.3, 0.6, 0.9, 1.2]),
+            (0.0, 0.007, 5, &[0.0, 0.002, 0.004, 0.006, 0.008]),
+            (0.0, 0.0, 5, &[0.0, 1.0, 2.0, 3.0, 4.0]),
+            (0.0, 0.0, 2, &[0.0, 1.0]),
+            (-9.0, 0.0, 5, &[-12.0, -9.0, -6.0, -3.0, 0.0]),
+            (-0.3, 0.0, 5, &[-0.3, -0.225, -0.15, -0.075, 0.0]),
+            (-305.0, 0.0, 3, &[-400.0, -200.0, 0.0]),
+            (-10.0, 10.0, 5, &[-10.0, -5.0, 0.0, 5.0, 10.0]),
+            (-10.0, 10.0, 3, &[-10.0, 0.0, 10.0]),
+            (-10.0, 20.0, 5, &[-10.0, 0.0, 10.0, 20.0, 30.0]),
+            (-1.0, 100.0, 5, &[-35.0, 0.0, 35.0, 70.0, 105.0]),
+            (-0.1, 0.3, 5, &[-0.1, 0.0, 0.1, 0.2, 0.3]),
+            (-5.0, 15.0, 8, &[-6.0, -3.0, 0.0, 3.0, 6.0, 9.0, 12.0, 15.0]),
+            (
+                -250.0,
+                40.0,
+                10,
+                &[-280.0, -240.0, -200.0, -160.0, -120.0, -80.0, -40.0, 0.0, 40.0, 80.0],
+            ),
+        ];
+        for &(min, max, count, ticks) in table {
+            assert_eq!(axis_ticks(min, max, count), ticks, "{count} ticks over {min}..{max}");
+        }
+    }
+
+    /// Zero and the axis' ends are ticks whatever the count.
+    #[test]
+    fn a_small_tick_count_leaves_the_ends_and_zero() {
+        for count in 0..=2 {
+            assert_eq!(axis_ticks(0.0, 9.0, count), [0.0, 9.0]);
+            assert_eq!(axis_ticks(-9.0, 0.0, count), [-9.0, 0.0]);
+            assert_eq!(axis_ticks(-9.0, 17.0, count), [-20.0, 0.0, 20.0]);
+        }
+    }
+
+    #[test]
+    fn ticks_at_the_ends_of_f32_are_finite_and_rise() {
+        for (min, max) in [(0.0, f32::MAX), (f32::MIN, f32::MAX), (0.0, f32::from_bits(1))] {
+            let ticks = axis_ticks(min, max, u8::MAX);
+            assert!(ticks.iter().all(|v| v.is_finite()) && ticks.contains(&0.0));
+            assert!(ticks.is_sorted() && ticks.first() < ticks.last(), "{min}..{max}");
+        }
+    }
+
     #[test]
     fn signed_bars_round_both_ends_and_place_zero_in_the_domain() {
         let mark = ChartMark::Bar {
@@ -1441,9 +1552,9 @@ mod tests {
             Geometry::new(Rc::new(chart.horizontal_grid(true)), (200.0, 100.0))
         };
         let mixed = geometry(vec![negative.clone(), positive]);
-        assert_eq!(mixed.y_range(), (-12.0, 20.0));
-        assert_eq!(mixed.grid_values(), [-12.0, -4.0, 4.0, 12.0, 20.0]);
-        assert_eq!(mixed.y(0.0), 62.5);
+        assert_eq!(mixed.y_range(), (-9.0, 27.0));
+        assert_eq!(mixed.grid_values(), [-9.0, 0.0, 9.0, 18.0, 27.0]);
+        assert_eq!(mixed.y(0.0), 75.0);
         let negative = geometry(vec![negative]);
         assert_eq!(negative.y_range(), (-12.0, 0.0));
         assert_eq!(negative.y(0.0), 0.0);
@@ -1502,7 +1613,7 @@ mod tests {
                         x_tick_margin: None,
                         y_axis: false,
                         horizontal_grid: false,
-                        y_ticks: None,
+                        y_ticks: 5,
                         crosshair: Some(ChartCrosshair::default()),
                     }))
             },
@@ -1557,7 +1668,7 @@ mod tests {
                     x_tick_margin: None,
                     y_axis: false,
                     horizontal_grid: false,
-                    y_ticks: None,
+                    y_ticks: 5,
                     crosshair: None,
                 })
                 .width(180.0)
