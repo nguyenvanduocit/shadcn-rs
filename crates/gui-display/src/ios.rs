@@ -20,8 +20,22 @@ use objc2_foundation::{
 };
 use objc2_ui_kit::{
     UIApplication, UIKeyboardFrameEndUserInfoKey, UIKeyboardWillChangeFrameNotification, UISceneActivationState,
-    UISelectionFeedbackGenerator, UITextLoupeSession, UIWindow, UIWindowScene,
+    UISelectionFeedbackGenerator, UITextLoupeSession, UIViewController, UIWindow, UIWindowScene,
 };
+
+/// The view controller on top of the key window of the scene in the
+/// foreground: a chooser or a sheet presents over it. One being dismissed is
+/// not presented over.
+pub(crate) fn presenter(mtm: MainThreadMarker) -> Option<Retained<UIViewController>> {
+    let mut top = key_window(mtm)?.rootViewController()?;
+    while let Some(shown) = top.presentedViewController() {
+        if shown.isBeingDismissed() {
+            break;
+        }
+        top = shown;
+    }
+    Some(top)
+}
 
 /// The keyboard observer: removed from the notification centre on drop.
 pub(crate) struct Keyboard {

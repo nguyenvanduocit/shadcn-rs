@@ -4140,6 +4140,13 @@ impl Scenario {
         self.pipeline.read(crate::haptic::take_pending).unwrap_or(false)
     }
 
+    /// What the system was asked to do with selected text since this was last
+    /// asked.
+    pub fn take_services(&mut self) -> Vec<crate::services::Asked> {
+        // A closed window asks for none.
+        self.pipeline.read(crate::services::take_pending).unwrap_or_default()
+    }
+
     /// The user set how soon a press follows the last to be a double click,
     /// as the platform tells it; [`crate::gesture::MULTI_CLICK`] until then.
     pub fn set_double_click_time(&mut self, time: Duration) {

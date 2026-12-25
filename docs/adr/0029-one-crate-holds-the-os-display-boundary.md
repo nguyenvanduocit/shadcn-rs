@@ -301,6 +301,8 @@ running app, as the live check does not create a window.
 | 48, 49 | `position`, `new_range` (`uitext.rs`) | `init` of the two on their superclass | it takes nothing and returns the object |
 | 50 | `new_view` (`uitext.rs`) | `initWithFrame:` of the view on `UIView` | its designated initializer, given a `CGRect` |
 | 51 | `new_tokenizer` (`uitext.rs`) | `UITextInputStringTokenizer initWithTextInput:` | the view conforms to `UITextInput`; the tokenizer keeps it weakly and the view owns the tokenizer |
+| 52 | `picker` (`services.rs`, macOS) | `NSSharingServicePicker initWithItems:` with one string | an item must be one a pasteboard takes, as `NSString` is |
+| 53 | `activities` (`services.rs`, iOS) | `UIActivityViewController initWithActivityItems:applicationActivities:` with one string and no activities | an item may be any object |
 | – | declaration | `unsafe extern "C"` for the one ColorSync function no binding crate in the tree has | its C signature from `ColorSyncDevice.h` |
 
 Everything else goes through objc2's generated bindings, which check each message's signature.

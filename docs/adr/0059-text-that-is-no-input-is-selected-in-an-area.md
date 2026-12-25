@@ -92,10 +92,15 @@ What can be built on already exists: `TextRef` geometry and `TextMark` fills (D2
     end that moves, or over the caret an input has instead, as long as a finger selects. The engine says where
     (`interact/loupe.rs`), a value of the frame on screen as the input method's area is, and the platform thread shows
     it. A caret held does not blink. A mouse and a pen have none, nor has any other system.
+15. **The system looks the selection up and shares it** (D520), on macOS and iOS: "Look up" and "Share…" end the menu of
+    a right click, and the bar of a touch over text that is only read, after the app's own commands. An input's bar has
+    neither, to stay on one line, nor has the bar of a mouse drag. A password is never given. Look up gets the text and
+    Share what Copy takes. Look up is there though no dictionary has the word: its sheet searches the web too. The
+    engine says what is asked and where the text stands (`services.rs`), and the platform thread asks the system.
 
 ## Not in it
 
-Rich text on the clipboard, Look Up and Share. In an input of several lines the next line's letters are
+Rich text on the clipboard, Translate (its system panel is SwiftUI's alone), and dragging selected text out. In an input of several lines the next line's letters are
 drawn over a knob: it is painted with the input's box, which is not cut to the field as its text is.
 
 ## What stays in cove

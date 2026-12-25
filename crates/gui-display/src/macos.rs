@@ -982,6 +982,11 @@ fn sublayers_of(layer: &CALayer, _: MainThreadMarker) -> Option<Retained<NSArray
     unsafe { layer.sublayers() }
 }
 
+/// The view a window's content is in, winit's own.
+pub(crate) fn content_view(window: u64, mtm: MainThreadMarker) -> Option<Retained<NSView>> {
+    window_named(window, mtm)?.load()?.contentView()
+}
+
 fn window_layers(window: u64) -> Option<(Retained<CALayer>, Vec<Retained<CAMetalLayer>>)> {
     let mtm = MainThreadMarker::new()?;
     let root = window_named(window, mtm)

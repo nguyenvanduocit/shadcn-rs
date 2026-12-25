@@ -155,7 +155,7 @@ mod imp {
         if SHOWING.with(|s| s.borrow().is_some()) {
             return answer(done, Err("a file chooser is already open".to_owned()));
         }
-        let Some(presenter) = presenter(mtm) else {
+        let Some(presenter) = crate::ios::presenter(mtm) else {
             return answer(done, Err("no window to show the file chooser over".to_owned()));
         };
         let delegate = Delegate::new(mtm);
@@ -190,20 +190,6 @@ mod imp {
         {
             answer(done, Err("the file chooser could not show".to_owned()));
         }
-    }
-
-    /// The view controller on top of the key window of the scene in the
-    /// foreground: a chooser presents over it. One being dismissed is not
-    /// presented over.
-    fn presenter(mtm: MainThreadMarker) -> Option<Retained<UIViewController>> {
-        let mut top = crate::ios::key_window(mtm)?.rootViewController()?;
-        while let Some(shown) = top.presentedViewController() {
-            if shown.isBeingDismissed() {
-                break;
-            }
-            top = shown;
-        }
-        Some(top)
     }
 
     /// Make `delegate` the delegate of `chooser`, either picker: each has a

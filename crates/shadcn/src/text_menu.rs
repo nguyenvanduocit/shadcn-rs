@@ -9,12 +9,14 @@
 //!   sides. An area's text has Copy and Select all,
 //!   then the app's own commands ([`gui::SelectionArea::actions`]), on more
 //!   lines when they need them.
+//!   Look up and Share… (macOS and iOS) end it.
 //! - **By a mouse drag**: that bar with the app's own commands alone, when an
 //!   area's app has any.
 //! - **By a right click**: a menu that also has Undo, Redo and Delete, as a
 //!   desktop's own fields have it, below the line pressed, above it when there
 //!   is no room. What cannot be done now is greyed out, so each command keeps
-//!   its place; text that is only read has Copy and Select all alone. The
+//!   its place; text that is only read has Copy, Select all, Look up and
+//!   Share… alone. The
 //!   arrows, Home, End, Enter and Escape work it; a press outside only closes
 //!   it; a shortcut (⌘C) closes it and runs.
 //!
@@ -42,11 +44,19 @@ const LINE_GAP: f32 = 2.0;
 const WIDTH: f32 = 208.0;
 
 /// The menu's commands, in the groups its separators divide.
-const GROUPS: [&[Command]; 3] = [
+const GROUPS: [&[Command]; 4] = [
     &[Command::Undo, Command::Redo],
     &[Command::Cut, Command::Copy, Command::Paste, Command::Delete],
     &[Command::SelectAll],
+    SERVICES,
 ];
+
+/// What the system does with the text, where it does.
+const SERVICES: &[Command] = if cfg!(any(target_os = "macos", target_os = "ios")) {
+    &[Command::LookUp, Command::Share]
+} else {
+    &[]
+};
 
 /// What a button does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -60,6 +70,8 @@ enum Command {
     /// The bar's alone: a right click selects the word itself.
     Select,
     SelectAll,
+    LookUp,
+    Share,
 }
 
 impl Command {
@@ -73,6 +85,8 @@ impl Command {
             Self::Delete => "Delete",
             Self::Select => "Select",
             Self::SelectAll => "Select all",
+            Self::LookUp => "Look up",
+            Self::Share => "Share…",
         }
     }
 
@@ -85,6 +99,8 @@ impl Command {
             Self::Paste => Icon::ClipboardPaste,
             Self::Delete => Icon::Trash2,
             Self::Select | Self::SelectAll => Icon::SquareDashedText,
+            Self::LookUp => Icon::BookOpen,
+            Self::Share => Icon::Share,
         }
     }
 
@@ -96,7 +112,7 @@ impl Command {
             Self::Cut => ("⌘X", "Ctrl+X"),
             Self::Copy => ("⌘C", "Ctrl+C"),
             Self::Paste => ("⌘V", "Ctrl+V"),
-            Self::Delete | Self::Select => return None,
+            Self::Delete | Self::Select | Self::LookUp | Self::Share => return None,
             Self::SelectAll => ("⌘A", "Ctrl+A"),
         };
         Some(if cfg!(any(target_os = "macos", target_os = "ios")) {
@@ -110,7 +126,7 @@ impl Command {
     fn edits(self) -> bool {
         match self {
             Self::Undo | Self::Redo | Self::Cut | Self::Paste | Self::Delete => true,
-            Self::Copy | Self::Select | Self::SelectAll => false,
+            Self::Copy | Self::Select | Self::SelectAll | Self::LookUp | Self::Share => false,
         }
     }
 
@@ -125,6 +141,7 @@ impl Command {
             Self::Delete => menu.has_selection() && menu.editable(),
             Self::Select => menu.can_select(),
             Self::SelectAll => menu.can_select_all(),
+            Self::LookUp | Self::Share => menu.has_services(),
         }
     }
 
@@ -138,6 +155,8 @@ impl Command {
             Self::Delete => menu.delete(),
             Self::Select => menu.select(),
             Self::SelectAll => menu.select_all(),
+            Self::LookUp => menu.look_up(),
+            Self::Share => menu.share(),
         }
     }
 }
@@ -191,13 +210,22 @@ impl BarItem {
     }
 }
 
-/// What the bar of `menu` has: its commands, then the app's (tracked).
+/// What the system does with the text, on the bar of a touch over text that is
+/// only read: an input's bar stays on one line.
+fn bar_services(menu: &TextMenu) -> impl Iterator<Item = Command> {
+    let has = !menu.by_mouse() && !menu.editable() && menu.has_services();
+    SERVICES.iter().copied().filter(move |_| has)
+}
+
+/// What the bar of `menu` has: its commands, then the app's, then the
+/// system's (tracked).
 fn bar_items(menu: &TextMenu) -> Vec<BarItem> {
     let own = menu.actions();
     bar_commands(menu)
         .into_iter()
         .map(BarItem::Command)
         .chain(own.iter().map(|a| BarItem::Action(Rc::clone(a.label()))))
+        .chain(bar_services(menu).map(BarItem::Command))
         .collect()
 }
 

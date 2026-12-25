@@ -9,7 +9,7 @@
 /// declarations (extern blocks, impls, functions) it may hold. Each of them
 /// is lifted by one `#[expect(unsafe_code, …)]` on its own function or
 /// extern block, so the count of those is the sum.
-const SITES: [(&str, &str, usize, usize); 18] = [
+const SITES: [(&str, &str, usize, usize); 19] = [
     ("lib.rs", include_str!("../src/lib.rs"), 0, 0),
     ("app.rs", include_str!("../src/app.rs"), 0, 0),
     // Site 21: the thread_selfcounts declaration.
@@ -40,6 +40,8 @@ const SITES: [(&str, &str, usize, usize); 18] = [
     // title-bar action queued on the main operation queue (28). Site 24, the reopen handler's class, is objc2's
     // `define_class!` syntax, which the lint does not see.
     ("macos.rs", include_str!("../src/macos.rs"), 23, 2),
+    // Sites 52 and 53: a share picker (macOS) and a share sheet (iOS) made for a string.
+    ("services.rs", include_str!("../src/services.rs"), 2, 0),
     ("typing.rs", include_str!("../src/typing.rs"), 0, 0),
     // Sites 48 to 51: a text position, a text range, the keyboard's view and its tokenizer made. (Sites 45 to 47,
     // the three classes, are objc2's `define_class!` syntax, which the lint does not see: `CLASS_PROTOCOLS`.)

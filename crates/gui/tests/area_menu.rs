@@ -146,7 +146,17 @@ fn a_right_click_selects_the_word_and_offers_copy_and_select_all() {
     assert_eq!(p.selected().as_deref(), Some("alpha beta gamma\n\nsecond line"));
     let menu = p.menu().expect("a menu");
     assert!(menu.has_selection() && !menu.can_select_all());
-    p.s.act("close", move || menu.close());
+    // The whole of it is shared, from beside the line that was pressed.
+    p.s.act("share", move || menu.share());
+    let asked = p.s.take_services();
+    assert_eq!(
+        (asked.len(), menu.has_services()),
+        if APPLE { (1, true) } else { (1, false) }
+    );
+    let asked = asked.first().expect("asked");
+    assert_eq!(asked.text, "alpha beta gamma\n\nsecond line");
+    assert_eq!(Some(asked.at), menu.pointer());
+    assert!(p.menu().is_none());
     // Beside the text there is no word, and what is around has not heard one.
     p.right_click(290.0, y);
     if APPLE {

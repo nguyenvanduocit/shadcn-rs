@@ -55,6 +55,7 @@ use crate::image::Pixels;
 use crate::interact::{ImeTarget, Loupe, TypedInto};
 use crate::priority::{self, Applied, ThreadType};
 use crate::scene::{Drawn, Held, Scene};
+use crate::services::Service;
 use crate::style::Cursor;
 use crate::text::{GlyphUpdate, Glyphs};
 
@@ -415,6 +416,8 @@ pub(crate) enum ToPlatform {
     Pick(u64, crate::pick::Source),
     /// Play the tick of a selection that changed ([`crate::haptic`]).
     SelectionHaptic,
+    /// Have the system look a selected text up, or share it.
+    Service(crate::services::Asked),
     /// Show the system's magnifier there, or put it away.
     Loupe(Option<Loupe>),
     /// A phone's keyboard types into this text now, told before the
@@ -860,6 +863,9 @@ fn run_turns(
         }
         for (id, source) in crate::pick::take_pending() {
             platform(ToPlatform::Pick(id, source));
+        }
+        for asked in crate::services::take_pending() {
+            platform(ToPlatform::Service(asked));
         }
         if crate::haptic::take_pending() {
             platform(ToPlatform::SelectionHaptic);
@@ -3558,6 +3564,16 @@ impl ApplicationHandler<UserEvent> for Platform {
             UserEvent::Ui(ToPlatform::Window(action)) => self.act(event_loop, action),
             UserEvent::Ui(ToPlatform::Ime(target)) => self.follow_ime(target),
             UserEvent::Ui(ToPlatform::SelectionHaptic) => gui_display::selection_haptic(),
+            UserEvent::Ui(ToPlatform::Service(asked)) => {
+                if let Some(s) = &self.state {
+                    let window = u64::from(s.window.id());
+                    let at = [asked.at.x, asked.at.y, asked.at.width, asked.at.height].map(f64::from);
+                    match asked.service {
+                        Service::LookUp => gui_display::services::look_up(window, &asked.text, at),
+                        Service::Share => gui_display::services::share(window, &asked.text, at),
+                    }
+                }
+            }
             UserEvent::Ui(ToPlatform::Loupe(at)) => self.magnify(at),
             UserEvent::Ui(ToPlatform::TypedInto(into)) => {
                 if let Some(keys) = self.typing() {

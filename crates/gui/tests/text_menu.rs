@@ -351,6 +351,13 @@ fn a_password_is_one_word_that_is_not_copied() {
     let menu = p.open((10.0, 30.0));
     assert_eq!(p.selected(), "two words");
     assert!(menu.has_selection() && !menu.copyable() && menu.editable());
+    // Nor is it given to the system.
+    assert!(!menu.has_services());
+    p.s.act("asked all the same", move || {
+        menu.look_up();
+        menu.share();
+    });
+    assert_eq!(p.s.take_services(), []);
 }
 
 #[test]

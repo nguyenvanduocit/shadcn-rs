@@ -44,6 +44,7 @@ pub mod pick;
 #[cfg(target_os = "macos")]
 pub mod presented;
 mod scroll;
+pub mod services;
 mod ticks;
 pub mod typing;
 #[cfg(target_os = "ios")]

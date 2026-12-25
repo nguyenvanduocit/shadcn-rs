@@ -27,6 +27,7 @@ use crate::edit::TextField;
 use crate::element::{InputMode, InputType};
 use crate::geometry::Bounds;
 use crate::selection::{SelectionArea, TextAction};
+use crate::services::{Service, ask};
 
 /// The commands for what is selected in a text input or an area
 /// ([`text_menu`]).
@@ -258,6 +259,57 @@ impl TextMenu {
             MenuOf::Field(_) | MenuOf::Area(_) => {}
         }
         set(None);
+    }
+
+    /// Whether [`Self::look_up`] and [`Self::share`] have a text to give the
+    /// system, and it takes one: macOS and iOS do. A password is never given.
+    #[must_use]
+    pub fn has_services(&self) -> bool {
+        gui_display::services::SUPPORTED && self.given(Service::LookUp).is_some()
+    }
+
+    /// Show what the system knows of the selection: its dictionary, and the
+    /// web.
+    pub fn look_up(&self) {
+        self.give(Service::LookUp);
+    }
+
+    /// Let the user send the selection on with the system's share sheet: the
+    /// text [`Self::copy`] takes.
+    pub fn share(&self) {
+        self.give(Service::Share);
+    }
+
+    /// The text `service` is given; `None` where there is only blank, and for
+    /// a password.
+    fn given(&self, service: Service) -> Option<String> {
+        let text = match self.of {
+            MenuOf::Field(_) => {
+                let f = self.field().filter(|f| copyable(f.mode))?;
+                f.field.edit.with_untracked(|e| e.selected_text().to_owned())
+            }
+            MenuOf::Area(a) if a.area.is_alive() => {
+                let selected = crate::untrack(|| a.area.selected())?;
+                match service {
+                    Service::LookUp => selected.text,
+                    Service::Share => selected.copies,
+                }
+            }
+            MenuOf::Area(_) => return None,
+        };
+        (!text.trim().is_empty()).then_some(text)
+    }
+
+    /// Close it and have the system do `service`, beside the selection; for a
+    /// selection of several lines beside the line that was pressed.
+    fn give(&self, service: Service) {
+        let text = self.given(service);
+        set(None);
+        if let Some(text) = text {
+            // A press beside the text has a line of no height: no place.
+            let several = |line: &Bounds| line.height > 0.0 && self.bounds.height > line.height * 1.5;
+            ask(service, &text, self.pointer.filter(several).unwrap_or(self.bounds));
+        }
     }
 
     /// Put the clipboard's text in place of the selection, as ⌘V does.

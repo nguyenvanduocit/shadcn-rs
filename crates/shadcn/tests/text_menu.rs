@@ -5,6 +5,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gui::prelude::*;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+use gui::services::Service;
 use gui::window::Input;
 use gui::{
     NamedKey, PointerKind, Scenario, SelectionArea, TextAction, TextField, TouchEvent, TouchPhase, div, text,
@@ -167,7 +169,7 @@ fn a_press_picks_a_row_or_closes_it() {
 }
 
 #[test]
-fn text_that_is_only_read_has_copy_and_select_all_alone() {
+fn text_that_is_only_read_has_no_edits() {
     let mut p = page_of("alpha beta gamma", false, true);
     p.right_click(55.0, 8.0);
     for edit in ["Undo", "Redo", "Cut", "Paste", "Delete"] {
@@ -357,4 +359,88 @@ fn a_right_click_on_an_areas_text_has_copy_and_select_all_alone() {
     s.press(NamedKey::Escape, gui::Modifiers::default());
     s.settle().expect("settled");
     assert!(s.read(gui::text_menu).is_none());
+}
+
+/// What the system was asked for, and with which text.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+fn asked(s: &mut Scenario) -> Vec<(Service, String)> {
+    s.take_services().into_iter().map(|a| (a.service, a.text)).collect()
+}
+
+#[test]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+fn the_menu_has_the_system_look_up_and_share_what_is_selected() {
+    let mut p = page("alpha beta gamma", true);
+    let y = p.at("alpha beta gamma").1;
+    for (label, service) in [("Look up", Service::LookUp), ("Share…", Service::Share)] {
+        p.right_click(55.0, y);
+        picture(&mut p.s, "input-menu.png");
+        let at = p.at(label);
+        assert!(p.at("Select all").1 < at.1, "the last of the menu");
+        p.s.click(at.0, at.1);
+        p.s.settle().expect("settled");
+        assert!(!p.open() && p.focused(), "it closes, and the input keeps the focus");
+        let asks = p.s.take_services();
+        assert_eq!(asks.len(), 1, "asked once");
+        let ask = asks.first().expect("asked");
+        assert_eq!((ask.service, ask.text.as_str()), (service, "beta"));
+        assert!(
+            ask.at.x < 55.0 && ask.at.x + ask.at.width > 55.0 && ask.at.height > 10.0,
+            "over the word: {:?}",
+            ask.at
+        );
+    }
+    // Nothing selected, and nothing to give: the rows are there and do nothing.
+    let mut p = page("", true);
+    p.right_click(55.0, 440.0);
+    let at = p.at("Look up");
+    p.s.click(at.0, at.1);
+    p.s.settle().expect("settled");
+    assert_eq!(asked(&mut p.s), []);
+}
+
+#[test]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+fn the_bar_over_an_areas_text_ends_with_look_up_and_share() {
+    let (mut s, _) = reply();
+    let y = s.locate("alpha beta gamma delta").expect("shown").1;
+    let finger = |s: &mut Scenario, phase, (x, y)| {
+        s.send(Input::Touch(TouchEvent::for_test(1, PointerKind::Touch, phase, x, y)));
+        s.settle().expect("settled");
+    };
+    finger(&mut s, TouchPhase::Started, (90.0, y));
+    s.wait(std::time::Duration::from_millis(800));
+    s.settle().expect("held");
+    finger(&mut s, TouchPhase::Ended, (90.0, y));
+    picture(&mut s, "area-bar-services.png");
+    let place = |s: &Scenario, label| s.locate(label).expect("on the bar");
+    let (last, look, share) = (place(&s, "Ask in fork"), place(&s, "Look up"), place(&s, "Share…"));
+    let after = |a: (f32, f32), b: (f32, f32)| b.1 > a.1 + 1.0 || ((b.1 - a.1).abs() < 1.0 && b.0 > a.0);
+    assert!(after(last, look) && after(look, share), "{last:?} {look:?} {share:?}");
+    finger(&mut s, TouchPhase::Started, look);
+    finger(&mut s, TouchPhase::Ended, look);
+    assert_eq!(asked(&mut s), [(Service::LookUp, "beta".to_owned())]);
+}
+
+/// An input's bar stays on one line: neither is on it.
+#[test]
+fn the_bar_over_an_input_has_neither_look_up_nor_share() {
+    let mut p = page("alpha beta gamma", true);
+    let y = p.at("alpha beta gamma").1;
+    for _ in 0..2 {
+        for phase in [TouchPhase::Started, TouchPhase::Ended] {
+            p.s.send(Input::Touch(TouchEvent::for_test(
+                1,
+                PointerKind::Touch,
+                phase,
+                55.0,
+                y,
+            )));
+            p.s.settle().expect("settled");
+        }
+    }
+    p.s.wait(std::time::Duration::from_millis(800));
+    p.s.settle().expect("settled");
+    assert!(p.at("Copy").0 > 0.0, "two taps select, and the bar is up");
+    assert!(p.s.locate("Look up").is_err() && p.s.locate("Share…").is_err());
 }

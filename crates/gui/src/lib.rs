@@ -149,6 +149,7 @@ pub mod text {
     pub(crate) use crate::text_engine::*;
 }
 mod selection;
+pub mod services;
 pub mod text_menu;
 pub mod value;
 pub mod window;
