@@ -175,6 +175,14 @@ pub(crate) enum ToRender {
     /// UI's latch), as a bug there would.
     #[cfg(test)]
     PanicAt(PanicStage),
+    /// Fault injection: after the first wait, hold the thread up for the
+    /// second, once, as a busy machine does.
+    #[cfg(test)]
+    StallAfter(Duration, Duration),
+    /// Whether it has nothing to draw and waits for no commit, answered as
+    /// it takes this in: a thread held up answers only once it runs again.
+    #[cfg(test)]
+    Idle(Sender<bool>),
     /// Fling trackpad gestures after they end (`true`), or leave it to the
     /// platform's momentum ([`super::Compositor::set_flings`]): what a log
     /// recorded offscreen says its platform does.
@@ -535,6 +543,10 @@ pub(crate) struct RenderThread {
     no_device_until: Option<Instant>,
     /// Fault injection: panic when it next reaches this ([`ToRender::PanicAt`]).
     panic_at: Option<PanicStage>,
+    /// Fault injection: from when, and how long, it is held up once
+    /// ([`ToRender::StallAfter`]).
+    #[cfg(test)]
+    stall: Option<(Instant, Duration)>,
     /// A device being made on a thread of its own ([`Self::ensure_device`]),
     /// the wait before the next attempt after one failed, and whether the
     /// loss was told (once).
@@ -766,6 +778,8 @@ impl RenderThread {
             waiting: VecDeque::new(),
             no_device_until: None,
             panic_at: None,
+            #[cfg(test)]
+            stall: None,
             remaking: None,
             backoff: REBUILD_RETRY,
             told_lost: false,
@@ -1520,6 +1534,10 @@ impl RenderThread {
         // Sleep on the channel unless something is to be drawn; an
         // occluded window until its slow probe, a lost device that no
         // device answered for until it is asked again.
+        #[cfg(test)]
+        if let Some((_, long)) = self.stall.take_if(|(at, _)| *at <= Instant::now()) {
+            std::thread::sleep(long);
+        }
         let now = Instant::now();
         let occluded = self.occluded_until.filter(|t| *t > now);
         if occluded.is_none() {
@@ -1981,6 +1999,12 @@ impl RenderThread {
             ToRender::Panic => injected_panic(),
             #[cfg(test)]
             ToRender::PanicAt(stage) => self.panic_at = Some(stage),
+            #[cfg(test)]
+            ToRender::StallAfter(wait, long) => self.stall = Instant::now().checked_add(wait).map(|at| (at, long)),
+            #[cfg(test)]
+            ToRender::Idle(reply) => {
+                reply.send(!self.busy() && self.owed.is_none()).ok();
+            }
             ToRender::Flings(flings) => self.compositor.set_flings(flings),
             ToRender::Quit => return false,
         }

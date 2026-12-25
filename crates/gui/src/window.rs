@@ -3769,6 +3769,21 @@ impl Offscreen {
         self.threads.to_render.send(ToRender::PanicAt(stage)).ok();
     }
 
+    /// Hold the render thread up for `long`, once, `wait` from now (fault
+    /// injection: a busy machine).
+    #[cfg(test)]
+    pub(crate) fn stall_render_after(&self, wait: Duration, long: Duration) {
+        self.threads.to_render.send(ToRender::StallAfter(wait, long)).ok();
+    }
+
+    /// Whether the render thread answers within `timeout` that it has
+    /// nothing left to draw.
+    #[cfg(test)]
+    pub(crate) fn render_idle_within(&self, timeout: Duration) -> bool {
+        let (tx, rx) = mpsc::channel();
+        self.threads.to_render.send(ToRender::Idle(tx)).is_ok() && rx.recv_timeout(timeout).unwrap_or(false)
+    }
+
     /// Send `event` as the platform thread sends one it took from the OS,
     /// stamped now: routed as the window's event loop routes it, and logged
     /// once recording ([`Self::record_input`]).

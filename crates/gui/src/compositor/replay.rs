@@ -3087,7 +3087,8 @@ fn a_faulted_page(
 /// What a fault plan does before an event: lose the device, lose it with
 /// none answering a while, panic the render thread, or have it panic when
 /// it next diverts, while its device is made on the helper thread, or as
-/// it returns the UI's latch (between that and the restore).
+/// it returns the UI's latch (between that and the restore), or hold it up
+/// 300 ms from 200 ms later, as a busy machine does.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg(test)]
 enum Fault {
@@ -3095,6 +3096,7 @@ enum Fault {
     Hold,
     Panic,
     At(super::thread::PanicStage),
+    Stall,
 }
 
 /// One live run of the fault matrix's script on the app's threads,
@@ -3118,6 +3120,8 @@ struct Faulted {
     /// How many mailboxes of the page's builds before the last still held
     /// their handlers at the end (decision 5: none).
     mail_kept: usize,
+    /// Each step that never settled, and what it still waited for.
+    unsettled: Vec<String>,
 }
 
 /// One step of the fault matrix's script: its events, and whether its
@@ -3274,25 +3278,38 @@ fn run_faulted(faults: &[(usize, Fault)], tag: usize) -> Option<Faulted> {
         p.frame
     }
     // Settled: input goes through the render thread, a frame was drawn
-    // after frame `since` (one before the last fault), and none for a
-    // while: what was sent is on screen. Past the last recovery
+    // after frame `since` (one before the last fault), none for a while,
+    // and the render thread says it has nothing left to draw (a while
+    // alone is also what a busy machine holding it up looks like): what
+    // was sent is on screen. Past the last recovery
     // (`failed`), nothing draws and input stays with the UI: a while
     // with nothing new is settled.
     let failed = faults.iter().filter(|(_, f)| *f == Fault::Panic).count() > super::thread::MAX_RECOVERIES;
+    let unsettled = std::cell::RefCell::new(Vec::new());
     let settle = |w: &crate::window::Offscreen, seen: &mut Seen, since: u64| -> u64 {
+        const LIMIT: Duration = Duration::from_secs(10);
         let start = Instant::now();
         let (mut last, mut still) = (look(w, seen), Instant::now());
-        while start.elapsed() < Duration::from_secs(10) {
+        while start.elapsed() < LIMIT {
             std::thread::sleep(Duration::from_millis(1));
             let f = look(w, seen);
             if f != last {
                 (last, still) = (f, Instant::now());
             }
             let ready = if failed { true } else { w.through() && f > since };
-            if ready && still.elapsed() >= Duration::from_millis(if failed { 200 } else { 40 }) {
+            if ready
+                && still.elapsed() >= Duration::from_millis(if failed { 200 } else { 40 })
+                && (failed || (w.render_idle_within(LIMIT.saturating_sub(start.elapsed())) && look(w, seen) == f))
+            {
                 return f;
             }
         }
+        unsettled.borrow_mut().push(format!(
+            "not settled after {LIMIT:?}: the last frame is {last}, one after {since} was waited for, \
+             input goes through the render thread: {}, and it has nothing left to draw: {}",
+            w.through(),
+            w.render_idle_within(Duration::from_millis(100))
+        ));
         last
     };
     // The app shown.
@@ -3358,6 +3375,7 @@ fn run_faulted(faults: &[(usize, Fault)], tag: usize) -> Option<Faulted> {
                     Fault::Hold => w.lose_device_for(Duration::from_millis(60)),
                     Fault::Panic => w.panic_render(),
                     Fault::At(stage) => w.panic_render_at(*stage),
+                    Fault::Stall => w.stall_render_after(Duration::from_millis(200), Duration::from_millis(300)),
                 }
             }
             let now = Instant::now();
@@ -3432,6 +3450,7 @@ fn run_faulted(faults: &[(usize, Fault)], tag: usize) -> Option<Faulted> {
         takes,
         late_sends,
         mail_kept,
+        unsettled: unsettled.into_inner(),
     })
 }
 
@@ -3571,6 +3590,23 @@ fn a_gesture_whose_momentum_ended_while_diverted_still_flings() {
     assert_eq!(diverted, free);
 }
 
+/// The fault matrix under load (case 77): the render thread was held up
+/// 109 ms while the outer list flung, no frame came for the 40 ms that
+/// settled a step, and the next wheel was sent into the fling and cut it
+/// short (the outer list at 969 for 1,022). The harness waits until the
+/// render thread has nothing left to draw.
+#[test]
+fn a_render_thread_held_up_mid_fling_is_waited_for() {
+    let Some(clean) = run_faulted(&[], usize::MAX - 1) else {
+        eprintln!("no GPU: skipped");
+        return;
+    };
+    // Before the outer list's fingers lift (event 28).
+    let held_up = run_faulted(&[(28, Fault::Stall)], usize::MAX - 2).expect("a run");
+    assert_eq!((clean.unsettled, held_up.unsettled), (Vec::new(), Vec::new()));
+    assert_eq!(held_up.calls, clean.calls, "{}", held_up.text);
+}
+
 /// The user's ask (2026-11-25, the fault matrix): a render thread that
 /// panics or a device lost, before each event of a script of notched
 /// wheels, a trackpad's gesture with the platform's momentum, wheels over
@@ -3589,6 +3625,11 @@ fn a_fault_before_any_input_loses_and_moves_no_wheel_and_replays() {
         eprintln!("no GPU: skipped");
         return;
     };
+    assert!(
+        clean.unsettled.is_empty(),
+        "the run with no fault: {:?}",
+        clean.unsettled
+    );
     replay_faulted(&clean).unwrap_or_else(|e| panic!("the run with no fault: {e}\n{}", clean.text));
     assert_eq!(
         clean.mail_kept, 0,
@@ -3713,6 +3754,7 @@ fn a_fault_before_any_input_loses_and_moves_no_wheel_and_replays() {
                     if terminal && run.calls.is_empty() {
                         why.push("past the last recovery, the handlers heard nothing".to_owned());
                     }
+                    why.extend(run.unsettled.iter().cloned());
                     if run.mail_kept > 0 {
                         why.push(format!("{} mailboxes of disposed scopes kept", run.mail_kept));
                     }
