@@ -1039,6 +1039,9 @@ pub struct Behaviour {
     /// The area its text is selected in, and with which group
     /// ([`crate::Div::selection_area`]).
     pub(crate) selects: Option<Rc<crate::selection::InArea>>,
+    /// The columns it takes as a cell of a row
+    /// ([`crate::Div::selection_cells`]): none out of the row's flow.
+    pub(crate) columns: u16,
 }
 
 /// A text range with its own cursor.

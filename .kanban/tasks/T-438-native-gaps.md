@@ -22,6 +22,16 @@ Scenario: Issue #1223
   Given crates/gui-display/examples/save_panel_check.rs running on an unlocked Mac
   When a person clicks Save in each panel
   Then it prints PASS
+
+Scenario: Issue #1229
+  Given two paragraphs selected in a selection area, the second with an exit animation
+  When the second is removed and Copy runs while it leaves
+  Then what is copied has no text of the second
+
+Scenario: Issue #1230
+  Given texts of groups G, H and G in reading order and all of G selected by Select all
+  When a text of G grows
+  Then only the texts of G are selected
 ```
 
 ## Notes
@@ -45,6 +55,8 @@ Scenario: Issue #1223
 - #1220 (open, minor) · 2026-12-26 · agent · from APP-BASICS · owner NATIVE-GAPS: gui::pick::save answers "not supported" on iOS, whose chooser exports a file that is already written (UIDocumentPickerViewController forExporting) and gives no path to write to: it needs a call that takes the file
 - #1221 (open, minor) · 2026-12-26 · agent · from APP-BASICS · owner NATIVE-GAPS: on iOS gui::environment::dark_mode is read as the app starts and each time it becomes active (Control Center and Settings make it inactive), so a change while it stays active, as the automatic one at sunset, shows only once the app is left and opened again (seen in the Simulator). winit tells no theme change on iOS; UIKit's is registerForTraitChanges, iOS 17. It also takes the first scene it finds, so an iPad app with two scenes can read the wrong one
 - #1223 (open, minor) · 2026-12-26 · agent · from APP-BASICS · owner NATIVE-GAPS: gui::pick::save: nobody has seen an accept give its path on the real panel. crates/gui-display/examples/save_panel_check.rs passes the name, the refused second chooser and the cancel; the accept needs a person to click Save. In the one run with a person asked to click (2026-12-26, 0c78500c) no answer came in 2 minutes, and it is not known whether Save was clicked or whether the panel showed in front. By reading, an accept goes through the same handler as the cancel and the open panel.
+- #1229 (open, minor) · 2026-12-26 · agent · from cove T-184 · owner NATIVE-GAPS: a selected text that leaves with an exit animation is still copied until the animation ends, then the selection clears. keep_area (crates/gui/src/interact/area.rs) keeps a part whose text is in the frame, and an exiting node is, though inert. Seen with a run (two paragraphs of an `each` with exit_animation: "first\n\nsecond" while the second leaves, nothing after); older than selection_cells.
+- #1230 (open, minor) · 2026-12-26 · agent · from cove T-184 · owner NATIVE-GAPS: keep_area (crates/gui/src/interact/area.rs) fills a selection again with every text between its ends, whatever group they are of, so all of a group whose texts have another group's between them takes that in once a text grows, a node comes or a cell spans more. Read in the code by the Codex review, not run; no app interleaves groups.
 - #418 (open, long-term) · 2026-12-03 · orchestrator · from CHATCN-B08 · owner NATIVE-GAPS: gui has no OS notifications and no window-hidden state, so chatcn's run-notification hook (desktop notification when a run needs input while the tab is hidden) is not built; agent-notification covers the in-app toasts only (crates/chatcn/src/runs/agent_notification.rs) | 2026-12-26 triage: re-homed POST-RELEASE->NATIVE-GAPS; read in the code at a96aefa3, still there. environment::window_visible exists (environment.rs:53); what is left is OS notifications
 - #423 (open, long-term) · 2026-12-03 · orchestrator · from CHATCN-B08 · owner NATIVE-GAPS: gui has no embedded web content (iframe/webview), so computer-view's live view is any gui view through ComputerView::live_view, not a live page (crates/chatcn/src/runs/computer_view.rs) | 2026-12-26 triage: re-homed POST-RELEASE->NATIVE-GAPS; read in the code at a96aefa3, still there
 - #508 (open, minor) · 2026-12-04 · orchestrator · from CHATCN-B13 · owner NATIVE-GAPS: gui has no locale number formatting: product-card and order-summary write EUR as €165.00, not the locale's 165,00 € | 2026-12-26 triage: re-homed POST-RELEASE->NATIVE-GAPS; read in the code at a96aefa3, still there. primitives::number_format writes numbers, percentages and currency codes in a locale; what is left is the currency symbol

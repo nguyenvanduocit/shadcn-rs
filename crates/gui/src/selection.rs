@@ -142,6 +142,8 @@ pub(crate) struct Piece {
     pub(crate) group: Option<SelectionGroup>,
     /// The node it is a line of ([`crate::Div::selection_lines`]).
     pub(crate) lines: Option<NodeId>,
+    /// The cells it is in, the outermost first.
+    pub(crate) cells: Rc<[Cell]>,
     /// The text it is of, inline objects included.
     pub(crate) content: Arc<str>,
     /// Bytes of `content`.
@@ -149,7 +151,29 @@ pub(crate) struct Piece {
     pub(crate) to: usize,
 }
 
+/// A cell a text is in.
+#[derive(Clone, PartialEq)]
+pub(crate) struct Cell {
+    pub(crate) row: InRow,
+    /// The columns of its row before it.
+    pub(crate) column: usize,
+    /// The columns its row has.
+    pub(crate) columns: usize,
+}
+
 impl Piece {
+    /// The row it is in and what that is a line of, `depth` rows down from
+    /// the outermost; past its last row, what it is a line of itself.
+    fn place(&self, depth: usize) -> (Option<NodeId>, Option<NodeId>) {
+        self.cells
+            .get(depth)
+            .map_or((None, self.lines), |cell| (Some(cell.row.id), cell.row.lines))
+    }
+
+    fn column(&self, depth: usize) -> usize {
+        self.cells.get(depth).map_or(0, |cell| cell.column)
+    }
+
     fn text(&self) -> std::borrow::Cow<'_, str> {
         crate::text::readable(self.content.get(self.from..self.to).unwrap_or_default())
     }
@@ -191,7 +215,8 @@ impl SelectionGroup {
 #[non_exhaustive]
 pub struct Selected {
     /// The text, separate paragraphs a blank line apart, the lines of one
-    /// text ([`crate::Div::selection_lines`]) a line apart.
+    /// text ([`crate::Div::selection_lines`]) a line apart, the cells of a
+    /// row ([`crate::Div::selection_cells`]) a tab apart.
     pub text: String,
     /// What Copy writes: `text`, or what a group selected whole says it
     /// copies ([`SelectionGroup::copies`]).
@@ -416,23 +441,87 @@ fn bands(parts: &[Piece], gap: impl Fn(&Piece, &Piece) -> f32) -> Map<NodeId, Ba
 }
 
 /// The text of `parts` as it shows: paragraphs a blank line apart, the lines
-/// of one text ([`crate::Div::selection_lines`]) a line apart.
+/// of one text ([`crate::Div::selection_lines`]) a line apart, and the cells
+/// of a row ([`crate::Div::selection_cells`]) a tab apart.
 fn joined(parts: &[Piece]) -> String {
+    let shown: Vec<&Piece> = parts.iter().filter(|p| !p.text().is_empty()).collect();
+    written(&shown, 0)
+}
+
+/// [`joined`] of `parts`, which have text, inside the cell all of them are in
+/// `depth` rows down.
+fn written(parts: &[&Piece], depth: usize) -> String {
     let mut all = String::new();
     let mut before: Option<&Piece> = None;
-    for part in parts {
-        let text = part.text();
-        if text.is_empty() {
+    let mut units = parts
+        .chunk_by(|a, b| a.place(depth).0.is_some() && a.place(depth).0 == b.place(depth).0)
+        .peekable();
+    while let Some(unit) = units.next() {
+        let (Some(first), Some(last)) = (unit.first(), unit.last()) else {
             continue;
-        }
+        };
+        let (row, lines) = first.place(depth);
+        // Two rows of one table, or two lines of one text. A caption in the
+        // table is neither: it is a paragraph beside the rows.
+        let follows = |other: &Piece| {
+            let (its_row, its_lines) = other.place(depth);
+            lines.is_some() && lines == its_lines && row.is_some() == its_row.is_some()
+        };
         if let Some(before) = before {
-            let one = part.lines.is_some() && part.lines == before.lines;
-            all.push_str(if one { "\n" } else { "\n\n" });
+            all.push_str(if follows(before) { "\n" } else { "\n\n" });
         }
-        all.push_str(&text);
-        before = Some(part);
+        let next = units.peek().and_then(|unit| unit.first());
+        if row.is_none() {
+            all.push_str(&first.text());
+        } else if before.is_none() && next.is_none() && first.column(depth) == last.column(depth) {
+            // Inside one cell there is no table.
+            return written(unit, depth.saturating_add(1));
+        } else {
+            // One row begins at the first cell selected; with more rows, each
+            // cell stays in its column.
+            let from = if before.is_none() && !next.is_some_and(|next| follows(next)) {
+                first.column(depth)
+            } else {
+                0
+            };
+            write_row(&mut all, unit, depth, from, next.is_some());
+        }
+        before = Some(first);
     }
     all
+}
+
+/// Write `parts` of one row, `depth` rows down, from column `from` on and,
+/// when the selection goes on past it (`to_end`), to its last column.
+fn write_row(all: &mut String, parts: &[&Piece], depth: usize, from: usize, to_end: bool) {
+    let mut at = from;
+    let mut go_to = |all: &mut String, column: usize| {
+        all.extend((at..column).map(|_| '\t'));
+        at = at.max(column);
+    };
+    for cell in parts.chunk_by(|a, b| a.column(depth) == b.column(depth)) {
+        go_to(all, cell.first().map_or(0, |p| p.column(depth)));
+        all.push_str(&one_line(written(cell, depth.saturating_add(1))));
+    }
+    let columns = parts.first().and_then(|p| p.cells.get(depth)).map_or(0, |c| c.columns);
+    if to_end {
+        go_to(all, columns.saturating_sub(1));
+    }
+}
+
+/// `text` with a space for each break that would end a cell or its row.
+fn one_line(text: String) -> String {
+    let breaks = |c: char| {
+        matches!(
+            c,
+            '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | '\u{85}' | '\u{2028}' | '\u{2029}'
+        )
+    };
+    if !text.contains(breaks) {
+        return text;
+    }
+    let lines: Vec<&str> = text.split(breaks).filter(|line| !line.is_empty()).collect();
+    lines.join(" ")
 }
 
 /// The area and the group a node is in, handed down the tree.
@@ -441,6 +530,16 @@ pub(crate) struct InArea {
     pub(crate) area: SelectionArea,
     pub(crate) group: Option<SelectionGroup>,
     /// The node whose texts are lines of one.
+    pub(crate) lines: Option<NodeId>,
+    /// The rows it is in a cell of, the outermost first.
+    pub(crate) rows: Rc<[InRow]>,
+}
+
+/// A row of cells ([`crate::Div::selection_cells`]).
+#[derive(Clone, PartialEq)]
+pub(crate) struct InRow {
+    pub(crate) id: NodeId,
+    /// The table it is a line of.
     pub(crate) lines: Option<NodeId>,
 }
 

@@ -3,13 +3,14 @@
 //! event was routed in, by [`super::Shown::paragraph`].
 
 use std::ops::Range;
+use std::rc::Rc;
 
 use crate::edit::APPLE;
 use crate::element::Handlers;
 use crate::events::{Key, KeyEvent, NamedKey, PointerId, TouchEvent};
 use crate::geometry::{Bounds, NodeId};
 use crate::layout::{Content, Frame};
-use crate::selection::{InArea, Piece, SelectionArea, SelectionGroup};
+use crate::selection::{Cell, InArea, Piece, SelectionArea, SelectionGroup};
 use crate::text::handle::with_knobs;
 use crate::text::unit::{Grain, Place, Unit};
 use crate::text::{Caret, Paragraph, Step, TextSystem};
@@ -66,10 +67,39 @@ fn part(frame: &Frame, i: usize, from: usize, to: Option<usize>) -> Option<Piece
         id: node.id,
         group: within.group.clone(),
         lines: within.lines,
+        cells: cells_of(frame, i, within),
         content: std::sync::Arc::clone(content),
         from,
         to: to.unwrap_or(content.len()),
     })
+}
+
+/// The cells text `i` is in, the outermost first: of each row it is `within`,
+/// the child it is under, by the columns `frame` has there. A cell without
+/// text counts, as only the row knows of it.
+fn cells_of(frame: &Frame, i: usize, within: &InArea) -> Rc<[Cell]> {
+    if within.rows.is_empty() {
+        return Rc::default();
+    }
+    let mut cells: Vec<Cell> = frame
+        .ancestors(i)
+        .zip(frame.ancestors(i).skip(1))
+        .filter_map(|(child, parent)| {
+            let id = frame.node(parent)?.id;
+            let row = within.rows.iter().find(|row| row.id == id)?.clone();
+            let (mut column, mut columns) = (0_usize, 0_usize);
+            for (cell, _) in frame.children(parent) {
+                if cell == child {
+                    column = columns;
+                }
+                let takes = frame.behaviour(cell).map_or(0, |b| b.columns);
+                columns = columns.saturating_add(usize::from(takes));
+            }
+            Some(Cell { row, column, columns })
+        })
+        .collect();
+    cells.reverse();
+    cells.into()
 }
 
 /// All that Select all takes in `area`: the texts of `group`, or every text.
@@ -643,10 +673,15 @@ impl InputState {
         };
         let mut same = press.filled == Some(frame.epoch());
         press.area.keep(|part| {
-            let node = frame.index_of(part.id).and_then(|i| frame.node(i));
-            let Some(Content::Text { content, .. }) = node.map(|n| &n.content) else {
+            let Some(i) = frame.index_of(part.id) else { return false };
+            let Some(Content::Text { content, .. }) = frame.node(i).map(|n| &n.content) else {
                 return false;
             };
+            // A cell before it can take more columns in a frame of the same
+            // nodes.
+            if text_in(frame, i).is_some_and(|within| cells_of(frame, i, within) != part.cells) {
+                same = false;
+            }
             if std::sync::Arc::ptr_eq(content, &part.content) {
                 return true;
             }

@@ -1776,6 +1776,11 @@ impl LayoutTree {
         let passes = inherit.passes || own_passes;
         let scrolls = super::Scroll::user_axes(node.style.overflow) != (false, false);
         let selects = selects_in(common, inherit.selects.as_ref(), unselectable, scrolls, ex.id);
+        let columns = if hidden || style.position == crate::style::Position::Absolute {
+            0
+        } else {
+            style.grid_column.span.unwrap_or(1).max(1)
+        };
         let area = selects
             .as_ref()
             .filter(|_| matches!(&content, Pending::Text { .. }))
@@ -1807,6 +1812,7 @@ impl LayoutTree {
             || ex.behaviour.window_drag != window_drag
             || ex.behaviour.passes_secondary != passes_secondary
             || ex.behaviour.selects != selects
+            || ex.behaviour.columns != columns
         {
             ex.behaviour = Rc::new(Behaviour {
                 handlers: crate::element::Handlers {
@@ -1838,6 +1844,7 @@ impl LayoutTree {
                 },
                 tab_reversed,
                 selects: selects.clone(),
+                columns,
             });
             ex.fresh_behaviour = true;
         }
@@ -2371,7 +2378,11 @@ fn selects_in(
     if control && common.selection_area.is_none() && common.span.is_none() {
         return None;
     }
-    if common.selection_area.is_none() && common.selection_group.is_none() && !common.selection_lines {
+    if common.selection_area.is_none()
+        && common.selection_group.is_none()
+        && !common.selection_lines
+        && !common.selection_cells
+    {
         return around.cloned();
     }
     let area = common.selection_area.or(around.map(|a| a.area))?;
@@ -2385,7 +2396,23 @@ fn selects_in(
         (false, Some(_)) => None,
         (false, None) => around.and_then(|a| a.lines),
     };
-    Some(Rc::new(crate::selection::InArea { area, group, lines }))
+    let rows = around
+        .filter(|_| common.selection_area.is_none())
+        .map(|a| Rc::clone(&a.rows))
+        .unwrap_or_default();
+    // What a cell holds is a text of its own, not a line of the table.
+    let (lines, rows) = if common.selection_cells {
+        let row = crate::selection::InRow { id, lines };
+        (None, rows.iter().cloned().chain([row]).collect())
+    } else {
+        (lines, rows)
+    };
+    Some(Rc::new(crate::selection::InArea {
+        area,
+        group,
+        lines,
+        rows,
+    }))
 }
 
 #[cfg(test)]

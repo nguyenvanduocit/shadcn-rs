@@ -38,7 +38,9 @@ What can be built on already exists: `TextRef` geometry and `TextMark` fills (D2
    `Selected` has the text, its bounds, the groups it touches in reading order, whether the press has ended, and by
    which pointer. gui knows no message, quote or fork: an app maps a group's key to its own data.
 2. **Order is tree order.** Text of separate paragraphs is joined by a blank line, as cove joins it today. Texts that are
-   the lines of one (`selection_lines`, a code block's) are joined by a line break.
+   the lines of one (`selection_lines`, a code block's) are joined by a line break. The cells of a row
+   (`selection_cells`) are joined by a tab, and the rows of a table (its `selection_lines`) by a line break, so a table
+   pastes into a sheet as one (D539, "A table is copied as rows of cells" below).
 3. **Groups.** Select all and ⌘A select the group of the last press, or the whole area when it has none. With
    `copies`, Copy of a whole group writes that text, so a message copies as it was typed.
 4. **Gestures** are an input's, by the same functions (`text/unit.rs`). A selection is made by a unit: one press puts
@@ -107,6 +109,34 @@ What can be built on already exists: `TextRef` geometry and `TextMark` fills (D2
     sooner it selects from where it went down; let go it is a click, which clears the selection only then. It is always
     a copy: nothing leaves an input. A password is never given, and a node with a drag of its own keeps its press. The
     drag is the system's (`gui_display::services::drag`), which has the pointer from then on, its release too.
+
+## A table is copied as rows of cells (D539)
+
+`Div::selection_cells()` says that each child of a node is one cell of a row, whatever texts it holds. The table is the
+node around the rows that has `selection_lines()`; groups of rows between the two change nothing. shadcn's `table`,
+`table_virtual` and rows mark themselves.
+
+What Chrome puts on the clipboard for an HTML table is the start (Blink's `text_iterator.cc`,
+`ShouldEmitTabBeforeNode` and `ShouldRepresentNodeOffsetZero`, and Chromium 145 run on 2026-12-26). As there: a tab
+between cells, a line break between rows, an empty cell inside a row or at its end keeps its tab, a row with no text is
+not written, a selection within one row has nothing outside its first and last cell, a header row is a row, and the order
+is the tree's, so right to left the first cell comes first.
+
+Where it differs, and why:
+
+| Case | Chrome | Here | Why |
+|---|---|---|---|
+| A row's first cells are empty, or not selected while other rows are | no tab for them | a tab each | The row would paste a column to the left. HTML's `innerText` writes a tab after every cell but the last, and Firefox's serialiser counts empty cells too |
+| A line break, tab or paragraph end in a cell | as it is | one space, once more than the cell is selected | A sheet would begin a new row or cell in the middle of the row |
+| A table in a cell | its rows break the outer row | on the one line of its cell; a table of its own when selected alone | The same |
+| A cell across several columns | one tab | a tab for each column | The cells after it would paste to the left of their columns |
+| A cell left out of the selection | no tab | an empty cell | The same, when only some rows leave it out |
+| A caption, the text after a table | one line break | a blank line, as between paragraphs | It would paste as a row |
+
+A selection inside one cell is no table: its paragraphs and line breaks stay. A cell's place is read from the frame as the
+selection is made and again as a new frame is laid out, since the texts selected say nothing of a cell without one. Of a
+list that builds the rows in view, a drag keeps the rows from its first to its last built, so Copy has them all; Select all
+takes the rows that are built. A quote mark in a cell is written as it is, as Chrome writes it.
 
 ## Not in it
 

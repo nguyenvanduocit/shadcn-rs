@@ -15,6 +15,11 @@
 //! A screen reader hears a table as `<table>` is heard: a table of row
 //! groups, rows, column headers and cells; a virtual body says how many
 //! rows it has in all and each row where it is among them (ADR-0021).
+//!
+//! In a [`selection_area`](gui::Div::selection_area) a table is copied as
+//! rows of cells, which a sheet pastes as such
+//! ([`selection_cells`](gui::Div::selection_cells)): of a virtual body, the
+//! rows that are built, which are all of a drag's.
 
 use std::rc::Rc;
 
@@ -38,6 +43,7 @@ pub fn table() -> Div {
     table_container()
         .named("table")
         .role(gui::Role::Table)
+        .selection_lines()
         .position(Position::Relative)
         .width(pct(100.0))
         .overflow_x(Overflow::Scroll)
@@ -57,6 +63,7 @@ pub fn table_virtual() -> Div {
     div()
         .named("table")
         .role(gui::Role::Table)
+        .selection_lines()
         .position(Position::Relative)
         .width(pct(100.0))
         .overflow_x(Overflow::Scroll)
@@ -165,7 +172,7 @@ impl TableRow {
     /// The row on `root` (a table row, or a grid on a column model).
     fn on<M>(root: Div, selected: impl IntoValue<bool, M>) -> Self {
         let selected = selected.into_value();
-        let root = root.named("table-row").role(gui::Role::Row);
+        let root = root.named("table-row").role(gui::Role::Row).selection_cells();
         let root = match selected.clone() {
             Value::Fixed(active) => root.when(active, |d| d.aria_selected(true)),
             Value::Bound(read) => root.aria_selected(move || read().then_some(true)),

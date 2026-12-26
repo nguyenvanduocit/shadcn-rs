@@ -294,6 +294,8 @@ pub struct Common {
     pub(crate) selection_group: Option<crate::SelectionGroup>,
     /// Its texts are the lines of one ([`Div::selection_lines`]).
     pub(crate) selection_lines: bool,
+    /// Its children are the cells of one row ([`Div::selection_cells`]).
+    pub(crate) selection_cells: bool,
     /// An acting span, placed by its paragraph.
     pub(crate) span: Option<Rc<SpanNode>>,
     /// Layout's in-flow projection of a deferred declaration.
@@ -2809,6 +2811,27 @@ impl<K> Node<K> {
     #[must_use]
     pub fn selection_lines(mut self) -> Self {
         self.common.selection_lines = true;
+        self
+    }
+
+    /// Each child of this node is a cell of one row, whatever texts it
+    /// holds, and the node around the rows that has
+    /// [`Self::selection_lines`] is their table: Copy writes a tab between
+    /// two cells and one line break between two rows, as a sheet pastes them.
+    ///
+    /// A cell with no text to select keeps its column, and one with
+    /// [`grid_column_span`](crate::Styled::grid_column_span) takes as many
+    /// as it spans; a child placed absolutely takes none, and its text goes
+    /// with the cell after it. In a selection of more than one cell, a line
+    /// break or a tab within a cell is written as a space. A selection
+    /// inside one cell is written as text outside a table is, and one within
+    /// a row has no tab before its first cell or after its last. A row with
+    /// no text at all is not written. Of a list that builds the rows in
+    /// view, Copy has the rows that are built, which a drag's are, from its
+    /// first to its last.
+    #[must_use]
+    pub fn selection_cells(mut self) -> Self {
+        self.common.selection_cells = true;
         self
     }
 

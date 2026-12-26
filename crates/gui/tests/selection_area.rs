@@ -304,3 +304,156 @@ fn code_that_scrolls_is_selected_a_line_apart_without_its_numbers() {
     s.click(code.0, code.1);
     assert_eq!(area.selected().expect("selected").text, "let a = 1;");
 }
+
+/// The width of a column of [`table`].
+const COLUMN: f32 = 90.0;
+
+fn row(cells: Vec<gui::Div>) -> gui::Div {
+    div()
+        .display(Display::Flex)
+        .selection_cells()
+        .children(cells.into_iter().map(|cell| cell.width(COLUMN).flex_shrink(0.0)))
+}
+
+fn cell(content: &'static str) -> gui::Div {
+    div().child(text(content))
+}
+
+/// A table with a paragraph before and after it, its rows in groups: cells
+/// that are empty, hold two paragraphs, a line break, a table or no text to
+/// select, and one of two columns.
+fn table() -> (Scenario, SelectionArea) {
+    let got: Rc<Cell<Option<SelectionArea>>> = Rc::default();
+    let give = Rc::clone(&got);
+    let mut s = Scenario::measuring(
+        move || {
+            let give = Rc::clone(&give);
+            gui::component::once::component(move || {
+                let area = SelectionArea::new();
+                give.set(Some(area));
+                let inner = div()
+                    .selection_lines()
+                    .child(
+                        div()
+                            .selection_cells()
+                            .child(div().child(text("i1")))
+                            .child(div().child(text("i2"))),
+                    )
+                    .child(div().selection_cells().child(div().child(text("i3"))));
+                // As an app builds rows from its data.
+                let listed = gui::component::each(
+                    || vec!["Rust", "Go"],
+                    |name: &&'static str| (*name).to_owned(),
+                    |item| {
+                        let name = item.item();
+                        row(vec![cell(name), cell(""), cell("one\ntwo"), cell("")])
+                    },
+                );
+                let body = div()
+                    .child(listed)
+                    .child(row(vec![cell(""), cell(""), cell(""), cell("")]))
+                    .child(row(vec![
+                        div().child(text("p1")).child(text("p2")),
+                        div().child(inner),
+                        div().selectable(false).child(text("skipped")),
+                        cell("last"),
+                    ]));
+                let foot = div().child(
+                    div()
+                        .display(Display::Flex)
+                        .selection_cells()
+                        .child(cell("Total").width(COLUMN * 3.0).grid_column_span(3))
+                        .child(cell("42").width(COLUMN)),
+                );
+                div()
+                    .width(WIDTH)
+                    .selection_area(&area)
+                    .child(text("Before"))
+                    .child(
+                        div()
+                            .selection_lines()
+                            .child(div().child(row(vec![cell(""), cell("Head"), cell("Use"), cell("End")])))
+                            .child(body)
+                            .child(foot)
+                            .child(text("Caption")),
+                    )
+                    .child(text("After"))
+            })
+            .into_element()
+        },
+        400,
+        400,
+        1.0,
+    )
+    .expect("a scenario");
+    s.check_cold(true);
+    s.settle().expect("settled");
+    (s, got.take().expect("built"))
+}
+
+/// What a drag from the start of column `from.0` on the line of `from.1` to
+/// the end of column `to.0` on that of `to.1` selects.
+fn dragged(s: &mut Scenario, area: SelectionArea, from: (f32, &str), to: (f32, &str)) -> String {
+    let y = |s: &Scenario, text: &str| s.locate(text).expect("shown").1;
+    let (top, bottom) = (y(s, from.1), y(s, to.1));
+    s.drag((from.0 * COLUMN + 1.0, top), ((to.0 + 1.0) * COLUMN - 1.0, bottom));
+    s.settle().expect("settled");
+    area.selected().expect("selected").copies
+}
+
+#[test]
+fn a_table_is_copied_as_rows_of_cells_that_keep_their_columns() {
+    let (mut s, area) = table();
+    let rows = "\tHead\tUse\tEnd\nRust\t\tone two\t\nGo\t\tone two\t\np1 p2\ti1 i2 i3\t\tlast\nTotal\t\t\t42";
+    assert_eq!(
+        dragged(&mut s, area, (0.0, "Before"), (3.0, "After")),
+        format!("Before\n\n{rows}\n\nCaption\n\nAfter")
+    );
+    // The first cell is empty: its column is there all the same.
+    assert_eq!(dragged(&mut s, area, (1.0, "Head"), (3.0, "Total")), rows);
+}
+
+#[test]
+fn a_cell_that_spans_more_columns_moves_what_is_selected_after_it() {
+    type Made = (SelectionArea, Signal<u16>);
+    let got: Rc<Cell<Option<Made>>> = Rc::default();
+    let give = Rc::clone(&got);
+    let mut s = Scenario::measuring(
+        move || {
+            let give = Rc::clone(&give);
+            gui::component::once::component(move || {
+                let (area, span) = (SelectionArea::new(), Signal::new(1_u16));
+                give.set(Some((area, span)));
+                div().width(WIDTH).selection_area(&area).child(row(vec![
+                    cell("Total").grid_column_span(move || span.get()),
+                    cell("42"),
+                ]))
+            })
+            .into_element()
+        },
+        400,
+        100,
+        1.0,
+    )
+    .expect("a scenario");
+    s.settle().expect("settled");
+    let (area, span) = got.take().expect("built");
+    assert_eq!(dragged(&mut s, area, (0.0, "Total"), (1.0, "42")), "Total\t42");
+    s.act("another span", || span.set(2));
+    s.settle().expect("settled");
+    assert_eq!(area.selected().expect("selected").copies, "Total\t\t42");
+}
+
+#[test]
+fn a_selection_within_a_row_or_a_cell_has_nothing_around_it() {
+    let (mut s, area) = table();
+    assert_eq!(dragged(&mut s, area, (1.0, "Head"), (2.0, "Head")), "Head\tUse");
+    assert_eq!(
+        dragged(&mut s, area, (2.0, "Head"), (0.0, "Rust")),
+        "\t\tUse\tEnd\nRust"
+    );
+    // One cell is text as any other: its paragraphs, its line break.
+    assert_eq!(dragged(&mut s, area, (0.0, "p1"), (0.0, "p2")), "p1\n\np2");
+    // A table in a cell, selected alone, is a table.
+    assert_eq!(dragged(&mut s, area, (1.0, "i1"), (1.0, "i3")), "i1\ti2\ni3");
+}
