@@ -489,6 +489,30 @@ fn on_control(frame: &Frame, chain: impl Iterator<Item = usize>, ancestor: usize
         .any(|b| (b.field.is_some() && !b.disabled) || (b.takes_clicks() && interactive(b)))
 }
 
+/// Whether node `i` takes a finger's pan of `pan` (the way its content
+/// would move, against the finger's) past the end of what scrolls inside it.
+fn takes_past(frame: &Frame, i: usize, pan: (f32, f32)) -> bool {
+    let side = frame.behaviour(i).and_then(|b| b.handlers.pan_past);
+    side.is_some_and(|side| {
+        let toward = match side {
+            crate::Side::Top => pan.1,
+            crate::Side::Bottom => -pan.1,
+            crate::Side::Left => pan.0,
+            crate::Side::Right => -pan.0,
+        };
+        toward > 0.0
+    })
+}
+
+/// The axis `pan` mostly goes along.
+fn main_axis(pan: (f32, f32)) -> crate::style::Axis {
+    if pan.1.abs() >= pan.0.abs() {
+        crate::style::Axis::Vertical
+    } else {
+        crate::style::Axis::Horizontal
+    }
+}
+
 /// Whether scroll container `i` can still scroll by `pan` along the axis
 /// the pan mostly goes (down and right positive).
 fn can_scroll_toward(frame: &Frame, i: usize, pan: (f32, f32)) -> bool {
@@ -1142,8 +1166,8 @@ struct Pointer {
     shows: look::Shows,
     /// The menu item under a contact that slides after its long press.
     over: Option<Held>,
-    /// A contact pans: its moves scroll.
-    panning: bool,
+    /// A contact pans, its moves scrolling: the axis its pan began along.
+    panning: Option<crate::style::Axis>,
     /// What its pan moved lately: its speed as it lifts ([`glide`]).
     pulled: glide::Pulled,
     /// A contact held into a long press that ran a handler (`on_long_press`,
@@ -1194,7 +1218,7 @@ impl Pointer {
             slides: false,
             shows: look::Shows::Since(0),
             over: None,
-            panning: false,
+            panning: None,
             pulled: glide::Pulled::default(),
             long: false,
             latch: crate::compositor::WheelGesture::default(),
@@ -4535,6 +4559,70 @@ impl InputState {
         true
     }
 
+    /// The node a pan of a contact of `kind` drags, `pan` the way its content
+    /// would move, having gone down on `h`; none where something inside it
+    /// scrolls that way.
+    fn drag_for_pan(&self, frame: &Frame, h: usize, kind: PointerKind, pan: (f32, f32)) -> Option<usize> {
+        // A drag along one axis leaves a pan across it to what scrolls.
+        let across = |d: usize| {
+            use crate::style::Axis;
+            let along = frame.behaviour(d).and_then(|b| b.handlers.drag_along.clone());
+            let across = match along.and_then(|along| crate::untracked(|| along(&()))) {
+                Some(Axis::Horizontal) => pan.1.abs() >= pan.0.abs(),
+                Some(Axis::Vertical) => pan.0.abs() > pan.1.abs(),
+                None => false,
+            };
+            across && self.pan_scrolls(frame, h, pan)
+        };
+        Reach::Gesture
+            .target(frame, h, drags_anywhere)
+            .filter(|&d| kind != PointerKind::Touch || !(drags_after_long_press(frame, d) || across(d)))
+            // A scroll container inside the dragged node that can still
+            // scroll the way the finger goes takes the pan first (a list
+            // in a drawer scrolls until its edge).
+            .filter(|&d| {
+                !frame
+                    .ancestors(h)
+                    .take_while(|&i| i != d)
+                    .any(|i| can_scroll_toward(frame, i, pan))
+            })
+    }
+
+    /// Pointer `id` drags node `i` from `from` on screen, having gone down on
+    /// `hit`.
+    fn start_drag(
+        &mut self,
+        frame: &Frame,
+        i: usize,
+        grip: Grip<DragEvent>,
+        (id, kind): (PointerId, PointerKind),
+        hit: Option<usize>,
+        from: (f32, f32),
+    ) {
+        let on_control = hit.is_some_and(|h| {
+            let chain: Vec<usize> = frame.ancestors(h).collect();
+            on_control(frame, chain.iter().copied(), i)
+        });
+        let (x, y) = self.shown(frame).to_node(i, from);
+        let ev = DragEvent {
+            x,
+            y,
+            window_position: from,
+            bounds: grip.shown_box,
+            phase: DragPhase::Start,
+            pointer: id,
+            kind,
+            on_control,
+            count: self.clicks_of(id),
+        };
+        let claimed = claiming(|| (grip.handler)(&ev));
+        if let Some(p) = self.pointers.iter_mut().find(|p| p.id == id) {
+            p.on_control = on_control;
+            p.drag = Some(grip);
+            p.claimed |= claimed;
+        }
+    }
+
     /// A contact moved: its raw phase, then its pan (a drag, else a
     /// scroll) once past the slop.
     fn contact_moved(&mut self, frame: &Frame, ev: &TouchEvent) -> Outcome {
@@ -4543,7 +4631,7 @@ impl InputState {
             f(ev);
         }
         let (x, y) = (ev.x, ev.y);
-        let others_pan = self.pointers.iter().any(|p| p.id != id && p.panning);
+        let others_pan = self.pointers.iter().any(|p| p.id != id && p.panning.is_some());
         let Some(k) = self.pointers.iter().position(|p| p.id == id) else {
             return Outcome::default();
         };
@@ -4567,31 +4655,7 @@ impl InputState {
         let mut out = Outcome::default();
         if began {
             let pan = (start.0 - x, start.1 - y);
-            // A drag along one axis leaves a pan across it to what scrolls.
-            let across = |d: usize| {
-                use crate::style::Axis;
-                let along = frame.behaviour(d).and_then(|b| b.handlers.drag_along.clone());
-                let across = match along.and_then(|along| crate::untracked(|| along(&()))) {
-                    Some(Axis::Horizontal) => pan.1.abs() >= pan.0.abs(),
-                    Some(Axis::Vertical) => pan.0.abs() > pan.1.abs(),
-                    None => false,
-                };
-                across && hit.is_some_and(|h| self.pan_scrolls(frame, h, pan))
-            };
-            let drags = hit
-                .and_then(|h| Reach::Gesture.target(frame, h, drags_anywhere))
-                .filter(|&d| kind != PointerKind::Touch || !(drags_after_long_press(frame, d) || across(d)));
-            // A scroll container inside the dragged node that can still
-            // scroll the way the finger goes takes the pan first (a list
-            // in a drawer scrolls until its edge).
-            let drags = drags.filter(|&d| {
-                !hit.is_some_and(|h| {
-                    frame
-                        .ancestors(h)
-                        .take_while(|&i| i != d)
-                        .any(|i| can_scroll_toward(frame, i, pan))
-                })
-            });
+            let drags = hit.and_then(|h| self.drag_for_pan(frame, h, kind, pan));
             // A finger from a node's edge away from it drags that node's
             // edge drag ahead of everything inside.
             let edge = (kind == PointerKind::Touch)
@@ -4632,35 +4696,12 @@ impl InputState {
                 return Outcome::redraw();
             }
             match free.and_then(|i| Some((i, Grip::of(frame, &self.shown(frame), i, drag_of)?))) {
-                Some((i, grip)) => {
-                    let on_control = hit.is_some_and(|h| {
-                        let chain: Vec<usize> = frame.ancestors(h).collect();
-                        on_control(frame, chain.iter().copied(), i)
-                    });
-                    let (sx, sy) = self.shown(frame).to_node(i, start);
-                    let ev = DragEvent {
-                        x: sx,
-                        y: sy,
-                        window_position: start,
-                        bounds: grip.shown_box,
-                        phase: DragPhase::Start,
-                        pointer: id,
-                        kind,
-                        on_control,
-                        count: self.clicks_of(id),
-                    };
-                    let claimed = claiming(|| (grip.handler)(&ev));
-                    if let Some(p) = self.pointers.iter_mut().find(|p| p.id == id) {
-                        p.on_control = on_control;
-                        p.drag = Some(grip);
-                        p.claimed |= claimed;
-                    }
-                }
+                Some((i, grip)) => self.start_drag(frame, i, grip, (id, kind), hit, start),
                 // The first contact to pan scrolls; one beside it does not
                 // scroll the same content again.
                 None if !others_pan => {
                     if let Some(p) = self.pointers.iter_mut().find(|p| p.id == id) {
-                        p.panning = true;
+                        p.panning = Some(main_axis(pan));
                     }
                     // The pan scrolls from where it went down.
                     delta = (start.0 - x, start.1 - y);
@@ -4669,11 +4710,35 @@ impl InputState {
             }
             out = Outcome::redraw();
         }
+        // What a finger scrolls can go no farther the way it goes: what a
+        // pan begun here would drag, if it takes a pan past that way
+        // ([`crate::Div::takes_pan_past`]), drags from where the finger was,
+        // until it lifts.
+        let along = self.pointers.iter().find(|p| p.id == id).and_then(|p| p.panning);
+        if let (Some(along), Some(h), PointerKind::Touch) = (along, hit, kind) {
+            let way = match along {
+                crate::style::Axis::Horizontal => (delta.0, 0.0),
+                crate::style::Axis::Vertical => (0.0, delta.1),
+            };
+            if way != (0.0, 0.0)
+                && let Some((i, grip)) = self
+                    .drag_for_pan(frame, h, kind, way)
+                    .filter(|&d| takes_past(frame, d, way) && !self.captured(frame, d, id))
+                    .and_then(|i| Some((i, Grip::of(frame, &self.shown(frame), i, drag_of)?)))
+            {
+                if let Some(p) = self.pointers.iter_mut().find(|p| p.id == id) {
+                    p.panning = None;
+                    p.latch.end();
+                }
+                self.start_drag(frame, i, grip, (id, kind), hit, (x + delta.0, y + delta.1));
+                out = out.merge(Outcome::redraw());
+            }
+        }
         let Some(p) = self.pointers.iter_mut().find(|p| p.id == id) else {
             return out;
         };
         let on_control = p.on_control;
-        let panning = p.panning;
+        let panning = p.panning.is_some();
         let press = p.press;
         if panning {
             p.pulled.record(crate::clock::current_nanos(), delta);
@@ -4784,7 +4849,7 @@ impl InputState {
             }
         } else if slid {
             self.tap(frame, text, ev, p.start, &p)
-        } else if p.panning {
+        } else if p.panning.is_some() {
             self.glide_from(frame, &p);
             Outcome::redraw()
         } else {

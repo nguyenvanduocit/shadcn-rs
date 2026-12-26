@@ -119,6 +119,9 @@ pub struct Handlers {
     pub(crate) drag_along: Option<DragAlong>,
     /// Its drag starts only from a finger at this edge ([`Div::edge_drag`]).
     pub(crate) edge_drag: Option<Side>,
+    /// The side toward which a finger's pan past the end of what scrolls
+    /// inside drags it ([`Div::takes_pan_past`]).
+    pub(crate) pan_past: Option<Side>,
     /// The component instance whose render made it: its handlers run
     /// there, and a node another instance makes at its path is another
     /// node (a drag, a press, a click it held does not pass to it).
@@ -2988,6 +2991,17 @@ impl<K> Node<K> {
     #[must_use]
     pub fn edge_drag(mut self, side: Side) -> Self {
         self.common.handlers.edge_drag = Some(side);
+        self
+    }
+
+    /// A finger that has scrolled something inside to its end and goes on
+    /// toward `side` drags this node with the same pull
+    /// ([`Div::on_drag`]), from where it got there: a bottom sheet with a
+    /// list, `Side::Bottom`. Toward any other side the finger stays with
+    /// what scrolls.
+    #[must_use]
+    pub fn takes_pan_past(mut self, side: Side) -> Self {
+        self.common.handlers.pan_past = Some(side);
         self
     }
 

@@ -38,8 +38,10 @@
 //!   pressed on a control inside (a button, a link, a field, a label) does
 //!   not swipe; a finger does. A [`Drawer::no_swipe`] region never swipes.
 //!   A list inside that can still scroll the way a finger moves scrolls
-//!   first (the engine's rule for a pan). The window losing focus ends a
-//!   swipe where it is. A drawer does not swipe while one nested in it does.
+//!   first; at its edge a finger going on toward the drawer's edge swipes
+//!   it with the same drag ([`gui::Div::takes_pan_past`]). The window
+//!   losing focus ends a swipe where it is. A drawer does not swipe while
+//!   one nested in it does.
 //! - **Snap points** ([`DrawerOptions::snap_points`], reka's
 //!   `useDrawerSnapPoints`): heights it rests at; the active one is a
 //!   two-way model (none: fully open). With snap points the content is
@@ -1287,6 +1289,12 @@ impl Drawer {
             .on_measured(move |gui::Placed { bounds: b, .. }| self.measured(b))
             .on_stage(move |s| self.stage(s))
             .on_drag(move |e| self.drag(e))
+            .takes_pan_past(match gui::untracked(|| self.options()).direction {
+                SwipeDirection::Up => gui::Side::Top,
+                SwipeDirection::Down => gui::Side::Bottom,
+                SwipeDirection::Left => gui::Side::Left,
+                SwipeDirection::Right => gui::Side::Right,
+            })
     }
 
     fn measured(self, b: &Bounds) {

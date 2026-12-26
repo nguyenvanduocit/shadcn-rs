@@ -12,8 +12,8 @@ use gui::prelude::*;
 use gui::style::Axis;
 use gui::window::Input;
 use gui::{
-    DragPhase, Element, Interaction, PointerKind, Scenario, ScrollHandle, Signal, TouchEvent, TouchPhase, deferred,
-    div, text,
+    DragPhase, Element, Interaction, PointerKind, Scenario, ScrollHandle, Side, Signal, TouchEvent, TouchPhase,
+    deferred, div, text,
 };
 
 type Clicks = Rc<Cell<u32>>;
@@ -248,6 +248,83 @@ fn a_drag_along_one_axis_leaves_the_other_to_the_page() {
     let mut p = page();
     p.swipe((50.0, 240.0), (12.0, -2.0));
     assert_eq!((p.dragged.get(), p.offsets().0), (1, 0.0));
+}
+
+#[test]
+fn a_pull_that_brings_a_list_to_its_top_goes_on_to_drag_what_holds_it() {
+    let made: Rc<RefCell<Option<ScrollHandle>>> = Rc::default();
+    let told: Rc<RefCell<Vec<(DragPhase, f32)>>> = Rc::default();
+    let view = {
+        let (made, told) = (Rc::clone(&made), Rc::clone(&told));
+        move || {
+            let made = Rc::clone(&made);
+            let told = Rc::clone(&told);
+            gui::component::once::component(move || {
+                let list = ScrollHandle::new();
+                *made.borrow_mut() = Some(list);
+                let told = Rc::clone(&told);
+                div()
+                    .width(300.0)
+                    .height(400.0)
+                    .on_drag(move |e| told.borrow_mut().push((e.phase, e.window_position.1)))
+                    .takes_pan_past(Side::Bottom)
+                    .child(
+                        div()
+                            .height(300.0)
+                            .overflow_y(Overflow::Scroll)
+                            .track_scroll(&list)
+                            .child(div().height(900.0)),
+                    )
+            })
+            .into_element()
+        }
+    };
+    let mut s = Scenario::measuring(view, 300, 400, 1.0).expect("a scenario");
+    s.check_cold(true);
+    s.settle().expect("a first frame");
+    let list = made.borrow().expect("made");
+    s.act("scroll", move || list.scroll_to((0.0, 50.0)));
+    s.settle().expect("settled");
+    let mut finger = |phase, y| {
+        s.wait(Duration::from_millis(10));
+        s.send(Input::Touch(TouchEvent::for_test(
+            1,
+            PointerKind::Touch,
+            phase,
+            150.0,
+            y,
+        )));
+        s.settle().expect("settled");
+        s.read(|| list.offset().1)
+    };
+    finger(TouchPhase::Started, 100.0);
+    assert_eq!(finger(TouchPhase::Moved, 130.0), 20.0, "the list's first");
+    assert_eq!(finger(TouchPhase::Moved, 170.0), 0.0, "to its top");
+    assert!(told.borrow().is_empty(), "nothing dragged yet");
+    finger(TouchPhase::Moved, 200.0);
+    finger(TouchPhase::Moved, 230.0);
+    // Back up: it stays with what took it.
+    assert_eq!(finger(TouchPhase::Moved, 190.0), 0.0);
+    finger(TouchPhase::Ended, 190.0);
+    let phases: Vec<(DragPhase, f32)> = told.borrow().clone();
+    assert_eq!(
+        phases,
+        [
+            (DragPhase::Start, 170.0),
+            (DragPhase::Move, 200.0),
+            (DragPhase::Move, 230.0),
+            (DragPhase::Move, 190.0),
+            (DragPhase::End, 190.0),
+        ]
+    );
+    // Pushed up past the list's end, the finger stays the list's.
+    finger(TouchPhase::Started, 290.0);
+    finger(TouchPhase::Moved, 0.0);
+    finger(TouchPhase::Moved, -400.0);
+    assert_eq!(finger(TouchPhase::Moved, -500.0), 600.0, "its end");
+    assert_eq!(finger(TouchPhase::Moved, -470.0), 570.0, "and back");
+    finger(TouchPhase::Ended, -470.0);
+    assert_eq!(told.borrow().len(), phases.len(), "nothing more dragged");
 }
 
 #[test]
