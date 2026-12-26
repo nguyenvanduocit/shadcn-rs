@@ -12,6 +12,7 @@
 //   uv run --with pillow python motion.py <shots> .cache/motion/<light|dark> <light|dark>   # first, for the motion
 //   bun build.mjs            # export, convert, render
 //   bun build.mjs --no-cargo # reuse .cache/docs.json
+//   bun build.mjs --require-demos # fail, leaving dist/ alone, when a demo has no score or picture: before a deploy
 
 import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -140,23 +141,33 @@ const MOTION = Object.fromEntries(
   }),
 );
 
-/** Each demo's preview, light and dark, under dist/demos/<page>/, with its size at 1×: the animation of what its
- *  script does when there is one, else `ours.png`, the still the verdict judged. */
+/** The picture of a demo in `mode`: the animation of what its script does when there is one, with its size, else
+ *  `ours.png`, the still the verdict judged. Nothing when neither is there. */
+function picture(page, file, mode) {
+  const demo = file.replace(/\.vue$/, "");
+  const motion = MOTION[mode][page]?.[file];
+  const animated = join(cache, "motion", mode, page, `${demo}.webp`);
+  if (motion && existsSync(animated)) return { src: animated, motion };
+  const src = join(VERDICT[mode], page, demo, "ours.png");
+  return existsSync(src) ? { src } : undefined;
+}
+
+/** Each demo's preview, light and dark, under dist/demos/<page>/, with its size at 1×: its `picture`. */
 function preview(page, file) {
   const demo = file.replace(/\.vue$/, "");
   const out = {};
   for (const mode of ["light", "dark"]) {
-    const motion = MOTION[mode][page]?.[file];
+    const found = picture(page, file, mode);
+    if (!found) continue;
+    const { src, motion } = found;
     if (motion) {
       const name = `${demo}.motion${mode === "dark" ? "-dark" : ""}.webp`;
       const target = join(dist, "demos", page, name);
       mkdirSync(dirname(target), { recursive: true });
-      cpSync(join(cache, "motion", mode, page, `${demo}.webp`), target);
+      cpSync(src, target);
       out[mode] = { src: `/demos/${page}/${name}`, width: motion.width, height: motion.height, motion: true };
       continue;
     }
-    const src = join(VERDICT[mode], page, demo, "ours.png");
-    if (!existsSync(src)) continue;
     const name = `${demo}${mode === "dark" ? "-dark" : ""}.webp`;
     const target = join(dist, "demos", page, name);
     const cached = join(cache, "demos", page, name);
@@ -171,6 +182,49 @@ function preview(page, file) {
   }
   return out;
 }
+
+// Every demo the site should show, against what is here. The export lists only the demos the last verdict scored, none
+// without its verdict.json, so what there should be comes from the verdict's per-demo floor, which is in the repository.
+const FLOOR = "crates/shadcn/verdict/baseline/vega.tsv";
+const listed = new Set(docs.pages.flatMap((p) => p.demos.map((d) => `${p.name}/${d.file}`)));
+const expected = new Set([
+  ...readFileSync(join(root, FLOOR), "utf8")
+    .split("\n")
+    .filter((l) => l && !l.startsWith("#"))
+    .map((l) => l.split("\t").slice(0, 2).join("/")),
+  ...listed,
+]);
+const gaps = [...expected].flatMap((key) => {
+  const lacks = [
+    ...(listed.has(key) ? [] : ["score"]),
+    ...["light", "dark"].filter((mode) => !picture(...key.split("/"), mode)).map((mode) => `${mode} picture`),
+  ];
+  return lacks.length ? [`${key}: no ${lacks.join(", no ")}`] : [];
+});
+if (gaps.length) {
+  const strict = process.argv.includes("--require-demos");
+  const SHOWN = 10;
+  console.error(`${strict ? "error" : "warning"}: ${gaps.length} of ${expected.size} demos are not whole:
+${gaps.slice(0, SHOWN).map((g) => `  ${g}`).join("\n")}${gaps.length > SHOWN ? `\n  and ${gaps.length - SHOWN} more` : ""}
+A demo without a score is not in ${exported}, so its page leaves it and its code out.
+Read: the animations in ${join(cache, "motion")}, and the verdict's results in
+  ${VERDICT.light}
+  ${VERDICT.dark}
+They are elsewhere? Set CARGO_TARGET_DIR to the directory that holds shadcn-verdict/, for the export too.
+There are none? crates/shadcn/verdict/run.sh, and run.sh --dark, make them.
+To publish, in site/, with .cache/docs.json exported with that CARGO_TARGET_DIR:
+  CARGO_TARGET_DIR=<directory> bun build.mjs --no-cargo --require-demos && wrangler deploy`);
+  if (strict) process.exit(1);
+}
+
+/** The day each mode's scores were written, from their file: the previews are drawn by other code, on another day. */
+const SCORED = Object.fromEntries(
+  ["light", "dark"].map((mode) => {
+    const file = join(VERDICT[mode], "verdict.json");
+    const day = { day: "numeric", month: "long", year: "numeric" };
+    return [mode, existsSync(file) ? statSync(file).mtime.toLocaleDateString("en-GB", day) : undefined];
+  }),
+);
 
 // --- Navigation ---------------------------------------------------------------------------------------------------
 
@@ -540,11 +594,12 @@ ${palette()}
   );
 }
 
-const grade = (j, mode) =>
-  j ? `<span class="badge badge-grade" data-grade="${j.grade}">${ICON.pass}${mode} ${j.grade} ${Math.round(j.score)}</span>` : "";
+const grade = (j, mode, label) =>
+  j
+    ? `<span class="badge badge-grade" data-grade="${j.grade}"${SCORED[mode] ? ` title="Scored on ${SCORED[mode]}"` : ""}>${ICON.pass}${label} ${j.grade} ${Math.round(j.score)}</span>`
+    : "";
 
 // Components and guides.
-let judged = 0;
 for (const p of docs.pages) {
   const path = componentHref(p);
   const demos = p.demos.map((d) => {
@@ -553,11 +608,10 @@ for (const p of docs.pages) {
       shots[mode]
         ? `<img class="${cls}" src="${shots[mode].src}" width="${shots[mode].width}" height="${shots[mode].height}" alt="${escape(`${p.title}: ${d.title}`)}" loading="lazy">`
         : "";
-    if (d.light || d.dark) judged += 1;
     const id = slug(d.title);
     return {
       toc: { id, text: d.title, depth: 2 },
-      html: `<h2 id="${id}" class="demo-heading"><span>${escape(d.title)}</span> <code class="demo-file">${escape(d.file)}</code><span class="demo-grades">${grade(d.light, "Light")}${grade(d.dark, "Dark")}</span></h2>
+      html: `<h2 id="${id}" class="demo-heading"><span>${escape(d.title)}</span> <code class="demo-file">${escape(d.file)}</code><span class="demo-grades">${grade(d.light, "light", "Light")}${grade(d.dark, "dark", "Dark")}</span></h2>
 <div data-slot="component-preview" class="component-preview">
   <div class="preview">${shots.dark ? `${img("light", "only-light")}${img("dark", "only-dark")}` : img("light", "")}</div>
   ${d.code ? `<div data-slot="code" class="preview-code"><div class="preview-code-inner">${codeFigure(d.code, "rust")}<div class="view-code"><div class="view-code-fade"></div><button type="button" class="btn btn-outline btn-sm">View Code</button></div></div></div>` : ""}
@@ -749,7 +803,7 @@ div()
   const rows = all
     .map(
       ({ page, demo }) =>
-        `<tr><td><a href="${componentHref(page)}#${slug(demo.title)}">${escape(page.title)}</a></td><td><code>${escape(demo.file)}</code></td><td>${grade(demo.light, "")}</td><td>${grade(demo.dark, "")}</td></tr>`,
+        `<tr><td><a href="${componentHref(page)}#${slug(demo.title)}">${escape(page.title)}</a></td><td><code>${escape(demo.file)}</code></td><td>${grade(demo.light, "light", "")}</td><td>${grade(demo.dark, "dark", "")}</td></tr>`,
     )
     .join("");
   const intro = markdown(section("crates/shadcn/README.md", "Judging the gallery against shadcn"), "crates/shadcn/README.md").html;
@@ -758,8 +812,11 @@ div()
     docsPage({
       path: "/docs/fidelity",
       title: "Fidelity",
-      description:
+      description: [
         "How close each demo comes to shadcn-vue's own. The verdict lays our render over Chrome's, cropped to the ink, and scores the share that matches: PASS from 90, WARN from 75, FAIL below; BETTER differs on purpose.",
+        ...(SCORED.light ? [`Light scored on ${SCORED.light}.`] : []),
+        ...(SCORED.dark ? [`Dark scored on ${SCORED.dark}.`] : []),
+      ].join(" "),
       body: `<h2 id="summary">Summary</h2>${summary}<h2 id="by-demo">By demo</h2><div class="prose-table"><table><thead><tr><th>Component</th><th>Demo</th><th>Light</th><th>Dark</th></tr></thead><tbody>${rows}</tbody></table></div><h2 id="how-it-is-judged">How it is judged</h2>${intro}`,
       toc: [
         { id: "summary", text: "Summary", depth: 2 },
@@ -818,4 +875,4 @@ writeFileSync(
   }),
 );
 
-console.log(`built ${docs.pages.length} component pages (${judged} demos), ${adrs.length} decisions, into ${dist}`);
+console.log(`built ${docs.pages.length} component pages (${expected.size - gaps.length} of ${expected.size} demos whole), ${adrs.length} decisions, into ${dist}`);

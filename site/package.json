@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "build": "bun build.mjs",
-    "deploy": "bun build.mjs && wrangler deploy"
+    "deploy": "bun build.mjs --require-demos && wrangler deploy"
   },
   "devDependencies": {
     "marked": "^16.0.0",
