@@ -157,7 +157,9 @@ pub mod window;
 /// gui's version: its Cargo package version, as built (D312).
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// Source revision supplied at build time or discovered in gui's Git checkout.
+/// gui's source revision: `GUI_COMMIT` when set at build time, else the commit
+/// of gui's Git checkout in a release build. `None` in a debug build without
+/// `GUI_COMMIT`, so that a new commit does not recompile gui (D544).
 pub const COMMIT: Option<&str> = option_env!("GUI_COMMIT");
 
 pub use access::NodeRef;

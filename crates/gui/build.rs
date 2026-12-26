@@ -22,6 +22,11 @@ fn main() {
     if std::env::var_os("GUI_COMMIT").is_some() {
         return;
     }
+    // A new commit would otherwise recompile gui and everything above it in
+    // each debug build (D544). Profiles that inherit release report "release".
+    if std::env::var_os("PROFILE").is_none_or(|profile| profile != "release") {
+        return;
+    }
     // An unpacked dependency can sit inside an unrelated application checkout.
     if git(&["ls-files", "--error-unmatch", "src/lib.rs"]).is_none() {
         return;

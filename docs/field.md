@@ -14,7 +14,8 @@ For a developer run, set `GUI_FIELD=field-reports` to enable recording through t
 
 Close the window normally to seal the report. An unexplained missing trailer can be recovered as an abort on the next open, so close the window before ending an app with `process::exit`.
 
-The engine revision comes from the Git checkout of `gui`. For a source archive set `GUI_COMMIT` at build time.
+In a release build the engine revision comes from the Git checkout of `gui`. For a debug build or a source archive,
+set `GUI_COMMIT` at build time.
 The revision identifies the base commit. Local edits are not included. A build with neither source of revision
 reports `-`. The field header and the Datadog session use the same value.
 
