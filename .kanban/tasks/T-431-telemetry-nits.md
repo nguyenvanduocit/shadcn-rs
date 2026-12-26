@@ -7,6 +7,13 @@
 ## Criteria
 - [ ] The field profile counts and names everything it should.
 
+```gherkin
+Scenario: Issue #1237
+  Given an input log whose line `50 text "bí mật` has lost its closing quote
+  When InputLog::parse reads the log
+  Then its error names the line's number and none of what was typed
+```
+
 ## Notes
 
 - lane: normal
@@ -15,6 +22,7 @@
 
 ### Open issues
 
+- #1237 (open, minor) · 2026-12-27 · agent · from NATIVE-GAPS · owner TELEMETRY-NITS: the error of InputLog::parse for a line it cannot read quotes the whole line (the `fail` closure, crates/gui/src/compositor/input_log.rs), so a damaged typed-text or paste line shows what was typed wherever the error is printed. Speech lines are not quoted since 27bdb8a0.
 - #130 (open, minor) · 2026-11-30 · orchestrator · from FIELD-REC · owner TELEMETRY-NITS: Disk-full write errors and app process::exit can leave a missing trailer, which is counted as an abort at the next open. Distinguish recorder failure and app-controlled exit from abandoned sessions where possible. | 2026-11-30 orchestrator: re-homed FIELD-REPLAY->F4: remaining case (an app's own process::exit) is documented in docs/field.md; known write failures are quarantined (r1). Revisit with F4. | 2026-12-07 orchestrator: re-homed F4->POST-RELEASE: user-approved triage 2026-12-07: owner milestone has no ledger task (old M-plan, BACKLOG, F3/F4, text/a11y); field data ranks it after release | 2026-12-26 triage: re-homed POST-RELEASE->TELEMETRY-NITS; kept open, needs a run or a closer read to confirm
 - #164 (open, minor) · 2026-11-30 · owner · from FIELD-REPLAY · owner TELEMETRY-NITS: Class 25 under load (FIELD-REPLAY r5 Codex verify at 1-min load 46): field_incidents failed 2/5 plain (hook-replacement child; abort recovery found 0 abort records; line-shift test 'incident log' missing at field_incidents.rs:75 after drop(app)), and field_log.rs:197 600-frame alloc check measured 625 vs 619 once. All pass at load 11 (orchestrator, 3x 5/5). Suspect: bounded shutdown (class 22 fix) or a wall-clock wait finishing before the log is renamed/flushed under CPU contention; and a load-dependent allocation in recording. Make shutdown finalize the log independent of the time bound, and make the alloc check frame-count exact. | 2026-12-07 orchestrator: re-homed F3->POST-RELEASE: user-approved triage 2026-12-07: owner milestone has no ledger task (old M-plan, BACKLOG, F3/F4, text/a11y); field data ranks it after release | 2026-12-26 triage: re-homed POST-RELEASE->TELEMETRY-NITS; kept open, needs a run or a closer read to confirm
 - #628 (open, minor) · 2026-12-07 · orchestrator · from ENGINE-BUGS · owner TELEMETRY-NITS: Remainder of issue 624 (TELEMETRY r1 NITs) after ENGINE-BUGS moved observe.rs time to gui::clock: Drop for gui_telemetry::Telemetry (crates/gui-telemetry/src/lib.rs:322) joins its worker with no bound, up to ~10 s when the intake times out; Live::input opens an extra engine turn before dispatch when on_input is set (no behaviour change found). Neither was in ENGINE-BUGS' scope. | 2026-12-26 triage: re-homed POST-RELEASE->TELEMETRY-NITS; read in the code at a96aefa3, still there

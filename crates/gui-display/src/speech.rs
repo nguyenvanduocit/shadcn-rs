@@ -9,6 +9,8 @@ use std::borrow::Cow;
 use std::fmt;
 use std::time::Duration;
 
+pub use crate::recognizer::{Recognizer, Step};
+
 /// The language spoken, by its BCP 47 tag.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Language(Cow<'static, str>);
@@ -146,21 +148,6 @@ pub enum Ask {
     Stop(u64),
     /// Close the microphone and say no more of it.
     Cancel(u64),
-}
-
-impl Ask {
-    /// The answer of a system with no recognizer.
-    #[must_use]
-    pub fn unsupported(&self) -> Option<(u64, Heard)> {
-        match self {
-            Self::Check(id, _) => Some((
-                *id,
-                Heard::Available(Availability::Unavailable(Unavailable::Unsupported)),
-            )),
-            Self::Start(id, _) => Some((*id, Heard::Ended(EndReason::Unavailable(Unavailable::Unsupported)))),
-            Self::Stop(_) | Self::Cancel(_) => None,
-        }
-    }
 }
 
 /// What the system says of one number.

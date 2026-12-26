@@ -33,6 +33,8 @@ pub mod gamut;
 #[cfg(target_os = "ios")]
 mod ios;
 mod keyboard;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod listener;
 mod loupe;
 #[cfg(target_os = "macos")]
 mod macos;
@@ -43,6 +45,7 @@ pub mod pasteboard;
 pub mod pick;
 #[cfg(target_os = "macos")]
 pub mod presented;
+mod recognizer;
 mod scroll;
 pub mod services;
 pub mod speech;

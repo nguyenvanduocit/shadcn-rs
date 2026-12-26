@@ -50,10 +50,11 @@ testing = ["objc2-app-kit/NSMenu", "objc2-app-kit/NSMenuItem", "objc2-core-graph
 # Core Graphics' display modes and Core Video's display link, through objc2's
 # generated bindings, which check every message's signature.
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2 = "0.6"
+# `exception`: opening a microphone that goes away raises one (`listener.rs`).
+objc2 = { version = "0.6", features = ["exception"] }
 block2 = "0.6"
 # NSUserDefaults: the title-bar double-click setting (`AppleActionOnDoubleClick`, WINDOW-DRAG).
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSAppleEventManager", "NSArray", "NSAttributedString", "NSData", "NSDate", "NSDictionary", "NSEnumerator", "NSGeometry", "NSNotification", "NSNull", "NSObject", "NSOperation", "NSProcessInfo", "NSRange", "NSString", "NSURL", "NSUserDefaults", "NSValue"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSAppleEventManager", "NSArray", "NSAttributedString", "NSBundle", "NSData", "NSDate", "NSDictionary", "NSEnumerator", "NSError", "NSGeometry", "NSLocale", "NSNotification", "NSNull", "NSObject", "NSOperation", "NSProcessInfo", "NSRange", "NSString", "NSURL", "NSUserDefaults", "NSValue"] }
 # NSEvent: a local monitor takes each scroll event to the app's window
 # whole, its phases and time (the toolkit's wheel events carry them; winit
 # 0.30 folds them into one); NSWindow and NSView, the window it goes to and
@@ -67,6 +68,9 @@ objc2-quartz-core = { version = "0.3", default-features = false, features = ["st
 # (SurfaceTexture::as_hal, D487) and Metal's presented handler on it.
 wgpu = "31"
 objc2-metal = { version = "0.3", default-features = false, features = ["std", "MTLDrawable", "block2", "objc2-core-foundation"] }
+# Speech to text (`listener.rs`, ADR-0061): Apple's recognizer, and the microphone it hears.
+objc2-avf-audio = { version = "0.3.2", default-features = false, features = ["std", "block2", "AVAudioApplication", "AVAudioBuffer", "AVAudioEngine", "AVAudioFormat", "AVAudioIONode", "AVAudioNode", "AVAudioTime", "AVAudioTypes"] }
+objc2-speech = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-avf-audio", "SFSpeechRecognitionMetadata", "SFSpeechRecognitionRequest", "SFSpeechRecognitionResult", "SFSpeechRecognitionTask", "SFSpeechRecognitionTaskHint", "SFSpeechRecognizer", "SFTranscription"] }
 
 # X11: RandR through the toolkit's own connection (adopted through XCB, which
 # x11rb loads at run time as winit does; Xlib's display gives its XCB
@@ -85,6 +89,11 @@ harness = false
 name = "system_text"
 harness = false
 
+[[test]]
+name = "speech_live"
+harness = false
+required-features = ["testing"]
+
 # The real view the system types into (`tests/system_text.rs`), with gui's own features of winit.
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
@@ -92,11 +101,15 @@ winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
 # iOS: UIKit's on-screen keyboard (its frame notifications) and the general
 # pasteboard, through objc2's generated bindings.
 [target.'cfg(target_os = "ios")'.dependencies]
-objc2 = "0.6"
+# `exception`: opening a microphone that goes away raises one (`listener.rs`).
+objc2 = { version = "0.6", features = ["exception"] }
 block2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-core-foundation", "NSArray", "NSAttributedString", "NSData", "NSDictionary", "NSEnumerator", "NSError", "NSGeometry", "NSItemProvider", "NSNotification", "NSObjCRuntime", "NSObject", "NSOperation", "NSProgress", "NSRange", "NSSet", "NSString", "NSURL", "NSValue"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-core-foundation", "NSArray", "NSAttributedString", "NSBundle", "NSData", "NSDate", "NSDictionary", "NSEnumerator", "NSError", "NSGeometry", "NSItemProvider", "NSLocale", "NSNotification", "NSObjCRuntime", "NSObject", "NSOperation", "NSProgress", "NSRange", "NSSet", "NSString", "NSURL", "NSValue"] }
 objc2-ui-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-core-foundation", "objc2-uniform-type-identifiers", "NSText", "UIActivity", "UIActivityViewController", "UIApplication", "UIDocumentPickerViewController", "UIFeedbackGenerator", "UIInterface", "UIPasteboard", "UIPopoverPresentationController", "UIPresentationController", "UIReferenceLibraryViewController", "UIResponder", "UIScene", "UISceneDefinitions", "UISelectionFeedbackGenerator", "UITextInput", "UITextInputTraits", "UITextLoupeSession", "UITraitCollection", "UIView", "UIViewController", "UIWindow", "UIWindowScene"] }
 # The attach choosers (`pick.rs`): Files' document picker takes content types; PhotosUI is linked for its
 # picker, whose classes `pick.rs` declares (the crate declares the picker for macOS only).
 objc2-uniform-type-identifiers = { version = "0.3", default-features = false, features = ["std", "UTType"] }
 objc2-photos-ui = { version = "0.3", default-features = false, features = ["std"] }
+# Speech to text (`listener.rs`, ADR-0061), as on macOS, with the app's audio session.
+objc2-avf-audio = { version = "0.3.2", default-features = false, features = ["std", "block2", "AVAudioApplication", "AVAudioBuffer", "AVAudioEngine", "AVAudioFormat", "AVAudioIONode", "AVAudioNode", "AVAudioSession", "AVAudioSessionTypes", "AVAudioTime", "AVAudioTypes"] }
+objc2-speech = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-avf-audio", "SFSpeechRecognitionMetadata", "SFSpeechRecognitionRequest", "SFSpeechRecognitionResult", "SFSpeechRecognitionTask", "SFSpeechRecognitionTaskHint", "SFSpeechRecognizer", "SFTranscription"] }

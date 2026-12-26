@@ -3,10 +3,10 @@
 Proposed 2026-12-26 (agent, D546, issue #354); accepted the same day by the orchestrator, with the choices and additions
 below (D547). Built in two steps:
 
-1. **Built:** everything with no system call in it: the API, the rules of a session, the restart rule, the `told speech`
-   lines, replay and the testing API. Until step 2 the platform answers `Unsupported` everywhere.
-2. **Not built:** Apple's side, in `gui-display`. It will add sites to
-   [0029](0029-one-crate-holds-the-os-display-boundary.md).
+1. Everything with no system call in it: the API, the rules of a session, the restart rule, the `told speech` lines, replay
+   and the testing API.
+2. Apple's side, in `gui-display`, sites 63 to 116 of [0029](0029-one-crate-holds-the-os-display-boundary.md). It has not
+   heard a person yet: no microphone was opened while it was built. Other systems answer `Unsupported`.
 
 Adds a `told` line to the log of [0040](0040-field-reports-replay-into-tests.md).
 
@@ -165,7 +165,7 @@ A level read while painting repaints that node only. chatcn's `dictation_button`
 6. **After a stop** the last result has 3 s on `gui::clock`; then the session ends with the text so far.
 7. **Background** is `UIApplicationDidEnterBackground` on iOS. It is not "resigned active", which a permission dialog and
    Control Centre also cause. On the Mac a session goes on while another app is in front and ends when its window is hidden,
-   minimised or closed.
+   minimised or closed. A start while it is out of sight ends as `Background` and asks the user nothing.
 8. gui inserts nothing and sends nothing by itself.
 9. **The words are private.** Nothing that was said goes into a log line that is redacted, an error text, a `Debug` text or
    telemetry, except its length. They stand in a log only where typed text does too: an app that opted into full content, or
@@ -179,8 +179,29 @@ The platform thread owns the session (a request through `ToPlatform`, as a choos
 hands each buffer to the recognition request, computes one level and counts frames; no audio is copied, kept or sent to the UI. Permission,
 results, notifications and ends come back as one ordered stream, `ToUi`, each its own UI turn.
 
-Opening the microphone can take long (Bluetooth headphones). If `AVAudioEngine`'s start can block, it runs off the platform
-thread; the phase stays `Asking` until sound arrives.
+Opening the microphone can take long (Bluetooth headphones), so one worker thread makes, uses and lets go of the engine, the
+request and the task; none of them crosses a thread. It takes its orders one after another, so one microphone is closed
+before the next opens. The phase stays `Asking` until sound arrives.
+
+The session that may hear is one shared number. A stop, a cancel and every end take it back at once: from then on the tap
+hands on no audio that is recorded later. A buffer it already has in hand, recorded before the stop, may still go to that
+session's request; the platform thread does not wait for it. The worker closes the microphone as its next order, or, if it
+is inside the call that opens one, as that call returns. `Ended` does not wait for the hardware to close, so a slow headset does not hold up the words. A
+microphone that gives no sound within 20 seconds of its order ends the session as `Failed`; if the system's call never
+returns, later sessions end the same way until the app starts again.
+
+Each microphone also has a gate of its own, a lock the tap holds for each whole buffer, because a session can open several
+and a callback of an earlier one can still run. It opens when the calls that open the microphone have returned: before that
+the session does not count as listening, so the 20 seconds still end it. It closes when the input changes or the microphone
+is dropped, and nothing of that microphone follows. The recognition task is made before the microphone opens.
+
+Every callback only posts a step with its session's number to the platform thread. One state machine there
+(`gui-display/src/recognizer.rs`, no system call in it, tested with a system that is played) decides what the app is told, so
+nothing follows an `Ended` and a permission given late opens nothing.
+
+A headset that turns its microphone on makes the system change the input as it opens. Before any sound arrived the microphone
+is then opened again, at most three times; afterwards a change ends the session. A microphone that gives nothing for ten
+seconds, not even silence, ends it as `Failed`, because a limit counted in audio would never come.
 
 ### Replay and tests
 
@@ -196,19 +217,23 @@ are `told` lines: `speech <number> <event>`, with the events `available`, `unava
   open a microphone.
 - A seeded test (`crates/gui/tests/speech.rs`) drives two dictations and a platform that says anything in any order. Its
   referee judges rule 4, and that the platform is never asked to listen twice at once nor left listening.
-- One live check of the system's side opens nothing: the keys, `check` for both languages, and the refusals, with the
-  permission only read. Real speech needs the owner.
+- One live check opens nothing (`crates/gui-display/tests/speech_live.rs`): both languages on this Mac, one that no
+  recognizer has, and a check and a start refused for the missing key. Real speech needs the owner.
 
 ### Unsafe, crates and what an app must add
 
-- All of it in `crates/gui-display/src/speech.rs`. Estimate: 25 to 35 sites, since nearly every method of the two crates is
-  declared unsafe. The rules (order, numbers, restart, level) are plain Rust with no system call in them.
+- All of it in `crates/gui-display/src/listener.rs`: 54 sites, since nearly every method of the two crates is declared
+  unsafe and each call is a site of its own. The rules (order, numbers, restart, level) are plain Rust in `recognizer.rs` and
+  `speech.rs`, with no system call in them.
 - New for macOS and iOS: `objc2-speech` 0.3.2 (`block2`, `objc2-avf-audio`, and its recognizer, request, task, result,
   metadata and transcription features) and `objc2-avf-audio` 0.3.2 (`block2`, `AVAudioApplication`, `AVAudioEngine`,
   `AVAudioNode`, `AVAudioIONode`, `AVAudioBuffer`, `AVAudioFormat`, `AVAudioTime`, `AVAudioTypes`; on iOS also
-  `AVAudioSession` and its types). On macOS `objc2-foundation` gains `NSBundle`, `NSLocale`, `NSError` and `NSSet`. Neither
+  `AVAudioSession` and its types). On macOS `objc2-foundation` gains `NSBundle`, `NSLocale` and `NSError`. Neither
   needs Core MIDI, Core Media or Audio Toolbox. Two system frameworks are linked.
-- A type-check of every call above under these features passed for macOS and iOS. The two crates are the only new packages;
+- `objc2`'s `exception` feature brings a third package, `objc2-exception-helper` 0.1.1, a few lines of Objective-C that need a C
+  compiler to build. An input that goes away as it is opened raises an exception, which would end the process; it becomes a
+  `Failed`.
+- A type-check of every call above under these features passed for macOS and iOS. Before the exception package,
   `cargo check` of a crate with nothing else but `objc2`, `block2` and `objc2-foundation` took 6 s and 3 s, all built new,
   on a busy Mac. Their cost in a release build and the size they add to an app were not measured.
 - An app adds `NSMicrophoneUsageDescription` and `NSSpeechRecognitionUsageDescription`. A Mac app signed with the hardened
@@ -249,6 +274,9 @@ Neither is given a type now.
 - How well Apple recognizes Vietnamese, or Vietnamese with English code terms.
 - Whether the one-minute limit and the restart after a pause happen on the device on macOS 14 and iOS 17.
 - Whether an iPhone has Vietnamese on the device before the user downloads anything. This Mac reports that it has.
+- Whether the recognizer ends by itself after a long silence. It would end the session as `Failed`, with the words kept.
+- Whether an app that plays sound of its own through the iPhone's audio session goes on after a dictation. The session gets
+  its category, mode and options back, and is left inactive.
 
 ## Revisit when
 

@@ -33,6 +33,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use gui_display::speech;
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, LogicalSize};
 use winit::event::{DeviceId, WindowEvent};
@@ -460,6 +461,9 @@ pub(crate) enum UserEvent {
     /// The on-screen keyboard typed this, the thing of this number
     /// ([`gui_display::typing`]).
     Typed(u64, Vec<gui_display::typing::Typed>),
+    /// A callback of the speech recognizer said this, to be judged on this
+    /// thread ([`speech::Recognizer::step`]).
+    Speech(speech::Step),
     /// The user asked the running app to reopen, a click on its Dock icon
     /// ([`gui_display::on_reopen`]): a hidden window shows again.
     Reopen,
@@ -2120,6 +2124,9 @@ struct Platform {
     loupe: Option<gui_display::Loupe>,
     /// The view iOS's keyboard types into, once there was an input.
     typing: Option<gui_display::typing::TextInput>,
+    /// The system's speech recognizer, from the app's first ask of it until
+    /// the window closes.
+    speech: Option<speech::Recognizer>,
     proxy: EventLoopProxy<UserEvent>,
     /// What the adapter last said: whether a screen reader listens.
     listening: bool,
@@ -2268,6 +2275,7 @@ pub(crate) fn run_field_until_closed_with(
         ime: None,
         loupe: None,
         typing: None,
+        speech: None,
         proxy: event_loop.create_proxy(),
         listening: false,
         failed: false,
@@ -3018,6 +3026,13 @@ impl Platform {
         s.threads.told(told, at, shown, self.recording);
     }
 
+    /// Tell the UI what the speech recognizer said, each under its number.
+    fn tell_speech(&self, said: Vec<(u64, speech::Heard)>) {
+        for (id, heard) in said {
+            self.tell(Said::Speech { id, heard });
+        }
+    }
+
     fn scale(&self) -> f32 {
         self.state.as_ref().map_or(1.0, |s| f64_to_f32(s.window.scale_factor()))
     }
@@ -3110,6 +3125,10 @@ impl Platform {
         s.window.set_visible(shown);
         s.visible = shown;
         self.tell(Said::Visible(shown));
+        if let Some(speech) = self.speech.as_mut().filter(|_| !shown) {
+            let said = speech.hidden();
+            self.tell_speech(said);
+        }
     }
 
     /// The window cannot run: the error ends `run` with it. On iOS the event
@@ -3121,7 +3140,10 @@ impl Platform {
         event_loop.exit();
     }
 
-    fn close(&self, event_loop: &ActiveEventLoop) {
+    fn close(&mut self, event_loop: &ActiveEventLoop) {
+        // The microphone closes with the window: no ask comes from the UI
+        // any more.
+        self.speech = None;
         if let Some(sync) = self.state.as_ref().and_then(|state| state.resize.as_ref()) {
             sync.clear();
         }
@@ -3346,6 +3368,7 @@ impl ApplicationHandler<UserEvent> for Platform {
     /// the process ends as this returns. After a close, which asked the
     /// loop to end, [`run_until_closed`] returns instead and joins the threads.
     fn exiting(&mut self, event_loop: &ActiveEventLoop) {
+        self.speech = None;
         if event_loop.exiting() {
             return;
         }
@@ -3718,8 +3741,24 @@ impl ApplicationHandler<UserEvent> for Platform {
                 }
             }
             UserEvent::Ui(ToPlatform::Speech(ask)) => {
-                if let Some((id, heard)) = ask.unsupported() {
-                    self.tell(Said::Speech { id, heard });
+                // With the window gone, or closing, no one hears the answer.
+                if let Some(s) = self.state.as_ref().filter(|_| !event_loop.exiting()) {
+                    let shown = s.window.is_visible() != Some(false) && s.window.is_minimized() != Some(true);
+                    let proxy = &self.proxy;
+                    let speech = self.speech.get_or_insert_with(|| {
+                        let wake = proxy.clone();
+                        speech::Recognizer::new(move |step| {
+                            wake.send_event(UserEvent::Speech(step)).ok();
+                        })
+                    });
+                    let said = speech.ask(ask, shown);
+                    self.tell_speech(said);
+                }
+            }
+            UserEvent::Speech(step) => {
+                if let Some(speech) = &mut self.speech {
+                    let said = speech.step(step);
+                    self.tell_speech(said);
                 }
             }
             UserEvent::Ui(ToPlatform::RenderFailed(why)) => {
