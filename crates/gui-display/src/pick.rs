@@ -158,6 +158,13 @@ mod imp {
         let Some(presenter) = crate::ios::presenter(mtm) else {
             return answer(done, Err("no window to show the file chooser over".to_owned()));
         };
+        // UIKit refuses to present over a controller that already presents (one
+        // still going away), and says so nowhere. It is asked before: after the
+        // call it may start a presentation later (the Photos picker), and
+        // reports none until then.
+        if presenter.presentedViewController().is_some() {
+            return answer(done, Err("the file chooser could not show".to_owned()));
+        }
         let delegate = Delegate::new(mtm);
         let chooser: Retained<UIViewController> = match source {
             Source::Files => {
@@ -183,13 +190,6 @@ mod imp {
             });
         });
         presenter.presentViewController_animated_completion(&chooser, true, None);
-        // UIKit sets the presenter as the presentation starts; one it
-        // refused (the presenter busy) leaves none.
-        if chooser.presentingViewController().is_none()
-            && let Some(Showing { done: Some(done), .. }) = SHOWING.with(|s| s.borrow_mut().take())
-        {
-            answer(done, Err("the file chooser could not show".to_owned()));
-        }
     }
 
     /// Make `delegate` the delegate of `chooser`, either picker: each has a
