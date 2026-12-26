@@ -34,13 +34,16 @@
 
 #![expect(clippy::expect_used, reason = "a scenario that cannot run is a failed test")]
 #![expect(clippy::panic, reason = "the injected fault is a panic of user code")]
+#![expect(
+    clippy::disallowed_macros,
+    reason = "a run's counters are the harness's: a cold frame must reach the live ones, as `call` says"
+)]
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::Duration;
 
 use gui::app::Scenario;
@@ -56,22 +59,22 @@ use gui::{
 /// The payload of an injected panic.
 struct Fault;
 
-/// Held by one run ([`run`]) while it runs: the counters and the log below
-/// are the process's, and tests run on threads of their own, so two tests'
-/// runs never write them at once.
-static ONE_RUN: Mutex<()> = Mutex::new(());
-/// Calls of user code since the run was armed.
-static CALLS: AtomicU32 = AtomicU32::new(0);
-/// The call that panics; 0 for none.
-static AT: AtomicU32 = AtomicU32::new(0);
-/// Whether calls are counted and logged (not while the fixture is set up).
-static ARMED: AtomicBool = AtomicBool::new(false);
-/// Each call, in order.
-static LOG: Mutex<Vec<String>> = Mutex::new(Vec::new());
-
-/// The log, whatever a panic left it as.
-fn log() -> std::sync::MutexGuard<'static, Vec<String>> {
-    LOG.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+// One run's counters and log. A run stays on the thread that began it, as
+// the engine's own state does, so runs on several threads share none.
+thread_local! {
+    /// Calls of user code since the run was armed.
+    static CALLS: Cell<u32> = const { Cell::new(0) };
+    /// The call that panics; 0 for none.
+    static AT: Cell<u32> = const { Cell::new(0) };
+    /// Whether calls are counted and logged (not while the fixture is set up).
+    static ARMED: Cell<bool> = const { Cell::new(false) };
+    /// Each call, in order.
+    static LOG: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    /// The inputs of the step running now that unwound: a step of several
+    /// inputs (a move then a wheel, a press then a release) sends each as the
+    /// platform does, one after another, so a panic in one leaves the next to
+    /// come.
+    static INPUTS_UNWOUND: Cell<u32> = const { Cell::new(0) };
 }
 
 /// The kinds a cold frame runs again by design (`GUI_COLD_CHECK=1`: the
@@ -88,12 +91,14 @@ const COLD_RERUNS: &[&str] = &["render", "derive", "binding"];
 /// Any other kind called in a cold frame (a handler, a stage, a hook) is
 /// counted: the check reached user code it must not, and the matrix fails.
 fn call(who: &str, kind: &str, what: impl std::fmt::Display) {
-    if !ARMED.load(SeqCst) || gui::engine::forking() && COLD_RERUNS.contains(&kind) {
+    if !ARMED.get() || gui::engine::forking() && COLD_RERUNS.contains(&kind) {
         return;
     }
-    let n = CALLS.fetch_add(1, SeqCst).saturating_add(1);
-    log().push(format!("{who} {kind} {what}"));
-    if AT.load(SeqCst) == n {
+    let n = CALLS.get().saturating_add(1);
+    CALLS.set(n);
+    let line = format!("{who} {kind} {what}");
+    LOG.with_borrow_mut(|log| log.push(line));
+    if AT.get() == n {
         std::panic::panic_any(Fault);
     }
 }
@@ -459,17 +464,11 @@ enum Window {
 /// The steps an action of the script unwound, by index, and in what part.
 type Unwound = Vec<(usize, &'static str)>;
 
-/// The inputs of the step running now that unwound: a step of several
-/// inputs (a move then a wheel, a press then a release) sends each as the
-/// platform does, one after another, so a panic in one leaves the next to
-/// come.
-static INPUTS_UNWOUND: AtomicU32 = AtomicU32::new(0);
-
 /// Run `f`, one input of a step (or a frame or the clock within it), under
 /// a catch of its own: what unwound is counted for the step.
 fn alone(f: impl FnOnce()) {
     if catch_unwind(AssertUnwindSafe(f)).is_err() {
-        INPUTS_UNWOUND.fetch_add(1, SeqCst);
+        INPUTS_UNWOUND.set(INPUTS_UNWOUND.get().saturating_add(1));
     }
 }
 
@@ -530,7 +529,7 @@ impl Window {
         if sent.is_err() {
             unwound.push((k, "step"));
         }
-        for _ in 0..INPUTS_UNWOUND.swap(0, SeqCst) {
+        for _ in 0..INPUTS_UNWOUND.replace(0) {
             unwound.push((k, "input"));
         }
         if let Self::Nested { outer, .. } = self
@@ -752,8 +751,7 @@ struct Run {
 
 /// The script by `path`, with call `at` panicking.
 fn run(path: Path, at: Option<u32>) -> Run {
-    let _one = ONE_RUN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    ARMED.store(false, SeqCst);
+    ARMED.set(false);
     let p = Parts {
         a: Interaction::new(),
         a1: Interaction::new(),
@@ -805,15 +803,15 @@ fn run(path: Path, at: Option<u32>) -> Run {
         let on = shift.get();
         call("S", "effect", format!("rerun by a user's write {on}"));
     }));
-    CALLS.store(0, SeqCst);
-    AT.store(at.unwrap_or(0), SeqCst);
-    log().clear();
-    ARMED.store(true, SeqCst);
+    CALLS.set(0);
+    AT.set(at.unwrap_or(0));
+    LOG.take();
+    ARMED.set(true);
     let mut unwound = Vec::new();
     for (k, &step) in SCRIPT.iter().enumerate() {
         w.run(path, k, step, &cx, &mut unwound);
     }
-    ARMED.store(false, SeqCst);
+    ARMED.set(false);
     let end = w.read(|s| End {
         flags: [p.a, p.a1, p.b]
             .iter()
@@ -843,7 +841,7 @@ fn run(path: Path, at: Option<u32>) -> Run {
         e.dispose();
     }
     let out = Run {
-        log: std::mem::take(&mut *log()),
+        log: LOG.take(),
         unwound,
         end,
     };
@@ -893,6 +891,38 @@ const KINDS: &[&str] = &[
     "binding",
 ];
 
+/// How the run by `path` with call `at` (which logs `site`) panicking
+/// differs from the `clean` one.
+fn differences(path: Path, clean: &Run, site: &str, at: u32) -> Vec<String> {
+    let mut found = Vec::new();
+    let r = run(path, Some(at));
+    let name = format!("{path:?} #{at} `{site}`");
+    if r.unwound.len() != 1 {
+        found.push(format!("{name}: unwound {:?}, not once", r.unwound));
+    }
+    if r.log != clean.log {
+        let k = r.log.iter().zip(&clean.log).take_while(|(a, b)| a == b).count();
+        let next = |l: &[String]| l.iter().skip(k).take(3).cloned().collect::<Vec<_>>();
+        found.push(format!(
+            "{name}: told otherwise after call {k}: {:?} instead of {:?}",
+            next(&r.log),
+            next(&clean.log),
+        ));
+    }
+    if r.end != clean.end {
+        found.push(format!("{name}: ended {:?}, clean {:?}", r.end, clean.end));
+    }
+    found
+}
+
+/// How many threads share the cases: `DISPATCH_THREADS`, or one a core.
+fn threads() -> usize {
+    std::env::var("DISPATCH_THREADS").map_or_else(
+        |_| std::thread::available_parallelism().map_or(1, std::num::NonZero::get),
+        |n| n.parse().expect("DISPATCH_THREADS is a number"),
+    )
+}
+
 #[test]
 fn a_panic_in_any_user_code_by_any_path_leaves_dispatch_as_without_it() {
     let prev = std::panic::take_hook();
@@ -901,7 +931,7 @@ fn a_panic_in_any_user_code_by_any_path_leaves_dispatch_as_without_it() {
             prev(info);
         }
     }));
-    let mut found = Vec::new();
+    let mut cleans = Vec::new();
     let mut report = Vec::new();
     for path in PATHS {
         let clean = run(path, None);
@@ -931,29 +961,49 @@ fn a_panic_in_any_user_code_by_any_path_leaves_dispatch_as_without_it() {
             );
         }
         let mut per_kind: BTreeMap<String, u32> = BTreeMap::new();
-        let total = u32::try_from(clean.log.len()).expect("calls");
-        for (site, at) in clean.log.iter().zip(1..=total) {
+        for site in &clean.log {
             *per_kind.entry(kind_of(site).to_owned()).or_default() += 1;
-            let r = run(path, Some(at));
-            let name = format!("{path:?} #{at} `{site}`");
-            if r.unwound.len() != 1 {
-                found.push(format!("{name}: unwound {:?}, not once", r.unwound));
-            }
-            if r.log != clean.log {
-                let k = r.log.iter().zip(&clean.log).take_while(|(a, b)| a == b).count();
-                let next = |l: &[String]| l.iter().skip(k).take(3).cloned().collect::<Vec<_>>();
-                found.push(format!(
-                    "{name}: told otherwise after call {k}: {:?} instead of {:?}",
-                    next(&r.log),
-                    next(&clean.log),
-                ));
-            }
-            if r.end != clean.end {
-                found.push(format!("{name}: ended {:?}, clean {:?}", r.end, clean.end));
-            }
         }
-        report.push(format!("{path:?}: {total} cases {per_kind:?}"));
+        report.push(format!("{path:?}: {} cases {per_kind:?}", clean.log.len()));
+        cleans.push((path, clean));
     }
+    let cases: Vec<(Path, &Run, &String, u32)> = cleans
+        .iter()
+        .flat_map(|(path, clean)| {
+            clean
+                .log
+                .iter()
+                .zip(1..)
+                .map(move |(site, at)| (*path, clean, site, at))
+        })
+        .collect();
+    // Each thread takes the next case until none is left.
+    let next = AtomicUsize::new(0);
+    let share = || {
+        let mut ran = Vec::new();
+        loop {
+            let i = next.fetch_add(1, Relaxed);
+            let Some(&(path, clean, site, at)) = cases.get(i) else {
+                return ran;
+            };
+            ran.push((i, differences(path, clean, site, at)));
+        }
+    };
+    let mut ran: Vec<(usize, Vec<String>)> = std::thread::scope(|s| {
+        let shares: Vec<_> = (0..threads()).map(|_| s.spawn(share)).collect();
+        shares
+            .into_iter()
+            .flat_map(|t| t.join().expect("a share of the cases"))
+            .collect()
+    });
+    ran.sort_unstable_by_key(|(i, _)| *i);
+    assert!(
+        ran.iter().map(|(i, _)| *i).eq(0..cases.len()),
+        "the threads ran {} cases, not each of the {} once",
+        ran.len(),
+        cases.len()
+    );
+    let found: Vec<String> = ran.into_iter().flat_map(|(_, found)| found).collect();
     println!("{}", report.join("\n"));
     assert!(found.is_empty(), "{} cases differ:\n{}", found.len(), found.join("\n"));
 }
