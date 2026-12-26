@@ -17,6 +17,16 @@ Scenario: Issue #1219
   Given the tags-input page in light and in dark
   When TagsInputWithListbox is drawn
   Then its border is whole and nothing is filled outside it
+
+Scenario: Issue #1224
+  Given a table with a table_caption, whose margin_top is 16 px, after its footer
+  When TableDemo is drawn
+  Then the caption is 16 px under the Total row, as in Chrome, and the demo is back at its floor of 100
+
+Scenario: Issue #1225
+  Given MessagePatternDemo beside its React reference
+  When it is drawn
+  Then the icons under the user's message and the chip at the start of a line stand where Chrome has them
 ```
 
 ## Notes
@@ -29,6 +39,8 @@ Scenario: Issue #1219
 
 ### Open issues
 
+- #1224 (open, systemic) · 2026-12-26 · agent · from VERDICT-VEGA · owner VERDICT-VEGA: TableDemo scores 20.4 in Vega light at 16df4cda, 100 on 2026-12-03 (floor 100): the caption touches the Total row, its 16 px gap is gone. By reading, not reproduced in a test: table_caption still sets margin_top(16.0), but `table` in crates/gui/src/layout/engine/typed/table.rs (1a9b45bb, which left the table demos' verdict owed) stacks its children by height and never uses their margins. An engine fix, not padding in table_caption: CSS gives a caption margins on every side, uncollapsed, and Blink (table_layout_algorithm.cc) never makes the table narrower than the caption's min-content width plus its margins. Margins of groups and rows stay ignored.
+- #1225 (open, minor) · 2026-12-26 · agent · from VERDICT-VEGA · owner VERDICT-VEGA: MessagePatternDemo scores 95.8 in Vega light at 16df4cda, under its floor of 96.0: the copy and edit icons under the user's message sit about 12 px too far left, and the inline code chip DialogContent at the start of a line lacks its left padding, so that line sits a few pixels left of Chrome's. The cause is not known.
 - #1218 (open, minor) · 2026-12-26 · agent · from APP-BASICS · owner VERDICT-VEGA: `docs --verdict` pictures cut the carousel's arrows: CarouselDemo, CarouselPlugin, CarouselSize and CarouselSpacing lack the previous arrow and CarouselOrientation lacks both. The site shows the last four so (CarouselDemo has an animation). Likely cause, not proved: the arrows sit 48 px outside the carousel (`gui::px(-48.0)`, crates/shadcn/src/carousel.rs:236-263), and these demos start at the frame's edge. CarouselApi is centred with room around it and shows both. The floor is 100.0 for all six, so the score does not see it.
 - #1219 (fixed, minor) · 2026-12-26 · agent · from APP-BASICS · owner VERDICT-VEGA: TagsInputWithListbox is drawn wrong at 0bf3d002: the corners of its border on the left are missing in light and dark, and in dark a filled box as wide as the page shows behind the 300 px field. Seen with `docs --inspect tags-input -e "screenshot PATH"` and in both `docs --verdict` pictures. The animation on the site, made by older code, shows the whole border. | 2026-12-26 agent: the demo stood in reka's bare ListboxRoot with a styled command(), whose popover fill is as wide as the page and whose clip took a larger corner than the field's in 8697936b. The demo takes both off; gallery_tags_listbox_paints_and_clips_nothing_around_its_field
 - #105 (open, minor) · 2026-11-30 · orchestrator · from SLICE · owner VERDICT-VEGA: Run-once shadcn select (crates/shadcn/src/select.rs): the list is a held layer that sleeps while closed, so its popper enter/exit animation no longer plays on open/close (the old list mounted a fresh deferred with popper()). Needs a wake/sleep motion on a dormant node (Div::awake), not built at MVP. Also item-aligned re-placement after the up scroll button first appears relies on the next layout pass reading the positioning closure (Select::placed bump no longer re-renders). | 2026-12-01 owner: re-homed K8->RELEASE: D146: select popper animation is component polish, not K8 | 2026-12-01 owner: re-homed RELEASE->POST-RELEASE: triage: select popper motion polish; needs a Div::awake engine contract; field data ranks it (D115) | 2026-12-26 triage: re-homed POST-RELEASE->VERDICT-VEGA; kept open, needs a run or a closer read to confirm
