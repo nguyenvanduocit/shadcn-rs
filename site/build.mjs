@@ -5,11 +5,12 @@
 //   - the docs app's own data, `docs --export` (crates/shadcn/examples/docs/docs/export.rs): every page in the sidebar's
 //     order, its title, lead and notes, each demo's code as the app's Code tab cuts it, and the last verdicts;
 //   - each demo's interaction, an animated WebP motion.py cuts from its page's script (`docs --shots`);
-//   - each other demo's preview, the frame the verdict rendered (`<page>/<Demo>/ours.png` under target/shadcn-verdict/vega/all[-dark],
-//     from `crates/shadcn/verdict/run.sh` and `run.sh --dark`);
+//   - each other demo's preview, the still stills.py cuts from our own render of it (`docs --verdict <dir>`, and `--dark`);
+//     where there is none, the frame the verdict judged (`<page>/<Demo>/ours.png` under target/shadcn-verdict/vega/all[-dark]);
 //   - README.md, crates/shadcn/README.md and docs/adr/*.md, as Markdown.
 //
 //   uv run --with pillow python motion.py <shots> .cache/motion/<light|dark> <light|dark>   # first, for the motion
+//   uv run --with pillow python stills.py <dir> .cache/stills/<light|dark> <light|dark>     # and the stills
 //   bun build.mjs            # export, convert, render
 //   bun build.mjs --no-cargo # reuse .cache/docs.json
 //   bun build.mjs --require-demos # fail, leaving dist/ alone, when a demo has no score or picture: before a deploy
@@ -133,21 +134,28 @@ function pngSize(path) {
   return { width: b.readUInt32BE(16), height: b.readUInt32BE(20) };
 }
 
-/** Each demo's interaction where its page's script drives one: motion.py's animated WebP, light and dark. */
-const MOTION = Object.fromEntries(
-  ["light", "dark"].map((mode) => {
-    const manifest = join(cache, "motion", mode, "motion.json");
-    return [mode, existsSync(manifest) ? JSON.parse(readFileSync(manifest, "utf8")) : {}];
-  }),
-);
+/** The sizes at 1× a script wrote next to its WebPs in .cache/<kind>/<mode>/<kind file>, by page and demo. */
+const sizes = (kind, name) =>
+  Object.fromEntries(
+    ["light", "dark"].map((mode) => {
+      const manifest = join(cache, kind, mode, name);
+      return [mode, existsSync(manifest) ? JSON.parse(readFileSync(manifest, "utf8")) : {}];
+    }),
+  );
+/** Each demo's interaction where its page's script drives one: motion.py's animated WebP. */
+const MOTION = sizes("motion", "motion.json");
+/** Each demo as our renderer draws it at rest: stills.py's WebP. */
+const STILLS = sizes("stills", "stills.json");
 
-/** The picture of a demo in `mode`: the animation of what its script does when there is one, with its size, else
- *  `ours.png`, the still the verdict judged. Nothing when neither is there. */
+/** The picture of a demo in `mode`: the animation of what its script does, else its still, both with their `size`, else
+ *  `ours.png`, the frame the verdict judged. Nothing when none is there. */
 function picture(page, file, mode) {
   const demo = file.replace(/\.vue$/, "");
-  const motion = MOTION[mode][page]?.[file];
-  const animated = join(cache, "motion", mode, page, `${demo}.webp`);
-  if (motion && existsSync(animated)) return { src: animated, motion };
+  for (const [kind, manifest] of [["motion", MOTION], ["stills", STILLS]]) {
+    const size = manifest[mode][page]?.[file];
+    const src = join(cache, kind, mode, page, `${demo}.webp`);
+    if (size && existsSync(src)) return { src, size, motion: kind === "motion" };
+  }
   const src = join(VERDICT[mode], page, demo, "ours.png");
   return existsSync(src) ? { src } : undefined;
 }
@@ -159,19 +167,16 @@ function preview(page, file) {
   for (const mode of ["light", "dark"]) {
     const found = picture(page, file, mode);
     if (!found) continue;
-    const { src, motion } = found;
-    if (motion) {
-      const name = `${demo}.motion${mode === "dark" ? "-dark" : ""}.webp`;
-      const target = join(dist, "demos", page, name);
-      mkdirSync(dirname(target), { recursive: true });
+    const { src, size, motion } = found;
+    const name = `${demo}${motion ? ".motion" : ""}${mode === "dark" ? "-dark" : ""}.webp`;
+    const target = join(dist, "demos", page, name);
+    mkdirSync(dirname(target), { recursive: true });
+    if (size) {
       cpSync(src, target);
-      out[mode] = { src: `/demos/${page}/${name}`, width: motion.width, height: motion.height, motion: true };
+      out[mode] = { src: `/demos/${page}/${name}`, width: size.width, height: size.height };
       continue;
     }
-    const name = `${demo}${mode === "dark" ? "-dark" : ""}.webp`;
-    const target = join(dist, "demos", page, name);
     const cached = join(cache, "demos", page, name);
-    mkdirSync(dirname(target), { recursive: true });
     mkdirSync(dirname(cached), { recursive: true });
     if (!existsSync(cached) || statSync(cached).mtimeMs < statSync(src).mtimeMs) {
       execFileSync("cwebp", ["-quiet", "-q", "90", src, "-o", cached]);
@@ -207,11 +212,13 @@ if (gaps.length) {
   console.error(`${strict ? "error" : "warning"}: ${gaps.length} of ${expected.size} demos are not whole:
 ${gaps.slice(0, SHOWN).map((g) => `  ${g}`).join("\n")}${gaps.length > SHOWN ? `\n  and ${gaps.length - SHOWN} more` : ""}
 A demo without a score is not in ${exported}, so its page leaves it and its code out.
-Read: the animations in ${join(cache, "motion")}, and the verdict's results in
+Read: the animations in ${join(cache, "motion")}, the stills in ${join(cache, "stills")}, and the verdict's results in
   ${VERDICT.light}
   ${VERDICT.dark}
-They are elsewhere? Set CARGO_TARGET_DIR to the directory that holds shadcn-verdict/, for the export too.
-There are none? crates/shadcn/verdict/run.sh, and run.sh --dark, make them.
+The results are elsewhere? Set CARGO_TARGET_DIR to the directory that holds shadcn-verdict/, for the export too.
+No scores? crates/shadcn/verdict/run.sh, and run.sh --dark, make them. No pictures? For each mode, in site/:
+  cargo run --release -p shadcn --example docs -- --verdict <new directory> [--dark]
+  uv run --with pillow python stills.py <that directory> .cache/stills/<light|dark> <light|dark>
 To publish, in site/, with .cache/docs.json exported with that CARGO_TARGET_DIR:
   CARGO_TARGET_DIR=<directory> bun build.mjs --no-cargo --require-demos && wrangler deploy`);
   if (strict) process.exit(1);

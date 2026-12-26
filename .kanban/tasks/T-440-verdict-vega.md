@@ -7,6 +7,13 @@
 ## Criteria
 - [ ] The Vega demos below their target.
 
+```gherkin
+Scenario: Issue #1218
+  Given CarouselPlugin, CarouselSize, CarouselSpacing and CarouselOrientation drawn alone by docs --verdict
+  When their pictures are taken
+  Then each shows its previous and its next arrow whole
+```
+
 ## Notes
 
 - lane: normal
@@ -17,6 +24,7 @@
 
 ### Open issues
 
+- #1218 (open, minor) · 2026-12-26 · agent · from APP-BASICS · owner VERDICT-VEGA: `docs --verdict` pictures cut the carousel's arrows: CarouselPlugin, CarouselSize and CarouselSpacing lack the previous arrow and CarouselOrientation lacks both, so the site shows them so. Likely cause, not proved: the arrows sit 48 px outside the carousel (`gui::px(-48.0)`, crates/shadcn/src/carousel.rs:236-263), and these four demos fill the frame to its edge. CarouselApi and CarouselDemo have room around them and show both. The floor is 100.0 for all six, so the score does not see it.
 - #105 (open, minor) · 2026-11-30 · orchestrator · from SLICE · owner VERDICT-VEGA: Run-once shadcn select (crates/shadcn/src/select.rs): the list is a held layer that sleeps while closed, so its popper enter/exit animation no longer plays on open/close (the old list mounted a fresh deferred with popper()). Needs a wake/sleep motion on a dormant node (Div::awake), not built at MVP. Also item-aligned re-placement after the up scroll button first appears relies on the next layout pass reading the positioning closure (Select::placed bump no longer re-renders). | 2026-12-01 owner: re-homed K8->RELEASE: D146: select popper animation is component polish, not K8 | 2026-12-01 owner: re-homed RELEASE->POST-RELEASE: triage: select popper motion polish; needs a Div::awake engine contract; field data ranks it (D115) | 2026-12-26 triage: re-homed POST-RELEASE->VERDICT-VEGA; kept open, needs a run or a closer read to confirm
 - #174 (open, minor) · 2026-11-30 · orchestrator · from S9C · owner VERDICT-VEGA: FieldGroupDemo (96): vega cn-field-label group-data-[disabled=true]/field:opacity-50 (style-vega.css:604); crates/shadcn/src/field.rs has no field-level disabled state for the label to read. Needs a field disabled API (PORT-form). | 2026-12-26 triage: re-homed S9->VERDICT-VEGA; read in the code at a96aefa3, still there
 - #196 (open, minor) · 2026-11-30 · orchestrator · from S9D · owner VERDICT-VEGA: crates/shadcn/src/item.rs:211-218 item_group gap is always 16; vega :732 also has has-data-[size=sm]:gap-2.5 and has-data-[size=xs]:gap-2 (style-vega.css:732). Sm items sit 6 px further apart per gap. No judged demo shows it (review-batch4 F1). | 2026-12-26 triage: re-homed S9->VERDICT-VEGA; read in the code at a96aefa3, still there
