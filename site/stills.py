@@ -18,14 +18,13 @@ from PIL import Image, ImageChops
 
 SCALE = 2
 MARGIN = 8 * SCALE
-INK = 8
 
 
 def still(png: Path):
     """The picture cut to its ink and a margin; None when it paints nothing."""
     img = Image.open(png).convert("RGB")
-    r, g, b = ImageChops.difference(img, Image.new("RGB", img.size, img.getpixel((0, 0)))).split()
-    ink = ImageChops.lighter(ImageChops.lighter(r, g), b).point(lambda v: 255 if v > INK else 0).getbbox()
+    # Any difference is ink: a disabled button's fill is 5 levels off the page's.
+    ink = ImageChops.difference(img, Image.new("RGB", img.size, img.getpixel((0, 0)))).getbbox()
     if ink is None:
         return None
     x0, y0, x1, y1 = ink
