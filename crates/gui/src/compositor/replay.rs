@@ -3751,6 +3751,13 @@ fn a_commit_still_owed_as_the_log_ends_is_drawn_after_its_last_frame() {
 /// the 99th percentile, asserted under `GUI_TIMING_GATE=1` on a quiet
 /// machine, D379), and every faulty run's log replays to what it showed
 /// and heard.
+///
+/// About 26 minutes (estimated from 20 of its 398 plans): each plan plays
+/// the whole script in real time. Run it for a change to the compositor's
+/// threads, device recovery or fault handling. For any other change whose
+/// filter reaches it, leave it out and report that the fault matrix was
+/// not run:
+/// `cargo test -p gui --lib replay -- --skip a_fault_before_any_input`
 #[test]
 fn a_fault_before_any_input_loses_and_moves_no_wheel_and_replays() {
     let Some(clean) = run_faulted(&[], usize::MAX) else {
