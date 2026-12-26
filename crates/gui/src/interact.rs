@@ -3817,6 +3817,16 @@ impl InputState {
         frame.shown(i) && !self.layers.blocked(frame, i) && frame.behaviour(i).is_none_or(|b| Reach::Gesture.passes(b))
     }
 
+    /// Whether a gesture latched to node `i` goes on there: reached, and
+    /// still a container a user scrolls.
+    fn keeps_latch(&self, frame: &Frame, i: usize) -> bool {
+        self.reaches_scroll(frame, i)
+            && frame
+                .node(i)
+                .and_then(laid_scroll)
+                .is_some_and(|s| s.user_scroll() != (false, false))
+    }
+
     /// The scroll gesture `whose` latches: the wheel's, or a contact's pan's.
     fn latch_of(&mut self, whose: PointerId) -> Option<&mut crate::compositor::WheelGesture<Held>> {
         match whose {
@@ -3880,13 +3890,7 @@ impl InputState {
         // What it latched to takes it while input could still reach it
         // ([`Self::reaches_scroll`]): a modal opened over a list mid-gesture
         // ends its gesture there.
-        let latched = held.flatten().filter(|&i| {
-            self.reaches_scroll(frame, i)
-                && frame
-                    .node(i)
-                    .and_then(laid_scroll)
-                    .is_some_and(|s| s.user_scroll() != (false, false))
-        });
+        let latched = held.flatten().filter(|&i| self.keeps_latch(frame, i));
         if held.is_some()
             && latched.is_none()
             && let Some(l) = self.latch_of(whose)
@@ -4610,13 +4614,14 @@ impl InputState {
     fn handover(&self, frame: &Frame, id: PointerId, h: usize, way: (f32, f32)) -> Option<usize> {
         let p = self.pointers.iter().find(|p| p.id == id)?;
         let latched = p.latch.holds()?.1?.find(frame)?;
-        if !self.reaches_scroll(frame, latched) || self.scrolls_on(frame, latched, way) {
+        if !self.keeps_latch(frame, latched) || self.scrolls_on(frame, latched, way) {
             return None;
         }
+        // Only what a pan begun under the finger would drag may take it: a
+        // drag node inside what scrolls (a region that never swipes) keeps
+        // it there.
         let d = self.drag_over(frame, latched, p.kind, way)?;
-        // A drag node inside what scrolls (a region that never swipes) has
-        // its say: such a pan stays with what scrolls.
-        if self.drag_over(frame, h, p.kind, way).is_some_and(|own| own != d) {
+        if self.drag_over(frame, h, p.kind, way) != Some(d) {
             return None;
         }
         (takes_past(frame, d, way) && self.reaches_scroll(frame, d) && !self.captured(frame, d, id)).then_some(d)
@@ -9100,6 +9105,72 @@ mod tests {
         let modal = laid_out(&sheet_and_list(&log, true), &ui, &mut text);
         ui.touch(&modal, &mut text, &contact(1, TouchPhase::Moved, 50.0, 90.0));
         ui.touch(&modal, &mut text, &contact(1, TouchPhase::Moved, 50.0, 120.0));
+        assert!(log.borrow().is_empty(), "{:?}", log.borrow());
+    }
+
+    /// A sheet that takes a pull past its list's top, around a list
+    /// overflowing `overflow` with `inside` atop 400 of content.
+    fn sheet_around(
+        log: &Log,
+        overflow: crate::style::Overflow,
+        inside: Option<crate::element::Div>,
+    ) -> crate::element::Element {
+        let log = log.clone();
+        let list = crate::element::div()
+            .key(2)
+            .width(100.0)
+            .height(100.0)
+            .overflow_y(overflow)
+            .children(inside)
+            .child(crate::element::div().width(100.0).height(400.0).flex_shrink(0.0));
+        crate::element::div()
+            .width(400.0)
+            .height(200.0)
+            .on_drag(move |e| log.borrow_mut().push(format!("{:?}", e.phase)))
+            .takes_pan_past(crate::Side::Bottom)
+            .child(list)
+            .into_element()
+    }
+
+    #[test]
+    fn a_list_that_stops_scrolling_under_a_pan_is_not_at_its_top() {
+        use crate::style::Overflow;
+        let mut text = TextSystem::new();
+        crate::clock::script(std::time::Duration::from_secs(10));
+        let (log, mut ui) = (Log::default(), InputState::default());
+        let (laid, _) = scrolled_to(&mut ui, &mut text, &sheet_around(&log, Overflow::Scroll, None), 30.0);
+        ui.touch(&laid, &mut text, &contact(1, TouchPhase::Started, 50.0, 20.0));
+        ui.touch(&laid, &mut text, &contact(1, TouchPhase::Moved, 50.0, 40.0));
+        let held = laid_out(&sheet_around(&log, Overflow::Hidden, None), &ui, &mut text);
+        ui.touch(&held, &mut text, &contact(1, TouchPhase::Moved, 50.0, 90.0));
+        ui.touch(&held, &mut text, &contact(1, TouchPhase::Moved, 50.0, 120.0));
+        assert!(log.borrow().is_empty(), "{:?}", log.borrow());
+    }
+
+    #[test]
+    fn a_region_that_never_drags_keeps_a_pan_begun_on_what_it_holds() {
+        let mut text = TextSystem::new();
+        crate::clock::script(std::time::Duration::from_secs(10));
+        let (log, mut ui) = (Log::default(), InputState::default());
+        // A card dragged once held, inside a region that never drags.
+        let region = crate::element::div()
+            .width(100.0)
+            .height(80.0)
+            .flex_shrink(0.0)
+            .on_drag(|_| {})
+            .child(
+                crate::element::div()
+                    .width(100.0)
+                    .height(80.0)
+                    .on_drag(|_| {})
+                    .drag_after_long_press(),
+            );
+        let page = sheet_around(&log, crate::style::Overflow::Scroll, Some(region));
+        let (laid, _) = scrolled_to(&mut ui, &mut text, &page, 30.0);
+        ui.touch(&laid, &mut text, &contact(1, TouchPhase::Started, 50.0, 20.0));
+        ui.touch(&laid, &mut text, &contact(1, TouchPhase::Moved, 50.0, 60.0));
+        ui.touch(&laid, &mut text, &contact(1, TouchPhase::Moved, 50.0, 90.0));
+        ui.touch(&laid, &mut text, &contact(1, TouchPhase::Moved, 50.0, 120.0));
         assert!(log.borrow().is_empty(), "{:?}", log.borrow());
     }
 
