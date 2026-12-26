@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use gui::observe::InputObserver;
 use gui::prelude::*;
 use gui::window::Input;
-use gui_telemetry::{Config, State, Telemetry};
+use gui_telemetry::{Config, Delivery, State, Telemetry};
 use serde_json::Value;
 
 #[path = "support/intake.rs"]
@@ -455,4 +455,35 @@ fn stop_wakes_a_feed_even_when_inputs_fill_the_queue() {
         Ok(()),
         "stop while the input queue is full and the feed stays open"
     );
+}
+
+/// cove T-158: sends failed for hours and nothing said so. The app is told of each that fails, with the reason, and
+/// once when they work again.
+#[test]
+fn the_app_is_told_when_sends_fail_and_when_they_work_again() {
+    let dir = folder("told");
+    let (url, got) = intake(&[403, 403]);
+    let (tx, told) = mpsc::channel();
+    let telemetry = Telemetry::start(
+        config(&url, &dir, "told")
+            .interval(Duration::from_millis(100))
+            .on_delivery(move |change| drop(tx.send(change))),
+    );
+    let events = telemetry.events();
+    let begun = Instant::now();
+    while got.lock().unwrap().is_empty() {
+        assert!(begun.elapsed() < Duration::from_secs(20), "nothing arrived");
+        events.event("tick", &[]);
+        thread::sleep(Duration::from_millis(50));
+    }
+    let wait = Duration::from_secs(5);
+    for _ in 0..2 {
+        assert_eq!(
+            told.recv_timeout(wait).unwrap(),
+            Delivery::Failing("http status: 403".to_owned())
+        );
+    }
+    assert!(matches!(told.recv_timeout(wait).unwrap(), Delivery::Resumed(_)));
+    drop(telemetry);
+    assert!(told.try_recv().is_err(), "told again with nothing changed");
 }

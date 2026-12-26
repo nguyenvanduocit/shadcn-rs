@@ -32,6 +32,7 @@
 //! Nothing here panics. What is not sent stays in the spool (`<directory>/spool`, at most 50 MB) for the next send or
 //! the next run, and every drop is counted and sent.
 
+mod dial;
 mod encode;
 mod incidents;
 #[cfg(test)]
@@ -94,6 +95,27 @@ pub struct Config {
     rum_token: Option<String>,
     endpoint: String,
     interval: Duration,
+    on_delivery: Option<DeliveryObserver>,
+}
+
+/// Whether what is sent arrives ([`Config::on_delivery`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Delivery {
+    /// A send failed: why, without the token. What it held stays in the spool to be sent again, unless the intake
+    /// refused it for good (400, 413).
+    Failing(String),
+    /// A send worked again, this long after they began to fail.
+    Resumed(Duration),
+}
+
+#[derive(Clone)]
+struct DeliveryObserver(Arc<dyn Fn(Delivery) + Send + Sync>);
+
+impl std::fmt::Debug for DeliveryObserver {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("DeliveryObserver")
+    }
 }
 
 /// The same variables given when the app was built, so a released app carries its owner's tokens without them in
@@ -141,6 +163,7 @@ impl Config {
             rum_token: variable(RUM_TOKEN_VARIABLE),
             endpoint: DATADOG_ENDPOINT.to_owned(),
             interval: INTERVAL,
+            on_delivery: None,
         }
     }
 
@@ -210,6 +233,15 @@ impl Config {
     #[must_use]
     pub fn interval(mut self, interval: Duration) -> Self {
         self.interval = interval.max(Duration::from_millis(10));
+        self
+    }
+
+    /// Tell `observer` of each send that fails, and of the first that works after, so the app can log it: nothing
+    /// else says that telemetry is on and does not arrive. The first may come before the app's log is open. Called on
+    /// the thread that sends.
+    #[must_use]
+    pub fn on_delivery(mut self, observer: impl Fn(Delivery) + Send + Sync + 'static) -> Self {
+        self.on_delivery = Some(DeliveryObserver(Arc::new(observer)));
         self
     }
 }

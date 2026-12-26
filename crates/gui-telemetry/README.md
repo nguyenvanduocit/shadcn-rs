@@ -166,6 +166,10 @@ only individual permanent refusals. Frame collection continues during a slow POS
 
 A compositor scroll action uses the first scroller it moves, or its latched scroller when the gesture stays at an edge. Its captured profile site resolves through the window's names delta even after unmount (D323). A live element path can also name the target. `dropped.scroll_targets` counts gestures with an unknown site and an empty path.
 
+The intake's addresses are raced (RFC 8305, `src/dial.rs`), so a network whose IPv6 goes nowhere costs 250 ms and not
+the request's time. A request may take 60 s. `Config::on_delivery` tells the app of each send that fails, with the
+reason, and of the first that works after; without it a failure shows only as a growing spool.
+
 ## Recording input
 
 On by default whenever a RUM application is set; `Config::record_input(false)` turns it off. It sends, **unmasked**,

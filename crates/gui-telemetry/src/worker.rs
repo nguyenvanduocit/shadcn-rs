@@ -22,6 +22,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
 use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value};
+use ureq::unversioned::transport::DefaultConnector;
 
 use crate::encode::{self, hard_stop};
 use crate::incidents::Incidents;
@@ -30,9 +31,11 @@ use crate::spool::{Claim, Kind, Spool};
 use crate::volume::{BATCH_BYTES, BATCH_LOGS};
 use crate::wall::{Sample, Wall};
 use crate::window::{Closed, Collector, Def, SharedLedger, Windows};
-use crate::{Config, epoch_millis};
+use crate::{Config, Delivery, epoch_millis};
 
-const SEND_TIMEOUT: Duration = Duration::from_secs(5);
+/// The most one request may take, its answer included. Generous, as a request cut off is sent again from its start: a
+/// batch the link cannot carry within it never arrives. It holds up only the next send, never the owner or a stop.
+const SEND_TIMEOUT: Duration = Duration::from_secs(60);
 /// The wire version the session log names (ADR-0051's shapes; 1 was the summed `frames` log; 4, a sites row is
 /// `[id, parent, name, kind, code, at]`, D392).
 const WIRE_VERSION: u64 = 4;
@@ -418,6 +421,7 @@ impl Transport {
         let (requests, posts) = std::sync::mpsc::channel::<Post>();
         let (answers, received) = std::sync::mpsc::channel();
         let endpoint = config.endpoint.clone();
+        let on_delivery = config.on_delivery.clone();
         let logs_token = config.token.clone();
         let rum_token = config.rum_token.clone().unwrap_or_else(|| logs_token.clone());
         // Dropping the owner disconnects both channels. A POST still underway can finish
@@ -425,10 +429,13 @@ impl Transport {
         std::thread::Builder::new()
             .name("telemetry POST".into())
             .spawn(move || {
-                let agent = ureq::Agent::config_builder()
-                    .timeout_global(Some(SEND_TIMEOUT))
-                    .build()
-                    .into();
+                let config = ureq::Agent::config_builder().timeout_global(Some(SEND_TIMEOUT)).build();
+                let agent = ureq::Agent::with_parts(
+                    config,
+                    DefaultConnector::default(),
+                    crate::dial::FirstToAnswer::default(),
+                );
+                let mut failing: Option<Instant> = None;
                 for Post {
                     id,
                     groups,
@@ -468,7 +475,21 @@ impl Transport {
                         }
                     };
                     let token = if request.path == "rum" { &rum_token } else { &logs_token };
-                    let outcome = post(&agent, &endpoint, token, request);
+                    let (outcome, why) = post(&agent, &endpoint, token, request);
+                    let change = match (outcome, failing) {
+                        (Outcome::Sent, Some(since)) => {
+                            failing = None;
+                            Some(Delivery::Resumed(since.elapsed()))
+                        }
+                        (Outcome::Sent, None) => None,
+                        _ => {
+                            failing.get_or_insert_with(Instant::now);
+                            Some(Delivery::Failing(why))
+                        }
+                    };
+                    if let (Some(change), Some(observer)) = (change, &on_delivery) {
+                        (observer.0)(change);
+                    }
                     if answers.send(Answer { id, outcome }).is_err() {
                         break;
                     }
@@ -1467,8 +1488,8 @@ impl Worker {
     }
 }
 
-/// What the intake made of `request`.
-fn post(agent: &ureq::Agent, endpoint: &str, token: &str, request: Request) -> Outcome {
+/// What the intake made of `request`, and why when it did not take it.
+fn post(agent: &ureq::Agent, endpoint: &str, token: &str, request: Request) -> (Outcome, String) {
     // Logs keep their own source, which their search filters on.
     let source = if request.path == "logs" { "gui" } else { SOURCE };
     let mut builder = agent
@@ -1484,11 +1505,17 @@ fn post(agent: &ureq::Agent, endpoint: &str, token: &str, request: Request) -> O
     }
     match builder.send(&request.body[..]) {
         // X3: only a 2xx takes a log; a 304 or any other answer leaves it for the next send.
-        Ok(response) if response.status().is_success() => Outcome::Sent,
-        Ok(_) => Outcome::Retry,
-        Err(ureq::Error::StatusCode(400 | 413)) => Outcome::Rejected,
-        Err(ureq::Error::StatusCode(_)) => Outcome::Retry,
-        Err(_) => Outcome::Unanswered,
+        Ok(response) if response.status().is_success() => (Outcome::Sent, String::new()),
+        Ok(response) => (Outcome::Retry, format!("http status: {}", response.status().as_u16())),
+        Err(error) => {
+            let outcome = match error {
+                ureq::Error::StatusCode(400 | 413) => Outcome::Rejected,
+                ureq::Error::StatusCode(_) => Outcome::Retry,
+                _ => Outcome::Unanswered,
+            };
+            // An error may quote the URL, which carries the token.
+            (outcome, error.to_string().replace(token, "<token>"))
+        }
     }
 }
 
