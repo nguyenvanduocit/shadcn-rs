@@ -356,7 +356,13 @@ pub fn settings() -> Element {
             switch()
                 .checked(move || handle.scheme() == theme::Scheme::Dark)
                 .on_change(move |on| {
-                    handle.update(|t| t.scheme = if on { theme::Scheme::Dark } else { theme::Scheme::Light })
+                    handle.update(|t| {
+                        t.mode = if on {
+                            theme::ThemeMode::Dark
+                        } else {
+                            theme::ThemeMode::Light
+                        }
+                    })
                 })
                 .class(|d| d.named("dark-switch")),
         )

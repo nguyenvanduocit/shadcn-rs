@@ -39,7 +39,7 @@ use winit::event::{DeviceId, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{NativeKeyCode, PhysicalKey};
 use winit::raw_window_handle::HasWindowHandle;
-use winit::window::{CursorIcon, Theme, Window, WindowAttributes, WindowId};
+use winit::window::{CursorIcon, Window, WindowAttributes, WindowId};
 
 use crate::clock;
 use crate::compositor::input_log::{self, Recorder, Routed, Router, Told as Said};
@@ -2517,6 +2517,20 @@ fn safe_area(window: &Window) -> Option<[u32; 4]> {
     }
 }
 
+/// Whether the system shows `window` in dark mode: winit's theme, which it
+/// does not know on iOS, where UIKit is asked.
+fn dark_mode(window: &Window) -> bool {
+    #[cfg(target_os = "ios")]
+    {
+        let _ = window;
+        gui_display::dark_mode()
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        window.theme() == Some(winit::window::Theme::Dark)
+    }
+}
+
 /// Open `url` with the system's handler, on the platform thread; `done`
 /// gets how it went ([`crate::open`]).
 fn open_url(url: &str, done: impl FnOnce(crate::open::Opened) + 'static) {
@@ -3017,7 +3031,7 @@ impl Platform {
             maximized: w.is_maximized(),
             fullscreen: w.fullscreen().is_some(),
             active: self.focused && self.app_active,
-            dark: w.theme() == Some(Theme::Dark),
+            dark: dark_mode(w),
             resizable: w.is_resizable(),
             window_buttons: self.window_buttons(w),
             safe_area: safe_area(w),
@@ -3324,7 +3338,11 @@ impl ApplicationHandler<UserEvent> for Platform {
     }
 
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        let Some(start) = self.start.take() else { return };
+        let Some(start) = self.start.take() else {
+            // iOS resumes the app each time it becomes active, and tells
+            // winit of no theme change: one made meanwhile is read here.
+            return self.follow_chrome();
+        };
         // Hidden until the accessibility adapter is attached, which it must
         // be before the window first shows.
         let attrs = WindowAttributes::default()

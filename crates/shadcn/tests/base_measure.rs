@@ -169,7 +169,7 @@ fn switch() -> Result<(u64, u64, u64), gui::ScenarioError> {
     s.settle()?;
     assert_badge_color(&s, theme);
     let before = gui::component::stats();
-    s.act("dark scheme", || theme.update(|t| t.scheme = Scheme::Dark));
+    s.act("dark scheme", || theme.update(|t| t.mode = Scheme::Dark.into()));
     let frame = s.frame("dark scheme")?;
     let after = gui::component::stats();
     assert!(frame.setups.is_empty());
@@ -201,7 +201,7 @@ fn a_nested_override_builds_the_badge_and_progress_under_its_providers() {
     let mut s = Scenario::measuring(
         move || {
             shadcn::with_theme(
-                move |theme| theme.scheme = if dark.get() { Scheme::Dark } else { Scheme::Light },
+                move |theme| theme.mode = if dark.get() { Scheme::Dark } else { Scheme::Light }.into(),
                 move || {
                     shadcn::with_design(
                         move |design| design.parts.progress.height = if dark.get() { 13.0 } else { 7.0 },

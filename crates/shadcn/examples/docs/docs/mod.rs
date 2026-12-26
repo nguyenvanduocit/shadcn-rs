@@ -395,7 +395,7 @@ impl Docs {
         let toggle = button(ButtonVariant::Ghost, ButtonSize::Icon)
             .named("theme-toggle")
             .size(32.0)
-            .on_click(move |_| themes.update(|t| t.scheme = t.scheme.toggled()))
+            .on_click(move |_| themes.update(|t| t.mode = t.mode.toggled()))
             .child(gui::component::dynamic_view(
                 move || t.colors().dark,
                 |dark| icon(if *dark { Icon::Sun } else { Icon::Moon }),
@@ -992,7 +992,7 @@ mod gallery_tests {
                 .and_then(|n| n.look.border_color)
         };
         let before = border(&scene);
-        scene.act("toggle theme", || themes.update(|t| t.scheme = t.scheme.toggled()));
+        scene.act("toggle theme", || themes.update(|t| t.mode = t.mode.toggled()));
         scene.settle()?;
         assert_ne!(border(&scene), before);
         assert_eq!(border(&scene), Some(themes.colors().border));

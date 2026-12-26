@@ -355,7 +355,7 @@ mod tests {
         for scheme in [Scheme::Light, Scheme::Dark] {
             scene.act("set design and scheme", || {
                 crate::use_design().set(crate::design::NOVA);
-                theme.update(|t| t.scheme = scheme);
+                theme.update(|t| t.mode = scheme.into());
             });
             scene.settle().expect("settle fallbacks");
             for (label, expected) in [("SM", 12.0), ("DF", 14.0)] {

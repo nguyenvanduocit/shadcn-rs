@@ -367,7 +367,7 @@ fn a_focused_form_repaints_the_same_editor_when_the_scheme_changes() -> Result<(
     };
     let (id, before) = editor(&s);
     let focus = s.read(gui::focus::focused);
-    s.act("switch scheme", || theme.update(|t| t.scheme = t.scheme.toggled()));
+    s.act("switch scheme", || theme.update(|t| t.mode = t.mode.toggled()));
     s.settle()?;
     let (after_id, after) = editor(&s);
     assert_eq!(id, after_id);

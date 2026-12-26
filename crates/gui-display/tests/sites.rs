@@ -22,8 +22,8 @@ const SITES: [(&str, &str, usize, usize); 19] = [
     ("loupe.rs", include_str!("../src/loupe.rs"), 0, 0),
     // Sites 29–33: the notification a keyboard block is handed, UIKit's keyboard notification name and frame key,
     // and the observer's registration and removal. (Site 34 is retired: `NSValue::get_rect` unboxes the frame
-    // safely, checking the boxed type.)
-    ("ios.rs", include_str!("../src/ios.rs"), 5, 0),
+    // safely, checking the boxed type.) Site 56: a trait collection's light or dark.
+    ("ios.rs", include_str!("../src/ios.rs"), 6, 0),
     // Site 35: AppKit's PNG encoder for a TIFF-only clipboard image, called with an empty property dictionary.
     ("pasteboard.rs", include_str!("../src/pasteboard.rs"), 1, 0),
     // Site 36: iOS's URL opening, called with an empty options dictionary and no completion handler.
@@ -348,6 +348,9 @@ const MACOS_CALLS: &[(&str, (u32, u32))] = &[
     ("itemArray", (10, 0)),
     ("keyEquivalent", (10, 0)),
     ("performActionForItemAtIndex", (10, 0)),
+    // The live dark mode check shows this process light or dark (NSAppearance, NSApplication).
+    ("appearanceNamed", (10, 9)),
+    ("setAppearance", (10, 14)),
 ];
 
 /// What `macos.rs` must not call at all, and why.

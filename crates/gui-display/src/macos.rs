@@ -1756,6 +1756,25 @@ pub fn title_bar_double_click(window: u64) {
     });
 }
 
+/// Show this process light or dark as if the system were, or as the system
+/// is again (`None`): `NSApp.appearance`, which reaches no other app. From
+/// any thread; done on the main one.
+#[cfg(feature = "testing")]
+pub fn show_dark(dark: Option<bool>) {
+    on_main_queue(move || {
+        let Some(mtm) = MainThreadMarker::new() else { return };
+        let appearance = dark.and_then(|dark| {
+            let name = if dark {
+                "NSAppearanceNameDarkAqua"
+            } else {
+                "NSAppearanceNameAqua"
+            };
+            objc2_app_kit::NSAppearance::appearanceNamed(&objc2_foundation::NSString::from_str(name))
+        });
+        NSApplication::sharedApplication(mtm).setAppearance(appearance.as_deref());
+    });
+}
+
 /// Run `run` on the main thread after the current call stack returns, from
 /// the main operation queue.
 #[expect(

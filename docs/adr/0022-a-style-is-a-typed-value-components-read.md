@@ -189,8 +189,10 @@ out of components (see Verification).
     A position among siblings is a `Place`, since `gui::Position` is CSS `position`.
 - **Writing a property allocates nothing.**
 
-**A theme is tokens.** `Theme { scheme, colors: Palettes, radius, fonts, type_scale, shadows, menu, icons }`, built
+**A theme is tokens.** `Theme { mode, colors: Palettes, radius, fonts, type_scale, shadows, menu, icons }`, built
 with `Theme::new(BaseColor).accent(Accent)` (7 base colours × 17 accents).
+- `mode` is `Light`, `Dark` or `System`. The scheme components read is computed from it, and only `System` reads
+  `gui::environment::dark_mode` (D537).
 - Named steps are tokens: colour roles, radius steps sm to 4xl, type steps, shadow steps, fonts. Counts are not
   tokens.
 - `menu.accent: Bold` is a palette transform.
@@ -294,7 +296,7 @@ primitives::pressable(i, on_click, disabled)
   - A mixed group is split only under "Revisit when" (group signals in profiles).
 - **No component renders** on hover, focus, a theme switch or a style switch. Opening mounts an overlay's content
   once.
-  - Light ↔ dark writes `scheme`; only the bindings that resolve a `Tone` (`t.ink`) rerun.
+  - Light ↔ dark writes `mode`, or the system's dark mode under `System`; only the bindings that resolve a `Tone` (`t.ink`) rerun.
   - A radius edit reruns only shape bindings.
 - **A choice that changes the tree** would be read in render, and would re-render only its component. None of the
   eight styles has one.

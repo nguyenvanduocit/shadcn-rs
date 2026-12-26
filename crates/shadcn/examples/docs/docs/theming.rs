@@ -166,8 +166,9 @@ pub fn parts(doc: &str) -> Vec<Part> {
              `.background(t.primary.opacity(0.9))`, `dark:` is `.when(t.dark, …)`.",
         ))
         .child(paragraph(
-            "The theme is installed with `install(theme, VEGA)`; writing its scheme (`use_theme().update(|t| t.scheme = \
-             Scheme::Dark)`) re-renders every component that read it, which is what the sun and moon in the header do.",
+            "The theme is installed with `install(theme, VEGA)`; writing its mode (`use_theme().update(|t| t.mode = \
+             ThemeMode::Dark)`) reaches every component that read it, which is what the sun and moon in the header \
+             do. `ThemeMode::System` follows the system's light and dark.",
         ));
     // The table container sizes the columns; the token column is fixed
     // (`width` on its cells), the swatches share the rest.

@@ -157,7 +157,7 @@ fn scene_in(design: Design, page: fn() -> Element, scheme: Scheme) -> Scenario {
             let design = design.clone();
             gui::component::once::component(move || {
                 shadcn::install(shadcn::Theme::default(), design.clone());
-                shadcn::use_theme().update(|t| t.scheme = scheme);
+                shadcn::use_theme().update(|t| t.mode = scheme.into());
                 div()
                     .size(pct(100.0))
                     .padding(40.0)

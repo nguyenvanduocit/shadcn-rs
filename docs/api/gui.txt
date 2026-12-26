@@ -14216,10 +14216,12 @@ pub fn gui::engine::forking() -> bool
 pub fn gui::engine::shared_init<R>(&'static str, impl core::ops::function::FnOnce() -> R) -> R
 pub fn gui::engine::shutdown()
 pub fn gui::engine::unique_id(&'static gui::engine::IdKind) -> u64
+pub fn gui::environment::dark_mode() -> bool
 pub fn gui::environment::files_hovering() -> bool
 pub fn gui::environment::keyboard_inset() -> f32
 pub fn gui::environment::reduced_motion() -> bool
 pub fn gui::environment::safe_area() -> core::option::Option<gui::style::Edges<f32>>
+pub fn gui::environment::set_dark_mode(bool)
 pub fn gui::environment::set_reduced_motion(bool)
 pub fn gui::environment::set_window_size((f32, f32))
 pub fn gui::environment::set_window_visible(bool)

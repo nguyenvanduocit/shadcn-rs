@@ -40,7 +40,7 @@ fn a_scheme_switch_and_submenu_keep_the_parent_rows_mounted() -> Result<(), gui:
     };
     let (panel, trigger, light) = parent(&s);
     let before = gui::component::stats();
-    s.act("switch scheme", || theme.update(|t| t.scheme = t.scheme.toggled()));
+    s.act("switch scheme", || theme.update(|t| t.mode = t.mode.toggled()));
     s.settle()?;
     let (next_panel, next_trigger, dark) = parent(&s);
     assert_ne!(light, dark);

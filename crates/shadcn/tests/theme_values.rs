@@ -20,7 +20,7 @@ fn close(a: f32, b: f32) -> bool {
 #[test]
 fn neutral_is_upstreams_and_paints_as_before() {
     let t = Theme::default();
-    assert_eq!(t.scheme, Scheme::Light);
+    assert_eq!(t.mode, shadcn::ThemeMode::Light);
     let (light, dark) = (t.colors.light, t.colors.dark);
     assert_eq!(light.background, ok(1.0, 0.0, 0.0));
     assert_eq!(light.foreground, ok(0.145, 0.0, 0.0));

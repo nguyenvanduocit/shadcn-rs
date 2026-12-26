@@ -43,6 +43,14 @@ pub fn app_active() -> Option<bool> {
     }
 }
 
+/// Whether iOS shows the app in dark mode (its scene's
+/// `userInterfaceStyle`). `false` off the main thread.
+#[cfg(target_os = "ios")]
+#[must_use]
+pub fn dark_mode() -> bool {
+    crate::ios::dark_mode()
+}
+
 /// How soon a press follows the last to be a double click, as the user set
 /// it for the system (macOS: `NSEvent.doubleClickInterval`). `None` where it
 /// is not read.

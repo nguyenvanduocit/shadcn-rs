@@ -30,6 +30,47 @@ impl Scheme {
     }
 }
 
+/// How a theme is light or dark: as the app chose, or as the system is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum ThemeMode {
+    /// Light, whatever the system is.
+    #[default]
+    Light,
+    /// Dark, whatever the system is.
+    Dark,
+    /// As the system is, and following it when it changes ([`gui::environment::dark_mode`]).
+    System,
+}
+
+impl ThemeMode {
+    /// The scheme this mode is in now. Only [`Self::System`] reads the system (tracked).
+    #[must_use]
+    pub fn scheme(self) -> Scheme {
+        match self {
+            Self::Light => Scheme::Light,
+            Self::Dark => Scheme::Dark,
+            Self::System if gui::environment::dark_mode() => Scheme::Dark,
+            Self::System => Scheme::Light,
+        }
+    }
+
+    /// The scheme this mode is not in now, chosen: what a light/dark button writes. Reads the system untracked, so
+    /// an effect that chooses is not run again when the system changes.
+    #[must_use]
+    pub fn toggled(self) -> Self {
+        gui::untracked(|| self.scheme()).toggled().into()
+    }
+}
+
+impl From<Scheme> for ThemeMode {
+    fn from(scheme: Scheme) -> Self {
+        match scheme {
+            Scheme::Light => Self::Light,
+            Scheme::Dark => Self::Dark,
+        }
+    }
+}
+
 /// The radius options of shadcn's theme picker (shadcn-vue `registry/config.ts:63-69`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 #[non_exhaustive]
@@ -683,7 +724,7 @@ pub struct Menu {
     /// Controls whether accent surfaces use the theme’s primary colours.
     pub accent: MenuAccent,
     /// Menu content shows the dark scheme to its subtree in both app schemes, as upstream's `.dark` on
-    /// `cn-menu-target` does: it provides `with_theme(|t| t.scheme = Scheme::Dark, …)`.
+    /// `cn-menu-target` does: it provides `with_theme(|t| t.mode = ThemeMode::Dark, …)`.
     pub inverted: bool,
     /// Menu content paints a translucent popover over a blurred backdrop, and its items a translucent highlight
     /// (`.cn-menu-translucent`, the same in all eight styles, so written once in the menu components).

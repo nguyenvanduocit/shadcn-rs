@@ -25,7 +25,7 @@ pub use palette::{Accent, BaseColor, ColorRole, Palette, Palettes};
 
 pub use scale::{
     Font, Fonts, Heading, LeadingScale, Menu, MenuAccent, REM, Radius, RadiusStep, Scheme, ShadowScale, ShadowStep,
-    TextStep, TrackingScale, TypeScale, TypeStep,
+    TextStep, ThemeMode, TrackingScale, TypeScale, TypeStep,
 };
 pub use spec::{SpecError, ThemeSpec};
 pub use weights::FontWeights;
@@ -34,8 +34,8 @@ pub use weights::FontWeights;
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Theme {
-    /// Selects the palette used to resolve semantic colour tokens.
-    pub scheme: Scheme,
+    /// Light, dark or as the system is: which palette semantic colour tokens resolve in.
+    pub mode: ThemeMode,
     /// The light and dark palettes, as the base colour and accent write them; [`Menu::accent`] applies when read.
     pub colors: Palettes,
     /// `--radius` in logical pixels; the steps are fractions and multiples of it ([`RadiusStep`]).
@@ -69,7 +69,7 @@ impl Theme {
     #[must_use]
     pub fn new(base: BaseColor) -> Self {
         Self {
-            scheme: Scheme::Light,
+            mode: ThemeMode::Light,
             colors: base.palettes(),
             radius: Radius::Default.px(),
             fonts: Fonts::default(),
@@ -88,11 +88,17 @@ impl Theme {
         self
     }
 
-    /// In `scheme`.
+    /// In `mode`: `Theme::default().mode(ThemeMode::System)` follows the system's light and dark.
     #[must_use]
-    pub fn scheme(mut self, scheme: Scheme) -> Self {
-        self.scheme = scheme;
+    pub fn mode(mut self, mode: ThemeMode) -> Self {
+        self.mode = mode;
         self
+    }
+
+    /// In `scheme`, whatever the system is in.
+    #[must_use]
+    pub fn scheme(self, scheme: Scheme) -> Self {
+        self.mode(scheme.into())
     }
 
     /// With the radius option `radius`.
@@ -147,7 +153,7 @@ impl Theme {
     /// The palette of the theme's scheme, as read.
     #[must_use]
     pub fn palette(&self) -> Palette {
-        *self.palettes().get(self.scheme)
+        *self.palettes().get(self.mode.scheme())
     }
 }
 

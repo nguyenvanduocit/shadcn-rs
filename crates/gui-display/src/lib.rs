@@ -52,6 +52,8 @@ mod uitext;
 #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
 mod x11;
 
+#[cfg(target_os = "ios")]
+pub use app::dark_mode;
 pub use app::{
     AppActivity, Reopen, app_active, discard_marked_text, double_click_time, on_reopen, selection_haptic,
     watch_activity,
@@ -74,7 +76,7 @@ pub use macos::{
 };
 #[cfg(all(target_os = "macos", feature = "testing"))]
 pub use macos::{
-    LayerGeometry, ResizePointer, ResizeWindow, layer_geometry, poll_mouse_resize_check, set_frame,
+    LayerGeometry, ResizePointer, ResizeWindow, layer_geometry, poll_mouse_resize_check, set_frame, show_dark,
     use_mouse_resize_check,
 };
 #[cfg(target_os = "macos")]

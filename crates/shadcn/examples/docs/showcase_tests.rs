@@ -843,10 +843,10 @@ fn carousel_controls_flank_the_visible_card_in_both_schemes() {
     for dark in [false, true] {
         s.act("scheme", move || {
             shadcn::use_theme().update(|t| {
-                t.scheme = if dark {
-                    shadcn::Scheme::Dark
+                t.mode = if dark {
+                    shadcn::ThemeMode::Dark
                 } else {
-                    shadcn::Scheme::Light
+                    shadcn::ThemeMode::Light
                 }
             })
         });

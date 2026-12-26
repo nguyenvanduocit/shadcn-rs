@@ -233,7 +233,7 @@ mod tests {
         for (preset, dark) in [(LUMA, 10.0), (VEGA, 8.0)] {
             scene.act(preset.name, || crate::use_design().set(preset));
             for (scheme, diameter) in [(Scheme::Light, 8.0), (Scheme::Dark, dark), (Scheme::Light, 8.0)] {
-                scene.act("radio scheme", || crate::use_theme().update(|t| t.scheme = scheme));
+                scene.act("radio scheme", || crate::use_theme().update(|t| t.mode = scheme.into()));
                 scene.settle()?;
                 let dot = scene
                     .last()
@@ -279,7 +279,7 @@ mod tests {
             let name = preset.name;
             scene.act(name, || design.set(preset));
             for (scheme, opacity) in [Scheme::Light, Scheme::Dark].into_iter().zip(fill) {
-                scene.act("radio scheme", || theme.update(|value| value.scheme = scheme));
+                scene.act("radio scheme", || theme.update(|value| value.mode = scheme.into()));
                 scene.settle()?;
                 let input = theme.colors().input;
                 let expected_fill = if opacity == 0.0 {

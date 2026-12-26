@@ -346,7 +346,7 @@ fn a_static_row_keeps_its_identity_and_repaints_when_the_scheme_changes() -> Res
                 div()
                     .child(
                         div()
-                            .on_click(move |_| theme.update(|t| t.scheme = t.scheme.toggled()))
+                            .on_click(move |_| theme.update(|t| t.mode = t.mode.toggled()))
                             .child("Switch scheme"),
                     )
                     .child(shadcn::table().child(rows))

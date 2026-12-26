@@ -27,7 +27,7 @@ fn an_open_tooltip_tracks_the_scheme_in_place() -> Result<(), ScenarioError> {
         (n.id, n.look.background)
     };
     let (id, before) = surface(&s);
-    s.act("toggle scheme", || theme.update(|t| t.scheme = t.scheme.toggled()));
+    s.act("toggle scheme", || theme.update(|t| t.mode = t.mode.toggled()));
     s.settle()?;
     let (after_id, after) = surface(&s);
     assert_eq!(after_id, id);

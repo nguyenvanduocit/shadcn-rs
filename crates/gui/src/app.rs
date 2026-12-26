@@ -635,11 +635,12 @@ impl Pipeline {
     }
 
     /// What the platform told of this window's decorations, in the turn `t`,
-    /// live and replayed alike: its activity, its buttons, and what the
-    /// system and the on-screen keyboard cover of it.
+    /// live and replayed alike: its activity, the system's dark mode, its
+    /// buttons, and what the system and the on-screen keyboard cover of it.
     fn put_chrome(&mut self, t: &crate::engine::Turn, chrome: &Chrome) {
         use crate::convert::u32_to_f32 as f;
         self.window_active_in(t, chrome.active);
+        crate::environment::put_dark_mode(t, chrome.dark);
         let buttons = chrome.window_buttons.map(|[x, y, width, height]| crate::Bounds {
             x: f(x),
             y: f(y),

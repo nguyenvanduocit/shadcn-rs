@@ -308,7 +308,7 @@ mod tests {
             for scheme in [crate::Scheme::Light, crate::Scheme::Dark] {
                 scene.act("distinct accent", || {
                     theme.update(|t| {
-                        t.scheme = scheme;
+                        t.mode = scheme.into();
                         t.colors.light.accent = t.colors.light.destructive;
                         t.colors.dark.accent = t.colors.dark.destructive;
                     })

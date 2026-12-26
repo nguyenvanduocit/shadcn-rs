@@ -72,7 +72,7 @@ mod surface_tests {
         ] {
             scene.act(preset.name, || use_design().set(preset));
             for scheme in [Scheme::Light, Scheme::Dark] {
-                scene.act("scheme", || use_theme().update(|t| t.scheme = scheme));
+                scene.act("scheme", || use_theme().update(|t| t.mode = scheme.into()));
                 scene.settle()?;
                 let t = use_theme();
                 let dark = scheme == Scheme::Dark;
@@ -117,7 +117,7 @@ mod surface_tests {
         }
         scene.act("Rhea in light", || {
             use_design().set(crate::design::RHEA);
-            use_theme().update(|t| t.scheme = Scheme::Light);
+            use_theme().update(|t| t.mode = Scheme::Light.into());
         });
         scene.settle()?;
         let rings = |s: &gui::Scenario| {
@@ -147,7 +147,9 @@ mod surface_tests {
                 focused
             ]
         );
-        scene.act("dark while focused", || use_theme().update(|t| t.scheme = Scheme::Dark));
+        scene.act("dark while focused", || {
+            use_theme().update(|t| t.mode = Scheme::Dark.into())
+        });
         scene.settle()?;
         assert_eq!(
             rings(&scene),

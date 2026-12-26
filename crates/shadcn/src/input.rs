@@ -720,7 +720,7 @@ mod frame_tests {
                 })
             });
             for scheme in [Scheme::Light, Scheme::Dark] {
-                s.act("scheme", || theme.update(|t| t.scheme = scheme));
+                s.act("scheme", || theme.update(|t| t.mode = scheme.into()));
                 for error in [false, true] {
                     s.act("validity", || invalid.set(error));
                     s.settle().unwrap();

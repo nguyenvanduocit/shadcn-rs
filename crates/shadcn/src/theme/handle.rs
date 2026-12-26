@@ -75,7 +75,9 @@ impl Groups {
         let palettes = Computed::new(move || whole.with(|t| t.colors));
         let menu = Computed::new(move || whole.with(|t| t.menu));
         let accent = Computed::new(move || menu.with(|m| m.accent));
-        let scheme = Computed::new(move || whole.with(|t| t.scheme));
+        // The mode stops here at equality, so the system is read again only when the mode or the system changed.
+        let mode = Computed::new(move || whole.with(|t| t.mode));
+        let scheme = Computed::new(move || mode.get().scheme());
         let read = Computed::new(move || match accent.get() {
             MenuAccent::Subtle => palettes.get(),
             MenuAccent::Bold => palettes.with(|p| p.bold()),
@@ -154,7 +156,7 @@ impl ThemeHandle {
         }
     }
 
-    /// Change the app's theme in place: `theme.update(|t| t.scheme = t.scheme.toggled())`.
+    /// Change the app's theme in place: `theme.update(|t| t.mode = t.mode.toggled())`.
     pub fn update(self, f: impl FnOnce(&mut Theme)) {
         if !self.0.is_alive() {
             return;
@@ -167,7 +169,7 @@ impl ThemeHandle {
         }
     }
 
-    /// Read the current light or dark scheme and track changes to it.
+    /// Whether the theme is light or dark now, tracked: the one the app chose, or the system's ([`super::ThemeMode`]).
     #[must_use]
     pub fn scheme(self) -> Scheme {
         self.groups(|g| g.scheme).get()
@@ -466,7 +468,7 @@ pub fn use_theme() -> ThemeHandle {
 }
 
 /// Make `theme` and `design` the app's (or, in an instance, its subtree's): each a writable value split into
-/// groups. The handles it returns write them: `theme.update(|t| t.scheme = Scheme::Dark)`.
+/// groups. The handles it returns write them: `theme.update(|t| t.mode = ThemeMode::Dark)`.
 pub fn install(theme: Theme, design: Design) -> (ThemeHandle, DesignHandle) {
     let t = ThemeHandle::root(theme);
     let d = DesignHandle::root(design);
@@ -496,12 +498,12 @@ impl<E: IntoElement, F: FnOnce() -> E + Clone + 'static> ScopeBody<fn() -> E> fo
     }
 }
 
-/// `child` under the theme around it edited by `edit` (`with_theme(|t| t.scheme = Scheme::Dark, || menu())`): a
+/// `child` under the theme around it edited by `edit` (`with_theme(|t| t.mode = ThemeMode::Dark, || menu())`): a
 /// computed of the enclosing theme, so a change to the app's theme reaches the subtree with the edit applied again.
 /// The edit can read signals. The child builder runs inside the resulting scope.
 ///
 /// ```compile_fail
-/// shadcn::with_theme(|t| t.scheme = shadcn::Scheme::Dark, shadcn::badge(shadcn::BadgeVariant::Default));
+/// shadcn::with_theme(|t| t.mode = shadcn::ThemeMode::Dark,shadcn::badge(shadcn::BadgeVariant::Default));
 /// ```
 #[must_use]
 pub fn with_theme<K>(edit: impl Fn(&mut Theme) + 'static, child: impl ScopeBody<K>) -> ComponentElement {
@@ -538,7 +540,7 @@ mod tests {
         std::thread::spawn(|| {
             gui::testing::in_check(|| (use_theme().scheme(), use_design().get()));
             let (t, d) = (use_theme(), use_design());
-            t.update(|t| t.scheme = Scheme::Dark);
+            t.update(|t| t.mode = Scheme::Dark.into());
             assert_eq!(t.scheme(), Scheme::Dark, "the theme works");
             let before = d.get();
             d.set(before.clone());

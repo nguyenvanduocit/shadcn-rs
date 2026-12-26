@@ -451,7 +451,7 @@ mod tests {
         for preset in [&VEGA, &crate::design::NOVA, &crate::design::MAIA, &crate::design::LYRA] {
             scene.act("select preset", || use_design().set(preset.clone()));
             for scheme in [Scheme::Light, Scheme::Dark] {
-                scene.act("change scheme", || theme.update(|t| t.scheme = scheme));
+                scene.act("change scheme", || theme.update(|t| t.mode = scheme.into()));
                 scene.settle()?;
                 let node = scene.last().walk().find(|n| n.name == Some("button")).expect("button");
                 let expected = theme.color(ColorRole::Destructive).opacity(0.4);

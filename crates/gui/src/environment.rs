@@ -1,10 +1,11 @@
 //! What the platform says of where the app shows, as signals the UI thread
 //! reads (tracked): whether its window can be seen (`visibilitychange`),
-//! its size, and whether the user asked for reduced motion
-//! (`prefers-reduced-motion`). A carousel pauses its rotation by them.
+//! its size, whether the user asked for reduced motion
+//! (`prefers-reduced-motion`; a carousel pauses its rotation by it), and
+//! whether the system is in dark mode (`prefers-color-scheme`).
 //! A window's size and visibility are its own (the current window's,
-//! `crate::focus::window_signals`); reduced motion is the user's, one
-//! for the app. The engine owns them: each is written in a commit step
+//! `crate::focus::window_signals`); reduced motion and dark mode are the
+//! user's, one for the app. The engine owns them: each is written in a commit step
 //! (`engine::commit`), never by hand, and a step is part of a turn
 //! (`engine::Turn`): the platform's writes go through its window's turn
 //! (`Pipeline::told`); the public setters, a test's, open one of the
@@ -14,6 +15,7 @@ use crate::engine::{Owned, Turn, commit, in_turn};
 
 crate::engine::engine_local! {
     [Shared("a handle made live; the value is the reactive arena's, which forks")] static REDUCED: Owned<bool> = Owned::labeled("reduced motion", false);
+    [Shared("a handle made live; the value is the reactive arena's, which forks")] static DARK: Owned<bool> = Owned::labeled("dark mode", false);
 }
 
 /// The device is pointed at with a finger first (a phone or a tablet), as
@@ -143,6 +145,27 @@ fn put_files_hovering(t: &Turn, on: bool) {
 #[must_use]
 pub fn reduced_motion() -> bool {
     REDUCED.with(|r| r.get())
+}
+
+/// Whether the system is in dark mode, as CSS `prefers-color-scheme: dark`
+/// (tracked). macOS, iOS and Windows say; elsewhere it is `false`. The
+/// platform tells it before the first frame, after the app's own setup ran:
+/// a binding reads it right, a read made once in the setup does not.
+#[must_use]
+pub fn dark_mode() -> bool {
+    DARK.with(|d| d.get())
+}
+
+/// The system is in dark mode (or not): part of the turn under way, or a
+/// turn of its own.
+pub fn set_dark_mode(dark: bool) {
+    in_turn(|t| put_dark_mode(t, dark));
+}
+
+/// The system is in dark mode (or not), in the turn `t`.
+pub(crate) fn put_dark_mode(t: &Turn, dark: bool) {
+    let d = DARK.with(|d| *d);
+    commit(t, |c| d.put(dark, c));
 }
 
 /// The platform told the current window can (or cannot) be seen: part of

@@ -813,7 +813,7 @@ mod tests {
         ] {
             scene.act("set key design and palette", || {
                 design.set(style);
-                theme.update(|theme| theme.scheme = scheme);
+                theme.update(|theme| theme.mode = scheme.into());
             });
             scene.settle().expect("settled");
             let key = scene.last().walk().find(|n| n.name == Some("kbd")).expect("key");

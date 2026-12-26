@@ -12,6 +12,11 @@ Scenario: Issue #1220
   Given an iOS app with a file it has written
   When the user exports it and chooses a folder in Files
   Then the file is in that folder and the app is told so
+
+Scenario: Issue #1221
+  Given an iOS app under ThemeMode::System, open and active in light mode
+  When iOS turns dark on its schedule
+  Then the app turns dark without being left first
 ```
 
 ## Notes
@@ -33,6 +38,7 @@ Scenario: Issue #1220
 - #369 (open, long-term) · 2026-12-03 · orchestrator · from CHATCN-B02 · owner NATIVE-GAPS: gui has no audio playback or speech synthesis: chatcn read-aloud, voice-message and read-along take a typed player handle (conversation::MessageAudio, driven by the app's backend, or a clock for a known duration) and a synthesizer job; nothing is audible until gui (or an app) supplies an audio backend. | 2026-12-26 triage: re-homed POST-RELEASE->NATIVE-GAPS; read in the code at a96aefa3, still there
 - #375 (open, minor) · 2026-12-03 · orchestrator · from CHATCN-B02 · owner NATIVE-GAPS: gui has no file save dialog or print: chatcn export-menu hands downloads to on_download(name, content, mime) and print HTML to on_print; without handlers those actions only report through on_export. | 2026-12-26 triage: re-homed POST-RELEASE->NATIVE-GAPS; read in the code at a96aefa3, still there. gui::pick::save asks where to save on macOS (D536; iOS is #1220); what is left is print
 - #1220 (open, minor) · 2026-12-26 · agent · from APP-BASICS · owner NATIVE-GAPS: gui::pick::save answers "not supported" on iOS, whose chooser exports a file that is already written (UIDocumentPickerViewController forExporting) and gives no path to write to: it needs a call that takes the file
+- #1221 (open, minor) · 2026-12-26 · agent · from APP-BASICS · owner NATIVE-GAPS: on iOS gui::environment::dark_mode is read as the app starts and each time it becomes active (Control Center and Settings make it inactive), so a change while it stays active, as the automatic one at sunset, shows only once the app is left and opened again (seen in the Simulator). winit tells no theme change on iOS; UIKit's is registerForTraitChanges, iOS 17. It also takes the first scene it finds, so an iPad app with two scenes can read the wrong one
 - #418 (open, long-term) · 2026-12-03 · orchestrator · from CHATCN-B08 · owner NATIVE-GAPS: gui has no OS notifications and no window-hidden state, so chatcn's run-notification hook (desktop notification when a run needs input while the tab is hidden) is not built; agent-notification covers the in-app toasts only (crates/chatcn/src/runs/agent_notification.rs) | 2026-12-26 triage: re-homed POST-RELEASE->NATIVE-GAPS; read in the code at a96aefa3, still there. environment::window_visible exists (environment.rs:53); what is left is OS notifications
 - #423 (open, long-term) · 2026-12-03 · orchestrator · from CHATCN-B08 · owner NATIVE-GAPS: gui has no embedded web content (iframe/webview), so computer-view's live view is any gui view through ComputerView::live_view, not a live page (crates/chatcn/src/runs/computer_view.rs) | 2026-12-26 triage: re-homed POST-RELEASE->NATIVE-GAPS; read in the code at a96aefa3, still there
 - #508 (open, minor) · 2026-12-04 · orchestrator · from CHATCN-B13 · owner NATIVE-GAPS: gui has no locale number formatting: product-card and order-summary write EUR as €165.00, not the locale's 165,00 € | 2026-12-26 triage: re-homed POST-RELEASE->NATIVE-GAPS; read in the code at a96aefa3, still there. primitives::number_format writes numbers, percentages and currency codes in a locale; what is left is the currency symbol

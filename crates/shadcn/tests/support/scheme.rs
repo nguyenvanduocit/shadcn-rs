@@ -74,7 +74,7 @@ fn scheme_frame(
             handle
                 .get()
                 .expect("theme installed")
-                .update(|t| t.scheme = Scheme::Dark);
+                .update(|t| t.mode = Scheme::Dark.into());
         });
         s.settle().expect("switched scheme");
     }

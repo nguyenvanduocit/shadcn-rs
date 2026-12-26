@@ -305,6 +305,7 @@ running app, as the live check does not create a window.
 | 53 | `activities` (`services.rs`, iOS) | `UIActivityViewController initWithActivityItems:applicationActivities:` with one string and no activities | an item may be any object |
 | 54 | `show` (`services.rs`, macOS) | `NSDraggingItem setDraggingFrame:contents:` with an image | the contents are of a type AppKit draws, as `NSImage` is |
 | 55 | `Source` (`services.rs`, macOS) | `define_class!` of a text drag's source: an `NSObject` that conforms to `NSDraggingSource`, main thread only, and `+new` | no ivars, no `Drop`; the protocol's one required method has the signature objc2's trait holds |
+| 56 | `style` (`ios.rs`) | `UITraitCollection userInterfaceStyle`: whether iOS shows the app in dark mode | a getter with no argument, which objc2 marks as maybe not thread-safe; read on the main thread under a `MainThreadMarker`, from the scene's own trait collection |
 | – | declaration | `unsafe extern "C"` for the one ColorSync function no binding crate in the tree has | its C signature from `ColorSyncDevice.h` |
 
 Everything else goes through objc2's generated bindings, which check each message's signature.

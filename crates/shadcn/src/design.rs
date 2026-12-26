@@ -1129,7 +1129,7 @@ mod preset_tests {
             let sera = preset.name == "sera";
             scene.act(preset.name, || use_design().set(preset));
             for scheme in [Scheme::Light, Scheme::Dark] {
-                scene.act("scheme", || theme.update(|theme| theme.scheme = scheme));
+                scene.act("scheme", || theme.update(|theme| theme.mode = scheme.into()));
                 scene.settle()?;
                 for (name, size) in [
                     ("checkbox", outer),

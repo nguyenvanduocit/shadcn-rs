@@ -760,16 +760,17 @@ ${section("README.md", "Checking it")}`;
 change of theme reaches every node in place, with no remount: \`let t = use_theme();\` then
 \`.background(move || t.color(ColorRole::Background))\`, \`.border_color(move || t.color(ColorRole::Border))\`.
 \`ThemeSpec::default().theme()\` is shadcn's neutral base colour, light. \`install(theme, VEGA)\` sets the theme and the
-style (the \`Design\`) a window starts with. Writing the scheme through \`use_theme()\` switches every component at once.
+style (the \`Design\`) a window starts with. \`theme.mode(ThemeMode::System)\` follows the system's light and dark, on
+macOS, iOS and Windows. Writing the mode through \`use_theme()\` switches every component at once.
 
 \`\`\`rust
-install(ThemeSpec::default().theme(), VEGA);
+install(ThemeSpec::default().theme().mode(ThemeMode::System), VEGA);
 let t = use_theme();
 div()
     .background(move || t.color(ColorRole::Background))
     .text_color(move || t.color(ColorRole::MutedForeground))
     // later, from a button:
-    .on_click(move |_| use_theme().update(|theme| theme.scheme = Scheme::Dark))
+    .on_click(move |_| use_theme().update(|theme| theme.mode = ThemeMode::Dark))
 \`\`\`
 
 ## Tokens`;

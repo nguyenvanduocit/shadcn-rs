@@ -18,7 +18,7 @@ fn a_mounted_tinted_bubble_follows_the_accent_across_schemes() -> Result<(), gui
         scene.act("switch scheme", || {
             handle.update(|t| {
                 *t = t.clone().accent(Accent::Blue);
-                t.scheme = scheme;
+                t.mode = scheme.into();
             })
         });
         scene.settle()?;

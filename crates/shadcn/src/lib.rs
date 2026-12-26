@@ -847,7 +847,7 @@ pub use tabs::*;
 pub use tags_input::*;
 pub use text_menu::text_menu_bar;
 pub use textarea::*;
-pub use theme::{Colors, Scheme, Theme, ThemeHandle, install, theme, use_theme, with_theme};
+pub use theme::{Colors, Scheme, Theme, ThemeHandle, ThemeMode, install, theme, use_theme, with_theme};
 pub use toggle::*;
 pub use toggle_group::*;
 pub use tooltip::*;

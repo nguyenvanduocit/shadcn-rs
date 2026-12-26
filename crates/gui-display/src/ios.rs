@@ -1,6 +1,6 @@
 //! The iOS backend: UIKit's on-screen keyboard ([`crate::keyboard`]), the
-//! tick of a selection that changed ([`crate::selection_haptic`]) and the
-//! magnifier over it ([`crate::Loupe`]).
+//! tick of a selection that changed ([`crate::selection_haptic`]), the
+//! magnifier over it ([`crate::Loupe`]) and dark mode ([`crate::dark_mode`]).
 //!
 //! UIKit posts its keyboard notifications on the main thread; the block
 //! observing them reads the keyboard's final frame from the notification
@@ -20,7 +20,8 @@ use objc2_foundation::{
 };
 use objc2_ui_kit::{
     UIApplication, UIKeyboardFrameEndUserInfoKey, UIKeyboardWillChangeFrameNotification, UISceneActivationState,
-    UISelectionFeedbackGenerator, UITextLoupeSession, UIViewController, UIWindow, UIWindowScene,
+    UISelectionFeedbackGenerator, UITextLoupeSession, UITraitCollection, UIUserInterfaceStyle, UIViewController,
+    UIWindow, UIWindowScene,
 };
 
 /// The view controller on top of the key window of the scene in the
@@ -84,6 +85,15 @@ pub(crate) fn selection_haptic() {
     UISelectionFeedbackGenerator::new(mtm).selectionChanged();
 }
 
+/// Whether the app's scene is in dark mode; `false` off the main thread.
+pub(crate) fn dark_mode() -> bool {
+    MainThreadMarker::new().is_some_and(|mtm| {
+        let scenes = UIApplication::sharedApplication(mtm).connectedScenes().allObjects();
+        let scene = scenes.iter().find_map(|scene| scene.downcast::<UIWindowScene>().ok());
+        scene.is_some_and(|scene| style(&scene.traitCollection()) == UIUserInterfaceStyle::Dark)
+    })
+}
+
 /// The key window of the scene in the foreground.
 pub(crate) fn key_window(mtm: MainThreadMarker) -> Option<Retained<UIWindow>> {
     let app = UIApplication::sharedApplication(mtm);
@@ -141,6 +151,18 @@ fn unsafe_ref<'a>(note: NonNull<NSNotification>) -> &'a NSNotification {
     // pointer to a notification it keeps alive for the call; the reference
     // is used only within it.
     unsafe { note.as_ref() }
+}
+
+/// Light or dark, as `traits` say.
+#[expect(
+    unsafe_code,
+    reason = "reads a trait collection's interface style (ADR-0029, site 56)"
+)]
+fn style(traits: &UITraitCollection) -> UIUserInterfaceStyle {
+    // SAFETY: a property getter with no argument. The header does not say
+    // it is safe off the main thread; its one caller holds the main
+    // thread's marker, and the scene that made `traits`.
+    unsafe { traits.userInterfaceStyle() }
 }
 
 /// `UIKeyboardWillChangeFrameNotification`.

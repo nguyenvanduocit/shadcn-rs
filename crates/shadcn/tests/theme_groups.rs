@@ -80,7 +80,7 @@ fn theme_sources_hold_no_tracker_and_wake_by_group() {
     );
 
     let n = u64::try_from(N).unwrap_or(u64::MAX);
-    s.act("dark", || t.update(|t| t.scheme = Scheme::Dark));
+    s.act("dark", || t.update(|t| t.mode = Scheme::Dark.into()));
     let r = s.frame("dark").expect("a frame");
     assert!(r.setups.is_empty(), "no instance sets up");
     assert_eq!(r.bindings, n, "the scheme runs the colour mounts alone");
@@ -118,7 +118,7 @@ fn constant_theme_values_register_nowhere() {
 #[test]
 fn a_closure_reading_the_theme_still_follows_it() {
     let (_, mut s, t) = settled(closures);
-    s.act("dark", || t.update(|t| t.scheme = Scheme::Dark));
+    s.act("dark", || t.update(|t| t.mode = Scheme::Dark.into()));
     let r = s.frame("dark").expect("a frame");
     assert_eq!(
         r.bindings,
