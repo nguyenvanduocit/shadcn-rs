@@ -77,7 +77,7 @@ const MIN_THUMB: f32 = 20.0;
 /// The thumb's inset from the track's ends.
 const THUMB_INSET: f32 = 2.0;
 /// The thumb's inset from the viewport's right edge.
-const THUMB_RIGHT: f32 = 8.0;
+const THUMB_RIGHT: f32 = 2.0;
 const THUMB_WIDTH: f32 = 6.0;
 /// How long the thumb stays shown after the reader last scrolled or
 /// dragged, then how long it fades (an overlay scrollbar, as the
