@@ -409,7 +409,7 @@ fn trigger_look(root: Div, selected: gui::Computed<bool>) -> Div {
             }
         })
         .with_interaction(|d, i| {
-            d.dim_disabled(i, 0.5).bound_focus_ring(i, move || {
+            d.dim_touched(i, 0.5).bound_focus_ring(i, move || {
                 if dark() && c() {
                     th.color(ColorRole::Input)
                 } else {

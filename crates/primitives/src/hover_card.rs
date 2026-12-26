@@ -168,7 +168,7 @@ impl HoverCard {
                 if was
                     && !now
                     && card.open.get_untracked().unwrap_or(false)
-                    && !gui::untracked(|| card.card.hovered())
+                    && !gui::untracked(|| card.card.pointed())
                     && !card.trigger_hovered.get_untracked()
                 {
                     card.grace.clear();

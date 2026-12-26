@@ -54,7 +54,7 @@ impl NumberFieldParts<'_> {
         let d = div()
             .named(name)
             .padding(12.0)
-            .with_interaction(|d, i| d.dim_disabled(i, 0.2).cursor_disabled(i))
+            .with_interaction(|d, i| d.dim_touched(i, 0.2).cursor_disabled(i))
             .child(icon(glyph));
         self.lay.overlay(
             Anchor {

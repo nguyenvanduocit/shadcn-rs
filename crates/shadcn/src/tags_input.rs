@@ -8,6 +8,7 @@
 //! (`default_value`) or the caller's (`model`, `v-model`); this module draws
 //! it.
 
+use crate::focus::StateLook;
 use crate::form::Prop;
 use gui::component::{Row, once};
 use gui::prelude::*;
@@ -295,6 +296,7 @@ impl TagParts {
             .margin_right(4.0)
             .cursor(Cursor::Pointer)
             .focusable()
+            .with_interaction(|d, i| d.dim_touched(i, 1.0))
             .child(icon(Icon::X));
         self.tags
             .delete_at(root, move || self.row.index(), move || self.row.key().0)

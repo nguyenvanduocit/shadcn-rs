@@ -115,6 +115,9 @@ pub struct UiState {
     pub hovered: Set<NodeId>,
     /// Nodes that receive pressed styles in this frame.
     pub active: Set<NodeId>,
+    /// Those of them a finger's press lights up as the pointer over them
+    /// does ([`crate::Interaction::hovered`]).
+    pub(crate) touched: Set<NodeId>,
     /// The offsets of the scroll containers without a handle, by identity
     /// ([`ScrollId`]), exactly ([`crate::compositor::motion`]).
     pub(crate) scroll: ByScroller<crate::compositor::motion::Exact>,

@@ -1640,6 +1640,9 @@ pub struct SliderParts {
     pub thumb_rest_ring: Tone,
     /// The thumb's ring on hover and focus.
     pub thumb_ring: f32,
+    /// Whether the thumb has that ring for as long as it is pressed too, the
+    /// pointer on it or not (`active:ring-*`).
+    pub thumb_ring_pressed: bool,
     /// How far the thumb's hit area reaches past it.
     pub hit_slop: f32,
 }
@@ -1661,6 +1664,7 @@ impl SliderParts {
         thumb: [f32; 2],
         thumb_rest_ring: Tone,
         thumb_ring: f32,
+        thumb_ring_pressed: bool,
         hit_slop: f32,
     );
 }

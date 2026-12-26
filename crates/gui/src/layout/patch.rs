@@ -1145,13 +1145,17 @@ impl LayoutTree {
         // node's flags bound and as they are (never an unbound handle,
         // whose late bind would be a write from the frame):
         //   1. bind its handle and write the flags that come from no
-        //      attribute, `disabled` as it last resolved;
+        //      attribute, `disabled` and `opens_popup` as they last resolved;
         //   2. run its attribute phase;
-        //   3. write the flags that come from attributes (`disabled`), if
+        //   3. write the flags that come from attributes (those two), if
         //      the phase changed them;
         //   4. run its style phase ([`Self::resolve_style`]).
         let (fixed, bound) = common.attrs_to_resolve();
-        let was_disabled = inherit.disabled || ex.attr_binding.as_deref().map_or(fixed, AttrBinding::attrs).disabled;
+        let was = ex.attr_binding.as_deref().map_or(fixed, AttrBinding::attrs);
+        let was = (
+            inherit.disabled || was.disabled,
+            was.semantics.announce.has_popup.is_some(),
+        );
         let declared_focus = focus_of(common, ex.id);
         let focus = declared_focus.or_else(|| {
             let layer = policy.as_ref()?;
@@ -1161,7 +1165,7 @@ impl LayoutTree {
             (layer.scope.is_some() || pass.state.focused == Some(region.id())).then_some(region)
         });
         let focused = focus.is_some_and(|h| Some(h.id()) == pass.state.focused);
-        self.bind_flags(pass.state, el, common, was_disabled, ex, layer, focused);
+        self.bind_flags(pass.state, el, common, was, ex, layer, focused);
         // Its attributes (ADR-0026's accessibility binding phase): the
         // fixed ones, each bound one written over them as its closure last
         // gave, run again here only when what it read changed.
@@ -1189,8 +1193,9 @@ impl LayoutTree {
         let passes_secondary = attrs.passes_secondary;
         let unselectable = attrs.unselectable;
         let disabled = inherit.disabled || own_disabled;
-        if disabled != was_disabled {
-            self.bind_flags(pass.state, el, common, disabled, ex, layer, focused);
+        let now = (disabled, attrs.semantics.announce.has_popup.is_some());
+        if now != was {
+            self.bind_flags(pass.state, el, common, now, ex, layer, focused);
         }
         let mut style = self.resolve_style(common, ex, u);
         // A leaving row's own element plays its exit; one a nested control
@@ -2296,8 +2301,8 @@ impl LayoutTree {
     }
 
     /// Bind the node's flags to the handle its element gives and write
-    /// them as the window's input state has them, `disabled` as given:
-    /// a handle a render made reads the node as it is. Hit testing and
+    /// them as the window's input state has them, `disabled` and
+    /// `opens_popup` as given: a handle a render made reads the node as it is. Hit testing and
     /// focus write them from then on. [`Self::resolve_own`] holds the
     /// order its bindings see them in.
     #[expect(clippy::too_many_arguments, reason = "the node and its resolved interaction flags")]
@@ -2306,7 +2311,7 @@ impl LayoutTree {
         state: &UiState,
         el: &Element,
         common: &Common,
-        disabled: bool,
+        (disabled, opens_popup): (bool, bool),
         ex: &mut Extra,
         layer: u64,
         focused: bool,
@@ -2333,11 +2338,13 @@ impl LayoutTree {
                 );
                 i.write(crate::interact::Flags {
                     hovered: enabled && state.hovered.contains(&id),
+                    touched: enabled && state.touched.contains(&id),
                     pressed: enabled && state.active.contains(&id),
                     focused,
                     focus_visible,
                     focus_within,
                     disabled: !enabled,
+                    opens_popup,
                 });
             }
             None => ex.interaction.clear(),

@@ -164,8 +164,9 @@ pub fn menubar_trigger(label: &str) -> MenuTrigger<MenubarMenu> {
     MenuTrigger::new(root, move |menu: MenubarMenu, root| {
         let t = crate::use_theme();
         let root = root.with_interaction(|d, i| {
-            d.background(move || (i.focused() || menu.is_open()).then(|| t.color(ColorRole::Accent)))
-                .text_color(move || (i.focused() || menu.is_open()).then(|| t.color(ColorRole::AccentForeground)))
+            let lit = move || i.focused() || i.touched() || menu.is_open();
+            d.background(move || lit().then(|| t.color(ColorRole::Accent)))
+                .text_color(move || lit().then(|| t.color(ColorRole::AccentForeground)))
         });
         menu.trigger(root, label.clone(), Availability::Enabled)
     })

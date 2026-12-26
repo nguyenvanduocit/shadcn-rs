@@ -476,6 +476,7 @@ pub const SERA: Design = Design {
             thumb: [12.0, 12.0],
             thumb_rest_ring: Tone::CLEAR,
             thumb_ring: 2.0,
+            thumb_ring_pressed: false,
             hit_slop: 0.0,
         },
         switch: SwitchParts {

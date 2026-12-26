@@ -10,6 +10,13 @@
   - When the content grows back
   - Then the offset stays at 20
 
+```gherkin
+Scenario: Issue #1217
+  Given an open popper select of 1000 options
+  When typeahead moves the highlight to an option below the list's end
+  Then the option is whole inside the list, as it is in an item aligned select
+```
+
 ## Notes
 
 - lane: normal
@@ -18,5 +25,6 @@
 
 ### Open issues
 
+- #1217 (open, minor) · 2026-12-26 · agent · from TOUCH-FEEL · owner SCROLL-CLAMP: crates/shadcn/src/select.rs select_typeahead_reveals_the_popper_option fails: after typeahead to Zebra the option's text is at 321 to 341 in a list that ends at 323, so 18 px of it are cut off. The item aligned twin passes. Test binaries built on 2026-12-25 and before fail the same way, so the pressed look (D534) did not cause it.
 - #963 (open, minor) · 2026-12-11 · orchestrator · from HIT-TABLE-INCREMENTAL · owner SCROLL-CLAMP: Review r1 (Claude, out of scope): a plain scroller wheeled to 50 is clamped to 20 when its content shrinks, and goes back to 50 when the content grows again; Chrome keeps 20 (a clamp is a new scroll position, the old one is not remembered). Repro (Claude r1): Scenario with an overflow_y(Scroll) box whose content height is a signal; wheel to 50; shrink the content so max is 20 (offset shows 20); grow it back; the offset shows 50 again. Cause is likely the wanted position (ScrollHandle::wanted / state.scroll) kept unclamped while layout clamps pos per frame (layout/place.rs ~826 Range.clamp(want)). | 2026-12-26 triage: re-homed scroll->SCROLL-CLAMP; read in the code at a96aefa3, still there
 - #953 (open, minor) · 2026-12-11 · orchestrator · from PLOT-HOVER-SCALE · owner SCROLL-CLAMP: Stale doc: crates/gui/src/events.rs WheelEvent::x/y (and DragEvent x/y) say 'in window pixels', but interact.rs builds them through Shown::to_node, so they are the node's own point with every ancestor scale and turn undone; this wording made issue 931 look plausible. Fix the doc comments. | 2026-12-26 triage: re-homed input->SCROLL-CLAMP; read in the code at a96aefa3, still there

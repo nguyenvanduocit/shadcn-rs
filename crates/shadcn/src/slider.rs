@@ -210,7 +210,7 @@ fn thumb(slider: Slider, i: usize) -> gui::Element {
         .with_interaction(|d, it| {
             d.ring(move || {
                 let parts = design.slider();
-                if it.hovered() || it.focus_visible() {
+                if it.hovered() || it.focus_visible() || parts.thumb_ring_pressed && it.pressed() {
                     Some(Ring::new(
                         parts.thumb_ring,
                         t.colors().ring.opacity(design.focus().ring_alpha),

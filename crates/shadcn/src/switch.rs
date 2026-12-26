@@ -191,7 +191,7 @@ fn look(on: gui::Computed<bool>, small: Prop<bool>) -> Div {
                 )
             })
         })
-        .dim_disabled(i, 0.5)
+        .dim_touched(i, 0.5)
         .cursor_disabled(i)
         .child(
             part::thumb(div())

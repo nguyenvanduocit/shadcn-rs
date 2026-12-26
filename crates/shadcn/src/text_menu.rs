@@ -486,8 +486,7 @@ fn button(item: BarItem) -> Element {
         .cursor(gui::Cursor::Pointer)
         .padding_x(12.0)
         .padding_y(9.0)
-        // A finger has no hover: its press shows by itself.
-        .with_interaction(|d, i| d.background(move || (i.hovered() || i.pressed()).then(|| t.color(ColorRole::Accent))))
+        .with_interaction(|d, i| d.background(move || i.hovered().then(|| t.color(ColorRole::Accent))))
         .child(gui::text(&*item.label()))
         .on_click(move |_| item.run())
         .into_element()

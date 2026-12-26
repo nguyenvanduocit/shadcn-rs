@@ -136,10 +136,15 @@ pub(crate) fn menu_row(item: MenuItem) -> Div {
 }
 
 /// A row's highlight bound to `lit` (read where the node resolves, so a
-/// highlight moving renders nothing), on top of [`menu_row_base`]:
+/// highlight moving renders nothing) or to a finger's press, on top of
+/// [`menu_row_base`]:
 /// `focus:bg-accent focus:text-accent-foreground` (the destructive variant:
 /// `text-destructive focus:bg-destructive/10`, `/20` in dark).
 pub(crate) fn menu_lit(d: Div, t: ThemeHandle, item: MenuItem, lit: impl Fn() -> bool + 'static) -> Div {
+    d.with_interaction(|d, i| menu_lit_by(d, t, item, move || lit() || i.touched()))
+}
+
+fn menu_lit_by(d: Div, t: ThemeHandle, item: MenuItem, lit: impl Fn() -> bool + 'static) -> Div {
     crate::base_parts::frame(d, move |style| {
         let highlighted = lit();
         if item.variant == MenuItemVariant::Destructive {

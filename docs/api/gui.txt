@@ -10496,6 +10496,8 @@ pub const gui::gesture::LONG_PRESS: core::time::Duration
 pub const gui::gesture::MULTI_CLICK: core::time::Duration
 pub const gui::gesture::MULTI_CLICK_RADIUS: f32
 pub const gui::gesture::NOISE: f32
+pub const gui::gesture::PRESS_SHOWS: core::time::Duration
+pub const gui::gesture::PRESS_STAYS: core::time::Duration
 pub const gui::gesture::SLOP: f32
 pub const gui::gesture::TARGET: f32
 pub const gui::gpu::RASTER_BUDGET: u32
@@ -15155,9 +15157,18 @@ pub fn gui::interact::Interaction::hovered(self) -> bool
 pub fn gui::interact::Interaction::new() -> Self
 pub fn gui::interact::Interaction::new() -> Self
 pub fn gui::interact::Interaction::new() -> Self
+pub fn gui::interact::Interaction::opens_popup(self) -> bool
+pub fn gui::interact::Interaction::opens_popup(self) -> bool
+pub fn gui::interact::Interaction::opens_popup(self) -> bool
+pub fn gui::interact::Interaction::pointed(self) -> bool
+pub fn gui::interact::Interaction::pointed(self) -> bool
+pub fn gui::interact::Interaction::pointed(self) -> bool
 pub fn gui::interact::Interaction::pressed(self) -> bool
 pub fn gui::interact::Interaction::pressed(self) -> bool
 pub fn gui::interact::Interaction::pressed(self) -> bool
+pub fn gui::interact::Interaction::touched(self) -> bool
+pub fn gui::interact::Interaction::touched(self) -> bool
+pub fn gui::interact::Interaction::touched(self) -> bool
 pub fn gui::interact::Interaction::when<T>(self, gui::interact::Flag, T, T) -> gui::value::source::Toggle<T>
 pub fn gui::interact::Interaction::when<T>(self, gui::interact::Flag, T, T) -> gui::value::source::Toggle<T>
 pub fn gui::interact::Interaction::when<T>(self, gui::interact::Flag, T, T) -> gui::value::source::Toggle<T>

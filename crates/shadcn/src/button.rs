@@ -72,6 +72,8 @@ pub fn button<M>(variant: impl gui::value::IntoValue<ButtonVariant, M>, size: Bu
         .border(1.0)
         .background_clip(BackgroundClip::PaddingBox)
         .focusable()
+        // `active:not-aria-[haspopup]:translate-y-px`, in every style.
+        .translate_y(move || Calc::px(if i.pressed() && !i.opens_popup() { 1.0 } else { 0.0 }))
         .dim_disabled(i, 0.5);
     let paint = ButtonPaint {
         interaction: i,

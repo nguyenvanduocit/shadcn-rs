@@ -40,6 +40,17 @@ two actions 44 pt apart from middle to middle where the row has the width. A lin
 in a paragraph, a slider's thumb and a splitter get no such reach: give those a
 taller line, or a larger box of their own.
 
+## Show what is pressed by its hover look
+
+A finger's press shows by itself: `Interaction::hovered()` is on for the control it
+presses, so what you draw for a mouse is what a finger sees. It comes at once, or
+after 100 ms in something that scrolls, and a quick tap shows for 130 ms. Let a look
+change colour, opacity or a transform only, never a size or what is mounted: the
+finger is on it. For what a resting pointer does (a timer that stops, a stack that
+spreads) read `pointed()`, which no finger turns on. A control of your own that has no
+hover look reads `touched()` for one that only a finger sees. A row is not `hovered()`
+while an action in it is pressed, but it is `pressed()`, as `:active` is.
+
 ## Verify on a phone
 
 Inspect the narrowest supported phone and a taller phone. Compare the first and

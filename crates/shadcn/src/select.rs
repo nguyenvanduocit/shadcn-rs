@@ -190,7 +190,7 @@ fn trigger_box() -> Div {
         .line_height(move || theme.text(design.text().field).line_height)
         .nowrap(true)
         .cursor_disabled(i)
-        .dim_disabled(i, 0.5)
+        .dim_touched(i, 0.5)
         .height(move || design.size().default_size)
 }
 
@@ -1118,12 +1118,14 @@ fn item_row<M: SelectModel>(
     let th = use_theme();
     let design = use_design();
     let label = move || row_item(s, row).map_or_else(String::new, |(o, i)| o.label(i).into_owned());
+    let i = gui::Interaction::new();
     let lit = {
         let v = value.clone();
-        move || s.is_highlighted(&v)
+        move || s.is_highlighted(&v) || i.touched()
     };
     let color_lit = lit.clone();
     let d = menu_row(MenuItem::default())
+        .interaction(i)
         .provide_content(gui::style::ContentStyle::default())
         .padding(move || {
             let [left, y] = design.menu_row_padding();

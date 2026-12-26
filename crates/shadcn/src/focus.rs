@@ -21,6 +21,10 @@ pub fn destructive_ring(s: Style, t: &Colors) -> Style {
         .ring(Ring::new(3.0, t.destructive.opacity(alpha)))
 }
 
+/// How much of a control that looks no different under a mouse is left
+/// while a finger presses it.
+const TOUCHED: f32 = 0.6;
+
 /// What a state adds to a node, as bindings of the properties it changes:
 /// each closure reads the node's [`Interaction`] where the node resolves,
 /// so only that node's style runs again when the flag changes. Outside the
@@ -78,6 +82,23 @@ pub trait StateLook: Styled {
     fn dim_disabled(mut self, i: Interaction, opacity: f32) -> Self {
         let base = self.style_mut().opacity;
         self.opacity(i.when(Flag::Disabled, base, opacity))
+    }
+
+    /// [`Self::dim_disabled`] for a control its style gives no hover look:
+    /// it also fades while a finger presses it (D534), which has nothing
+    /// else to see. One with a hover look shows that instead.
+    #[must_use]
+    fn dim_touched(mut self, i: Interaction, disabled: f32) -> Self {
+        let base = self.style_mut().opacity;
+        self.opacity(move || {
+            if i.disabled() {
+                disabled
+            } else if i.touched() {
+                base * TOUCHED
+            } else {
+                base
+            }
+        })
     }
 
     /// The not-allowed cursor while `i` is disabled (`disabled:cursor-not-allowed`).

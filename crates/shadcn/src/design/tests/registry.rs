@@ -504,6 +504,10 @@ fn decode(path: &str, ty: &str, cell: &str, d: Option<&Design>, body: Option<Tex
         "field_layout.title" => repr(field_title(cell)?),
         "input_group.addon_key.fill" if cell == "no override" => repr(Tone::role(ColorRole::Muted)),
         "slider.thumb_border" if matches!(cell, "no override" | "border-none") => repr(Tone::of(Ink::Clear)),
+        "slider.thumb_ring_pressed" => repr(match cell {
+            "no override" => false,
+            _ => cell.starts_with("active:ring-").then_some(true)?,
+        }),
         "slider.thumb_rest_ring" => repr(match cell {
             "no override" => Tone::CLEAR,
             "ring-black/10 ring-1" => Tone::of(Ink::Fixed(gui::Color::BLACK.opacity(0.1))),

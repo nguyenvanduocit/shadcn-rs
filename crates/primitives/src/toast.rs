@@ -513,7 +513,7 @@ impl<T: Clone + 'static> Toaster<T> {
                             .with(|all| all.iter().filter_map(|s| s.anchor.map(|a| a.0)).collect());
                         let any = |f: fn(Interaction) -> bool| f(region) || anchors.iter().any(|&a| f(a));
                         (
-                            any(Interaction::hovered),
+                            any(Interaction::pointed),
                             any(Interaction::focus_within) && gui::focus::focus_visible(),
                             any(Interaction::pressed),
                         )

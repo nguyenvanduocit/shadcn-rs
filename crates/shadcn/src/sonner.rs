@@ -35,6 +35,7 @@ use primitives::toast::{
 
 pub use primitives::toast::{Lifetime, ToastId};
 
+use crate::focus::StateLook;
 use crate::spinner::spinner;
 use crate::theme::{ColorRole, use_theme};
 
@@ -504,7 +505,8 @@ fn stack(store: Store, position: ToasterPosition) -> Element {
     let away = if position.top() { 1.0 } else { -1.0 };
     let theme = use_theme();
     let design = crate::use_design();
-    let expanded = move || store.toasts.region_interaction().hovered();
+    // A finger on a toast spreads nothing: what it presses would move away.
+    let expanded = move || store.toasts.region_interaction().pointed();
     let heights = gui::Signal::labeled("visible toast heights", Vec::<(ToastId, f32)>::new());
     let height_of = move |id| heights.with(|h| h.iter().find(|(key, _)| *key == id).map(|&(_, h)| h));
     let spread = move |count| {
@@ -881,6 +883,7 @@ fn toast_pieces(store: Store, row: ToastItem, depth: impl Fn() -> f32 + Copy + '
                     .cursor(Cursor::Pointer)
                     .with_interaction(|d, i| {
                         d.ring(move || i.focus_visible().then(|| Ring::new(2.0, t.color(ColorRole::Ring))))
+                            .dim_touched(i, 1.0)
                     });
 
                 let button = store

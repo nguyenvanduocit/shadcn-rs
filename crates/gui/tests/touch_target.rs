@@ -585,8 +585,10 @@ fn it_looks_pressed_while_the_finger_is_beside_it() {
     p.finger(TouchPhase::Started, (95.0, 112.0));
     assert!(p.s.read(|| look.pressed()));
     p.finger(TouchPhase::Ended, (95.0, 112.0));
-    assert!(!p.s.read(|| look.pressed()));
     assert_eq!(p.taps.take(), ["icon"]);
+    p.s.wait(gui::gesture::PRESS_STAYS);
+    p.s.settle().expect("settled");
+    assert!(!p.s.read(|| look.pressed()));
 }
 
 /// Two thumbs, each beside a control of its own, press both.

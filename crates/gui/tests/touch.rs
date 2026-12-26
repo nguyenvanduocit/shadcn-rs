@@ -291,6 +291,7 @@ fn a_finger_that_slides_on_a_button_presses_it_while_it_is_near() {
     assert!(pressed(&mut p), "back on it");
     p.finger(TouchPhase::Ended, (170.0, 24.0));
     assert_eq!(p.clicks.get(), 1);
+    p.s.wait(gui::gesture::PRESS_STAYS);
 
     // Onto the next one it presses neither.
     p.finger(TouchPhase::Started, (100.0, 35.0));

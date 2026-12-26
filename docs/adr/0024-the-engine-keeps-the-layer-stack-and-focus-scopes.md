@@ -220,6 +220,17 @@ and its secondary button stands for the long press.
   reaches, and its tap goes to what lies in its middle there. A layer's edge, a clip and what covers the control end the
   reach too. A disabled control keeps its place, and one that is not drawn has none. A mouse and a pen point exactly; so
   do a long press, a selection, a pan and a drag.
+- A press shows (D534, `interact/look.rs`) at once, but in something that scrolls, where it may be the start of a pan,
+  once it has rested for `PRESS_SHOWS` = **100 ms** (Flutter's figure) or lifted as a tap. A tap shows for `PRESS_STAYS`
+  = **130 ms** at the least (React Native's), from the frame that first showed it, so a quick one is seen. Its click
+  waits for neither. A pan, a long press, a cancel and a control turned off end it at once; a control that moves with the
+  finger, a slider's thumb, shows until it is let go. A look that moves the control under the pointer (a button that goes
+  down by a pixel) loses no click: let go on its box as it was, it is let go on it, up to `SLOP` away. It
+  shows in two flags of the nodes. `Interaction::pressed` is of the node pressed and those above it, as `:active` is.
+  `Interaction::hovered` is of the control pressed, and what the finger is on in it, alone: not of the row the control
+  is in, nor of what the finger is on beside it. So a control looks under a finger as it looks under a mouse, with
+  nothing of its own to say so. No `on_hover` runs. `Interaction::pointed` is a mouse alone, for what a resting pointer
+  does and not how a node looks; `Interaction::touched` is a finger alone, for a control that has no look for a mouse.
 - A press that moves past `SLOP` is a pan: a drag if a drag handler is under it, otherwise a scroll from where it went
   down. A drag declared along one axis (`Div::drag_along`) leaves a pan across it to what scrolls. What it went down
   on may be made again meanwhile, as an answer being written is: the pan goes on from the nearest node above it. When

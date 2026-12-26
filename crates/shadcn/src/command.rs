@@ -587,8 +587,11 @@ impl Rows {
         command_item_row(self.names.kind)
             .named(self.names.item)
             .opacity(move || if disabled.get() { 0.5 } else { 1.0 })
-            .background(move || lit.get().then(|| th.color(ColorRole::Accent)))
-            .text_color(move || lit.get().then(|| th.color(ColorRole::AccentForeground)))
+            .with_interaction(|d, i| {
+                let lit = move || lit.get() || i.touched();
+                d.background(move || lit().then(|| th.color(ColorRole::Accent)))
+                    .text_color(move || lit().then(|| th.color(ColorRole::AccentForeground)))
+            })
     }
 }
 

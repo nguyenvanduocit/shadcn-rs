@@ -73,11 +73,15 @@ pub struct Interaction(u64);
 #[derive(Clone)]
 pub(crate) struct NodeFlags {
     hovered: Owned<bool>,
+    /// A finger's press lights it up as the pointer over it does
+    /// ([`Interaction::hovered`] is either).
+    touched: Owned<bool>,
     pressed: Owned<bool>,
     focused: Owned<bool>,
     focus_visible: Owned<bool>,
     focus_within: Owned<bool>,
     disabled: Owned<bool>,
+    opens_popup: Owned<bool>,
     /// The handle bound to them, shared by every copy: the world's that
     /// made the flags (a check binds none of the live ones, review r18).
     bound: std::rc::Rc<crate::engine::WorldCell<Option<Interaction>>>,
@@ -536,13 +540,20 @@ impl Interaction {
     /// `flag` as it is now, untracked (a source's mount, woken through
     /// [`Self::sources`], not by its binding): one lookup.
     pub(crate) fn peek(self, flag: Flag) -> bool {
-        let signal = BOUND.with_borrow(|b| b.get(&self.0).map(|f| f.signal(flag)));
-        signal.is_some_and(|s| s.is_alive() && s.get_untracked())
+        let signals = BOUND.with_borrow(|b| {
+            let f = b.get(&self.0)?;
+            Some((f.signal(flag), (flag == Flag::Hovered).then_some(f.touched)))
+        });
+        let on = |s: Owned<bool>| s.is_alive() && s.get_untracked();
+        signals.is_some_and(|(s, touched)| on(s) || touched.is_some_and(on))
     }
 
     /// `flag`, tracked (a source read as a closure is).
     pub(crate) fn flag(self, flag: Flag) -> bool {
-        self.flags().is_some_and(|f| read(f.signal(flag)))
+        match flag {
+            Flag::Hovered => self.hovered(),
+            _ => self.flags().is_some_and(|f| read(f.signal(flag))),
+        }
     }
 
     /// Its number: the chain its sources register in, bound or not.
@@ -574,16 +585,41 @@ impl Interaction {
     }
 
     /// The pointer is over the node or one of its descendants, and the node
-    /// is not disabled (CSS `:hover`, of a node that takes the pointer).
+    /// is not disabled (CSS `:hover`, of a node that takes the pointer); or a
+    /// finger's press shows on it: the node is the control pressed, or lies
+    /// in it under the finger (`interact/look.rs`). So what a control looks
+    /// like under a mouse is what it looks like under a finger. Read it for
+    /// how a node looks, [`Self::pointed`] for what else a resting pointer
+    /// does. No `on_hover` runs for a finger.
     #[must_use]
     pub fn hovered(self) -> bool {
+        // Both read, so the reader runs again when either changes.
+        self.flags().is_some_and(|f| read(f.hovered) | read(f.touched))
+    }
+
+    /// A mouse's pointer is over the node or one of its descendants, and the
+    /// node is not disabled: [`Self::hovered`] without a finger's press, for
+    /// what a pointer resting there does (a toast's time stops), not for how
+    /// the node looks.
+    #[must_use]
+    pub fn pointed(self) -> bool {
         self.flags().is_some_and(|f| read(f.hovered))
+    }
+
+    /// A finger's press shows on the node: [`Self::hovered`] without a
+    /// mouse's pointer, for a control that looks no different under a mouse
+    /// and still has to answer a finger.
+    #[must_use]
+    pub fn touched(self) -> bool {
+        self.flags().is_some_and(|f| read(f.touched))
     }
 
     /// A pointer went down on the node or one of its descendants and is
     /// still down (the mouse's primary button, a finger, a pen: any of
     /// them, whatever the others do), and the node is not disabled
-    /// (`:active`).
+    /// (`:active`). A finger's or a pen's holds as its press shows: later in
+    /// something that scrolls, and a while longer after a quick tap
+    /// (`interact/look.rs`).
     #[must_use]
     pub fn pressed(self) -> bool {
         self.flags().is_some_and(|f| read(f.pressed))
@@ -615,6 +651,14 @@ impl Interaction {
     pub fn disabled(self) -> bool {
         self.flags().is_some_and(|f| read(f.disabled))
     }
+
+    /// The node opens a popup ([`crate::Div::aria_has_popup`],
+    /// `[aria-haspopup]`): it holds still while it is pressed, as what it
+    /// opens is placed by it.
+    #[must_use]
+    pub fn opens_popup(self) -> bool {
+        self.flags().is_some_and(|f| read(f.opens_popup))
+    }
 }
 
 /// A node's flags and the handle bound to them, as the layout tree keeps
@@ -634,11 +678,13 @@ impl NodeInteraction {
             .flags
             .get_or_insert_with(|| NodeFlags {
                 hovered: Owned::labeled("hovered", false),
+                touched: Owned::labeled("touched", false),
                 pressed: Owned::labeled("pressed", false),
                 focused: Owned::labeled("focused", false),
                 focus_visible: Owned::labeled("focus visible", false),
                 focus_within: Owned::labeled("focus within", false),
                 disabled: Owned::labeled("disabled", false),
+                opens_popup: Owned::labeled("opens popup", false),
                 bound: std::rc::Rc::new(crate::engine::WorldCell::new(
                     "the handle bound to a node's flags",
                     None,
@@ -726,7 +772,10 @@ impl NodeFlags {
     /// the node).
     pub(crate) fn write(&self, flags: Flags) {
         let changed = crate::engine::commit_here(|c| {
+            // Read by closures alone: no source waits for it.
+            self.opens_popup.put(flags.opens_popup, c);
             self.put(Flag::Hovered, flags.hovered, c)
+                | self.put_touched(flags.touched, c)
                 | self.put(Flag::Pressed, flags.pressed, c)
                 | self.put(Flag::Focused, flags.focused, c)
                 | self.put(Flag::FocusVisible, flags.focus_visible, c)
@@ -738,10 +787,12 @@ impl NodeFlags {
 
     /// The node left the frame but stays retained (hidden: ADR-0026, "As
     /// built (K4e)"): neither hovered, pressed nor focused, as a node
-    /// removed reads; `disabled` stays as its attributes give it.
+    /// removed reads; `disabled` and `opens_popup` stay as its attributes
+    /// give them.
     pub(crate) fn leave_frame(&self) {
         let changed = crate::engine::commit_here(|c| {
             self.put(Flag::Hovered, false, c)
+                | self.put_touched(false, c)
                 | self.put(Flag::Pressed, false, c)
                 | self.put(Flag::Focused, false, c)
                 | self.put(Flag::FocusVisible, false, c)
@@ -758,6 +809,11 @@ impl NodeFlags {
     /// Hit testing: the button went down on the node or came up.
     pub(crate) fn set_pressed(&self, on: bool, c: &Commit) {
         self.wake(self.put(Flag::Pressed, on, c));
+    }
+
+    /// A finger's press came to show on the node or to show no more.
+    pub(crate) fn set_touched(&self, on: bool, c: &Commit) {
+        self.wake(self.put_touched(on, c));
     }
 
     /// Focus moved, or came to show or hide.
@@ -785,6 +841,16 @@ impl NodeFlags {
         if self.signal(flag).put(on, c) { flag.bit() } else { 0 }
     }
 
+    /// [`Self::put`] for a finger's press, read as part of
+    /// [`Flag::Hovered`].
+    fn put_touched(&self, on: bool, c: &Commit) -> u8 {
+        if self.touched.put(on, c) {
+            Flag::Hovered.bit()
+        } else {
+            0
+        }
+    }
+
     /// The sources of the handle bound to them registered for any of
     /// `changed` run again.
     fn wake(&self, changed: u8) {
@@ -797,11 +863,13 @@ impl NodeFlags {
     fn dispose(self) {
         for s in [
             self.hovered,
+            self.touched,
             self.pressed,
             self.focused,
             self.focus_visible,
             self.focus_within,
             self.disabled,
+            self.opens_popup,
         ] {
             s.dispose_quietly();
         }
@@ -812,11 +880,13 @@ impl NodeFlags {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Flags {
     pub(crate) hovered: bool,
+    pub(crate) touched: bool,
     pub(crate) pressed: bool,
     pub(crate) focused: bool,
     pub(crate) focus_visible: bool,
     pub(crate) focus_within: bool,
     pub(crate) disabled: bool,
+    pub(crate) opens_popup: bool,
 }
 
 /// The focus flags (`focused`, `focus_visible`, `focus_within`) of the
@@ -1013,6 +1083,9 @@ struct Pointer {
     /// The control beside it that a finger's tap and pressed look are for,
     /// in place of [`Self::hit`]: settled as it goes down ([`touch`]).
     aim: touch::Aim,
+    /// The box [`Self::hit`] had on screen as it went down, before the look
+    /// of the press moved it ([`InputState::carried`]).
+    hit_box: Option<Bounds>,
     /// The node it went down on and those above it (innermost first), kept
     /// once that node has gone ([`Self::hit`] is then `None`): a contact's
     /// tap lifting on what is left above it clicks there.
@@ -1065,6 +1138,8 @@ struct Pointer {
     /// A contact past the slop that still presses the control it went down
     /// on: nothing scrolls or drags the way it goes ([`touch`]).
     slides: bool,
+    /// When its press shows, while it presses something ([`look`]).
+    shows: look::Shows,
     /// The menu item under a contact that slides after its long press.
     over: Option<Held>,
     /// A contact pans: its moves scroll.
@@ -1097,6 +1172,7 @@ impl Pointer {
             kind,
             hit: None,
             aim: touch::Aim::Exact,
+            hit_box: None,
             down: None,
             pans: None,
             outside_modal: None,
@@ -1116,6 +1192,7 @@ impl Pointer {
             grab: None,
             menu: false,
             slides: false,
+            shows: look::Shows::Since(0),
             over: None,
             panning: false,
             pulled: glide::Pulled::default(),
@@ -1301,6 +1378,8 @@ pub struct InputState {
     drawing_hover: Option<HoveredDrawing>,
     /// The pointers down, each with all it holds.
     pointers: Vec<Pointer>,
+    /// The taps that show for a while yet ([`look`]).
+    kept: Vec<look::Kept>,
     modifiers: Modifiers,
     /// Press order matters when blur releases several keys at once.
     held_keys: smallvec::SmallVec<[Key; 8]>,
@@ -1367,14 +1446,16 @@ pub struct InputState {
     /// How many ids the layout had freed when what gone nodes held was
     /// last let go of ([`LayoutTree::freed`]).
     freed_seen: u64,
-    /// The nodes hit testing wrote hovered, pressed, and focused or with
-    /// focus within: a change writes the nodes that left the chain and
-    /// those that came to it, not the frame.
+    /// The nodes hit testing wrote hovered, pressed, lit by a finger, and
+    /// focused or with focus within: a change writes the nodes that left the
+    /// chain and those that came to it, not the frame.
     hover_marks: Marked,
     press_marks: Marked,
+    touch_marks: Marked,
     focus_marks: Marked,
     /// Room for a chain of nodes, kept so a pointer move allocates nothing.
     chain: Vec<usize>,
+    lit: Vec<usize>,
     was: Vec<usize>,
     /// The hover handlers a change tells, gathered after the change is
     /// written ([`Self::commit_hover`]); kept so a move allocates nothing.
@@ -1478,6 +1559,33 @@ fn each_change_sorted(was: &[usize], now: &[usize], mut f: impl FnMut(usize, boo
             (None, None) => break,
         }
     }
+}
+
+/// Writes a flag of the nodes `now`, and of those that had it and are not
+/// among them: `set` on each that changed, the `paths` the next frame is
+/// built with, and the `marks` to know them by the next time.
+fn write_change(
+    frame: &Frame,
+    now: &mut Vec<usize>,
+    was: &mut Vec<usize>,
+    marks: &mut Marked,
+    paths: &mut Set<NodeId>,
+    mut set: impl FnMut(&NodeFlags, bool),
+) {
+    // Sorted, once each: the nodes marked before are too (kept so, or
+    // taken in frame order), so the change is one walk of both.
+    now.sort_unstable();
+    now.dedup();
+    marks.take(frame, was, |i| frame.node(i).is_some_and(|n| paths.contains(&n.id)));
+    each_change_sorted(was, now, |i, on| {
+        if let Some(b) = frame.behaviour(i)
+            && let Some(it) = &b.interaction
+        {
+            set(it, on && !b.disabled);
+        }
+    });
+    InputState::set_paths(frame, now, paths);
+    marks.mark(frame, now);
 }
 
 /// Where an input method types, in window coordinates, and the input it
@@ -1589,6 +1697,7 @@ mod carry;
 mod glide;
 mod handle;
 mod in_view;
+mod look;
 mod loupe;
 pub(crate) mod shown;
 mod touch;
@@ -2298,36 +2407,34 @@ impl InputState {
 
     /// Write the nodes pressed: those any pointer presses ([`Pointer::pressed`]
     /// and the nodes above it), as a node is `:active` while one pointer is
-    /// down on it whatever the others do. The flags of those that left them or
-    /// came to them, and the paths the next frame is built with.
+    /// down on it whatever the others do; and of those a finger presses, the
+    /// ones it lights up ([`touch::lit`]). Each as its press shows ([`look`]).
+    /// The flags of those that left them or came to them, and the paths the
+    /// next frame is built with.
     fn write_pressed(&mut self, frame: &Frame) {
         self.chain.clear();
-        let pressing = self.pointers.iter().filter(|p| p.pressing);
-        for h in pressing.filter_map(|p| p.pressed(frame)) {
+        self.lit.clear();
+        let shows = |p: &&Pointer| p.pressing && matches!(p.shows, look::Shows::Since(_));
+        let down = self.pointers.iter().filter(shows);
+        let down = down.filter_map(|p| Some((p.pressed(frame)?, p.kind != PointerKind::Mouse)));
+        let kept = self.kept.iter().filter_map(|k| Some((k.node.find(frame)?, true)));
+        for (h, finger) in down.chain(kept) {
             self.chain.extend(frame.ancestors(h));
+            if finger && let Some(control) = touch::lit(frame, h) {
+                self.lit.push(control);
+                self.lit.extend(frame.ancestors(h).take_while(|&i| i != control));
+            }
         }
-        // Sorted, once each: the nodes marked before are too (kept so, or
-        // taken in frame order), so the change is one walk of both.
-        self.chain.sort_unstable();
-        self.chain.dedup();
-        let mut was = std::mem::take(&mut self.was);
-        let active = &self.state.active;
-        self.press_marks.take(frame, &mut was, |i| {
-            frame.node(i).is_some_and(|n| active.contains(&n.id))
-        });
         // One step: the flags, the paths and the marks, effects reading
         // the flags run after all of them (the hover transaction, ADR-0015).
         crate::engine::commit_here(|c| {
-            each_change_sorted(&was, &self.chain, |i, on| {
-                if let Some(b) = frame.behaviour(i)
-                    && let Some(it) = &b.interaction
-                {
-                    it.set_pressed(on && !b.disabled, c);
-                }
+            let was = &mut self.was;
+            let (marks, paths) = (&mut self.press_marks, &mut self.state.active);
+            write_change(frame, &mut self.chain, was, marks, paths, |it, on| {
+                it.set_pressed(on, c)
             });
-            Self::set_paths(frame, &self.chain, &mut self.state.active);
-            self.press_marks.mark(frame, &self.chain);
-            self.was = was;
+            let (marks, paths) = (&mut self.touch_marks, &mut self.state.touched);
+            write_change(frame, &mut self.lit, was, marks, paths, |it, on| it.set_touched(on, c));
         });
     }
 
@@ -2904,10 +3011,12 @@ impl InputState {
         let disabled = h.is_some_and(|h| disabled(frame, h));
         self.finish_composition();
         self.apply_press_focus(frame, &chain);
+        let hit_box = h.map(|h| self.box_on_screen(frame, h));
         let Some(p) = self.pointers.iter_mut().find(|p| p.id == id) else {
             return out;
         };
         p.hit = h.and_then(|i| Held::of(frame, i));
+        p.hit_box = hit_box;
         p.down = p.hit.as_ref().map(|h| std::rc::Rc::clone(&h.above));
         p.pressing = true;
         p.start = (x, y);
@@ -3063,6 +3172,7 @@ impl InputState {
         if p.claimed {
             return out;
         }
+        let (x, y) = self.carried(frame, &p, (x, y));
         let (Some(h), ..) = self.locate(frame, x, y) else {
             return out;
         };
@@ -3917,7 +4027,7 @@ impl InputState {
     fn cancel_lost(&mut self, frame: &Frame) -> Outcome {
         self.keep_area(frame);
         let mut out = Outcome::default();
-        let mut unpressed = false;
+        let mut unpressed = self.unkeep(|k| k.node.find(frame).is_none_or(|i| disabled(frame, i)));
         for k in 0..self.pointers.len() {
             let Some(p) = self.pointers.get_mut(k) else { break };
             if p.selecting
@@ -4021,7 +4131,7 @@ impl InputState {
     ) -> Outcome {
         let gone = |h: &Held| h.owner.is_some_and(leaving);
         let mut out = Outcome::default();
-        let mut unpressed = false;
+        let mut unpressed = self.unkeep(|k| gone(&k.node));
         for k in 0..self.pointers.len() {
             let Some(p) = self.pointers.get_mut(k) else { break };
             if p.selecting.as_ref().is_some_and(gone) {
@@ -4186,6 +4296,7 @@ impl InputState {
         }
         let mut p = Pointer::new(id, ev.kind, (x, y));
         p.hit = h.and_then(|h| Held::of(frame, h));
+        p.hit_box = h.map(|h| self.box_on_screen(frame, h));
         p.down = p.hit.as_ref().map(|h| std::rc::Rc::clone(&h.above));
         p.pans = p.down.clone().or_else(|| Some(Held::of(frame, pans?)?.above));
         p.grab = grab;
@@ -4193,6 +4304,7 @@ impl InputState {
             p.aim = touch::Aim::At(control);
         }
         p.pressing = !caught;
+        p.shows = self.shows(frame, h);
         if pans.is_none() && ev.kind == PointerKind::Touch {
             p.outside_modal = self.modal_id(frame);
         }
@@ -4495,17 +4607,27 @@ impl InputState {
                 && pressed.is_some_and(|h| touch::control(frame, h).is_some())
                 && hit.is_some_and(|h| !self.pan_scrolls(frame, h, pan));
             let near = slides && self.pointers.get(k).is_some_and(|p| self.presses(frame, p, (x, y)));
+            // Captured by another pointer: it drags nothing there.
+            let free = drags.filter(|&d| !self.captured(frame, d, id));
+            // What it drags by a part that is a control, a slider by its
+            // thumb, stays pressed until it is let go; not when what is
+            // around it takes the drag from its edge.
+            let grips = free
+                .filter(|_| edge.is_none())
+                .zip(pressed)
+                .is_some_and(|(d, h)| touch::drags_control(frame, h, d));
             if let Some(p) = self.pointers.get_mut(k) {
                 let one = p.gesture.is_some_and(|g| g.single);
                 p.slides = slides && one;
-                p.pressing = near && one;
+                p.pressing = near && one || p.pressing && grips;
+                if p.pressing {
+                    p.shows.now();
+                }
             }
             self.write_pressed(frame);
             if slides {
                 return Outcome::redraw();
             }
-            // Captured by another pointer: it drags nothing there.
-            let free = drags.filter(|&d| !self.captured(frame, d, id));
             if drags.is_some() && free.is_none() {
                 return Outcome::redraw();
             }
@@ -4607,9 +4729,15 @@ impl InputState {
             return Outcome::default();
         };
         let mut p = self.pointers.remove(k);
-        self.write_pressed(frame);
         let (x, y) = (ev.x, ev.y);
         let gesture = p.gesture.as_mut().map(|g| g.up(x, y));
+        let slid = p.slides && self.presses(frame, &p, (x, y));
+        if let Some(Gesture::Tap { x, y }) = gesture {
+            self.keep_press(frame, &p, (x, y));
+        } else if slid {
+            self.keep_press(frame, &p, p.start);
+        }
+        self.write_pressed(frame);
         let out = if let Some(grip) = p.drag.as_mut() {
             if let Some(i) = grip.live(frame, &self.shown(frame), drag_of) {
                 let (fx, fy) = self.shown(frame).to_node(i, (x, y));
@@ -4654,7 +4782,7 @@ impl InputState {
                 Some(out) => out,
                 None => self.tap(frame, text, ev, (x, y), &p),
             }
-        } else if p.slides && self.presses(frame, &p, (x, y)) {
+        } else if slid {
             self.tap(frame, text, ev, p.start, &p)
         } else if p.panning {
             self.glide_from(frame, &p);
@@ -4691,7 +4819,7 @@ impl InputState {
         contact: &Pointer,
     ) -> Outcome {
         let (x, y) = match &contact.aim {
-            touch::Aim::Exact => at,
+            touch::Aim::Exact => self.carried(frame, contact, at),
             touch::Aim::At(control) => {
                 let point = control.find(frame).and_then(|i| self.tap_beside(frame, i, at));
                 let Some(point) = point else { return Outcome::redraw() };
@@ -5018,6 +5146,7 @@ impl InputState {
             ran |= spec.ask(&DismissReason::FocusOutside).is_some();
         }
         ran |= self.long_presses(frame, text).redraw;
+        ran |= self.time_presses(frame);
         ran |= self.keep_focus_in_view(frame, text);
         ran |= self.settle_text_menu(frame, text);
         // A node disabled by this pass lets go of the drag or the touch it
@@ -9847,6 +9976,13 @@ mod tests {
         assert_eq!(taken(&log), ["P Start", "P Move", "A click", "P End"]);
     }
 
+    /// The time a tap shows for passes ([`look`]).
+    fn tap_shown(ui: &mut InputState, frame: &Frame) {
+        let until = crate::clock::current_seconds() + crate::gesture::PRESS_STAYS.as_secs_f32() + 0.01;
+        crate::clock::advance_to(std::time::Duration::from_secs_f32(until));
+        ui.time_presses(frame);
+    }
+
     #[test]
     fn each_pointer_shows_its_own_press_whatever_the_others_do() {
         let log = Log::default();
@@ -9868,6 +10004,9 @@ mod tests {
             "the finger still presses B after the mouse's release"
         );
         ui.touch(&frame, &mut text, &finger(TouchPhase::Ended, 10.0, 50.0));
+        assert!(!ui.state().active.contains(&path_a));
+        assert!(ui.state().active.contains(&path_b), "a tap shows for a while");
+        tap_shown(&mut ui, &frame);
         assert!(ui.state().active.is_empty());
         assert_eq!(
             taken(&log),
@@ -9928,6 +10067,7 @@ mod tests {
         ui.touch(&frame, &mut text, &contact(2, TouchPhase::Started, 10.0, 50.0));
         assert!(ui.state().active.contains(&path_a) && ui.state().active.contains(&path_b));
         ui.touch(&frame, &mut text, &contact(2, TouchPhase::Ended, 10.0, 50.0));
+        tap_shown(&mut ui, &frame);
         assert!(ui.state().active.contains(&path_a), "the first finger still presses A");
         assert!(!ui.state().active.contains(&path_b));
         // And the first a long press, held on.

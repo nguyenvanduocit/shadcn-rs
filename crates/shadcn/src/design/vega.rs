@@ -516,6 +516,7 @@ pub const VEGA: Design = Design {
             thumb: [16.0, 16.0],
             thumb_rest_ring: Tone::CLEAR,
             thumb_ring: 4.0,
+            thumb_ring_pressed: false,
             hit_slop: 0.0,
         },
         switch: SwitchParts {

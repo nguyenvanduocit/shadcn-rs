@@ -57,6 +57,21 @@ fn nearest(frame: &Frame, h: usize, is: fn(&Behaviour) -> bool) -> Option<usize>
     frame.ancestors(h).find(|&i| frame.behaviour(i).is_some_and(is))
 }
 
+/// The control a finger pressing node `h` lights up: the nearest from it up.
+/// Not what that is in, a row whose action is pressed; and plain content
+/// lights nothing.
+pub(super) fn lit(frame: &Frame, h: usize) -> Option<usize> {
+    nearest(frame, h, |b| takes_tap(b) || is_control(b))
+}
+
+/// Whether a finger that pressed node `h` and drags node `d` drags what it
+/// pressed: a control that moves with it, not one that takes a tap inside
+/// what is dragged (a button in a drawer), which the drag took the press
+/// from.
+pub(super) fn drags_control(frame: &Frame, h: usize, d: usize) -> bool {
+    lit(frame, h).is_some_and(|c| within(frame, c, d) && !frame.behaviour(c).is_some_and(takes_tap))
+}
+
 /// How far outside a control a finger still presses it, in logical pixels:
 /// Flutter's figure for iOS.
 const NEAR: f32 = 70.0;

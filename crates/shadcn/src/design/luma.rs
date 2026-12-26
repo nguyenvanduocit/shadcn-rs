@@ -479,6 +479,7 @@ pub const LUMA: Design = Design {
             thumb: [24.0, 16.0],
             thumb_rest_ring: Tone::of(Ink::Fixed(Color { a: 0.1, ..Color::BLACK })),
             thumb_ring: 4.0,
+            thumb_ring_pressed: false,
             hit_slop: 0.0,
         },
         switch: SwitchParts {

@@ -52,6 +52,16 @@ pub const SLOP: f32 = 10.0;
 /// target 44 by 44 CSS pixels.
 pub const TARGET: f32 = 44.0;
 
+/// How long a finger rests on something that scrolls before its press shows:
+/// sooner it may be the start of a pan (`interact/look.rs`). Flutter's
+/// `kPressTimeout`; Chrome's show-press comes after 150 ms.
+pub const PRESS_SHOWS: Duration = Duration::from_millis(100);
+
+/// How long a tap's press shows at the least, from when it first did, so
+/// that a quick one is seen. React Native's `DEFAULT_MIN_PRESS_DURATION`;
+/// Chrome's `kMinimumActiveInterval` is 150 ms.
+pub const PRESS_STAYS: Duration = Duration::from_millis(130);
+
 /// How far from a node's edge a finger may go down to start its edge drag
 /// ([`crate::Div::edge_drag`]), in logical pixels: wider than UIKit's
 /// back swipe (about 20) for a phone in a case, narrower than paseo's

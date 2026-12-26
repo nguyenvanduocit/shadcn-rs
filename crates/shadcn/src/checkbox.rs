@@ -197,6 +197,6 @@ fn look(state: gui::Computed<CheckedState>) -> Div {
             .spread(0.0)
             .color(gui::Color::BLACK.opacity(0.05)),
     )
-    .dim_disabled(i, 0.5)
+    .dim_touched(i, 0.5)
     .cursor_disabled(i)
 }

@@ -8341,6 +8341,7 @@ pub const fn shadcn::design::SliderParts::thumb_border_width(self, f32) -> Self
 pub const fn shadcn::design::SliderParts::thumb_fill(self, shadcn::theme::Tone) -> Self
 pub const fn shadcn::design::SliderParts::thumb_rest_ring(self, shadcn::theme::Tone) -> Self
 pub const fn shadcn::design::SliderParts::thumb_ring(self, f32) -> Self
+pub const fn shadcn::design::SliderParts::thumb_ring_pressed(self, bool) -> Self
 pub const fn shadcn::design::SliderParts::thumb_shadow(self, shadcn::theme::ShadowStep) -> Self
 pub const fn shadcn::design::SliderParts::track(self, f32) -> Self
 pub const fn shadcn::design::SliderParts::track_fill(self, shadcn::theme::Tone) -> Self
@@ -8581,6 +8582,7 @@ pub fn S::background_while(self, impl core::ops::function::Fn() -> bool + 'stati
 pub fn S::bound_focus_ring(self, gui::interact::Interaction, impl core::ops::function::Fn() -> gui::color::Color + 'static) -> Self
 pub fn S::cursor_disabled(self, gui::interact::Interaction) -> Self
 pub fn S::dim_disabled(self, gui::interact::Interaction, f32) -> Self
+pub fn S::dim_touched(self, gui::interact::Interaction, f32) -> Self
 pub fn S::ring_while(self, impl core::ops::function::Fn() -> bool + core::clone::Clone + 'static, &gui::style::Style) -> Self
 pub fn S::text_color_while(self, impl core::ops::function::Fn() -> bool + 'static, impl core::convert::Into<core::option::Option<gui::color::Color>>) -> Self
 pub fn T::into_field_child(self) -> shadcn::FieldChild
@@ -11992,6 +11994,7 @@ pub fn shadcn::focus::StateLook::background_while(self, impl core::ops::function
 pub fn shadcn::focus::StateLook::bound_focus_ring(self, gui::interact::Interaction, impl core::ops::function::Fn() -> gui::color::Color + 'static) -> Self
 pub fn shadcn::focus::StateLook::cursor_disabled(self, gui::interact::Interaction) -> Self
 pub fn shadcn::focus::StateLook::dim_disabled(self, gui::interact::Interaction, f32) -> Self
+pub fn shadcn::focus::StateLook::dim_touched(self, gui::interact::Interaction, f32) -> Self
 pub fn shadcn::focus::StateLook::ring_while(self, impl core::ops::function::Fn() -> bool + core::clone::Clone + 'static, &gui::style::Style) -> Self
 pub fn shadcn::focus::StateLook::text_color_while(self, impl core::ops::function::Fn() -> bool + 'static, impl core::convert::Into<core::option::Option<gui::color::Color>>) -> Self
 pub fn shadcn::focus::destructive_ring(gui::style::Style, &shadcn::Colors) -> gui::style::Style
@@ -13455,6 +13458,7 @@ pub shadcn::design::SliderParts::thumb_border_width: f32
 pub shadcn::design::SliderParts::thumb_fill: shadcn::theme::Tone
 pub shadcn::design::SliderParts::thumb_rest_ring: shadcn::theme::Tone
 pub shadcn::design::SliderParts::thumb_ring: f32
+pub shadcn::design::SliderParts::thumb_ring_pressed: bool
 pub shadcn::design::SliderParts::thumb_shadow: shadcn::theme::ShadowStep
 pub shadcn::design::SliderParts::track: f32
 pub shadcn::design::SliderParts::track_fill: shadcn::theme::Tone

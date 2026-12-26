@@ -507,6 +507,7 @@ pub const NOVA: Design = Design {
             thumb: [12.0, 12.0],
             thumb_rest_ring: Tone::CLEAR,
             thumb_ring: 3.0,
+            thumb_ring_pressed: true,
             hit_slop: 8.0,
         },
         switch: SwitchParts {

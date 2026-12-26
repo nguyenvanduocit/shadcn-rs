@@ -205,7 +205,7 @@ fn radio(checked: gui::Computed<bool>) -> Div {
             Color::TRANSPARENT
         }
     })
-    .dim_disabled(i, 0.5)
+    .dim_touched(i, 0.5)
     .cursor_disabled(i)
 }
 
