@@ -22,6 +22,13 @@
 //! with the hardened runtime the entitlement
 //! `com.apple.security.device.audio-input`.
 //!
+//! An app that uses the audio itself, as for a call, first ends the
+//! dictation and waits for [`Phase::Idle`] or its [`Ended`]: from then on
+//! gui leaves the microphone and, on iOS, the app's audio session alone,
+//! until the next start. The one exception is a system call that hangs. A
+//! microphone that does not open in 20 seconds, or is not let go in 10, is
+//! given up, and is closed only when that call returns, if it does.
+//!
 //! What is asked goes to the platform thread with the frame's other requests
 //! ([`take_pending`]); each thing it says back is a `told` line of the input
 //! log ([`told`]), so a replay hears it from the log and opens no
@@ -41,6 +48,9 @@ use crate::reactive::{OwnerId, Signal, batch};
 
 /// How long the last words may take after a [`Dictation::stop`].
 const LAST_WORDS: Duration = Duration::from_secs(3);
+/// How long the microphone may take to be let go before the session is given
+/// up: a headset that opens slowly is closed only once it is open.
+const LET_GO: Duration = Duration::from_secs(10);
 
 /// Where a [`Dictation`] is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -55,10 +65,16 @@ pub enum Phase {
     Listening,
     /// The microphone is closed and the last words are on their way.
     Finishing,
+    /// It is over, or was cancelled, and no more words come; the microphone
+    /// and the audio session are being let go. [`Phase::Idle`] follows, in
+    /// ten seconds at most. A [`Dictation::start`] is taken here too, and
+    /// listens once they are.
+    Closing,
 }
 
-/// How a session ended, given once for each that was not cancelled. Its
-/// `Debug` gives only how long the words are.
+/// How a session ended, given once for each that was not cancelled, when the
+/// microphone and the audio session are let go. Its `Debug` gives only how
+/// long the words are.
 #[derive(Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Ended {
@@ -85,7 +101,7 @@ pub struct Dictation {
     owner: Option<OwnerId>,
 }
 
-/// A session that has not ended.
+/// A session whose microphone is not let go yet.
 struct Session {
     id: u64,
     of: Dictation,
@@ -93,7 +109,10 @@ struct Session {
     text: Rc<str>,
     /// Whether the platform was asked to listen: not while another did.
     asked: bool,
-    /// Ends it if the platform does not.
+    /// Why it ended, to be told once it is closed; `None` until it ends, and
+    /// for one that was cancelled.
+    why: Option<EndReason>,
+    /// Takes it on if the platform does not ([`overdue`]).
     timer: Option<TimerId>,
 }
 
@@ -110,8 +129,9 @@ crate::engine::engine_local! {
     [Fresh] static PENDING: RefCell<Vec<Ask>> = const { RefCell::new(Vec::new()) };
     /// The answer each check waits for, by number.
     [Fresh] static CHECKS: RefCell<BTreeMap<u64, Answer>> = const { RefCell::new(BTreeMap::new()) };
-    /// The sessions that have not ended: the one that listens, and any
-    /// started meanwhile until it is told that it cannot.
+    /// The sessions there are, oldest first: the one that listens, any
+    /// started meanwhile until it is told that it cannot, and those that
+    /// close. A dictation's last is the one it shows; any before it close.
     [Fresh] static SESSIONS: RefCell<Vec<Session>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -131,7 +151,9 @@ pub fn check<C: 'static>(language: Language, context: C, answer: Port<(Availabil
 
 /// A [`Dictation`] of the running scope: `ended` gets how each of its
 /// sessions ended with the words heard, once, unless it was cancelled. As
-/// the scope ends, a session that runs is cancelled.
+/// the scope ends, a session that runs is cancelled, and nothing tells when
+/// its microphone is let go: an app that needs to know keeps the scope until
+/// the phase is [`Phase::Idle`].
 pub fn dictation(ended: Port<Ended>) -> Dictation {
     let of = Dictation {
         phase: Signal::new(Phase::Idle),
@@ -141,11 +163,7 @@ pub fn dictation(ended: Port<Ended>) -> Dictation {
         owner: crate::reactive::owner(),
     };
     if of.owner.is_some() {
-        crate::reactive::on_release(move || {
-            if let Some(session) = take(|s| s.of == of) {
-                drop_asked(&session);
-            }
-        });
+        crate::reactive::on_release(move || of.forget());
     }
     of
 }
@@ -154,14 +172,16 @@ impl Dictation {
     /// Listen. The first time, the system asks the user for speech
     /// recognition and for the microphone. Nothing happens while a session
     /// of this dictation runs; while one of another does, this one ends as
-    /// [`Unavailable::Busy`].
+    /// [`Unavailable::Busy`]. One that is [`Phase::Closing`] runs no more:
+    /// this one listens once that one's microphone is closed.
     pub fn start(self, options: Listen) {
-        if refused() || !self.phase.is_alive() || SESSIONS.with(|s| s.borrow().iter().any(|s| s.of == self)) {
+        let runs = |s: &Session| s.of == self && s.phase != Phase::Closing;
+        if refused() || !self.phase.is_alive() || SESSIONS.with(|s| s.borrow().iter().any(runs)) {
             return;
         }
         let id = next_id();
         // One that waits to be told it is busy has no microphone.
-        let busy = SESSIONS.with(|s| s.borrow().iter().any(|s| s.asked));
+        let busy = SESSIONS.with(|s| s.borrow().iter().any(|s| s.asked && s.phase != Phase::Closing));
         SESSIONS.with(|s| {
             s.borrow_mut().push(Session {
                 id,
@@ -169,49 +189,76 @@ impl Dictation {
                 phase: Phase::Asking,
                 text: Rc::from(""),
                 asked: !busy,
+                why: None,
                 timer: None,
             });
         });
         // Before the signals: what reads them may cancel, which is to be
         // asked after this.
         if busy {
-            self.end_after(id, Duration::ZERO, EndReason::Unavailable(Unavailable::Busy));
+            self.wait(id, Duration::ZERO);
         } else {
             ask(Ask::Start(id, options));
         }
         self.show(Phase::Asking, true);
     }
 
-    /// Close the microphone. The session ends once the last words are in, at
-    /// most three seconds later; at once if it does not listen yet.
+    /// Close the microphone. The session is over once the last words are in,
+    /// at most three seconds later, and at once if it does not listen yet;
+    /// [`Ended`] comes as soon as the microphone is let go.
     pub fn stop(self) {
         // Its scope has ended, which cancels it: this is a cleanup of the
         // app's that runs before the one that does.
         if !self.phase.is_alive() {
-            self.cancel();
+            self.forget();
             return;
         }
-        let listening = with(|s| s.of == self, |s| (s.id, s.phase));
-        match listening {
-            Some((id, Phase::Asking)) => end(id, EndReason::Stopped, false),
+        match self.last(|s| (s.id, s.phase)) {
+            Some((id, Phase::Asking)) => close(id, Some(EndReason::Stopped)),
             Some((id, Phase::Listening)) => {
-                with(|s| s.id == id, |s| s.phase = Phase::Finishing);
+                with(id, |s| s.phase = Phase::Finishing);
                 ask(Ask::Stop(id));
-                self.end_after(id, LAST_WORDS, EndReason::Stopped);
+                self.wait(id, LAST_WORDS);
                 self.show(Phase::Finishing, false);
             }
             _ => {}
         }
     }
 
-    /// Close the microphone and drop the words: nothing is told of the
-    /// session's end.
+    /// Close the microphone and drop the words: no [`Ended`] comes. The
+    /// phase is [`Phase::Closing`] until the microphone is let go, then
+    /// [`Phase::Idle`].
     pub fn cancel(self) {
-        let Some(session) = take(|s| s.of == self) else {
+        if !self.phase.is_alive() {
+            self.forget();
+            return;
+        }
+        let Some((id, phase)) = self.last(|s| (s.id, s.phase)) else {
             return;
         };
-        drop_asked(&session);
-        self.show(Phase::Idle, true);
+        // Together: what reads the text finds the session closing already.
+        batch(|| {
+            if phase == Phase::Closing {
+                with(id, |s| s.why = None);
+            } else {
+                close(id, None);
+            }
+            self.text.set(Rc::from(""));
+        });
+    }
+
+    /// What `f` says of the session this shows, if there is one.
+    fn last<R>(self, f: impl FnOnce(&mut Session) -> R) -> Option<R> {
+        SESSIONS.with(|s| s.borrow_mut().iter_mut().rev().find(|s| s.of == self).map(f))
+    }
+
+    /// Cancel what runs, with nothing told or shown: its scope has ended.
+    fn forget(self) {
+        while let Some(session) = take(|s| s.of == self) {
+            if session.asked && session.phase != Phase::Closing {
+                ask(Ask::Cancel(session.id));
+            }
+        }
     }
 
     /// Where it is.
@@ -235,8 +282,7 @@ impl Dictation {
     }
 
     /// Show `phase`, with no sound, and with no words if they are `cleared`.
-    /// Nothing once its scope has ended (a cleanup of the app's may cancel
-    /// it then).
+    /// Nothing once its scope has ended.
     fn show(self, phase: Phase, cleared: bool) {
         if !self.phase.is_alive() {
             return;
@@ -250,13 +296,13 @@ impl Dictation {
         });
     }
 
-    /// End session `id` for `why` after `delay`, unless it ends before.
-    /// The timer is this dictation's, whatever runs now.
-    fn end_after(self, id: u64, delay: Duration, why: EndReason) {
-        let timer = crate::reactive::run_owned(self.owner, || {
-            crate::clock::after(delay, move || end(id, why.clone(), false))
-        });
-        with(|s| s.id == id, |s| s.timer = Some(timer));
+    /// Give session `id` this long in its phase, and no longer in the one
+    /// before. The timer is this dictation's, whatever runs now.
+    fn wait(self, id: u64, delay: Duration) {
+        let timer = crate::reactive::run_owned(self.owner, || crate::clock::after(delay, move || overdue(id)));
+        if let Some(before) = with(id, |s| s.timer.replace(timer)).flatten() {
+            crate::clock::cancel(before);
+        }
     }
 }
 
@@ -280,12 +326,12 @@ fn ask(ask: Ask) {
     }
 }
 
-/// What `f` says of the session that is `wanted`.
-fn with<R>(wanted: impl Fn(&Session) -> bool, f: impl FnOnce(&mut Session) -> R) -> Option<R> {
-    SESSIONS.with(|s| s.borrow_mut().iter_mut().find(|s| wanted(s)).map(f))
+/// What `f` says of session `id`.
+fn with<R>(id: u64, f: impl FnOnce(&mut Session) -> R) -> Option<R> {
+    SESSIONS.with(|s| s.borrow_mut().iter_mut().find(|s| s.id == id).map(f))
 }
 
-/// The session that is `wanted`, which has ended now, whoever ends it.
+/// The session that is `wanted`, which is gone now.
 fn take(wanted: impl Fn(&Session) -> bool) -> Option<Session> {
     let session = SESSIONS.with(|s| {
         let mut sessions = s.borrow_mut();
@@ -298,33 +344,70 @@ fn take(wanted: impl Fn(&Session) -> bool) -> Option<Session> {
     Some(session)
 }
 
-/// Have the platform drop a session it was asked for.
-fn drop_asked(session: &Session) {
-    if session.asked {
-        ask(Ask::Cancel(session.id));
+/// End session `id`, which runs, from this side: `why` is `None` for a
+/// cancel. The platform closes what it has open.
+fn close(id: u64, why: Option<EndReason>) {
+    if with(id, |s| s.asked) == Some(true) {
+        ask(Ask::Cancel(id));
+        over(id, why);
+    } else {
+        with(id, |s| s.why = why);
+        closed(id);
     }
 }
 
-/// End session `id` and give its words. One that ended before is passed
-/// over: taking it out is what ends it, so it is told once.
-fn end(id: u64, why: EndReason, by_platform: bool) {
+/// Session `id` is over, whoever ended it, and waits for its microphone to
+/// be let go. One that is over already keeps its first reason.
+fn over(id: u64, why: Option<EndReason>) {
+    let of = with(id, |s| {
+        if s.phase == Phase::Closing {
+            return None;
+        }
+        // The app stopped it, whatever came after.
+        s.why = if s.phase == Phase::Finishing {
+            why.map(|_| EndReason::Stopped)
+        } else {
+            why
+        };
+        s.phase = Phase::Closing;
+        Some(s.of)
+    });
+    if let Some(of) = of.flatten() {
+        of.wait(id, LET_GO);
+        of.show(Phase::Closing, false);
+    }
+}
+
+/// Session `id` holds nothing any more: give its words, unless it was
+/// cancelled. Taking it out is what makes that once.
+fn closed(id: u64) {
     let Some(session) = take(|s| s.id == id) else {
         return;
     };
-    if !by_platform {
-        drop_asked(&session);
+    // A session started meanwhile is what is shown.
+    let left = session.of.last(|s| s.phase);
+    if left.is_none_or(|phase| phase == Phase::Closing) {
+        session.of.show(left.unwrap_or(Phase::Idle), false);
     }
-    // The app stopped it, whatever came after.
-    let why = if session.phase == Phase::Finishing {
-        EndReason::Stopped
-    } else {
-        why
-    };
-    session.of.show(Phase::Idle, false);
-    session.of.ended.post(Ended {
-        text: session.text,
-        why,
-    });
+    if let Some(why) = session.why {
+        session.of.ended.post(Ended {
+            text: session.text,
+            why,
+        });
+    }
+}
+
+/// The time session `id` had in its phase is up.
+fn overdue(id: u64) {
+    match with(id, |s| s.phase) {
+        // It was not asked for, since another listens.
+        Some(Phase::Asking) => close(id, Some(EndReason::Unavailable(Unavailable::Busy))),
+        // The last words did not come.
+        Some(Phase::Finishing) => close(id, Some(EndReason::Stopped)),
+        // The platform does not answer.
+        Some(Phase::Closing) => closed(id),
+        Some(Phase::Idle | Phase::Listening) | None => {}
+    }
 }
 
 /// What the platform thread is to be handed, oldest first.
@@ -342,36 +425,39 @@ pub(crate) fn told(id: u64, heard: Heard) {
             }
         }
         Heard::Listening => {
-            let of = with(
-                |s| s.id == id && s.phase == Phase::Asking,
-                |s| {
+            let of = with(id, |s| {
+                (s.phase == Phase::Asking).then(|| {
                     s.phase = Phase::Listening;
                     s.of
-                },
-            );
-            if let Some(of) = of {
+                })
+            });
+            if let Some(of) = of.flatten() {
                 of.phase.set(Phase::Listening);
             }
         }
         Heard::Text(text) => {
             let text: Rc<str> = text.into();
-            let of = with(
-                |s| s.id == id,
-                |s| {
+            let of = with(id, |s| {
+                (s.phase != Phase::Closing).then(|| {
                     s.text = Rc::clone(&text);
                     s.of
-                },
-            );
-            if let Some(of) = of {
+                })
+            });
+            if let Some(of) = of.flatten() {
                 of.text.set(text);
             }
         }
         Heard::Level(level) => {
-            if let Some(of) = with(|s| s.id == id && s.phase == Phase::Listening, |s| s.of) {
+            if let Some(of) = with(id, |s| (s.phase == Phase::Listening).then_some(s.of)).flatten() {
                 of.level
                     .set(if level.is_finite() { level.clamp(0.0, 1.0) } else { 0.0 });
             }
         }
-        Heard::Ended(why) => end(id, why, true),
+        Heard::Ended(why) => over(id, Some(why)),
+        Heard::Closed => {
+            if with(id, |s| s.phase) == Some(Phase::Closing) {
+                closed(id);
+            }
+        }
     }
 }

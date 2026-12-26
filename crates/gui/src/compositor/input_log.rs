@@ -1031,6 +1031,7 @@ fn heard_text(heard: &crate::speech::Heard) -> String {
         Heard::Ended(EndReason::InputChanged) => "ended input-changed".to_owned(),
         Heard::Ended(EndReason::Unavailable(why)) => format!("ended unavailable {}", name(why)),
         Heard::Ended(EndReason::Failed(error)) => format!("ended failed {}", quote(error)),
+        Heard::Closed => "closed".to_owned(),
     }
 }
 
@@ -1058,6 +1059,7 @@ fn parse_heard(w: &[&str]) -> Result<crate::speech::Heard, String> {
         ["ended", "input-changed"] => Heard::Ended(EndReason::InputChanged),
         ["ended", "unavailable", name] => Heard::Ended(EndReason::Unavailable(why(name)?)),
         ["ended", "failed", error] => Heard::Ended(EndReason::Failed((*error).to_owned())),
+        ["closed"] => Heard::Closed,
         // Its first word alone: the rest may be what was said.
         _ => {
             return Err(format!(
@@ -2884,6 +2886,7 @@ mod tests {
             Heard::Ended(EndReason::Interrupted),
             Heard::Ended(EndReason::InputChanged),
             Heard::Ended(EndReason::Failed("kAFAssistantErrorDomain 1101".to_owned())),
+            Heard::Closed,
         ];
         for (why, _) in UNAVAILABLE {
             all.push(Heard::Available(Availability::Unavailable(why.clone())));

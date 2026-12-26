@@ -6,8 +6,10 @@
 //! and a platform that says anything of any number, ended or not, while time
 //! passes. The referee keeps its own account of each session. What it judges:
 //! `Ended` comes exactly once for a session that ends without a cancel or its
-//! owner's disposal, never otherwise, with every word heard; and the platform
-//! is never asked to listen twice at once, nor left listening.
+//! owner's disposal, never otherwise, with every word heard; neither it nor
+//! `Idle` comes before the platform let the microphone go or had its time to;
+//! and the platform is never asked to listen twice at once, nor left
+//! listening.
 //!
 //! `SEED=<n> ITERATIONS=1` runs one seed alone.
 
@@ -33,6 +35,7 @@ use gui::{Signal, div, text_bound};
 
 const STEPS: usize = 40;
 const LAST_WORDS: u64 = 3_000;
+const LET_GO: u64 = 10_000;
 
 type End = (usize, String, EndReason);
 
@@ -54,7 +57,9 @@ struct Run {
     id: Option<u64>,
     phase: Phase,
     text: String,
-    /// When it ends by itself, in the order it was set.
+    /// Why it ended, while it closes; `None` for a cancel.
+    why: Option<EndReason>,
+    /// When it goes on by itself, in the order it was set.
     due: Option<(u64, u64)>,
 }
 
@@ -72,16 +77,22 @@ struct Referee {
 }
 
 impl Referee {
-    fn run(&mut self, who: usize) -> Option<&mut Run> {
-        self.runs.iter_mut().find(|r| r.who == who)
+    /// Where the newest of `who`'s sessions is in `runs`: the one it shows.
+    fn newest(&self, who: usize) -> Option<usize> {
+        self.runs.iter().rposition(|r| r.who == who)
+    }
+
+    fn phase(&self, who: usize) -> Phase {
+        self.newest(who).map_or(Phase::Idle, |at| self.runs[at].phase)
     }
 
     fn start(&mut self, who: usize) {
-        if self.run(who).is_some() {
+        if !matches!(self.phase(who), Phase::Idle | Phase::Closing) {
             return;
         }
-        // One that waits to be told it is busy has no microphone.
-        let busy = self.runs.iter().any(|r| !r.busy);
+        // One that waits to be told it is busy has no microphone, and one
+        // that closes is over.
+        let busy = self.runs.iter().any(|r| !r.busy && r.phase != Phase::Closing);
         self.set += 1;
         self.shown[who].clear();
         self.runs.push(Run {
@@ -90,40 +101,57 @@ impl Referee {
             id: None,
             phase: Phase::Asking,
             text: String::new(),
+            why: None,
             due: busy.then_some((self.now, self.set)),
         });
         self.asked += i32::from(!busy);
     }
 
-    fn end(&mut self, who: usize, why: EndReason) {
-        let at = self
-            .runs
-            .iter()
-            .position(|r| r.who == who)
-            .expect("a session that runs");
-        let run = self.runs.remove(at);
-        let why = if run.phase == Phase::Finishing {
-            EndReason::Stopped
-        } else {
-            why
+    /// The session at `at` is over; one the platform has is let go first.
+    fn over(&mut self, at: usize, why: Option<EndReason>) {
+        self.set += 1;
+        let run = &mut self.runs[at];
+        run.why = match run.phase {
+            Phase::Finishing => why.map(|_| EndReason::Stopped),
+            _ => why,
         };
-        self.ends.push((who, run.text, why));
-        if self.again[who] > 0 {
-            self.again[who] -= 1;
-            self.start(who);
+        run.phase = Phase::Closing;
+        run.due = Some((self.now + LET_GO, self.set));
+        if run.busy {
+            self.gone(at);
+        }
+    }
+
+    fn gone(&mut self, at: usize) {
+        let run = self.runs.remove(at);
+        let Some(why) = run.why else { return };
+        self.ends.push((run.who, run.text, why));
+        if self.again[run.who] > 0 {
+            self.again[run.who] -= 1;
+            self.start(run.who);
         }
     }
 
     fn stop(&mut self, who: usize) {
-        let (now, set) = (self.now, self.set + 1);
-        match self.run(who) {
-            Some(run) if run.phase == Phase::Asking => self.end(who, EndReason::Stopped),
-            Some(run) if run.phase == Phase::Listening => {
-                run.phase = Phase::Finishing;
-                run.due = Some((now + LAST_WORDS, set));
-                self.set = set;
+        let Some(at) = self.newest(who) else { return };
+        match self.runs[at].phase {
+            Phase::Asking => self.over(at, Some(EndReason::Stopped)),
+            Phase::Listening => {
+                self.set += 1;
+                self.runs[at].phase = Phase::Finishing;
+                self.runs[at].due = Some((self.now + LAST_WORDS, self.set));
             }
             _ => {}
+        }
+    }
+
+    fn cancel(&mut self, who: usize) {
+        let Some(at) = self.newest(who) else { return };
+        self.shown[who].clear();
+        if self.runs[at].phase == Phase::Closing {
+            self.runs[at].why = None;
+        } else {
+            self.over(at, None);
         }
     }
 
@@ -132,17 +160,19 @@ impl Referee {
     }
 
     fn hears(&mut self, id: u64, heard: &Heard) {
-        let Some(run) = self.runs.iter_mut().find(|r| r.id == Some(id)) else {
+        let Some(at) = self.runs.iter().position(|r| r.id == Some(id)) else {
             return;
         };
-        let who = run.who;
-        match heard {
-            Heard::Listening if run.phase == Phase::Asking => run.phase = Phase::Listening,
-            Heard::Text(text) => {
+        let run = &mut self.runs[at];
+        match (heard, run.phase) {
+            (Heard::Closed, Phase::Closing) => self.gone(at),
+            (_, Phase::Closing) => {}
+            (Heard::Listening, Phase::Asking) => run.phase = Phase::Listening,
+            (Heard::Text(text), _) => {
                 run.text.clone_from(text);
-                self.shown[who].clone_from(text);
+                self.shown[run.who].clone_from(text);
             }
-            Heard::Ended(why) => self.end(who, why.clone()),
+            (Heard::Ended(why), _) => self.over(at, Some(why.clone())),
             _ => {}
         }
     }
@@ -153,20 +183,21 @@ impl Referee {
             let due = self
                 .runs
                 .iter()
-                .filter_map(|r| r.due.map(|due| (due, r.who, r.phase)))
-                .filter(|((at, _), ..)| *at <= until)
-                .min_by_key(|(due, ..)| *due);
-            let Some(((at, _), who, phase)) = due else {
+                .enumerate()
+                .filter_map(|(at, r)| r.due.map(|due| (due, at)))
+                .filter(|((time, _), _)| *time <= until)
+                .min();
+            let Some(((time, _), at)) = due else {
                 self.now = until;
                 return;
             };
             // The time a handler that starts one again then has.
-            self.now = at;
-            let why = match phase {
-                Phase::Asking => EndReason::Unavailable(Unavailable::Busy),
-                _ => EndReason::Stopped,
-            };
-            self.end(who, why);
+            self.now = time;
+            match self.runs[at].phase {
+                Phase::Asking => self.over(at, Some(EndReason::Unavailable(Unavailable::Busy))),
+                Phase::Closing => self.gone(at),
+                _ => self.over(at, Some(EndReason::Stopped)),
+            }
         }
     }
 }
@@ -188,6 +219,9 @@ impl Platform {
                     self.open = Some((id, false));
                     self.known.push(id);
                     referee.asked -= 1;
+                    // Asked in the order they were started.
+                    let run = referee.runs.iter_mut().find(|r| !r.busy && r.id.is_none());
+                    run.expect("a session that was started").id = Some(id);
                 }
                 Ask::Stop(id) => {
                     assert_eq!(self.open, Some((id, false)), "a stop of one that does not listen");
@@ -200,18 +234,13 @@ impl Platform {
                 Ask::Check(id, _) => assert_eq!(None, Some(id), "nothing was checked"),
             }
         }
-        // One that ended before it was handed on was cancelled above, so
-        // what is left is the one that runs.
-        if let Some(run) = referee.runs.iter_mut().find(|r| !r.busy && r.id.is_none()) {
-            run.id = self.open.map(|o| o.0);
-        }
         // After every step, before time can end a session: each that is not
         // busy was asked for, and told to stop exactly if it waits for its
         // last words.
         let asked = referee
             .runs
             .iter()
-            .find(|r| !r.busy)
+            .find(|r| !r.busy && r.phase != Phase::Closing)
             .map(|r| (r.id, r.phase == Phase::Finishing));
         assert_eq!(
             self.open.map(|(id, stopped)| (Some(id), stopped)),
@@ -222,7 +251,8 @@ impl Platform {
 }
 
 fn said(rng: &mut Rng) -> Heard {
-    match rng.below(8) {
+    match rng.below(10) {
+        8 | 9 => Heard::Closed,
         0..=2 => Heard::Listening,
         3 | 4 => Heard::Text(format!("lời {}", rng.below(100))),
         5 => Heard::Level([0.5, 7.0, f32::NAN][rng.index(3)]),
@@ -299,10 +329,7 @@ fn drive(seed: u64) {
                 4 => {
                     log.push(format!("cancel {who}"));
                     s.act("cancel", || voice.cancel());
-                    if referee.run(who).is_some() {
-                        referee.drop_run(who);
-                        referee.shown[who].clear();
-                    }
+                    referee.cancel(who);
                 }
                 5 => {
                     log.push(format!("dispose {who}"));
@@ -351,7 +378,12 @@ fn drive(seed: u64) {
                 platform.take(asks, &mut referee);
             }
         }
-        let ms = if last || rng.chance(0.2) { LAST_WORDS + 1 } else { 1 };
+        let ms = match rng.below(10) {
+            _ if last => LAST_WORDS + LET_GO + 1,
+            0 => LET_GO + 1,
+            1 | 2 => LAST_WORDS + 1,
+            _ => 1,
+        };
         s.wait(Duration::from_millis(ms));
         s.settle().expect("a frame");
         referee.wait(ms);
@@ -361,8 +393,7 @@ fn drive(seed: u64) {
         assert_eq!(*ends.borrow(), referee.ends, "seed {seed}: the ends\n{log:#?}");
         assert_eq!(referee.asked, 0, "seed {seed}: a start was not handed on\n{log:#?}");
         for who in 0..2 {
-            let phase = referee.run(who).map_or(Phase::Idle, |r| r.phase);
-            let want = label(phase, &referee.shown[who]);
+            let want = label(referee.phase(who), &referee.shown[who]);
             assert!(s.locate(&want).is_ok(), "seed {seed}: {who} shows {want:?}\n{log:#?}");
         }
     }
@@ -409,9 +440,61 @@ fn an_effect_that_panics_at_the_end_loses_no_words() {
     s.speech(1, Heard::Text("xin chào".to_owned()));
     let told = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         s.speech(1, Heard::Ended(EndReason::Limit));
+        s.speech(1, Heard::Closed);
     }));
     assert!(told.is_err(), "the app's panic goes on");
     assert_eq!(*ends.borrow(), [("xin chào".to_owned(), EndReason::Limit)]);
+}
+
+/// An app may take the audio as soon as it sees `Idle` or gets `Ended`, so
+/// neither comes before the platform has let the microphone go.
+#[test]
+fn it_is_idle_and_ended_only_once_the_microphone_is_let_go() {
+    let ends: Rc<RefCell<Vec<(String, EndReason)>>> = Rc::default();
+    let place = Place::default();
+    let (out, inside) = (Rc::clone(&ends), place.clone());
+    let mut s = Scenario::measuring(
+        move || {
+            let out = Rc::clone(&out);
+            let voice = speech::dictation(gui::port(move |e: speech::Ended| {
+                out.borrow_mut().push((e.text.to_string(), e.why));
+            }));
+            inside.voice.set(Some(voice));
+            div().into_element()
+        },
+        100,
+        100,
+        1.0,
+    )
+    .expect("a scenario");
+    s.settle().expect("a frame");
+    let voice = place.voice.get().expect("a dictation");
+    s.act("start", || voice.start(Listen::new(Language::VI_VN)));
+    s.speech(1, Heard::Listening);
+    s.act("cancel", || voice.cancel());
+    assert_eq!(voice.phase(), Phase::Closing, "the microphone is still open");
+    s.speech(1, Heard::Closed);
+    assert_eq!(voice.phase(), Phase::Idle);
+    assert!(ends.borrow().is_empty(), "a cancelled one tells no end");
+
+    s.act("start", || voice.start(Listen::new(Language::VI_VN)));
+    s.speech(2, Heard::Listening);
+    s.speech(2, Heard::Text("xin chào".to_owned()));
+    s.speech(2, Heard::Ended(EndReason::Limit));
+    assert_eq!((voice.phase(), ends.borrow().len()), (Phase::Closing, 0));
+    // Started again before it is let go: the first one's end still comes,
+    // and the second is what is shown.
+    s.act("start", || voice.start(Listen::new(Language::VI_VN)));
+    s.speech(2, Heard::Closed);
+    assert_eq!(voice.phase(), Phase::Asking);
+    assert_eq!(*ends.borrow(), [("xin chào".to_owned(), EndReason::Limit)]);
+
+    // A platform that never answers is given up.
+    s.act("cancel", || voice.cancel());
+    s.wait(Duration::from_millis(LET_GO - 1));
+    assert_eq!(voice.phase(), Phase::Closing);
+    s.wait(Duration::from_millis(2));
+    assert_eq!((voice.phase(), ends.borrow().len()), (Phase::Idle, 1));
 }
 
 /// A scope that ends cancels its session, though a cleanup of the app's
@@ -499,7 +582,7 @@ fn a_replay_hears_the_words_from_the_log() {
     let log = "gui-input-log 3\nplatform other\nwindow 100 100 1\nseed 0\nwall 1234\n\
                0 move 50 50\n10 down\n20 up\n30 speech 1 listening\n40 speech 1 level 0.5\n\
                50 speech 1 text \"xin chào\"\n60 speech 2 text \"của ai khác\"\n70 speech 1 ended limit\n\
-               80 speech 1 ended stopped\n";
+               80 speech 1 ended stopped\n90 speech 1 closed\n";
     let heard = Arc::new(Mutex::new(Vec::new()));
     let out = Arc::clone(&heard);
     let outcome = replay(log, move || {

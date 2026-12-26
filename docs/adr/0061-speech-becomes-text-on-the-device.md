@@ -104,9 +104,9 @@ pub struct Listen {
     pub phrases: Vec<String>,     // names and terms to favour, at most 100
 }
 
-pub enum Phase { Idle, Asking, Listening, Finishing }
+pub enum Phase { Idle, Asking, Listening, Finishing, Closing }
 
-/// How a session ended, with everything heard. `text` may be empty.
+/// How a session ended, with everything heard, once its microphone is let go. `text` may be empty.
 pub struct Ended { pub text: Rc<str>, pub why: EndReason }
 
 pub enum EndReason {
@@ -171,7 +171,20 @@ A level read while painting repaints that node only. chatcn's `dictation_button`
    telemetry, except its length. They stand in a log only where typed text does too: an app that opted into full content, or
    a developer's own recording.
 10. **The iPhone's audio session** is untouched before a `start`. A session takes a category that only records, and however
-    it ends gives it back and notifies the other apps, so music can go on.
+    it ends gives it back and notifies the other apps, so music can go on. If the app gave the session another category,
+    mode or options meanwhile, it is the app's: it is neither deactivated nor set back, and a microphone that the change
+    stopped is not opened again. iOS has no call that compares and sets in one, so a change in the very instant between the
+    two is not seen: an app that wants the audio ends the dictation first (rule 11).
+11. **`Idle` and `Ended` mean let go** (D549). An app may start its own audio as soon as it sees either, so neither comes
+    before the microphone is closed and the audio session given back. Until then the phase is `Closing`: after a cancel too,
+    which still tells no `Ended`. A `start` in `Closing` is taken, by the same dictation or another; it listens once the one
+    before is closed, and the `Ended` still owed for that one comes on its own. A cancel in `Closing` drops an `Ended` that
+    is owed.
+12. **A hang ends too.** A microphone that does not open in 20 s ends the session at once, and one that is not let go 10 s
+    after the session is over is given up. Rule 11 cannot hold then: when the system's call returns after all, the worker
+    closes the microphone and gives the audio session back.
+13. **A disposed owner is told nothing**, so nothing says when its microphone is let go. An app that needs to know keeps the
+    dictation's scope until the phase is `Idle`.
 
 ### Threads
 
@@ -186,7 +199,9 @@ before the next opens. The phase stays `Asking` until sound arrives.
 The session that may hear is one shared number. A stop, a cancel and every end take it back at once: from then on the tap
 hands on no audio that is recorded later. A buffer it already has in hand, recorded before the stop, may still go to that
 session's request; the platform thread does not wait for it. The worker closes the microphone as its next order, or, if it
-is inside the call that opens one, as that call returns. `Ended` does not wait for the hardware to close, so a slow headset does not hold up the words. A
+is inside the call that opens one, as that call returns. It answers every close with a step once
+all of it is let go, and the platform thread then says `closed`. The words are in `text()` before that; only the app's
+`Ended` waits for it. A
 microphone that gives no sound within 20 seconds of its order ends the session as `Failed`; if the system's call never
 returns, later sessions end the same way until the app starts again.
 
@@ -197,7 +212,7 @@ is dropped, and nothing of that microphone follows. The recognition task is made
 
 Every callback only posts a step with its session's number to the platform thread. One state machine there
 (`gui-display/src/recognizer.rs`, no system call in it, tested with a system that is played) decides what the app is told, so
-nothing follows an `Ended` and a permission given late opens nothing.
+nothing but `closed` follows an end and a permission given late opens nothing.
 
 A headset that turns its microphone on makes the system change the input as it opens. Before any sound arrived the microphone
 is then opened again, at most three times; afterwards a change ends the session. A microphone that gives nothing for ten
@@ -207,8 +222,8 @@ seconds, not even silence, ends it as `Failed`, because a limit counted in audio
 
 **Today a chooser's answer is not in the log.** The `ToUi::Picked` turn writes no record, a replay shows no chooser and no
 answer comes; `field::Recorded` (0040, FIELD-7) is not built. So speech cannot follow the chooser. It follows pastes, which
-are `told` lines: `speech <number> <event>`, with the events `available`, `unavailable`, `listening`, `text`, `level` and
-`ended`. Sessions and checks are numbered from 1 on the UI thread, so a replay gives them the numbers of the recording.
+are `told` lines: `speech <number> <event>`, with the events `available`, `unavailable`, `listening`, `text`, `level`,
+`ended` and `closed`. Sessions and checks are numbered from 1 on the UI thread, so a replay gives them the numbers of the recording.
 
 - A redacted log keeps the length of a text and not the text, as a paste does. Levels are kept.
 - In a replay and in a fork no request reaches the platform thread. The log's lines are the answers.

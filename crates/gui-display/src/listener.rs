@@ -15,7 +15,7 @@
 //! ([`crate::recognizer`]).
 
 use std::ptr::NonNull;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -67,6 +67,9 @@ pub(crate) struct Listener {
     /// worker still has to close the microphone, and one that is being
     /// opened is not started, or is closed as its start returns.
     wanted: Arc<AtomicU64>,
+    /// Whether the worker is inside the calls that open a microphone, which
+    /// may never return. It holds no earlier one then.
+    opening: Arc<AtomicBool>,
     worker: Option<Sender<Order>>,
     /// Told when the window or the app is hidden, from the first start on.
     hidden: Vec<Observer>,
@@ -84,6 +87,7 @@ impl Listener {
         Self {
             to,
             wanted: Arc::default(),
+            opening: Arc::default(),
             worker: None,
             hidden: Vec::new(),
         }
@@ -101,10 +105,9 @@ impl Listener {
         }
     }
 
-    fn order(&mut self, order: Order) {
-        if let Some(worker) = &self.worker {
-            worker.send(order).ok();
-        }
+    /// Whether there is a worker to take it.
+    fn order(&mut self, order: Order) -> bool {
+        self.worker.as_ref().is_some_and(|w| w.send(order).is_ok())
     }
 }
 
@@ -184,10 +187,12 @@ impl System for Listener {
         if self.worker.is_none() {
             let (orders, taken) = channel();
             let (to, wanted) = (Arc::clone(&self.to), Arc::clone(&self.wanted));
+            let opening = Arc::clone(&self.opening);
             let spawned = std::thread::Builder::new().name("speech".to_owned()).spawn(move || {
                 let worker = Worker {
                     to,
                     wanted,
+                    opening,
                     listening: None,
                 };
                 worker.run(&taken);
@@ -198,16 +203,24 @@ impl System for Listener {
             }
             self.worker = Some(orders);
         }
-        self.order(Order::Open(id, listen));
         // The worker cannot tell that its own call does not return.
         let to = Arc::clone(&self.to);
-        std::thread::Builder::new()
+        let watches = std::thread::Builder::new()
             .name("speech opens".to_owned())
             .spawn(move || {
                 std::thread::sleep(SLOW);
                 post(&to, Inner::Slow(id));
-            })
-            .ok();
+            });
+        // Nothing opens that would not be given up.
+        if let Err(e) = watches {
+            let why = EndReason::Failed(format!("no thread: {:?}", e.kind()));
+            return post(&self.to, Inner::Over(id, why));
+        }
+        self.order(Order::Open(id, listen));
+    }
+
+    fn is_opening(&self) -> bool {
+        self.opening.load(Ordering::Acquire)
     }
 
     fn reopen(&mut self, id: u64) {
@@ -221,7 +234,9 @@ impl System for Listener {
 
     fn close(&mut self, id: u64) {
         self.wanted.store(0, Ordering::Release);
-        self.order(Order::Close(id));
+        if !self.order(Order::Close(id)) {
+            post(&self.to, Inner::Closed(id));
+        }
     }
 }
 
@@ -271,6 +286,7 @@ fn named(error: &NSError) -> String {
 struct Worker {
     to: Post,
     wanted: Arc<AtomicU64>,
+    opening: Arc<AtomicBool>,
     listening: Option<Listening>,
 }
 
@@ -303,6 +319,10 @@ impl Worker {
             } else {
                 orders.recv().map_err(|_| RecvTimeoutError::Disconnected)
             };
+            let closes = match &order {
+                Ok(Order::Close(id)) => Some(*id),
+                _ => None,
+            };
             // What the system's calls give goes at the end of each order.
             let over = autoreleasepool(|_| {
                 match order {
@@ -318,6 +338,10 @@ impl Worker {
             if over {
                 return;
             }
+            // After the pool: the engine may have been held by it until now.
+            if let Some(id) = closes {
+                post(&self.to, Inner::Closed(id));
+            }
         }
     }
 
@@ -325,7 +349,10 @@ impl Worker {
         match order {
             Order::Open(id, listen) => {
                 self.listening = None;
-                if let Err(why) = self.open(id, &listen) {
+                self.opening.store(true, Ordering::Release);
+                let opened = self.open(id, &listen);
+                self.opening.store(false, Ordering::Release);
+                if let Err(why) = opened {
                     self.listening = None;
                     post(&self.to, Inner::Over(id, why));
                 }
@@ -333,9 +360,19 @@ impl Worker {
             Order::Reopen(id) => {
                 let (to, wanted) = (&self.to, &self.wanted);
                 if let Some(l) = self.listening.as_mut().filter(|l| l.id == id) {
+                    // The change may be the app taking the audio session for
+                    // something else, which opening again would undo.
+                    #[cfg(target_os = "ios")]
+                    if l.microphone.as_ref().is_some_and(|m| m.session.is_the_apps()) {
+                        l.microphone = None;
+                        return post(to, Inner::Over(id, EndReason::Interrupted));
+                    }
                     // Closed first: there is one input.
                     l.microphone = None;
-                    match Microphone::open(id, l.limit, &l.request, to, wanted) {
+                    self.opening.store(true, Ordering::Release);
+                    let opened = Microphone::open(id, l.limit, &l.request, to, wanted);
+                    self.opening.store(false, Ordering::Release);
+                    match opened {
                         Ok(microphone) => l.microphone = microphone,
                         Err(why) => post(to, Inner::Over(id, why)),
                     }
@@ -449,7 +486,7 @@ struct Microphone {
     input: Retained<AVAudioInputNode>,
     engine: Retained<AVAudioEngine>,
     #[cfg(target_os = "ios")]
-    _session: AudioSession,
+    session: AudioSession,
 }
 
 impl Drop for Microphone {
@@ -495,7 +532,7 @@ impl Microphone {
             input,
             engine,
             #[cfg(target_os = "ios")]
-            _session: session,
+            session,
         };
         let tap = {
             let (to, request) = (Arc::clone(to), request.clone());
@@ -656,11 +693,14 @@ fn hides() -> [&'static NSNotificationName; 1] {
 
 /// The app's audio session (iOS), recording alone while this is held. As it
 /// goes, the session has what it had, and other apps are told that they can
-/// play on.
+/// play on; unless the app gave it another use meanwhile, as for a call:
+/// then it is the app's, and is left alone.
 #[cfg(target_os = "ios")]
 struct AudioSession {
     session: Retained<objc2_avf_audio::AVAudioSession>,
     before: Category,
+    /// What it has for the recording, as the system reads it back.
+    ours: Category,
     /// Whether it was activated for the recording: only then is it
     /// deactivated.
     active: bool,
@@ -668,10 +708,22 @@ struct AudioSession {
 
 /// What an audio session is used for.
 #[cfg(target_os = "ios")]
+#[derive(PartialEq)]
 struct Category {
     category: Retained<NSString>,
     mode: Retained<NSString>,
     options: objc2_avf_audio::AVAudioSessionCategoryOptions,
+}
+
+#[cfg(target_os = "ios")]
+impl Category {
+    fn of(session: &objc2_avf_audio::AVAudioSession) -> Self {
+        Self {
+            category: category_of(session),
+            mode: mode_of(session),
+            options: options_of(session),
+        }
+    }
 }
 
 #[cfg(target_os = "ios")]
@@ -682,11 +734,7 @@ impl AudioSession {
             return Err(EndReason::Unavailable(Unavailable::Unsupported));
         };
         let session = audio_session();
-        let before = Category {
-            category: category_of(&session),
-            mode: mode_of(&session),
-            options: options_of(&session),
-        };
+        let before = Category::of(&session);
         let record = Category {
             category: record.retain(),
             mode: plain.retain(),
@@ -694,7 +742,13 @@ impl AudioSession {
         };
         // Refused, the session is as it was.
         set_category(&session, &record).map_err(failed)?;
+        let ours = Category::of(&session);
+        // The app gave it another use in between.
+        if ours.category != record.category {
+            return Err(EndReason::Interrupted);
+        }
         let mut taken = Self {
+            ours,
             session,
             before,
             active: false,
@@ -703,11 +757,19 @@ impl AudioSession {
         taken.active = true;
         Ok(taken)
     }
+
+    /// Whether the app gave the session another use since it was taken.
+    fn is_the_apps(&self) -> bool {
+        Category::of(&self.session) != self.ours
+    }
 }
 
 #[cfg(target_os = "ios")]
 impl Drop for AudioSession {
     fn drop(&mut self) {
+        if self.is_the_apps() {
+            return;
+        }
         if self.active {
             deactivate(&self.session).ok();
         }

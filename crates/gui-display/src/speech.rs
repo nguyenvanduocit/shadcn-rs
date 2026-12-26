@@ -161,8 +161,13 @@ pub enum Heard {
     Text(String),
     /// How loud it is, 0 to 1.
     Level(f32),
-    /// The session ended; nothing comes after it.
+    /// The session is over and hears nothing more. The microphone may still
+    /// be on its way to being closed: only [`Heard::Closed`] comes after it.
     Ended(EndReason),
+    /// The microphone and the audio session are let go, or never were taken,
+    /// after an end or a cancel; nothing comes after it. Also said of one
+    /// whose opening never returned, which the platform cannot close.
+    Closed,
 }
 
 impl fmt::Debug for Heard {
@@ -173,6 +178,7 @@ impl fmt::Debug for Heard {
             Self::Text(text) => write!(f, "Text({} characters)", text.chars().count()),
             Self::Level(level) => f.debug_tuple("Level").field(level).finish(),
             Self::Ended(why) => f.debug_tuple("Ended").field(why).finish(),
+            Self::Closed => f.write_str("Closed"),
         }
     }
 }

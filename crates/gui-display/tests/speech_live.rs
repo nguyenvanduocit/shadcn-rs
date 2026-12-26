@@ -66,7 +66,7 @@ fn run() -> Result<(), String> {
     expect(
         "a start with no usage key",
         recognizer.ask(Ask::Start(2, Listen::new(Language::VI_VN)), true),
-        vec![(2, Heard::Ended(EndReason::Unavailable(missing)))],
+        vec![(2, Heard::Ended(EndReason::Unavailable(missing))), (2, Heard::Closed)],
     )?;
     for ask in [Ask::Stop(2), Ask::Cancel(2)] {
         expect("what comes after it", recognizer.ask(ask, true), Vec::new())?;

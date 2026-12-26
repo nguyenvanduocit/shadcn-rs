@@ -4,7 +4,8 @@
 //!
 //! Callbacks run on any thread. Each only posts a step with its session's
 //! number to the platform thread, where one [`Recognizer`] judges it: a step
-//! of a session that has ended is passed over, so nothing comes after an
+//! of a session that has ended is passed over, so nothing but the
+//! [`Heard::Closed`] that says its microphone is let go comes after an
 //! [`Heard::Ended`], and a permission given late opens nothing. The rules
 //! are here, with no system call; the calls are behind [`System`].
 
@@ -51,6 +52,8 @@ pub(crate) enum Inner {
     /// The microphone had [`crate::recognizer::SLOW`] to open. The call that
     /// opens it may never return.
     Slow(u64),
+    /// The answer to [`System::close`]: nothing of the session is left open.
+    Closed(u64),
     /// The app went to the background, or its window was hidden: whichever
     /// session there is.
     Hidden,
@@ -112,12 +115,16 @@ pub(crate) trait System {
     fn ask_microphone(&mut self, id: u64);
     /// Open the microphone and recognize what it hears.
     fn open(&mut self, id: u64, listen: Listen);
+    /// Whether it is inside the calls that open a microphone, with none
+    /// open: they may never return, and [`Self::close`] is not answered
+    /// before they do.
+    fn is_opening(&self) -> bool;
     /// Open the microphone again for the session it is open for.
     fn reopen(&mut self, id: u64);
     /// Close the microphone now; the recognizer gives the last words.
     fn finish(&mut self, id: u64);
-    /// Close the microphone and drop the recognizer's work. Harmless for a
-    /// session with neither.
+    /// Close the microphone and drop the recognizer's work; answered by
+    /// [`Inner::Closed`], also where there is neither any more.
     fn close(&mut self, id: u64);
 }
 
@@ -191,11 +198,17 @@ impl Recognizer {
 struct Sessions<S: System> {
     system: S,
     session: Option<Session>,
+    /// The sessions that are over and whose [`Inner::Closed`] is awaited.
+    closing: Vec<u64>,
 }
 
 impl<S: System> Sessions<S> {
     fn new(system: S) -> Self {
-        Self { system, session: None }
+        Self {
+            system,
+            session: None,
+            closing: Vec::new(),
+        }
     }
 
     fn ask(&mut self, ask: Ask, shown: bool) -> Told {
@@ -203,9 +216,7 @@ impl<S: System> Sessions<S> {
             Ask::Check(id, language) => vec![(id, Heard::Available(self.available(&language)))],
             // It was hidden before the start was read: no later notice of
             // that would end the session.
-            Ask::Start(id, _) if !shown || !self.system.in_sight() => {
-                vec![(id, Heard::Ended(EndReason::Background))]
-            }
+            Ask::Start(id, _) if !shown || !self.system.in_sight() => refused(id, EndReason::Background),
             Ask::Start(id, listen) => self.start(id, listen),
             Ask::Stop(id) => match self.running(id) {
                 Some(session) if session.at == At::Listening => {
@@ -218,13 +229,11 @@ impl<S: System> Sessions<S> {
                 // It has stopped, or ended before this was read.
                 _ => Told::new(),
             },
-            Ask::Cancel(id) => {
-                if self.running(id).is_some() {
-                    self.session = None;
-                    self.system.close(id);
-                }
-                Told::new()
-            }
+            // One that has ended is closing already, or closed.
+            Ask::Cancel(id) => match self.session.take_if(|s| s.id == id) {
+                Some(session) => self.let_go(&session),
+                None => Told::new(),
+            },
         }
     }
 
@@ -257,7 +266,14 @@ impl<S: System> Sessions<S> {
             },
             Inner::Over(id, why) => self.end(id, why),
             Inner::Slow(id) => match self.running(id).map(|s| s.at) {
-                Some(At::Opening(_)) => self.end(id, EndReason::Failed("the microphone does not open".to_owned())),
+                Some(At::Opening(_)) => {
+                    let stuck = self.system.is_opening();
+                    let mut told = self.end(id, EndReason::Failed("the microphone does not open".to_owned()));
+                    if stuck {
+                        told.extend(self.step(Inner::Closed(id)));
+                    }
+                    told
+                }
                 _ => Told::new(),
             },
             Inner::Hidden => match &self.session {
@@ -267,6 +283,15 @@ impl<S: System> Sessions<S> {
                 }
                 None => Told::new(),
             },
+            Inner::Closed(id) => {
+                let before = self.closing.len();
+                self.closing.retain(|c| *c != id);
+                if self.closing.len() < before {
+                    vec![(id, Heard::Closed)]
+                } else {
+                    Told::new()
+                }
+            }
             // An answer to a session that has ended.
             Inner::Speech(..) | Inner::Microphone(..) => Told::new(),
         }
@@ -287,11 +312,11 @@ impl<S: System> Sessions<S> {
         // gui cancels one before it starts the next, so this is a caller's
         // mistake: the one that listens goes on.
         if self.session.is_some() {
-            return vec![(id, Heard::Ended(EndReason::Unavailable(Unavailable::Busy)))];
+            return refused(id, EndReason::Unavailable(Unavailable::Busy));
         }
         // Before the user is asked anything.
         if let Some(why) = self.system.refuses(&listen.language) {
-            return vec![(id, Heard::Ended(EndReason::Unavailable(why)))];
+            return refused(id, EndReason::Unavailable(why));
         }
         self.session = Some(Session {
             id,
@@ -356,13 +381,26 @@ impl<S: System> Sessions<S> {
         let Some(session) = self.session.take_if(|s| s.id == id) else {
             return Told::new();
         };
-        self.system.close(id);
         let why = if session.at == At::Finishing {
             EndReason::Stopped
         } else {
             why
         };
-        vec![(id, Heard::Ended(why))]
+        let mut told = vec![(id, Heard::Ended(why))];
+        told.extend(self.let_go(&session));
+        told
+    }
+
+    /// Close what a session that is over has open. It is [`Heard::Closed`]
+    /// at once if the system was not told to open anything, else as the
+    /// system answers.
+    fn let_go(&mut self, session: &Session) -> Told {
+        if matches!(session.at, At::Speech | At::Microphone) {
+            return vec![(session.id, Heard::Closed)];
+        }
+        self.closing.push(session.id);
+        self.system.close(session.id);
+        Told::new()
     }
 
     fn running(&mut self, id: u64) -> Option<&mut Session> {
@@ -372,6 +410,11 @@ impl<S: System> Sessions<S> {
     fn is(&self, id: u64, at: At) -> bool {
         self.session.as_ref().is_some_and(|s| s.id == id && s.at == at)
     }
+}
+
+/// What is told of a start that opened nothing.
+fn refused(id: u64, why: EndReason) -> Told {
+    vec![(id, Heard::Ended(why)), (id, Heard::Closed)]
 }
 
 /// Whether the recognizer of the locale `got` is one for `asked`: the same
@@ -423,6 +466,9 @@ impl System for Nothing {
     fn ask_speech(&mut self, _: u64) {}
     fn ask_microphone(&mut self, _: u64) {}
     fn open(&mut self, _: u64, _: Listen) {}
+    fn is_opening(&self) -> bool {
+        false
+    }
     fn reopen(&mut self, _: u64) {}
     fn finish(&mut self, _: u64) {}
     fn close(&mut self, _: u64) {}
@@ -441,6 +487,8 @@ mod tests {
         calls: Vec<String>,
         /// The session whose microphone is open.
         open: Option<u64>,
+        /// Whether the calls that open it have not returned.
+        opening: bool,
     }
 
     impl System for Fake {
@@ -467,6 +515,9 @@ mod tests {
             self.open = Some(id);
             self.calls.push(format!("open {id}"));
         }
+        fn is_opening(&self) -> bool {
+            self.opening
+        }
         fn reopen(&mut self, id: u64) {
             assert_eq!(self.open, Some(id), "opened again for one that has none");
             self.calls.push(format!("reopen {id}"));
@@ -492,6 +543,7 @@ mod tests {
             microphone,
             calls: Vec::new(),
             open: None,
+            opening: false,
         })
     }
 
@@ -532,6 +584,7 @@ mod tests {
                 (1, Heard::Ended(EndReason::Stopped))
             ]
         );
+        assert_eq!(s.step(Inner::Closed(1)), [(1, Heard::Closed)]);
         let calls = s.system.calls.len();
         for ask in [Ask::Stop(1), Ask::Cancel(1)] {
             assert_eq!(s.ask(ask, true), []);
@@ -543,6 +596,7 @@ mod tests {
             Inner::InputChanged(1),
             Inner::Over(1, EndReason::Limit),
             Inner::Slow(1),
+            Inner::Closed(1),
             Inner::Hidden,
         ] {
             assert_eq!(s.step(step), []);
@@ -563,13 +617,17 @@ mod tests {
         assert_eq!(s.step(Inner::GaveUp(1, "e 1".to_owned())), []);
         assert_eq!(s.ask(Ask::Cancel(1), true), []);
         assert_eq!(s.system.open, Some(2), "the first one's end does not close the second");
+        // The worker's answer for the first comes while the second runs.
+        assert_eq!(s.step(Inner::Closed(1)), [(1, Heard::Closed)]);
+        assert_eq!(s.step(Inner::Sound(2, 0.5)).len(), 2);
     }
 
     #[test]
     fn a_permission_given_to_a_session_that_ended_opens_nothing() {
         let mut s = sessions(Permission::Unasked, Permission::Unasked);
         start(&mut s, 1);
-        s.ask(Ask::Cancel(1), true);
+        // There is nothing to close, so nothing to wait for.
+        assert_eq!(s.ask(Ask::Cancel(1), true), [(1, Heard::Closed)]);
         assert_eq!(s.step(Inner::Speech(1, Permission::Allowed)), []);
         // Nor for one started meanwhile, which has its own answer to come.
         start(&mut s, 2);
@@ -577,7 +635,7 @@ mod tests {
         assert_eq!(s.step(Inner::Microphone(1, Permission::Allowed)), []);
         // An answer to a question that was not asked yet.
         assert_eq!(s.step(Inner::Microphone(2, Permission::Allowed)), []);
-        assert_eq!(s.system.calls, ["ask speech 1", "close 1", "ask speech 2"]);
+        assert_eq!(s.system.calls, ["ask speech 1", "ask speech 2"]);
         s.step(Inner::Speech(2, Permission::Allowed));
         assert_eq!(s.system.open, None);
         s.step(Inner::Microphone(2, Permission::Allowed));
@@ -593,17 +651,14 @@ mod tests {
         let denied = Permission::Refused(Unavailable::SpeechDenied);
         assert_eq!(
             s.step(Inner::Speech(1, denied)),
-            [(1, Heard::Ended(EndReason::Unavailable(Unavailable::SpeechDenied)))]
+            refused(1, EndReason::Unavailable(Unavailable::SpeechDenied))
         );
-        assert_eq!(s.system.calls, ["ask speech 1", "close 1"]);
+        assert_eq!(s.system.calls, ["ask speech 1"]);
 
         let mut s = sessions(Permission::Unasked, Permission::Unasked);
         let why = Unavailable::MissingUsageKey(crate::speech::UsageKey::Microphone);
         s.system.refuses = Some(why.clone());
-        assert_eq!(
-            start(&mut s, 1),
-            [(1, Heard::Ended(EndReason::Unavailable(why.clone())))]
-        );
+        assert_eq!(start(&mut s, 1), refused(1, EndReason::Unavailable(why.clone())));
         assert_eq!(
             s.ask(Ask::Check(2, Language::VI_VN), true),
             [(2, Heard::Available(Availability::Unavailable(why)))]
@@ -627,7 +682,7 @@ mod tests {
 
     #[test]
     fn a_start_out_of_sight_asks_and_opens_nothing() {
-        let hidden = [(1, Heard::Ended(EndReason::Background))];
+        let hidden = refused(1, EndReason::Background);
         for (shown, in_sight) in [(false, true), (true, false)] {
             let mut s = sessions(Permission::Unasked, Permission::Allowed);
             s.system.in_sight = in_sight;
@@ -646,12 +701,29 @@ mod tests {
     fn a_microphone_that_does_not_open_ends_it_and_one_that_did_is_left() {
         let mut s = sessions(Permission::Allowed, Permission::Allowed);
         start(&mut s, 1);
+        s.system.opening = true;
         let why = EndReason::Failed("the microphone does not open".to_owned());
-        assert_eq!(s.step(Inner::Slow(1)), [(1, Heard::Ended(why))]);
+        // Its worker may be stuck for good, so its answer is not waited for,
+        // and passed over should it come.
+        assert_eq!(s.step(Inner::Slow(1)), refused(1, why.clone()));
+        assert_eq!(s.system.calls, ["open 1", "close 1"]);
+        assert_eq!(s.step(Inner::Closed(1)), []);
+        // One that is open and silent, or waits to be opened again, may hold
+        // the microphone, and its worker will answer.
+        for changed in [false, true] {
+            let mut s = sessions(Permission::Allowed, Permission::Allowed);
+            start(&mut s, 1);
+            if changed {
+                s.step(Inner::InputChanged(1));
+            }
+            assert_eq!(s.step(Inner::Slow(1)), [(1, Heard::Ended(why.clone()))]);
+            assert_eq!(s.step(Inner::Closed(1)), [(1, Heard::Closed)]);
+        }
         assert_eq!(listening().step(Inner::Slow(1)), []);
     }
 
-    /// Every end closes the microphone and is told once, with nothing after.
+    /// Every end closes the microphone and is told once, and after it only
+    /// that the microphone is let go, when the system says so.
     #[test]
     fn every_end_closes_the_microphone_and_is_told_once() {
         let ends = [
@@ -665,6 +737,8 @@ mod tests {
             assert_eq!(s.step(step), [(1, Heard::Ended(why))]);
             assert_eq!(s.system.open, None);
             assert_eq!(s.step(Inner::Over(1, EndReason::Limit)), []);
+            assert_eq!(s.step(Inner::Closed(1)), [(1, Heard::Closed)]);
+            assert_eq!(s.step(Inner::Closed(1)), []);
         }
     }
 

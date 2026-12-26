@@ -20916,6 +20916,7 @@ pub gui::shape::Shape::Superellipse::radii: gui::style::Corners
 pub gui::speech::Ended::text: alloc::rc::Rc<str>
 pub gui::speech::Ended::why: gui_display::speech::EndReason
 pub gui::speech::Phase::Asking
+pub gui::speech::Phase::Closing
 pub gui::speech::Phase::Finishing
 pub gui::speech::Phase::Idle
 pub gui::speech::Phase::Listening
@@ -22963,6 +22964,7 @@ shape variant gui::shape::Shape::Rounded exhaustive tuple 0:public
 shape variant gui::shape::Shape::Stadium exhaustive plain
 shape variant gui::shape::Shape::Superellipse exhaustive struct radii:public k:public
 shape variant gui::speech::Phase::Asking exhaustive plain
+shape variant gui::speech::Phase::Closing exhaustive plain
 shape variant gui::speech::Phase::Finishing exhaustive plain
 shape variant gui::speech::Phase::Idle exhaustive plain
 shape variant gui::speech::Phase::Listening exhaustive plain
