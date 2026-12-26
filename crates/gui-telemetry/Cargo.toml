@@ -14,8 +14,9 @@ workspace = true
 [dependencies]
 gui = { path = "../gui" }
 # Blocking HTTPS client (rustls) on the worker thread: no async runtime enters the graph.
-# Only 3.5.x: src/dial.rs implements a trait of `ureq::unversioned`, which ureq may change in any minor release.
-ureq = { version = "~3.5", default-features = false, features = ["rustls"] }
+# src/dial.rs implements a trait of `ureq::unversioned`, which ureq may change in any minor release: 3.5 and 3.6 are
+# the checked ones.
+ureq = { version = ">=3.5, <3.7", default-features = false, features = ["rustls"] }
 serde_json = "1"
 # zlib for the blobs and the request bodies (D295, D304): forbid(unsafe_code), already in the graph.
 miniz_oxide = "0.9"
