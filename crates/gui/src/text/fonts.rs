@@ -5,7 +5,9 @@
 use crate::hash::Map;
 use std::sync::Arc;
 
-use parley::fontique::{Blob, Collection, CollectionOptions, FontInfoOverride, SourceCache};
+use parley::fontique::{
+    Blob, Collection, CollectionOptions, FallbackKey, FamilyId, FontInfoOverride, Script, SourceCache,
+};
 use parley::{FontContext, FontData, LayoutContext};
 use skrifa::instance::{LocationRef, NormalizedCoord, Size};
 use skrifa::outline::{DrawSettings, Engine, GlyphStyles, HintingInstance, HintingOptions, SmoothMode, Target};
@@ -208,6 +210,40 @@ impl InkCache {
 /// Hinting instances kept before the oldest are dropped.
 const MAX_HINTING: usize = 256;
 
+/// Fonts of each system that have the symbols its text fonts lack, the first
+/// preferred. macOS itself draws ↩ from Lucida Grande and ☰ from Apple Symbols;
+/// iOS has no Lucida Grande, and Apple Symbols has both.
+const SYMBOLS: [&str; 10] = [
+    "Lucida Grande",
+    "Apple Symbols",
+    "Zapf Dingbats",
+    "STIX Two Math",
+    "Segoe UI Symbol",
+    "Cambria Math",
+    "Noto Sans Symbols",
+    "Noto Sans Symbols 2",
+    "Noto Sans Math",
+    "DejaVu Sans",
+];
+
+/// Have what no other font has come from [`SYMBOLS`].
+///
+/// fontique falls back by script, and a symbol has none of its own: it takes
+/// that of the text around it, whose fallback need not have it, and what no
+/// font has is drawn as the first font's glyph 0. Every script's fallback ends in the
+/// one for Han (`fontique::Query::set_fallbacks`), so fonts put after that are
+/// asked last of all. A font that has all of a cluster keeps it; one that has
+/// only its symbol loses it to a font here that has its invisible U+FE0E or
+/// joiner too, which Parley counts (#1231).
+fn fall_back_to_symbols(collection: &mut Collection) {
+    let han = || FallbackKey::new(Script::from_bytes(*b"Hani"), None);
+    // The system's own come first: fontique looks them up only while the key
+    // has no list.
+    let own: Vec<FamilyId> = collection.fallback_families(han()).collect();
+    let symbols: Vec<FamilyId> = SYMBOLS.iter().filter_map(|name| collection.family_id(name)).collect();
+    collection.set_fallbacks(han(), own.into_iter().chain(symbols));
+}
+
 /// The process's font collection and loaded font files, shared by every
 /// thread's text system (the layout pool's included): the system's fonts
 /// are listed once, and a file is read once however many threads shape
@@ -228,6 +264,7 @@ fn shared_fonts() -> (Collection, SourceCache) {
                 }),
             );
         }
+        fall_back_to_symbols(&mut collection);
         std::sync::Mutex::new((collection, SourceCache::new_shared()))
     });
     let guard = shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner);

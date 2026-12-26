@@ -775,8 +775,8 @@ fn hash_of(content: &str, key: &ShapeKey) -> u64 {
 
 /// The font stack of `family`: its named fonts, then its generic family as
 /// Chrome resolves it, as CSS's `"Inter", sans-serif` and `"Geist Mono",
-/// monospace` do; what none has falls back per script. Chrome's
-/// `monospace` on macOS is Menlo (its default fixed font), where
+/// monospace` do; what none has falls back per script, then to the symbol
+/// fonts (`fonts::SYMBOLS`). Chrome's `monospace` on macOS is Menlo (its default fixed font), where
 /// fontique's is Courier, which lacks the symbols code shows (✓, ✗).
 fn family<'a>(
     family: FontFamily,

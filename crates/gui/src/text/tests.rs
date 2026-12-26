@@ -932,6 +932,49 @@ fn glyph_key(ts: &mut TextSystem, ch: &str, size: f32, scale: f32) -> GlyphKey {
         .expect("a glyph")
 }
 
+/// Glyph 0 is a face's own picture of a character it does not have: the
+/// system font's is a block of six bars.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_symbol_the_font_lacks_comes_from_one_that_has_it() {
+    use crate::style::{FontFamily, GenericFamily};
+    let mut ts = TextSystem::new();
+    for family in [
+        FontFamily::INTER,
+        FontFamily::GEIST_MONO,
+        FontFamily::new(&[], GenericFamily::SystemUi),
+    ] {
+        let t = ResolvedText {
+            family,
+            ..style(12.0, 16.0, 400)
+        };
+        // Alone, after a letter (whose script it takes) and after Arabic.
+        for content in ["↩↵☰⟳", "a ↩↵☰⟳", "مرحبا ↩↵☰⟳", "⌘↩"] {
+            let mut items = Vec::new();
+            let mut target = Target {
+                items: &mut items,
+                scale: 1.0,
+                size: (200, 100),
+                cull: None,
+                snap: true,
+            };
+            ts.draw(&mut target, content, &t, None, (0.0, 0.0), 1.0);
+            let glyphs: Vec<u32> = items
+                .iter()
+                .filter_map(|i| match i {
+                    Item::Glyph { key, .. } => Some(key.glyph),
+                    _ => None,
+                })
+                .collect();
+            let drawn = content.chars().filter(|c| !c.is_whitespace()).count();
+            assert!(
+                glyphs.len() >= drawn && !glyphs.contains(&0),
+                "{family:?} {content}: {glyphs:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn hinting_changes_glyphs_at_1x_and_not_from_2x() {
     let mut ts = TextSystem::new();
