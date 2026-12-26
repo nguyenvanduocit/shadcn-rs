@@ -286,6 +286,9 @@ pub trait WindowHandler {
     /// The platform told the window can (or cannot) be seen, as
     /// [`Self::resized`].
     fn visible(&mut self, _visible: bool) {}
+    /// The speech recognizer says `heard` of a session or a check, as
+    /// [`Self::resized`].
+    fn speech(&mut self, _id: u64, _heard: crate::speech::Heard) {}
     /// The render thread was rebuilt and holds nothing (ADR-0015's
     /// invariant 7): the next frame must commit everything.
     fn renderer_lost(&mut self);
@@ -414,6 +417,9 @@ pub(crate) enum ToPlatform {
     /// thread as AppKit and UIKit ask; what it gave comes back as
     /// [`ToUi::Picked`] under the id.
     Pick(u64, crate::pick::Ask),
+    /// Ask the system's speech recognizer ([`crate::speech`]); what it says
+    /// comes back as [`Said::Speech`] under the ask's number.
+    Speech(crate::speech::Ask),
     /// Play the tick of a selection that changed ([`crate::haptic`]).
     SelectionHaptic,
     /// Have the system look a selected text up, or share it.
@@ -864,6 +870,9 @@ fn run_turns(
         for (id, ask) in crate::pick::take_pending() {
             platform(ToPlatform::Pick(id, ask));
         }
+        for ask in crate::speech::take_pending() {
+            platform(ToPlatform::Speech(ask));
+        }
         for asked in crate::services::take_pending() {
             // The system has the pointer then, and keeps its release.
             if asked.service == Service::Drag {
@@ -1277,6 +1286,12 @@ fn run_turns(
                         wants = true;
                     }
                     Said::Typed(number) => handler.typed(number),
+                    // What it wrote, and what the app does with the words
+                    // or the end, shows in the next frame.
+                    Said::Speech { id, heard } => {
+                        handler.speech(id, heard);
+                        wants = true;
+                    }
                     // The press moved the window: the UI holds no press
                     // state for it (class 37), so nothing is done.
                     Said::Settings(_)
@@ -3700,6 +3715,11 @@ impl ApplicationHandler<UserEvent> for Platform {
                     gui_display::pick::pick(ask, move |picked| {
                         to_ui.send(ToUi::Picked(id, picked)).ok();
                     });
+                }
+            }
+            UserEvent::Ui(ToPlatform::Speech(ask)) => {
+                if let Some((id, heard)) = ask.unsupported() {
+                    self.tell(Said::Speech { id, heard });
                 }
             }
             UserEvent::Ui(ToPlatform::RenderFailed(why)) => {

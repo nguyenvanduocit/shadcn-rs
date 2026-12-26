@@ -261,6 +261,14 @@ pub enum Told {
     /// keyboard typed up to this number ([`gui_display::typing`]): the text
     /// typed into is told back with it. No input: a replay has the keys.
     Typed(u64),
+    /// What the system's speech recognizer said of a session or a check
+    /// ([`crate::speech`]): a replay hears it from here.
+    Speech {
+        /// The number it was asked under.
+        id: u64,
+        /// What it said. A redacted log has as many `x` as characters said.
+        heard: crate::speech::Heard,
+    },
 }
 
 /// A wheel's delta as winit gives it, positive moving the content down and
@@ -528,7 +536,15 @@ impl InputLog {
         let mut observed = Vec::new();
         let mut explicit_field = false;
         for (n, line) in lines {
-            let fail = |why: &str| format!("line {n}: {why}: {line:?}");
+            // What was said is quoted by no error: not the line, nor why,
+            // which may name a word of it.
+            let fail = |why: &str| {
+                if line.contains("speech") {
+                    format!("line {n}: not a speech line that can be read")
+                } else {
+                    format!("line {n}: {why}: {line:?}")
+                }
+            };
             let (head, rest) = line.split_once(' ').unwrap_or((line, ""));
             if let Ok(ms) = head.parse::<f64>() {
                 // This view projects the recorded inputs and observations.
@@ -971,7 +987,85 @@ fn told_text(t: &Told) -> String {
         Told::Quit => "quit".to_owned(),
         Told::WindowDrag { clicks } => format!("window-drag {clicks}"),
         Told::Typed(number) => format!("typed {number}"),
+        Told::Speech { id, heard } => format!("speech {id} {}", heard_text(heard)),
     }
+}
+
+/// The reasons no session can listen, by their names in the log.
+const UNAVAILABLE: [(crate::speech::Unavailable, &str); 10] = {
+    use crate::speech::{Unavailable as U, UsageKey};
+    [
+        (U::MicrophoneDenied, "microphone-denied"),
+        (U::SpeechDenied, "speech-denied"),
+        (U::SpeechRestricted, "speech-restricted"),
+        (U::LanguageNotOnDevice, "language-not-on-device"),
+        (U::RecognizerNotReady, "recognizer-not-ready"),
+        (U::NoInputDevice, "no-input-device"),
+        (U::Busy, "busy"),
+        (U::MissingUsageKey(UsageKey::Microphone), "no-microphone-key"),
+        (U::MissingUsageKey(UsageKey::SpeechRecognition), "no-speech-key"),
+        (U::Unsupported, "unsupported"),
+    ]
+};
+
+/// What the speech recognizer said, as its log line has it.
+fn heard_text(heard: &crate::speech::Heard) -> String {
+    use crate::speech::{Availability, EndReason, Heard};
+    let name = |why: &crate::speech::Unavailable| {
+        UNAVAILABLE
+            .iter()
+            .find(|(u, _)| u == why)
+            .map_or("unsupported", |(_, n)| *n)
+    };
+    match heard {
+        Heard::Available(Availability::Ready) => "available".to_owned(),
+        Heard::Available(Availability::WillAsk) => "available will-ask".to_owned(),
+        Heard::Available(Availability::Unavailable(why)) => format!("unavailable {}", name(why)),
+        Heard::Listening => "listening".to_owned(),
+        Heard::Text(text) => format!("text {}", quote(text)),
+        Heard::Level(level) => format!("level {level}"),
+        Heard::Ended(EndReason::Stopped) => "ended stopped".to_owned(),
+        Heard::Ended(EndReason::Limit) => "ended limit".to_owned(),
+        Heard::Ended(EndReason::Background) => "ended background".to_owned(),
+        Heard::Ended(EndReason::Interrupted) => "ended interrupted".to_owned(),
+        Heard::Ended(EndReason::InputChanged) => "ended input-changed".to_owned(),
+        Heard::Ended(EndReason::Unavailable(why)) => format!("ended unavailable {}", name(why)),
+        Heard::Ended(EndReason::Failed(error)) => format!("ended failed {}", quote(error)),
+    }
+}
+
+/// What the speech recognizer said, from its log line's words.
+fn parse_heard(w: &[&str]) -> Result<crate::speech::Heard, String> {
+    use crate::speech::{Availability, EndReason, Heard};
+    let why = |name: &str| {
+        UNAVAILABLE
+            .iter()
+            .find(|(_, n)| *n == name)
+            .map(|(u, _)| u.clone())
+            .ok_or_else(|| format!("not a reason speech is unavailable: {name}"))
+    };
+    Ok(match w {
+        ["available"] => Heard::Available(Availability::Ready),
+        ["available", "will-ask"] => Heard::Available(Availability::WillAsk),
+        ["unavailable", name] => Heard::Available(Availability::Unavailable(why(name)?)),
+        ["listening"] => Heard::Listening,
+        ["text", text] => Heard::Text((*text).to_owned()),
+        ["level", level] => Heard::Level(level.parse().map_err(|_| format!("not a sound level: {level}"))?),
+        ["ended", "stopped"] => Heard::Ended(EndReason::Stopped),
+        ["ended", "limit"] => Heard::Ended(EndReason::Limit),
+        ["ended", "background"] => Heard::Ended(EndReason::Background),
+        ["ended", "interrupted"] => Heard::Ended(EndReason::Interrupted),
+        ["ended", "input-changed"] => Heard::Ended(EndReason::InputChanged),
+        ["ended", "unavailable", name] => Heard::Ended(EndReason::Unavailable(why(name)?)),
+        ["ended", "failed", error] => Heard::Ended(EndReason::Failed((*error).to_owned())),
+        // Its first word alone: the rest may be what was said.
+        _ => {
+            return Err(format!(
+                "not what a speech recognizer says: {}",
+                w.first().copied().unwrap_or_default()
+            ));
+        }
+    })
 }
 
 /// What the platform told, from its log line's words, if it is that.
@@ -1080,6 +1174,10 @@ fn parse_told(w: &[&str]) -> Result<Option<Told>, String> {
             clicks: clicks.parse().map_err(|_| format!("not a click count: {clicks}"))?,
         },
         ["typed", number] => Told::Typed(number.parse().map_err(|_| format!("not a number: {number}"))?),
+        ["speech", id, heard @ ..] => Told::Speech {
+            id: id.parse().map_err(|_| format!("not a speech number: {id}"))?,
+            heard: parse_heard(heard)?,
+        },
         _ => return Ok(None),
     }))
 }
@@ -2181,6 +2279,11 @@ fn redact(event: &mut Event) {
         Event::Told(Told::Chrome(c)) => c.title = mask(&c.title),
         Event::Told(Told::Paste { text, .. }) => *text = None,
         Event::Told(Told::PasteImage(Some(image))) => image.bytes = None,
+        // Not `mask`, which keeps where each word begins and ends.
+        Event::Told(Told::Speech {
+            heard: crate::speech::Heard::Text(text),
+            ..
+        }) => *text = "x".repeat(text.chars().count()),
         Event::Told(Told::PasteFiles(Some(paths))) => {
             for p in paths.iter_mut() {
                 *p = mask(&p.to_string_lossy()).into();
@@ -2761,6 +2864,58 @@ mod tests {
         let dropped = Event::FilesDropped(vec!["/tmp/a b.txt".into(), "/tmp/c".into()]);
         assert_eq!(round_trip(dropped.clone()), dropped);
         assert!(parse_told(&["paste-image", "image/png", "3", "zz"]).is_err());
+    }
+
+    /// Every thing a speech recognizer says is read back as it was, and a
+    /// redacted line keeps how long the words are and nothing else of them.
+    #[test]
+    fn what_a_speech_recognizer_says_round_trips_and_its_words_are_redacted() {
+        use crate::speech::{Availability, EndReason, Heard};
+        let mut all = vec![
+            Heard::Available(Availability::Ready),
+            Heard::Available(Availability::WillAsk),
+            Heard::Listening,
+            Heard::Text("Xin \"chào\"\nbạn".to_owned()),
+            Heard::Text(String::new()),
+            Heard::Level(0.1),
+            Heard::Ended(EndReason::Stopped),
+            Heard::Ended(EndReason::Limit),
+            Heard::Ended(EndReason::Background),
+            Heard::Ended(EndReason::Interrupted),
+            Heard::Ended(EndReason::InputChanged),
+            Heard::Ended(EndReason::Failed("kAFAssistantErrorDomain 1101".to_owned())),
+        ];
+        for (why, _) in UNAVAILABLE {
+            all.push(Heard::Available(Availability::Unavailable(why.clone())));
+            all.push(Heard::Ended(EndReason::Unavailable(why)));
+        }
+        for heard in all {
+            let event = Event::Told(Told::Speech { id: 7, heard });
+            assert_eq!(round_trip(event.clone()), event);
+        }
+        let mut said = Event::Told(Told::Speech {
+            id: 7,
+            heard: Heard::Text("Xin chào".to_owned()),
+        });
+        redact(&mut said);
+        assert_eq!(event_line(0.0, &said), "0.000000 speech 7 text \"xxxxxxxx\"");
+        // A line cut short or spoilt is refused without its words.
+        for line in [
+            "50 speech 7 text \"mật khẩu",
+            "50 speech 7 text mật khẩu",
+            "50 speech 7 text \"\\u{mật khẩu",
+            "50 speech \"mật khẩu\" text",
+            "50 speech 7 level \"mật khẩu\"",
+            "50 speech 7 \"mật khẩu\"",
+            "x50 speech 7 text \"mật khẩu\"",
+            "50 \"speech\" 7 text \"mật khẩu",
+        ] {
+            let log = format!("{V2_MAGIC}\n{line}\n");
+            assert_eq!(
+                InputLog::parse(&log),
+                Err("line 2: not a speech line that can be read".to_owned())
+            );
+        }
     }
 
     /// Class 37 (WINDOW-DRAG): the platform's decision is logged and read

@@ -1,8 +1,14 @@
 # 0061. Speech becomes text on the device, as recorded input
 
-Proposed 2026-12-26 (agent, D546, issue #354). Nothing is built. Would add sites to
-[0029](0029-one-crate-holds-the-os-display-boundary.md) and a `told` line to
-[0040](0040-field-reports-replay-into-tests.md).
+Proposed 2026-12-26 (agent, D546, issue #354); accepted the same day by the orchestrator, with the choices and additions
+below (D547). Built in two steps:
+
+1. **Built:** everything with no system call in it: the API, the rules of a session, the restart rule, the `told speech`
+   lines, replay and the testing API. Until step 2 the platform answers `Unsupported` everywhere.
+2. **Not built:** Apple's side, in `gui-display`. It will add sites to
+   [0029](0029-one-crate-holds-the-os-display-boundary.md).
+
+Adds a `told` line to the log of [0040](0040-field-reports-replay-into-tests.md).
 
 ## Problem
 
@@ -70,7 +76,7 @@ The newer `SpeechTranscriber` has no Vietnamese. `DictationTranscriber` lists `v
 Taken: session numbers, the bounded wait after a stop, the restart rule, error 1110, the usage-key check, the language
 check. Added, because neither has it: replay, the limit and the background, the text so far kept when a session is cut off.
 
-## Proposal
+## Decision
 
 ### The API (`gui::speech`)
 
@@ -101,16 +107,16 @@ pub struct Listen {
 pub enum Phase { Idle, Asking, Listening, Finishing }
 
 /// How a session ended, with everything heard. `text` may be empty.
-pub struct Ended { pub text: String, pub why: Why }
+pub struct Ended { pub text: Rc<str>, pub why: EndReason }
 
-pub enum Why {
+pub enum EndReason {
     Stopped,
     Limit,
     Background,
     Interrupted,               // a call or another app took the microphone (iOS)
     InputChanged,              // the input device went away or changed
     Unavailable(Unavailable),  // it never listened
-    Failed(String),            // the recognizer's own words
+    Failed(String),            // the error's domain and code; its message could quote speech
 }
 
 pub enum Unavailable {
@@ -121,9 +127,12 @@ pub enum Unavailable {
     RecognizerNotReady,        // the system says not now
     NoInputDevice,
     Busy,                      // another session of the process listens
-    MissingUsageKey(&'static str), // the Info.plist key to add
+    MissingUsageKey(UsageKey), // the Info.plist key to add
     Unsupported,               // this system
 }
+
+/// `name()` gives the key as `Info.plist` spells it.
+pub enum UsageKey { Microphone, SpeechRecognition }
 ```
 
 A caller:
@@ -149,14 +158,20 @@ A level read while painting repaints that node only. chatcn's `dictation_button`
    permission dialog is up ends the session, and the late yes opens nothing.
 3. **The owner's scope ends**: as `cancel`. Its port is closed, so the words have nowhere to go. An app that wants them
    keeps the `Dictation` in a scope that outlives the button.
-4. **Every other end keeps the words** and gives them in `Ended`: a person who spoke for 50 seconds before a call does not
-   lose them.
+4. **Every other end keeps the words** and gives them in `Ended`, exactly once, in every order of stop, limit, interruption
+   and late results: a person who spoke for 50 seconds before a call does not lose them. An end after a stop is `Stopped`,
+   whatever the platform calls it.
 5. **The limit is counted in audio**, in the tap, so a slow UI cannot keep the microphone open past it.
 6. **After a stop** the last result has 3 s on `gui::clock`; then the session ends with the text so far.
 7. **Background** is `UIApplicationDidEnterBackground` on iOS. It is not "resigned active", which a permission dialog and
    Control Centre also cause. On the Mac a session goes on while another app is in front and ends when its window is hidden,
    minimised or closed.
 8. gui inserts nothing and sends nothing by itself.
+9. **The words are private.** Nothing that was said goes into a log line that is redacted, an error text, a `Debug` text or
+   telemetry, except its length. They stand in a log only where typed text does too: an app that opted into full content, or
+   a developer's own recording.
+10. **The iPhone's audio session** is untouched before a `start`. A session takes a category that only records, and however
+    it ends gives it back and notifies the other apps, so music can go on.
 
 ### Threads
 
@@ -164,17 +179,23 @@ The platform thread owns the session (a request through `ToPlatform`, as a choos
 hands each buffer to the recognition request, computes one level and counts frames; no audio is copied, kept or sent to the UI. Permission,
 results, notifications and ends come back as one ordered stream, `ToUi`, each its own UI turn.
 
+Opening the microphone can take long (Bluetooth headphones). If `AVAudioEngine`'s start can block, it runs off the platform
+thread; the phase stays `Asking` until sound arrives.
+
 ### Replay and tests
 
 **Today a chooser's answer is not in the log.** The `ToUi::Picked` turn writes no record, a replay shows no chooser and no
 answer comes; `field::Recorded` (0040, FIELD-7) is not built. So speech cannot follow the chooser. It follows pastes, which
-are `told` lines: `told speech <session> <event>`, with the events `available`, `asking`, `listening`, `text`, `level` and
-`ended`.
+are `told` lines: `speech <number> <event>`, with the events `available`, `unavailable`, `listening`, `text`, `level` and
+`ended`. Sessions and checks are numbered from 1 on the UI thread, so a replay gives them the numbers of the recording.
 
 - A redacted log keeps the length of a text and not the text, as a paste does. Levels are kept.
 - In a replay and in a fork no request reaches the platform thread. The log's lines are the answers.
-- A test feeds the same events by hand: `app.speech(Heard::Text("xin chào"))` in `gui::testing`, and a check that a session
-  was asked for. A headless window has no platform thread, so it cannot open a microphone.
+- A test plays the platform by hand: `Scenario::speech_asks()` gives what the app asked for, and
+  `Scenario::speech(id, Heard::Text("xin chào".into()))` answers. A headless window has no platform thread, so it cannot
+  open a microphone.
+- A seeded test (`crates/gui/tests/speech.rs`) drives two dictations and a platform that says anything in any order. Its
+  referee judges rule 4, and that the platform is never asked to listen twice at once nor left listening.
 - One live check of the system's side opens nothing: the keys, `check` for both languages, and the refusals, with the
   permission only read. Real speech needs the owner.
 
@@ -213,15 +234,15 @@ Neither is given a type now.
 - **A `Recorded` port (FIELD-7) first.** It would record choosers too, but it is an engine contract of its own. One `told`
   line does this job and does not block it.
 
-## Open choices
+## Choices (D547)
 
-1. **The Mac's background.** Proposed: go on while another app is in front, end when the window is hidden, minimised or
-   closed. The stricter way ends whenever the app is not in front, which breaks reading from another window aloud.
-2. **The limit.** Proposed: 60 s unless set, and no more than one recognition task. A longer one would chain tasks and can
-   lose a word at each join.
-3. **Silence.** Proposed: no automatic stop. An app can watch `text` and stop.
-4. **The microphone "restricted".** Proposed: reported as `MicrophoneDenied`. Telling them apart needs `AVCaptureDevice` and
-   a third crate.
+1. **The Mac's background.** A session goes on while another app is in front, and ends when the window is hidden, minimised
+   or closed. Ending it whenever the app is not in front would break reading from another window aloud.
+2. **The limit.** 60 s unless set, and one recognition task. A longer one would chain tasks and can lose a word at each
+   join. An app may set more; the recognizer may then end it first, as `Failed`, with the words kept (`Listen::limit`).
+3. **Silence.** No automatic stop. An app can watch `text` and stop.
+4. **The microphone "restricted"** is reported as `MicrophoneDenied`. Telling them apart needs `AVCaptureDevice` and a third
+   crate.
 
 ## Not known
 

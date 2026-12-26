@@ -9,7 +9,7 @@
 /// declarations (extern blocks, impls, functions) it may hold. Each of them
 /// is lifted by one `#[expect(unsafe_code, …)]` on its own function or
 /// extern block, so the count of those is the sum.
-const SITES: [(&str, &str, usize, usize); 20] = [
+const SITES: [(&str, &str, usize, usize); 21] = [
     ("lib.rs", include_str!("../src/lib.rs"), 0, 0),
     ("app.rs", include_str!("../src/app.rs"), 0, 0),
     // Site 21: the thread_selfcounts declaration.
@@ -43,6 +43,7 @@ const SITES: [(&str, &str, usize, usize); 20] = [
     // Sites 52 to 54: a share picker (macOS) and a share sheet (iOS) made for a string, and a dragged item's picture.
     // (Site 55, the drag's source, is `define_class!` syntax: `CLASS_PROTOCOLS`.)
     ("services.rs", include_str!("../src/services.rs"), 3, 0),
+    ("speech.rs", include_str!("../src/speech.rs"), 0, 0),
     // Sites 57 to 62: three methods of winit's view class wrapped, winit's own called from the wrappers, and its
     // `setMarkedText:` and `markedRange`.
     ("system_text.rs", include_str!("../src/system_text.rs"), 6, 0),

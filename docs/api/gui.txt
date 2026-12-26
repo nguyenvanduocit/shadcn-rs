@@ -3,6 +3,7 @@
 #[non_exhaustive] pub enum gui::profile::PageLabel
 #[non_exhaustive] pub enum gui::profile::SignalName
 #[non_exhaustive] pub enum gui::scene::Item
+#[non_exhaustive] pub enum gui::speech::Phase
 #[non_exhaustive] pub struct gui::Animation
 #[non_exhaustive] pub struct gui::Announce
 #[non_exhaustive] pub struct gui::Backdrop
@@ -166,6 +167,7 @@
 #[non_exhaustive] pub struct gui::shape::EdgeBar
 #[non_exhaustive] pub struct gui::shape::InsetLayer
 #[non_exhaustive] pub struct gui::shape::OverlayBorder
+#[non_exhaustive] pub struct gui::speech::Ended
 #[non_exhaustive] pub struct gui::style::BackgroundImage
 #[non_exhaustive] pub struct gui::style::ContentStyle
 #[non_exhaustive] pub struct gui::style::Effects
@@ -280,6 +282,8 @@ impl !core::marker::Send for gui::scroll::ScrollHandle
 impl !core::marker::Send for gui::scroll::ScrollHandle
 impl !core::marker::Send for gui::scroll::ScrollLayout
 impl !core::marker::Send for gui::scroll::ScrollLayout
+impl !core::marker::Send for gui::speech::Dictation
+impl !core::marker::Send for gui::speech::Ended
 impl !core::marker::Send for gui::style::Style
 impl !core::marker::Send for gui::style::Style
 impl !core::marker::Send for gui::text_menu::TextMenu
@@ -370,6 +374,8 @@ impl !core::marker::Sync for gui::scroll::ScrollHandle
 impl !core::marker::Sync for gui::scroll::ScrollHandle
 impl !core::marker::Sync for gui::scroll::ScrollLayout
 impl !core::marker::Sync for gui::scroll::ScrollLayout
+impl !core::marker::Sync for gui::speech::Dictation
+impl !core::marker::Sync for gui::speech::Ended
 impl !core::marker::Sync for gui::style::Style
 impl !core::marker::Sync for gui::style::Style
 impl !core::marker::Sync for gui::text_menu::TextMenu
@@ -937,6 +943,9 @@ impl core::clone::Clone for gui::shape::OverlayBorder
 impl core::clone::Clone for gui::shape::Shape
 impl core::clone::Clone for gui::shape::Shape
 impl core::clone::Clone for gui::shape::Shape
+impl core::clone::Clone for gui::speech::Dictation
+impl core::clone::Clone for gui::speech::Ended
+impl core::clone::Clone for gui::speech::Phase
 impl core::clone::Clone for gui::style::Align
 impl core::clone::Clone for gui::style::Align
 impl core::clone::Clone for gui::style::Align
@@ -1349,6 +1358,8 @@ impl core::clone::TrivialClone for gui::shape::OverlayBorder
 impl core::clone::TrivialClone for gui::shape::Shape
 impl core::clone::TrivialClone for gui::shape::Shape
 impl core::clone::TrivialClone for gui::shape::Shape
+impl core::clone::TrivialClone for gui::speech::Dictation
+impl core::clone::TrivialClone for gui::speech::Phase
 impl core::clone::TrivialClone for gui::style::Align
 impl core::clone::TrivialClone for gui::style::Align
 impl core::clone::TrivialClone for gui::style::Align
@@ -1693,6 +1704,9 @@ impl core::cmp::Eq for gui::services::Service
 impl core::cmp::Eq for gui::shape::Blend
 impl core::cmp::Eq for gui::shape::Blend
 impl core::cmp::Eq for gui::shape::Blend
+impl core::cmp::Eq for gui::speech::Dictation
+impl core::cmp::Eq for gui::speech::Ended
+impl core::cmp::Eq for gui::speech::Phase
 impl core::cmp::Eq for gui::style::Align
 impl core::cmp::Eq for gui::style::Align
 impl core::cmp::Eq for gui::style::Align
@@ -2160,6 +2174,9 @@ impl core::cmp::PartialEq for gui::shape::OverlayBorder
 impl core::cmp::PartialEq for gui::shape::Shape
 impl core::cmp::PartialEq for gui::shape::Shape
 impl core::cmp::PartialEq for gui::shape::Shape
+impl core::cmp::PartialEq for gui::speech::Dictation
+impl core::cmp::PartialEq for gui::speech::Ended
+impl core::cmp::PartialEq for gui::speech::Phase
 impl core::cmp::PartialEq for gui::style::Align
 impl core::cmp::PartialEq for gui::style::Align
 impl core::cmp::PartialEq for gui::style::Align
@@ -2515,6 +2532,7 @@ impl core::default::Default for gui::shape::OverlayBorder
 impl core::default::Default for gui::shape::Shape
 impl core::default::Default for gui::shape::Shape
 impl core::default::Default for gui::shape::Shape
+impl core::default::Default for gui::speech::Phase
 impl core::default::Default for gui::style::BackgroundClip
 impl core::default::Default for gui::style::BorderStyle
 impl core::default::Default for gui::style::BorderStyle
@@ -3029,6 +3047,8 @@ impl core::fmt::Debug for gui::shape::OverlayBorder
 impl core::fmt::Debug for gui::shape::Shape
 impl core::fmt::Debug for gui::shape::Shape
 impl core::fmt::Debug for gui::shape::Shape
+impl core::fmt::Debug for gui::speech::Ended
+impl core::fmt::Debug for gui::speech::Phase
 impl core::fmt::Debug for gui::style::Align
 impl core::fmt::Debug for gui::style::Align
 impl core::fmt::Debug for gui::style::Align
@@ -3570,6 +3590,8 @@ impl core::marker::Copy for gui::shape::OverlayBorder
 impl core::marker::Copy for gui::shape::Shape
 impl core::marker::Copy for gui::shape::Shape
 impl core::marker::Copy for gui::shape::Shape
+impl core::marker::Copy for gui::speech::Dictation
+impl core::marker::Copy for gui::speech::Phase
 impl core::marker::Copy for gui::style::Align
 impl core::marker::Copy for gui::style::Align
 impl core::marker::Copy for gui::style::Align
@@ -4159,6 +4181,9 @@ impl core::marker::Freeze for gui::shape::OverlayBorder
 impl core::marker::Freeze for gui::shape::Shape
 impl core::marker::Freeze for gui::shape::Shape
 impl core::marker::Freeze for gui::shape::Shape
+impl core::marker::Freeze for gui::speech::Dictation
+impl core::marker::Freeze for gui::speech::Ended
+impl core::marker::Freeze for gui::speech::Phase
 impl core::marker::Freeze for gui::style::Align
 impl core::marker::Freeze for gui::style::Align
 impl core::marker::Freeze for gui::style::Align
@@ -4712,6 +4737,7 @@ impl core::marker::Send for gui::shape::OverlayBorder
 impl core::marker::Send for gui::shape::Shape
 impl core::marker::Send for gui::shape::Shape
 impl core::marker::Send for gui::shape::Shape
+impl core::marker::Send for gui::speech::Phase
 impl core::marker::Send for gui::style::Align
 impl core::marker::Send for gui::style::Align
 impl core::marker::Send for gui::style::Align
@@ -5210,6 +5236,9 @@ impl core::marker::StructuralPartialEq for gui::shape::OverlayBorder
 impl core::marker::StructuralPartialEq for gui::shape::Shape
 impl core::marker::StructuralPartialEq for gui::shape::Shape
 impl core::marker::StructuralPartialEq for gui::shape::Shape
+impl core::marker::StructuralPartialEq for gui::speech::Dictation
+impl core::marker::StructuralPartialEq for gui::speech::Ended
+impl core::marker::StructuralPartialEq for gui::speech::Phase
 impl core::marker::StructuralPartialEq for gui::style::Align
 impl core::marker::StructuralPartialEq for gui::style::Align
 impl core::marker::StructuralPartialEq for gui::style::Align
@@ -5750,6 +5779,7 @@ impl core::marker::Sync for gui::shape::OverlayBorder
 impl core::marker::Sync for gui::shape::Shape
 impl core::marker::Sync for gui::shape::Shape
 impl core::marker::Sync for gui::shape::Shape
+impl core::marker::Sync for gui::speech::Phase
 impl core::marker::Sync for gui::style::Align
 impl core::marker::Sync for gui::style::Align
 impl core::marker::Sync for gui::style::Align
@@ -6373,6 +6403,9 @@ impl core::marker::Unpin for gui::shape::OverlayBorder
 impl core::marker::Unpin for gui::shape::Shape
 impl core::marker::Unpin for gui::shape::Shape
 impl core::marker::Unpin for gui::shape::Shape
+impl core::marker::Unpin for gui::speech::Dictation
+impl core::marker::Unpin for gui::speech::Ended
+impl core::marker::Unpin for gui::speech::Phase
 impl core::marker::Unpin for gui::style::Align
 impl core::marker::Unpin for gui::style::Align
 impl core::marker::Unpin for gui::style::Align
@@ -7005,6 +7038,9 @@ impl core::marker::UnsafeUnpin for gui::shape::OverlayBorder
 impl core::marker::UnsafeUnpin for gui::shape::Shape
 impl core::marker::UnsafeUnpin for gui::shape::Shape
 impl core::marker::UnsafeUnpin for gui::shape::Shape
+impl core::marker::UnsafeUnpin for gui::speech::Dictation
+impl core::marker::UnsafeUnpin for gui::speech::Ended
+impl core::marker::UnsafeUnpin for gui::speech::Phase
 impl core::marker::UnsafeUnpin for gui::style::Align
 impl core::marker::UnsafeUnpin for gui::style::Align
 impl core::marker::UnsafeUnpin for gui::style::Align
@@ -7588,6 +7624,9 @@ impl core::panic::unwind_safe::RefUnwindSafe for gui::shape::OverlayBorder
 impl core::panic::unwind_safe::RefUnwindSafe for gui::shape::Shape
 impl core::panic::unwind_safe::RefUnwindSafe for gui::shape::Shape
 impl core::panic::unwind_safe::RefUnwindSafe for gui::shape::Shape
+impl core::panic::unwind_safe::RefUnwindSafe for gui::speech::Dictation
+impl core::panic::unwind_safe::RefUnwindSafe for gui::speech::Ended
+impl core::panic::unwind_safe::RefUnwindSafe for gui::speech::Phase
 impl core::panic::unwind_safe::RefUnwindSafe for gui::style::Align
 impl core::panic::unwind_safe::RefUnwindSafe for gui::style::Align
 impl core::panic::unwind_safe::RefUnwindSafe for gui::style::Align
@@ -8156,6 +8195,9 @@ impl core::panic::unwind_safe::UnwindSafe for gui::shape::OverlayBorder
 impl core::panic::unwind_safe::UnwindSafe for gui::shape::Shape
 impl core::panic::unwind_safe::UnwindSafe for gui::shape::Shape
 impl core::panic::unwind_safe::UnwindSafe for gui::shape::Shape
+impl core::panic::unwind_safe::UnwindSafe for gui::speech::Dictation
+impl core::panic::unwind_safe::UnwindSafe for gui::speech::Ended
+impl core::panic::unwind_safe::UnwindSafe for gui::speech::Phase
 impl core::panic::unwind_safe::UnwindSafe for gui::style::Align
 impl core::panic::unwind_safe::UnwindSafe for gui::style::Align
 impl core::panic::unwind_safe::UnwindSafe for gui::style::Align
@@ -8585,6 +8627,7 @@ impl gui::engine::Parts for gui::services::Asked
 impl gui::engine::Parts for gui::text::TextSystem
 impl gui::engine::Parts for gui::text::TextSystem
 impl gui::engine::Parts for gui_display::pick::Ask
+impl gui::engine::Parts for gui_display::speech::Ask
 impl gui::engine::Parts for i128
 impl gui::engine::Parts for i16
 impl gui::engine::Parts for i32
@@ -8805,6 +8848,7 @@ impl gui::shape::OverlayBorder
 impl gui::shape::Shape
 impl gui::shape::Shape
 impl gui::shape::Shape
+impl gui::speech::Dictation
 impl gui::style::BackgroundImage
 impl gui::style::BackgroundImage
 impl gui::style::BackgroundImage
@@ -11574,6 +11618,10 @@ pub fn gui::app::Scenario::shot(&mut self, bool) -> core::result::Result<gui::im
 pub fn gui::app::Scenario::shot(&mut self, bool) -> core::result::Result<gui::image::Pixels, gui::app::ScenarioError>
 pub fn gui::app::Scenario::shown(&self) -> gui::compositor_state::Shown
 pub fn gui::app::Scenario::shown(&self) -> gui::compositor_state::Shown
+pub fn gui::app::Scenario::speech(&mut self, u64, gui_display::speech::Heard)
+pub fn gui::app::Scenario::speech(&mut self, u64, gui_display::speech::Heard)
+pub fn gui::app::Scenario::speech_asks(&mut self) -> alloc::vec::Vec<gui_display::speech::Ask>
+pub fn gui::app::Scenario::speech_asks(&mut self) -> alloc::vec::Vec<gui_display::speech::Ask>
 pub fn gui::app::Scenario::still_motion(&mut self)
 pub fn gui::app::Scenario::still_motion(&mut self)
 pub fn gui::app::Scenario::take_haptic(&mut self) -> bool
@@ -16742,6 +16790,26 @@ pub fn gui::shape::takes_pointer(&gui::shape::Shape, gui::geometry::Bounds, gui:
 pub fn gui::snapshot(impl gui::element::IntoElement, &std::path::Path, u32, u32, f32) -> core::result::Result<(), gui::app::ScenarioError>
 pub fn gui::span(impl core::convert::Into<alloc::string::String>) -> gui::element::Span
 pub fn gui::spawn<T: core::marker::Send + 'static>(impl core::ops::function::FnOnce(&gui::port::Cancel) -> T + core::marker::Send + 'static, impl core::ops::function::FnOnce(T) + 'static) -> gui::port::Task
+pub fn gui::speech::Dictation::assert_fields_are_eq(&self)
+pub fn gui::speech::Dictation::cancel(self)
+pub fn gui::speech::Dictation::clone(&self) -> gui::speech::Dictation
+pub fn gui::speech::Dictation::eq(&self, &gui::speech::Dictation) -> bool
+pub fn gui::speech::Dictation::level(self) -> f32
+pub fn gui::speech::Dictation::phase(self) -> gui::speech::Phase
+pub fn gui::speech::Dictation::start(self, gui_display::speech::Listen)
+pub fn gui::speech::Dictation::stop(self)
+pub fn gui::speech::Dictation::text(self) -> alloc::rc::Rc<str>
+pub fn gui::speech::Ended::assert_fields_are_eq(&self)
+pub fn gui::speech::Ended::clone(&self) -> gui::speech::Ended
+pub fn gui::speech::Ended::eq(&self, &gui::speech::Ended) -> bool
+pub fn gui::speech::Ended::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::speech::Phase::assert_fields_are_eq(&self)
+pub fn gui::speech::Phase::clone(&self) -> gui::speech::Phase
+pub fn gui::speech::Phase::default() -> gui::speech::Phase
+pub fn gui::speech::Phase::eq(&self, &gui::speech::Phase) -> bool
+pub fn gui::speech::Phase::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::speech::check<C: 'static>(gui_display::speech::Language, C, gui::port::Port<(gui_display::speech::Availability, C)>)
+pub fn gui::speech::dictation(gui::port::Port<gui::speech::Ended>) -> gui::speech::Dictation
 pub fn gui::stack(impl core::ops::function::FnOnce(&mut gui::layout::lay::Lay<gui::layout::engine::typed::Stack>)) -> gui::element::Div
 pub fn gui::style::Align::assert_fields_are_eq(&self)
 pub fn gui::style::Align::assert_fields_are_eq(&self)
@@ -18571,6 +18639,7 @@ pub fn gui::window::WindowHandler::next_access_delta(&mut self) -> core::option:
 pub fn gui::window::WindowHandler::renderer_lost(&mut self)
 pub fn gui::window::WindowHandler::resized(&mut self, (f32, f32))
 pub fn gui::window::WindowHandler::scroll_gesture(&mut self, gui::observe::ScrollGesture)
+pub fn gui::window::WindowHandler::speech(&mut self, u64, gui_display::speech::Heard)
 pub fn gui::window::WindowHandler::take_gesture(&mut self, gui::compositor_state::HandedGesture)
 pub fn gui::window::WindowHandler::take_scroll(&mut self, gui::compositor_state::outbox::Pulled) -> bool
 pub fn gui::window::WindowHandler::typed(&mut self, u64)
@@ -18624,6 +18693,8 @@ pub fn gui::window::run_until_closed(&str, impl core::ops::function::FnOnce() ->
 pub fn gui::window::run_until_closed_with(&str, impl core::ops::function::FnOnce() -> alloc::boxed::Box<dyn gui::window::WindowHandler> + core::marker::Send + 'static, gui::window::WindowHooks) -> core::result::Result<(), alloc::string::String>
 pub fn gui_display::pick::Ask::inert() -> bool
 pub fn gui_display::pick::Ask::parts(self, &mut alloc::vec::Vec<alloc::boxed::Box<dyn core::any::Any>>)
+pub fn gui_display::speech::Ask::inert() -> bool
+pub fn gui_display::speech::Ask::parts(self, &mut alloc::vec::Vec<alloc::boxed::Box<dyn core::any::Any>>)
 pub fn i128::inert() -> bool
 pub fn i128::parts(self, &mut alloc::vec::Vec<alloc::boxed::Box<dyn core::any::Any>>)
 pub fn i16::inert() -> bool
@@ -20842,6 +20913,12 @@ pub gui::shape::Shape::Stadium
 pub gui::shape::Shape::Superellipse
 pub gui::shape::Shape::Superellipse::k: f32
 pub gui::shape::Shape::Superellipse::radii: gui::style::Corners
+pub gui::speech::Ended::text: alloc::rc::Rc<str>
+pub gui::speech::Ended::why: gui_display::speech::EndReason
+pub gui::speech::Phase::Asking
+pub gui::speech::Phase::Finishing
+pub gui::speech::Phase::Idle
+pub gui::speech::Phase::Listening
 pub gui::style::Align::Baseline
 pub gui::style::Align::Center
 pub gui::style::Align::End
@@ -21434,6 +21511,7 @@ pub mod gui::scene
 pub mod gui::scroll
 pub mod gui::services
 pub mod gui::shape
+pub mod gui::speech
 pub mod gui::style
 pub mod gui::styled
 pub mod gui::text
@@ -21735,6 +21813,7 @@ pub struct gui::scene::ChunkId(_)
 pub struct gui::scene::PixelRect
 pub struct gui::scroll::ScrollHandle(_)
 pub struct gui::scroll::ScrollLayout
+pub struct gui::speech::Dictation
 pub struct gui::style::Calc
 pub struct gui::style::Corners<T>
 pub struct gui::style::DecorationLines(_)
@@ -21916,6 +21995,14 @@ pub use gui::events::NamedKey
 pub use gui::pick::Picked
 pub use gui::pick::SOURCES
 pub use gui::pick::Source
+pub use gui::speech::Ask
+pub use gui::speech::Availability
+pub use gui::speech::EndReason
+pub use gui::speech::Heard
+pub use gui::speech::Language
+pub use gui::speech::Listen
+pub use gui::speech::Unavailable
+pub use gui::speech::UsageKey
 pub use gui::window::RawWindowHandle
 shape enum gui::MarkMeaning exhaustive
 shape enum gui::access::Live exhaustive
@@ -21996,6 +22083,7 @@ shape enum gui::scroll::Align exhaustive
 shape enum gui::services::Service exhaustive
 shape enum gui::shape::Blend exhaustive
 shape enum gui::shape::Shape exhaustive
+shape enum gui::speech::Phase non_exhaustive
 shape enum gui::style::Align exhaustive
 shape enum gui::style::Axis exhaustive
 shape enum gui::style::BackgroundClip exhaustive
@@ -22334,6 +22422,8 @@ shape struct gui::shape::Decoration non_exhaustive
 shape struct gui::shape::EdgeBar non_exhaustive
 shape struct gui::shape::InsetLayer non_exhaustive
 shape struct gui::shape::OverlayBorder non_exhaustive
+shape struct gui::speech::Dictation opaque private_fields
+shape struct gui::speech::Ended non_exhaustive
 shape struct gui::style::BackgroundImage non_exhaustive
 shape struct gui::style::Calc literal
 shape struct gui::style::ContentStyle non_exhaustive
@@ -22872,6 +22962,10 @@ shape variant gui::shape::Shape::Rect exhaustive plain
 shape variant gui::shape::Shape::Rounded exhaustive tuple 0:public
 shape variant gui::shape::Shape::Stadium exhaustive plain
 shape variant gui::shape::Shape::Superellipse exhaustive struct radii:public k:public
+shape variant gui::speech::Phase::Asking exhaustive plain
+shape variant gui::speech::Phase::Finishing exhaustive plain
+shape variant gui::speech::Phase::Idle exhaustive plain
+shape variant gui::speech::Phase::Listening exhaustive plain
 shape variant gui::style::Align::Baseline exhaustive plain
 shape variant gui::style::Align::Center exhaustive plain
 shape variant gui::style::Align::End exhaustive plain

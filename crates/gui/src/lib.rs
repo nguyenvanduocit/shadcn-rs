@@ -125,6 +125,7 @@ pub mod scene {
 }
 pub mod scroll;
 pub mod shape;
+pub mod speech;
 pub mod style;
 pub mod styled;
 pub(crate) mod sum_tree;

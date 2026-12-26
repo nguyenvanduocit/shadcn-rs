@@ -45,6 +45,7 @@ pub mod pick;
 pub mod presented;
 mod scroll;
 pub mod services;
+pub mod speech;
 #[cfg(target_os = "macos")]
 mod system_text;
 mod ticks;

@@ -677,6 +677,14 @@ impl Pipeline {
         self.turn_with(|_, t| crate::environment::put_window_visible(t, visible));
     }
 
+    /// The speech recognizer says `heard` of number `id`
+    /// ([`crate::speech`]): one turn of this window, as `Self::told_size`,
+    /// so an effect that panics at a session's end does not keep the end
+    /// from the app.
+    pub(crate) fn told_speech(&mut self, id: u64, heard: crate::speech::Heard) {
+        self.turn_with(|_, _| crate::speech::told(id, heard));
+    }
+
     /// Toggle the debug overlay for this pipeline.
     pub fn toggle_overlay(&mut self) {
         self.overlay = !self.overlay;
@@ -2892,6 +2900,10 @@ impl WindowHandler for Live {
         self.pipeline.told_visible(visible);
     }
 
+    fn speech(&mut self, id: u64, heard: crate::speech::Heard) {
+        self.pipeline.told_speech(id, heard);
+    }
+
     fn renderer_lost(&mut self) {
         self.pipeline.turn(Pipeline::recommit);
     }
@@ -3962,6 +3974,19 @@ impl Scenario {
         });
     }
 
+    /// What the app asked of the system's speech recognizer since the last
+    /// call, oldest first ([`crate::speech`]): a scenario has no recognizer
+    /// and opens no microphone, so the test answers with [`Self::speech`].
+    pub fn speech_asks(&mut self) -> Vec<crate::speech::Ask> {
+        crate::speech::take_pending()
+    }
+
+    /// The speech recognizer says `heard` of the session or check numbered
+    /// `id`, as [`Self::speech_asks`] gave it.
+    pub fn speech(&mut self, id: u64, heard: crate::speech::Heard) {
+        self.pipeline.told_speech(id, heard);
+    }
+
     /// Take what the platform told of its window as the live UI takes it
     /// (`window::ui_loop`, ADR-0033): a replayed log's size and scale (the
     /// next frame lays out at them), focus, visibility and decorations.
@@ -4015,6 +4040,7 @@ impl Scenario {
                 }
             }
             Told::Lost => self.pipeline.recommit(),
+            Told::Speech { id, heard } => crate::speech::told(*id, heard.clone()),
             // A press the platform gave the window server: the UI got
             // nothing then, and a replay sends it nothing now.
             Told::Focused
