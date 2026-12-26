@@ -633,7 +633,7 @@ impl Worker {
         log.insert("telemetry_version".to_owned(), WIRE_VERSION.into());
         log.insert(
             "gui".to_owned(),
-            format!("{} {}", gui::VERSION, option_env!("GUI_COMMIT").unwrap_or("-")).into(),
+            format!("{} {}", gui::VERSION, gui::COMMIT.unwrap_or("-")).into(),
         );
         log.insert("telemetry".to_owned(), env!("CARGO_PKG_VERSION").into());
         log.insert(

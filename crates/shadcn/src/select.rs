@@ -564,35 +564,35 @@ fn popup_window<M: SelectModel>(
     .min_height(0.0)
     .flex_shrink(1.0)
     .role(gui::Role::GenericContainer);
-    let viewport = if position == SelectPosition::ItemAligned {
-        let (top, bottom) = (gui::NodeRef::new(), gui::NodeRef::new());
+    // Revealing an option can make a scroll button appear. Keep both controls
+    // out of flow so that the reveal never changes its own viewport.
+    let (top, bottom) = (gui::NodeRef::new(), gui::NodeRef::new());
+    if position == SelectPosition::ItemAligned {
         state.set_alignment_overlays(Some(top), Some(bottom));
-        gui::column(|lay| {
-            lay.fit(1.0, list);
-            for up in [true, false] {
-                let y = if up {
-                    Edge::Start(Offset::ZERO)
-                } else {
-                    Edge::End(Offset::ZERO)
-                };
-                let button = scroll_button(select, up)
-                    .node_ref(if up { top } else { bottom })
-                    .background(theme.bind_ink(Tone::role(ColorRole::Popover)))
-                    .dormant(move || {
-                        if up {
-                            !select.can_scroll().0
-                        } else {
-                            !select.can_scroll().1
-                        }
-                    });
-                lay.overlay(Anchor { y, ..Anchor::FILL }, button);
-            }
-        })
-        .min_height(0.0)
-        .flex_shrink(1.0)
-    } else {
-        list
-    };
+    }
+    let viewport = gui::column(|lay| {
+        lay.fit(1.0, list);
+        for up in [true, false] {
+            let y = if up {
+                Edge::Start(Offset::ZERO)
+            } else {
+                Edge::End(Offset::ZERO)
+            };
+            let button = scroll_button(select, up)
+                .node_ref(if up { top } else { bottom })
+                .background(theme.bind_ink(Tone::role(ColorRole::Popover)))
+                .dormant(move || {
+                    if up {
+                        !select.can_scroll().0
+                    } else {
+                        !select.can_scroll().1
+                    }
+                });
+            lay.overlay(Anchor { y, ..Anchor::FILL }, button);
+        }
+    })
+    .min_height(0.0)
+    .flex_shrink(1.0);
     div()
         .display(Display::Flex)
         .flex_direction(FlexDirection::Column)
@@ -605,17 +605,7 @@ fn popup_window<M: SelectModel>(
 
 fn content_tree<M: SelectModel>(s: &SelectHandle<M>, root: Div, items: Div, aligned: bool) -> Element {
     let s = *s;
-    let root = if aligned {
-        root.child(items)
-    } else {
-        let control = |up| {
-            show(
-                move || s.is_open() && if up { s.can_scroll().0 } else { s.can_scroll().1 },
-                move || scroll_button(s, up),
-            )
-        };
-        root.child(control(true)).child(items).child(control(false))
-    };
+    let root = root.child(items);
     let popper = primitives::select::POPPER.side_offset(4.0).positioning();
     s.content_bound(root, s.positioning(aligned, popper)).into_element()
 }

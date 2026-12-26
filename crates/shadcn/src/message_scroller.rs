@@ -609,6 +609,11 @@ pub fn message_scroller_provider<M, E: IntoElement>(
 ) -> ComponentElement {
     let props = props.into_value();
     gui::component::once::component(move || {
+        // A conversation without a named route still has a static page.
+        // An explicit page or an enclosing router retains precedence.
+        let page = gui::profile::auto_page();
+        page.site(gui::profile::page_site());
+        gui::on_cleanup(move || drop(page));
         let scroller = match props {
             gui::value::Value::Fixed(p) => MessageScroller::new(p),
             gui::value::Value::Bound(read) => {
@@ -840,6 +845,9 @@ impl<T: Clone + PartialEq + 'static> MessageScrollerViewport<T> {
                 });
                 div()
                     .named("message-scroller-item")
+                    // One turn occupies one position. Lists in its content
+                    // keep their own item roles, independent of that position.
+                    .role(gui::Role::ListItem)
                     .width(pct(100.0))
                     .min_width(0.0)
                     .flex_shrink(0.0)
@@ -1084,6 +1092,42 @@ mod tests {
                 *y <= 0.0 && y + h > 0.0
             })
             .unwrap()
+    }
+
+    #[test]
+    fn a_turn_keeps_its_own_rank_and_the_items_of_a_nested_list() {
+        let mut scene = Scenario::measuring(
+            || {
+                message_scroller_provider(MessageScrollerProps::default(), |state| {
+                    message_scroller().child(state.viewport(
+                        vec![msg(0)],
+                        |m: &Msg| (m.id.as_str(), m.user),
+                        |_, _| {
+                            div()
+                                .role(gui::Role::List)
+                                .child(div().role(gui::Role::ListItem).child(gui::text("one")))
+                                .child(div().role(gui::Role::ListItem).child(gui::text("two")))
+                        },
+                    ))
+                })
+                .into_element()
+            },
+            WIDTH,
+            600,
+            1.0,
+        )
+        .unwrap();
+        scene.settle().unwrap();
+        let mut text = gui::text::TextSystem::new();
+        let tree = gui::access::tree(scene.last(), None, 1.0, "chat", &mut text);
+        let items: Vec<_> = tree
+            .nodes
+            .iter()
+            .filter(|(_, n)| n.role() == gui::Role::ListItem)
+            .collect();
+        assert_eq!(items.len(), 3);
+        let ranked: Vec<_> = items.iter().filter_map(|(_, n)| n.position_in_set()).collect();
+        assert_eq!(ranked, [0]);
     }
 
     /// Before the first layout a long thread is not yet known to end below

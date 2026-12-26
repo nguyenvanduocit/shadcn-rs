@@ -157,6 +157,9 @@ pub mod window;
 /// gui's version: its Cargo package version, as built (D312).
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// Source revision supplied at build time or discovered in gui's Git checkout.
+pub const COMMIT: Option<&str> = option_env!("GUI_COMMIT");
+
 pub use access::NodeRef;
 pub use app::{
     DebugTools, ExitObserver, FrameObserver, RunOptions, Scenario, ScenarioError, offscreen, run, run_until_closed,

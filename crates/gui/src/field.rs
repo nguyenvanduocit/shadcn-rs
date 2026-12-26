@@ -433,7 +433,7 @@ fn write_header(config: &FieldConfig, header: &Header, wall: SystemTime, file: &
         identity_word(config.app.version),
         identity_word(config.app.commit.unwrap_or("-")),
         env!("CARGO_PKG_VERSION"),
-        identity_word(option_env!("GUI_COMMIT").unwrap_or("-")),
+        identity_word(crate::COMMIT.unwrap_or("-")),
         crate::random::origin(),
         epoch_nanos(wall),
     )?;

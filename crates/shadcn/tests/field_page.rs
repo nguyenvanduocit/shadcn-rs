@@ -1,5 +1,5 @@
 //! The automatic page of field data (ADR-0051 3.6, D315): the outermost
-//! `Tabs` or `Sidebar` names the page the user is on, with no code in the
+//! `Tabs`, `Sidebar` or conversation names the page, with no code in the
 //! app, and an explicit `gui::profile::page` wins. Read as a consumer reads
 //! it: the page id of each frame record and the interner's names.
 
@@ -107,6 +107,56 @@ fn two_tabs(a: &'static str, b: &'static str, inner: Option<gui::Element>) -> gu
         ]
     })
     .into_element()
+}
+
+/// A chat with no router has one page and a visible turn keeps its local
+/// state as other turns enter and leave the virtual window.
+#[test]
+fn scrolling_a_chat_keeps_the_page_and_the_open_turn() -> Result<(), gui::ScenarioError> {
+    let mut probe = Probe::new();
+    let mut s = scenario(|| {
+        shadcn::message_scroller_provider(shadcn::MessageScrollerProps::default(), |state| {
+            let turns = state.viewport(
+                (0..100).map(|i| i.to_string()).collect::<Vec<_>>(),
+                |key: &String| (key, false),
+                |_, key| {
+                    let expanded = Signal::new(false);
+                    div()
+                        .height(40.0)
+                        .on_click(move |_| expanded.set(true))
+                        .child(gui::text_bound(move || {
+                            if expanded.get() {
+                                format!("open {}", key.get())
+                            } else {
+                                key.get()
+                            }
+                        }))
+                },
+            );
+            turns.gap(0.0)
+        })
+        .into_element()
+    });
+    let chat = probe.page();
+    assert!(
+        matches!(&chat, Page::Site(site) if site.ends_with("message_scroller_provider")),
+        "{chat:?}"
+    );
+    s.click_text("94")?;
+    s.settle()?;
+    let mut y = s.locate("open 94")?.1;
+    for _ in 0..4 {
+        s.wheel(-40.0);
+        s.settle()?;
+        let next = s.locate("open 94")?.1;
+        assert!(next > y && next < 320.0, "turn moved from {y} to {next}");
+        y = next;
+        assert_eq!(probe.page(), chat);
+    }
+    s.act("name the route", || page("Thread"));
+    s.frame("explicit page")?;
+    assert_eq!(probe.page(), Page::Named("Thread"));
+    Ok(())
 }
 
 /// Switching tabs changes the page; a tab named by a `&'static str` is named by it, never by its text.

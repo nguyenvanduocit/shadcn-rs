@@ -416,8 +416,7 @@ fn the_investigator_reads_what_the_sender_sent() {
     }
     // D312: '<gui version> <commit or ->'.
     let gui_field = start["gui"].as_str().unwrap();
-    assert_eq!(gui_field.split(' ').next(), Some(gui::VERSION), "{gui_field}");
-    assert_eq!(gui_field.split(' ').count(), 2, "{gui_field}");
+    assert_eq!(gui_field, format!("{} {}", gui::VERSION, gui::COMMIT.unwrap_or("-")));
     let windows: Vec<&Value> = logs.iter().filter(|l| kind(l) == "window").collect();
     assert!(!windows.is_empty(), "no window log: {logs:#?}");
     let mut frames_total = 0u64;

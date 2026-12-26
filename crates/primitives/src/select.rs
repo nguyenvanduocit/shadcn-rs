@@ -165,6 +165,7 @@ struct Parts {
 #[derive(Clone)]
 struct Window<T> {
     state: ListState,
+    buttons: Computed<(bool, bool)>,
     source: Computed<OptionsSnapshot<T>>,
     first_focusable: Computed<Option<usize>>,
     aligned: bool,
@@ -306,8 +307,6 @@ pub struct Select<T: 'static, M: Choice<T>> {
     required: Signal<bool>,
     list: ListCore<T>,
     press: Signal<Option<Press>>,
-    /// The scroll buttons changed: a render of the content reads it.
-    buttons: Signal<(bool, bool)>,
     parts: Signal<Rc<Parts>>,
     trigger: FocusHandle,
     content: FocusHandle,
@@ -393,7 +392,6 @@ impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Select<T, M> {
             required: Signal::new(false),
             list: ListCore::new(config),
             press: Signal::new(None),
-            buttons: Signal::new((false, false)),
             parts: Signal::new(Rc::new(Parts {
                 list_box: WorldCell::new("a select's list box", None),
                 viewport_box: WorldCell::new("a select's viewport", None),
@@ -449,6 +447,9 @@ impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Select<T, M> {
         });
         self.window.hold(Window {
             state,
+            // A view output, read directly by the overlays. Mirroring it in
+            // an effect wrote another signal during post-layout feedback.
+            buttons: state.derive(|view, _| (view.top > 0.5, view.top + f64::from(view.viewport) < view.extent - 0.5)),
             source,
             first_focusable,
             aligned,
@@ -465,13 +466,6 @@ impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Select<T, M> {
                 }
             })?;
             display_row(&*options, at)
-        });
-        let buttons =
-            state.derive(move |view, _| (view.top > 0.5, view.top + f64::from(view.viewport) < view.extent - 0.5));
-        gui::Effect::new(move || {
-            if !aligned || self.is_open() {
-                self.buttons.set(buttons.get());
-            }
         });
         gui::watch(
             move || (state.view(), state.rows()),
@@ -695,7 +689,9 @@ impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Select<T, M> {
     /// buttons show.
     #[must_use]
     pub fn can_scroll(self) -> (bool, bool) {
-        self.buttons.get()
+        self.window
+            .with(|w| w.map(|w| w.buttons))
+            .map_or((false, false), |b| b.get())
     }
 
     /// The trigger's focus.
@@ -813,7 +809,7 @@ impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Select<T, M> {
         let Some(viewport) = parts.viewport_box.get().map(|p| p.bounds) else {
             return (0.0, 0.0);
         };
-        let (up, down) = self.buttons.get_untracked();
+        let (up, down) = gui::untracked(|| self.can_scroll());
         let top = if up && let Some(button) = parts.scroll_up_box.get().map(|p| p.bounds) {
             (button.bottom() - viewport.y).clamp(0.0, viewport.height)
         } else {
@@ -899,7 +895,7 @@ impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Select<T, M> {
         if let Some(viewport) = parts.viewport_box.get().filter(|p| p.contains_window(at))
             && let Some(o) = self.options()
         {
-            let (up, down) = self.buttons.get_untracked();
+            let (up, down) = gui::untracked(|| self.can_scroll());
             let hit = |b: Option<gui::Placed>| b.is_some_and(|b| b.contains_window(at));
             if (up && hit(parts.scroll_up_box.get())) || (down && hit(parts.scroll_down_box.get())) {
                 return;
@@ -1004,7 +1000,7 @@ impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Select<T, M> {
                 if !self.parts.is_alive() {
                     return;
                 }
-                let (shows_up, shows_down) = self.buttons.get_untracked();
+                let (shows_up, shows_down) = gui::untracked(|| self.can_scroll());
                 if if up { shows_up } else { shows_down } {
                     self.step(up);
                 } else {

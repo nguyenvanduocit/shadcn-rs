@@ -14,6 +14,15 @@ For a developer run, set `GUI_FIELD=field-reports` to enable recording through t
 
 Close the window normally to seal the report. An unexplained missing trailer can be recovered as an abort on the next open, so close the window before ending an app with `process::exit`.
 
+The engine revision comes from the Git checkout of `gui`. For a source archive set `GUI_COMMIT` at build time.
+The revision identifies the base commit. Local edits are not included. A build with neither source of revision
+reports `-`. The field header and the Datadog session use the same value.
+
+For a custom router, call `gui::profile::page("Thread")` in the window's turn when the route opens and
+`gui::profile::page_clear()` when it closes. Use only static route names. Tabs, sidebars and message scroller
+providers claim automatic pages for their mounted scopes. The outermost claim wins, with the app's explicit
+route taking precedence. A window with no route or claim has page `-`.
+
 ## Replay
 
 To record the docs app, run `GUI_FIELD=field-reports cargo run --release -p shadcn --example docs`, interact with a form, and close the window. Use the same docs executable when replaying its report.

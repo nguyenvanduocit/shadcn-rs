@@ -21,6 +21,34 @@ Scenario: Issue #1222
   Then the refit costs what ADR-0015 records, or the ADR records the new figure
 ```
 
+```gherkin
+Scenario: Issue #1232
+  Given a chat with a keyboard, pointer and gesture trace and a known display interval
+  When input is joined to presentation and missed frames are attributed
+  Then report gesture p95 separately from individual input delays and verify UI, render and GPU budgets separately from compositor waits
+```
+
+```gherkin
+Scenario: Issue #1233
+  Given a measured conversation with unchanged messages and a visible range
+  When the reader scrolls for three frames with no other input
+  Then resident content needs no recording or layout because of scrolling and a visible turn keeps its state
+```
+
+```gherkin
+Scenario: Issue #1234
+  Given a settled conversation and a closed menu
+  When a frame with no frame cause records or lays out content
+  Then distinguish missing attribution from idle work and verify a genuinely idle frame redraws nothing
+```
+
+```gherkin
+Scenario: Issue #1235
+  Given a conversation changing one reply with the rest of the thread unchanged
+  When the detector counts unchanged work
+  Then identify which operations produced unchanged output and verify the edit costs its own size as the thread grows
+```
+
 ## Notes
 
 - lane: normal
@@ -29,6 +57,11 @@ Scenario: Issue #1222
 - note: None of this blocks a task before then.
 
 ### Open issues
+
+- #1232 (open, long-term) · 2026-12-26 · agent · from FIELD-FOLLOWUP · owner PERF-1: In separate Cove samples of 40 logs, 28 input-latency events carry compositor jank and 22 over-budget events carry GPU jank. Split gestures, scheduling and app work when checking presentation at 1.0.0. See docs/m10/field-followup-2026-12-26.md.
+- #1233 (open, long-term) · 2026-12-26 · agent · from FIELD-FOLLOWUP · owner PERF-1: The 40 sampled scroll-row-work triggers each have one resident Record caused by Scroll. Resolve the recurring keyed chat subtree and separate resident work from rows entering the window. Compare #1096.
+- #1234 (open, long-term) · 2026-12-26 · agent · from FIELD-FOLLOWUP · owner PERF-1: The 40 sampled steady-redraw triggers have no frame cause, yet individual operations include Mail, Scroll and Timer. Trace cause propagation before attributing this to idle rendering.
+- #1235 (open, long-term) · 2026-12-26 · agent · from FIELD-FOLLOWUP · owner PERF-1: In 40 waste triggers, recorded and laid-out chat content recurs among the timed entries. Identify the sites with unchanged output before changing invalidation.
 
 - #1222 (open, minor) · 2026-12-26 · engineer · from fast tests · owner PERF-1: the refit of the hit index over 20,000 spaces has not been timed since 3a476797: its test hit a table without an index, so every hit built one and no frame's tree was refit, until cc93dd31. A debug build beside other tests now gives first hit 33.3 ms, refit 19.9 ms, packed again 35.8 ms, misses 16 to 30 µs; ADR-0015's release figures are 3.9–9.5 ms, 0.3–0.8 ms, 0.9–1.9 ms and 0.11–0.34 µs. Every debug figure is higher, so this shows no regression yet. Run: `cargo test --release --locked -p gui --test shown_frames the_space_tree_over_twenty_thousand_spaces_costs_what_adr_0015_records -- --exact --nocapture`.
 - #1209 (open, minor) · 2026-12-26 · engineer · from #187 · owner PERF-1: a warm frame allocates where the tests want nothing: the *_allocates_nothing tests of crates/gui/tests/interaction.rs (16 bytes each) and presented_routing.rs recipient_width_edit_keeps_paint_allocation_count (one allocation per width edit). The commit that brought it is not known.

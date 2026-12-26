@@ -10461,6 +10461,7 @@ pub const fn gui::value::Inline<T, N>::new() -> Self
 pub const fn gui::window::WindowHooks::close(self, gui::window::CloseAction) -> Self
 pub const fn gui::window::WindowHooks::open_inactive(self, bool) -> Self
 pub const fn gui::window::WindowHooks::title_bar(self, gui::window::TitleBar) -> Self
+pub const gui::COMMIT: core::option::Option<&str>
 pub const gui::VERSION: &str
 pub const gui::canvas::DAMAGE_KEPT: usize
 pub const gui::canvas::LOD_BOX: f64

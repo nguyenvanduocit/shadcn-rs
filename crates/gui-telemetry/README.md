@@ -44,7 +44,8 @@ Every log carries: `ddsource` (`gui`), `service` (app name), `version`, `commit`
 
 - `session`, once per run: `mono0_epoch_ms` (the epoch ms of the session's monotonic 0, which every `*_ns` time counts
   from, as the clocks stood at the start: a system sleep moves it, see RUM below), `os`, `arch`, `cpus`, `displays` (empty until FIELD-PRESENT reports them), `telemetry_version` (the wire
-  version, 4), `gui` (`<version> <commit>`, the commit `-` when the build names none), `telemetry` (this crate's
+  version, 4), `gui` (`<version> <commit>` from the engine checkout, overridden by `GUI_COMMIT` at build
+  time and `-` for an unidentified source archive), `telemetry` (this crate's
   version) and `build` (`debug` or `release`).
 - `window`, one per 10 s window of session time in which frames ran (windows are aligned to the session start and sent
   while frames flow, never while idle):

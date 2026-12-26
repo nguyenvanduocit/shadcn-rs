@@ -55,6 +55,7 @@
 
 ## Done
 
+- [T-447](tasks/T-447-field-followup.md) FIELD-FOLLOWUP — high/L
 - [T-446](tasks/T-446-touch-feel.md) TOUCH-FEEL — high/M
 - [T-401](tasks/T-401-effect-lost-writes.md) EFFECT-LOST-WRITES — high/S
 - [T-402](tasks/T-402-checks-green.md) CHECKS-GREEN — medium/S
