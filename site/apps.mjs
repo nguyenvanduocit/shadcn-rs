@@ -6,7 +6,7 @@
 //   author       a person or an organisation
 //   description  one sentence, what the app does for its user
 //   category     one of CATEGORIES
-//   platforms    any of "macOS", "Windows", "Linux"
+//   platforms    any of "macOS", "Windows", "Linux", "iOS"
 //   published    "YYYY-MM-DD", the day it was listed
 //   source       optional, a GitHub repository URL (its stars are shown)
 //   website      optional, the app's own page
@@ -45,5 +45,59 @@ export const APPS = [
     source: `${REPO}/tree/master/crates/shadcn-blocks`,
     shot: { light: "/apps/release-board.webp" },
     featured: true,
+  },
+  {
+    id: "cove",
+    name: "cove",
+    author: "aiocean",
+    description: "Run and follow Claude Code sessions on your Macs and servers from one window on the desktop or the phone.",
+    category: "AI & Chat",
+    platforms: ["macOS", "iOS"],
+    published: "2026-12-26",
+    shot: { light: "/apps/cove.webp" },
+  },
+  {
+    id: "remit",
+    name: "Remit",
+    author: "aiocean",
+    description: "A console where AI agents discover, solve and review work as chains, and a board shows what needs you.",
+    category: "AI & Chat",
+    platforms: ["macOS"],
+    published: "2026-12-26",
+    source: "https://github.com/nguyenvanduocit/remit",
+    shot: { light: "/apps/remit.webp" },
+  },
+  {
+    id: "disk-cleaner",
+    name: "Disk Cleaner",
+    author: "aiocean",
+    description: "Find what takes up space and review caches, build output, Docker data and local AI models before you clean.",
+    category: "System & Desktop",
+    platforms: ["macOS", "Windows", "Linux"],
+    published: "2026-12-26",
+    source: "https://github.com/nguyenvanduocit/diskcleaner",
+    shot: { light: "/apps/disk-cleaner.webp" },
+  },
+  {
+    id: "cleanup-mac",
+    name: "Cleanup Mac",
+    author: "aiocean",
+    description: "See what a developer Mac can safely give back, why each item is listed and what removing it costs.",
+    category: "System & Desktop",
+    platforms: ["macOS"],
+    published: "2026-12-26",
+    source: "https://github.com/nguyenvanduocit/cleanup-mac",
+    shot: { light: "/apps/cleanup-mac.webp" },
+  },
+  {
+    id: "carinsight",
+    name: "CarInsight",
+    author: "aiocean",
+    description: "A dashboard for your car on the iPhone: live speed, temperatures, gear and engine speed read over Bluetooth OBD.",
+    category: "System & Desktop",
+    platforms: ["iOS"],
+    published: "2026-12-26",
+    source: "https://github.com/nguyenvanduocit/carinsight",
+    shot: { light: "/apps/carinsight.webp" },
   },
 ];

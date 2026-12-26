@@ -470,7 +470,7 @@ cpSync(join(here, "public"), dist, { recursive: true });
   const platforms = [...new Set(APPS.flatMap((a) => a.platforms))];
   // Editing apps.mjs on GitHub forks the repository and opens the pull request; before it is pushed, the repository.
   const submit = pushed(`${REPO}/edit/master/site/apps.mjs`) ?? REPO;
-  const description = "Real apps, shipped with shadcn-rs: native desktop apps painted on the GPU, from developer tools to AI chat.";
+  const description = "Real apps, shipped with shadcn-rs: native desktop and iPhone apps painted on the GPU, from developer tools to AI chat.";
   write(
     "/apps",
     `${head("App Stories", description)}
@@ -482,8 +482,8 @@ cpSync(join(here, "public"), dist, { recursive: true });
       <div class="container-wrapper">
         <div class="container header-stack">
           <h1>App Stories</h1>
-          <p class="description">Real apps, shipped with shadcn-rs. Native desktop apps built from shadcn/ui components in Rust,
-            painted on the GPU into a window of their own, without a browser.</p>
+          <p class="description">Real apps, shipped with shadcn-rs. Native desktop and iPhone apps built from shadcn/ui components in Rust,
+            painted on the GPU, without a browser.</p>
           <div class="app-stats">
             <span><strong>${APPS.length}</strong> apps</span><span class="separator"></span>
             <span>${platforms.join(" · ")}</span><span class="separator"></span>
