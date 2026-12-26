@@ -1,8 +1,8 @@
 //! `cargo run -p gui-display --example save_panel_check` shows macOS's real
-//! save panel a few times and closes it itself: the suggested name is in its
-//! field, a cancel gives no path, an accept gives the path and writes
-//! nothing, and a second chooser is refused while one shows. PASS or FAIL,
-//! in a few seconds.
+//! save panel: the suggested name is in its field, a second chooser is
+//! refused while one shows, a cancel gives no path, and an accept gives the
+//! path and writes nothing. It asks you to click Save twice and does the rest
+//! itself. PASS or FAIL.
 
 #[cfg(not(target_os = "macos"))]
 fn main() {
@@ -31,20 +31,22 @@ fn main() {
 #[cfg(target_os = "macos")]
 mod mac {
     use std::path::{Path, PathBuf};
-    use std::sync::mpsc::{Receiver, channel};
+    use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
     use std::time::Duration;
 
     use block2::RcBlock;
     use gui_display::pick::{Ask, Picked, Source, pick};
+    use objc2::MainThreadMarker;
     use objc2::rc::Retained;
-    use objc2::{MainThreadMarker, MainThreadOnly as _};
-    use objc2_app_kit::{NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSSavePanel};
-    use objc2_foundation::{NSOperationQueue, NSPoint, NSString, NSURL};
+    use objc2_app_kit::{NSApplication, NSSavePanel};
+    use objc2_foundation::{NSOperationQueue, NSString, NSURL};
 
     const WAIT: Duration = Duration::from_secs(5);
+    /// How long a person has to click.
+    const CLICK: Duration = Duration::from_secs(120);
 
-    /// A process without a bundle takes no keys until it is an app with
-    /// windows (`NSApplicationActivationPolicyRegular`, 0) and in front.
+    /// A process without a bundle shows behind the others until it is an app
+    /// with windows (`NSApplicationActivationPolicyRegular`, 0) and in front.
     #[expect(unsafe_code, reason = "sets the app's activation policy, in a check")]
     fn come_forward(app: &NSApplication) {
         // SAFETY: `- (BOOL)setActivationPolicy:(NSApplicationActivationPolicy)`,
@@ -91,20 +93,21 @@ mod mac {
         Ok(())
     }
 
-    /// The answer of a save panel in `dir` accepted as it shows.
+    /// The answer of a save panel in `dir` that a person accepts as it shows:
+    /// a Return posted from here got no answer, and `ok:` throws "not implemented".
     fn accept(dir: &Path, name: &str) -> Result<Picked, String> {
         let asked = ask(Ask::Save(name.to_owned()))?;
         let dir = dir.to_string_lossy().into_owned();
         panel(move |p| {
             p.setDirectoryURL(Some(&NSURL::fileURLWithPath(&NSString::from_str(&dir))));
         })?;
-        std::thread::sleep(Duration::from_millis(500));
-        if !on_main(|mtm| NSApplication::sharedApplication(mtm).isActive())? {
-            return Err("the check is not in front, so no key reaches the panel (is the screen locked?)".to_owned());
-        }
-        panel(ok)?;
+        println!("click Save in the panel ({name})");
+        let picked = asked.recv_timeout(CLICK).map_err(|e| match e {
+            RecvTimeoutError::Timeout => "nobody clicked Save",
+            RecvTimeoutError::Disconnected => "the panel closed with no answer",
+        })?;
         // The temporary folder is behind a link (`/var`), which the panel follows.
-        Ok(answer(&asked)?.map(|paths| paths.into_iter().map(unprivate).collect()))
+        Ok(picked.map(|paths| paths.into_iter().map(unprivate).collect()))
     }
 
     fn unprivate(path: PathBuf) -> PathBuf {
@@ -170,30 +173,6 @@ mod mac {
         unsafe { NSOperationQueue::mainQueue().addOperationWithBlock(&block) };
         rx.recv_timeout(WAIT)
             .map_err(|_| "the main thread did not answer".to_owned())
-    }
-
-    /// Return in the panel, which presses its save button. In this process's
-    /// own queue, so no other app can get it. (`ok:` throws "not implemented".)
-    fn ok(panel: &NSSavePanel) {
-        let app = NSApplication::sharedApplication(panel.mtm());
-        let key = NSString::from_str("\r");
-        for kind in [NSEventType::KeyDown, NSEventType::KeyUp] {
-            let event = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
-                kind,
-                NSPoint::ZERO,
-                NSEventModifierFlags::empty(),
-                0.0,
-                panel.windowNumber(),
-                None,
-                &key,
-                &key,
-                false,
-                36,
-            );
-            if let Some(event) = event {
-                app.postEvent_atStart(&event, false);
-            }
-        }
     }
 
     /// Press the panel's cancel button.
