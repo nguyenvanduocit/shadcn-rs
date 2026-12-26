@@ -15,6 +15,7 @@
 pub(crate) mod join;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -421,7 +422,7 @@ impl Transport {
         let (requests, posts) = std::sync::mpsc::channel::<Post>();
         let (answers, received) = std::sync::mpsc::channel();
         let endpoint = config.endpoint.clone();
-        let on_delivery = config.on_delivery.clone();
+        let mut on_delivery = config.on_delivery.clone();
         let logs_token = config.token.clone();
         let rum_token = config.rum_token.clone().unwrap_or_else(|| logs_token.clone());
         // Dropping the owner disconnects both channels. A POST still underway can finish
@@ -487,8 +488,12 @@ impl Transport {
                             Some(Delivery::Failing(why))
                         }
                     };
-                    if let (Some(change), Some(observer)) = (change, &on_delivery) {
-                        (observer.0)(change);
+                    // The app's code: a panic there must not end the sends. The panic hook has reported it, and an
+                    // observer that panicked is not called again.
+                    if let (Some(change), Some(observer)) = (change, &on_delivery)
+                        && catch_unwind(AssertUnwindSafe(|| (observer.0)(change))).is_err()
+                    {
+                        on_delivery = None;
                     }
                     if answers.send(Answer { id, outcome }).is_err() {
                         break;

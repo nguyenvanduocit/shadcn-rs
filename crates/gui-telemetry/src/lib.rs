@@ -238,7 +238,7 @@ impl Config {
 
     /// Tell `observer` of each send that fails, and of the first that works after, so the app can log it: nothing
     /// else says that telemetry is on and does not arrive. The first may come before the app's log is open. Called on
-    /// the thread that sends.
+    /// the thread that sends; one that panics is not called again.
     #[must_use]
     pub fn on_delivery(mut self, observer: impl Fn(Delivery) + Send + Sync + 'static) -> Self {
         self.on_delivery = Some(DeliveryObserver(Arc::new(observer)));

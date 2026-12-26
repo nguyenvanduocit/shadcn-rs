@@ -487,3 +487,28 @@ fn the_app_is_told_when_sends_fail_and_when_they_work_again() {
     drop(telemetry);
     assert!(told.try_recv().is_err(), "told again with nothing changed");
 }
+
+/// The app's callback runs on the thread that sends: one that panics is not called again, and the sends go on.
+#[test]
+fn an_observer_that_panics_does_not_end_the_sends() {
+    let dir = folder("panics");
+    let (url, got) = intake(&[403, 403]);
+    let (tx, told) = mpsc::channel();
+    let telemetry = Telemetry::start(
+        config(&url, &dir, "panics")
+            .interval(Duration::from_millis(100))
+            .on_delivery(move |change| {
+                drop(tx.send(change));
+                panic!("the app's callback");
+            }),
+    );
+    let events = telemetry.events();
+    let begun = Instant::now();
+    while got.lock().unwrap().is_empty() {
+        assert!(begun.elapsed() < Duration::from_secs(10), "nothing arrived");
+        events.event("tick", &[]);
+        thread::sleep(Duration::from_millis(50));
+    }
+    drop(telemetry);
+    assert_eq!(told.try_iter().count(), 1, "called again after it panicked");
+}
