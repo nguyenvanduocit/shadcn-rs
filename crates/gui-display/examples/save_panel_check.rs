@@ -59,7 +59,8 @@ mod mac {
 
     pub fn check() -> Result<(), String> {
         let dir = std::env::temp_dir().join(format!("save-panel-check-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        // Fails if it is there already: the folder is removed below.
+        std::fs::create_dir(&dir).map_err(|e| e.to_string())?;
         let checked = cases(&dir);
         std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
         checked
