@@ -2258,6 +2258,53 @@ fn a_click_after_a_resize_is_replayed_at_the_new_size() {
     assert!(hit.get(), "the click lands on the child at the new width");
 }
 
+/// A phone's window tells its safe area, its keyboard and its buttons with
+/// its decorations: the replay reads them as the live window did, and lays
+/// out above the keyboard, so a click on the bottom bar lands on it.
+#[test]
+fn a_click_above_the_keyboard_is_replayed_with_its_insets() {
+    type Read = (Option<crate::Edges<f32>>, f32, Option<crate::Bounds>);
+    let read: Rc<std::cell::RefCell<Vec<Read>>> = Rc::default();
+    let r = Rc::clone(&read);
+    let mut s = Scenario::measuring(
+        move || {
+            let r = Rc::clone(&r);
+            div()
+                .width(100.0)
+                .height(pct(100.0))
+                .child(div().height(pct(75.0)))
+                .child(div().height(pct(25.0)).on_click(move |_| {
+                    use crate::environment::{keyboard_inset, safe_area, window_buttons};
+                    r.borrow_mut().push((safe_area(), keyboard_inset(), window_buttons()));
+                }))
+                .into_element()
+        },
+        100,
+        400,
+        1.0,
+    )
+    .expect("a scenario");
+    s.settle().expect("a frame");
+    let log = "gui-input-log 3\nplatform other\nwindow 100 400 1\n\
+               0 chrome active+buttons19,19,60,14+safe47,0,34,0+keyboard300 \"\"\n\
+               1 obs grant 16\n2 obs commit\n3 obs drawn 1 16\n\
+               17 obs seen 1\n17 move 50 90\n18 down\n19 up\n";
+    replay_observed(&mut s, &InputLog::parse(log).expect("a log"));
+    let safe = crate::Edges {
+        top: 47.0,
+        right: 0.0,
+        bottom: 0.0,
+        left: 0.0,
+    };
+    let buttons = crate::Bounds {
+        x: 19.0,
+        y: 19.0,
+        width: 60.0,
+        height: 14.0,
+    };
+    assert_eq!(*read.borrow(), [(Some(safe), 300.0, Some(buttons))]);
+}
+
 /// A list 100 px tall over 5000 px, the compositor flinging a trackpad's
 /// lift (as where the platform has no momentum).
 #[cfg(test)]

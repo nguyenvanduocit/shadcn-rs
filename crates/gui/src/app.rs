@@ -629,6 +629,41 @@ impl Pipeline {
         crate::interact::set_window_active(t, active);
     }
 
+    /// What the tree is laid out in: the window above the on-screen keyboard.
+    fn viewport(&self) -> (f32, f32) {
+        (self.size.0, (self.size.1 - self.keyboard).max(0.0))
+    }
+
+    /// What the platform told of this window's decorations, in the turn `t`,
+    /// live and replayed alike: its activity, its buttons, and what the
+    /// system and the on-screen keyboard cover of it.
+    fn put_chrome(&mut self, t: &crate::engine::Turn, chrome: &Chrome) {
+        use crate::convert::u32_to_f32 as f;
+        self.window_active_in(t, chrome.active);
+        let buttons = chrome.window_buttons.map(|[x, y, width, height]| crate::Bounds {
+            x: f(x),
+            y: f(y),
+            width: f(width),
+            height: f(height),
+        });
+        crate::environment::put_window_buttons(t, buttons);
+        let keyboard = f(chrome.keyboard);
+        let safe = chrome.safe_area.map(|[top, right, bottom, left]| crate::Edges {
+            top: f(top),
+            right: f(right),
+            bottom: (f(bottom) - keyboard).max(0.0),
+            left: f(left),
+        });
+        // Layers are placed inside it, whatever reads it.
+        self.dirty |= crate::untracked(crate::environment::safe_area) != safe;
+        crate::environment::put_safe_area(t, safe);
+        crate::environment::put_keyboard_inset(t, keyboard);
+        if keyboard != self.keyboard {
+            self.keyboard = keyboard;
+            self.dirty = true;
+        }
+    }
+
     /// The platform told this window is `size` logical pixels: one turn of
     /// it (ADR-0015), live and replayed alike.
     pub(crate) fn told_size(&mut self, size: (f32, f32)) {
@@ -1347,7 +1382,7 @@ impl Pipeline {
             self.tree.invalidate_all();
         }
         let (size, state, motion, text, tree) = (
-            (self.size.0, (self.size.1 - self.keyboard).max(0.0)),
+            self.viewport(),
             self.input_state.state(),
             &mut self.motion,
             &mut self.text,
@@ -1863,7 +1898,7 @@ impl Pipeline {
         let clear = self.background;
         let (motion, size_now, input, text, tree, painter) = (
             &self.motion,
-            self.size,
+            self.viewport(),
             &self.input_state,
             &mut self.text,
             &self.tree,
@@ -2865,30 +2900,7 @@ impl WindowHandler for Live {
         // the root render reads.
         let signal = self.chrome;
         self.pipeline.turn_with(|p, t| {
-            p.window_active_in(t, chrome.active);
-            use crate::convert::u32_to_f32 as f;
-            let buttons = chrome.window_buttons.map(|[x, y, width, height]| crate::Bounds {
-                x: f(x),
-                y: f(y),
-                width: f(width),
-                height: f(height),
-            });
-            crate::environment::put_window_buttons(t, buttons);
-            let keyboard = f(chrome.keyboard);
-            let safe = chrome.safe_area.map(|[top, right, bottom, left]| crate::Edges {
-                top: f(top),
-                right: f(right),
-                bottom: (f(bottom) - keyboard).max(0.0),
-                left: f(left),
-            });
-            // Layers are placed inside it, whatever reads it.
-            p.dirty |= crate::untracked(crate::environment::safe_area) != safe;
-            crate::environment::put_safe_area(t, safe);
-            crate::environment::put_keyboard_inset(t, keyboard);
-            if keyboard != p.keyboard {
-                p.keyboard = keyboard;
-                p.dirty = true;
-            }
+            p.put_chrome(t, &chrome);
             signal.set(chrome);
         });
         true
@@ -3987,7 +3999,7 @@ impl Scenario {
             Told::DoubleClickTime(time) => self.set_double_click_time(*time),
             Told::Visible(v) => crate::environment::put_window_visible(t, *v),
             Told::Chrome(c) => {
-                self.pipeline.window_active_in(t, c.active);
+                self.pipeline.put_chrome(t, c);
                 if let Some(field) = &self.field {
                     field.chrome.set(c.clone());
                 }
