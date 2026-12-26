@@ -1262,6 +1262,13 @@ impl ScrollHandle {
         )
     }
 
+    /// The offset as of now, what was taken in since the last layout
+    /// included; none once the handle is gone.
+    #[must_use]
+    pub(crate) fn now(&self) -> Option<Exact> {
+        self.read(Self::pos_now)
+    }
+
     /// How many times the offset was set other than by the compositor's scroll.
     #[must_use]
     pub(crate) fn generation(&self) -> u64 {

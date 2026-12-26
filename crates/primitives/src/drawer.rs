@@ -1275,7 +1275,8 @@ impl Drawer {
 
     /// `d` as the content: a `dialog` named by its title, the layer and
     /// focus scope the modal level makes, swiped toward its edge to close,
-    /// its height measured, its stages settling it. Render it as
+    /// its height measured, its stages settling it. The edge a pan past a
+    /// list's end swipes toward is read once, here. Render it as
     /// [`Self::presence`] says, inside a deferred layer, moved by
     /// [`Self::snap_offset`] and [`Self::offset`].
     #[must_use]

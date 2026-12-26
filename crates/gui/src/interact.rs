@@ -1906,6 +1906,15 @@ impl<'f> Holder<'f> {
         frame.node(i).map(|n| Self::State(n.id))
     }
 
+    /// Its offset as of now, `laid` where it took in nothing since.
+    fn now(&self, state: &UiState, laid: crate::layout::Scroll) -> motion::Exact {
+        match self {
+            Self::Handle(h) => h.now().unwrap_or(laid.pos),
+            Self::Field(f) => f.pos(),
+            Self::State(id) => state.scroll.get(id).copied().unwrap_or(laid.pos),
+        }
+    }
+
     /// How many times the UI jumped it, as of now (not as last laid out):
     /// what the compositor's fling is compared with as it is taken in.
     fn generation(&self, state: &UiState) -> u64 {
@@ -4563,6 +4572,20 @@ impl InputState {
     /// would move, having gone down on `h`; none where something inside it
     /// scrolls that way.
     fn drag_for_pan(&self, frame: &Frame, h: usize, kind: PointerKind, pan: (f32, f32)) -> Option<usize> {
+        // A scroll container inside the dragged node that can still scroll
+        // the way the finger goes takes the pan first (a list in a drawer
+        // scrolls until its edge).
+        self.drag_over(frame, h, kind, pan).filter(|&d| {
+            !frame
+                .ancestors(h)
+                .take_while(|&i| i != d)
+                .any(|i| can_scroll_toward(frame, i, pan))
+        })
+    }
+
+    /// The drag node from `h` up that does not leave such a pan to what
+    /// scrolls, whatever scrolls inside it.
+    fn drag_over(&self, frame: &Frame, h: usize, kind: PointerKind, pan: (f32, f32)) -> Option<usize> {
         // A drag along one axis leaves a pan across it to what scrolls.
         let across = |d: usize| {
             use crate::style::Axis;
@@ -4577,15 +4600,43 @@ impl InputState {
         Reach::Gesture
             .target(frame, h, drags_anywhere)
             .filter(|&d| kind != PointerKind::Touch || !(drags_after_long_press(frame, d) || across(d)))
-            // A scroll container inside the dragged node that can still
-            // scroll the way the finger goes takes the pan first (a list
-            // in a drawer scrolls until its edge).
-            .filter(|&d| {
-                !frame
-                    .ancestors(h)
-                    .take_while(|&i| i != d)
-                    .any(|i| can_scroll_toward(frame, i, pan))
+    }
+
+    /// The node that takes over contact `id`'s pan, going on by `way` from
+    /// `h`, where it went down: what the pan latched to can scroll no
+    /// farther that way, and nothing else gets this pan, so the drag node
+    /// around it, if it takes a pan past that way
+    /// ([`crate::Div::takes_pan_past`]).
+    fn handover(&self, frame: &Frame, id: PointerId, h: usize, way: (f32, f32)) -> Option<usize> {
+        let p = self.pointers.iter().find(|p| p.id == id)?;
+        let latched = p.latch.holds()?.1?.find(frame)?;
+        if !self.reaches_scroll(frame, latched) || self.scrolls_on(frame, latched, way) {
+            return None;
+        }
+        let d = self.drag_over(frame, latched, p.kind, way)?;
+        // A drag node inside what scrolls (a region that never swipes) has
+        // its say: such a pan stays with what scrolls.
+        if self.drag_over(frame, h, p.kind, way).is_some_and(|own| own != d) {
+            return None;
+        }
+        (takes_past(frame, d, way) && self.reaches_scroll(frame, d) && !self.captured(frame, d, id)).then_some(d)
+    }
+
+    /// Whether scroll container `i` can scroll by `way` from where its
+    /// holder has it now, what it took in since it was laid out included.
+    fn scrolls_on(&self, frame: &Frame, i: usize, way: (f32, f32)) -> bool {
+        frame.node(i).is_some_and(|n| {
+            laid_scroll(n).is_some_and(|laid| {
+                let pos = Holder::of(frame, i).map_or(laid.pos, |holder| holder.now(&self.state, laid));
+                let range = crate::layout::Scroll { pos, ..laid }.user_range();
+                let along = if n.look.text.direction == crate::style::Direction::Rtl {
+                    -way.0
+                } else {
+                    way.0
+                };
+                crate::compositor::wheel_moves(range.clamp(pos), range, motion::units2((along, way.1)))
             })
+        })
     }
 
     /// Pointer `id` drags node `i` from `from` on screen, having gone down on
@@ -4710,10 +4761,9 @@ impl InputState {
             }
             out = Outcome::redraw();
         }
-        // What a finger scrolls can go no farther the way it goes: what a
-        // pan begun here would drag, if it takes a pan past that way
-        // ([`crate::Div::takes_pan_past`]), drags from where the finger was,
-        // until it lifts.
+        // What a finger scrolls can go no farther the way it goes: a node
+        // around it that takes a pan past that way ([`Self::handover`])
+        // drags from where the finger was, until it lifts.
         let along = self.pointers.iter().find(|p| p.id == id).and_then(|p| p.panning);
         if let (Some(along), Some(h), PointerKind::Touch) = (along, hit, kind) {
             let way = match along {
@@ -4722,8 +4772,7 @@ impl InputState {
             };
             if way != (0.0, 0.0)
                 && let Some((i, grip)) = self
-                    .drag_for_pan(frame, h, kind, way)
-                    .filter(|&d| takes_past(frame, d, way) && !self.captured(frame, d, id))
+                    .handover(frame, id, h, way)
                     .and_then(|i| Some((i, Grip::of(frame, &self.shown(frame), i, drag_of)?)))
             {
                 if let Some(p) = self.pointers.iter_mut().find(|p| p.id == id) {
@@ -8972,6 +9021,124 @@ mod tests {
         let modal = laid_out(&page(true), &ui, &mut text);
         ui.touch(&modal, &mut text, &contact(1, TouchPhase::Moved, 50.0, -10.0));
         assert_eq!(offset(&ui), panned, "below the modal: no further");
+    }
+
+    /// A sheet that takes a pull past its list's top, the list 100 high over
+    /// 400; with `modal`, a modal layer over it all.
+    fn sheet_and_list(log: &Log, modal: bool) -> crate::element::Element {
+        let log = log.clone();
+        let list = crate::element::div()
+            .key(2)
+            .width(100.0)
+            .height(100.0)
+            .overflow_y(crate::style::Overflow::Scroll)
+            .child(crate::element::div().width(100.0).height(400.0));
+        let sheet = crate::element::div()
+            .width(400.0)
+            .height(200.0)
+            .on_drag(move |e| log.borrow_mut().push(format!("{:?}", e.phase)))
+            .takes_pan_past(crate::Side::Bottom)
+            .child(list);
+        let root = crate::element::div().width(400.0).height(200.0).child(sheet);
+        if modal {
+            root.child(crate::element::deferred(
+                crate::element::Positioning::At { x: 200.0, y: 0.0 },
+                crate::element::div()
+                    .layer(crate::layer::Layer::new().modal(true))
+                    .width(100.0)
+                    .height(100.0),
+            ))
+        } else {
+            root
+        }
+        .into_element()
+    }
+
+    /// The list of `laid` scrolled to `y`, and the frame laid out with it.
+    fn scrolled_to(
+        ui: &mut InputState,
+        text: &mut TextSystem,
+        page: &crate::element::Element,
+        y: f32,
+    ) -> (Frame, NodeId) {
+        let laid = laid_out(page, ui, text);
+        let list = laid.node(keyed(&laid, 2)).expect("laid-out node").id;
+        ui.state.set_scroll(list, motion::units2((0.0, y)));
+        (laid_out(page, ui, text), list)
+    }
+
+    #[test]
+    fn a_pan_is_handed_over_by_where_the_list_is_now_not_where_it_was_last_laid_out() {
+        let mut text = TextSystem::new();
+        crate::clock::script(std::time::Duration::from_secs(10));
+        // From the top: 40 pushed up, then 10 back down, no frame between:
+        // the list is 30 from its top and keeps the finger.
+        let (log, mut ui) = (Log::default(), InputState::default());
+        let (laid, list) = scrolled_to(&mut ui, &mut text, &sheet_and_list(&log, false), 0.0);
+        ui.touch(&laid, &mut text, &contact(1, TouchPhase::Started, 50.0, 80.0));
+        ui.touch(&laid, &mut text, &contact(1, TouchPhase::Moved, 50.0, 40.0));
+        ui.touch(&laid, &mut text, &contact(1, TouchPhase::Moved, 50.0, 50.0));
+        assert!(ui.state.scroll.get(&list).is_some_and(|o| o.1 > 0), "off its top");
+        assert!(log.borrow().is_empty(), "{:?}", log.borrow());
+        // From 30: 40 down reaches the top, then on: the sheet's.
+        let (log, mut ui) = (Log::default(), InputState::default());
+        let (laid, _) = scrolled_to(&mut ui, &mut text, &sheet_and_list(&log, false), 30.0);
+        ui.touch(&laid, &mut text, &contact(1, TouchPhase::Started, 50.0, 20.0));
+        ui.touch(&laid, &mut text, &contact(1, TouchPhase::Moved, 50.0, 60.0));
+        ui.touch(&laid, &mut text, &contact(1, TouchPhase::Moved, 50.0, 120.0));
+        assert_eq!(log.borrow().first().map(String::as_str), Some("Start"));
+    }
+
+    #[test]
+    fn a_finger_pan_under_a_modal_opened_mid_gesture_drags_no_sheet() {
+        let mut text = TextSystem::new();
+        crate::clock::script(std::time::Duration::from_secs(10));
+        let (log, mut ui) = (Log::default(), InputState::default());
+        let (laid, _) = scrolled_to(&mut ui, &mut text, &sheet_and_list(&log, false), 30.0);
+        ui.touch(&laid, &mut text, &contact(1, TouchPhase::Started, 50.0, 20.0));
+        ui.touch(&laid, &mut text, &contact(1, TouchPhase::Moved, 50.0, 60.0));
+        let modal = laid_out(&sheet_and_list(&log, true), &ui, &mut text);
+        ui.touch(&modal, &mut text, &contact(1, TouchPhase::Moved, 50.0, 90.0));
+        ui.touch(&modal, &mut text, &contact(1, TouchPhase::Moved, 50.0, 120.0));
+        assert!(log.borrow().is_empty(), "{:?}", log.borrow());
+    }
+
+    #[test]
+    fn a_pan_latched_to_an_inner_list_is_handed_over_at_that_lists_top() {
+        let mut text = TextSystem::new();
+        crate::clock::script(std::time::Duration::from_secs(10));
+        let (log, mut ui) = (Log::default(), InputState::default());
+        let scroller = |k: u64, height: f32| {
+            crate::element::div()
+                .key(k)
+                .width(100.0)
+                .height(height)
+                .overflow_y(crate::style::Overflow::Scroll)
+        };
+        let filler = || crate::element::div().width(100.0).height(200.0).flex_shrink(0.0);
+        let told = log.clone();
+        let page = crate::element::div()
+            .width(400.0)
+            .height(200.0)
+            .on_drag(move |e| told.borrow_mut().push(format!("{:?}", e.phase)))
+            .takes_pan_past(crate::Side::Bottom)
+            .child(
+                scroller(2, 100.0)
+                    .child(scroller(3, 60.0).flex_shrink(0.0).child(filler()))
+                    .child(filler()),
+            )
+            .into_element();
+        let laid = laid_out(&page, &ui, &mut text);
+        for k in [2, 3] {
+            let id = laid.node(keyed(&laid, k)).expect("laid-out node").id;
+            ui.state.set_scroll(id, motion::units2((0.0, 20.0)));
+        }
+        let laid = laid_out(&page, &ui, &mut text);
+        ui.touch(&laid, &mut text, &contact(1, TouchPhase::Started, 50.0, 10.0));
+        ui.touch(&laid, &mut text, &contact(1, TouchPhase::Moved, 50.0, 40.0));
+        let laid = laid_out(&page, &ui, &mut text);
+        ui.touch(&laid, &mut text, &contact(1, TouchPhase::Moved, 50.0, 70.0));
+        assert_eq!(log.borrow().first().map(String::as_str), Some("Start"));
     }
 
     #[test]
