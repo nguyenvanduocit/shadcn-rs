@@ -188,11 +188,13 @@ def main():
     host = subprocess.check_output(["rustc", "+" + NIGHTLY, "-vV"], text=True)
     target = next(line.removeprefix("host: ") for line in host.splitlines() if line.startswith("host: "))
     out, env = nightly_target_dir()
+    # One run for the three: a run for each checks gui again for every crate above it.
+    env["RUSTDOCFLAGS"] = "-Zunstable-options --output-format=json --document-hidden-items"
+    subprocess.run([
+        "cargo", "+" + NIGHTLY, "doc", "--offline", "--lib", "--no-deps", "--locked", "--target", target,
+        *(arg for crate in CRATES for arg in ("-p", crate)),
+    ], cwd=ROOT, check=True, env=env)
     for crate in CRATES:
-        subprocess.run([
-            "cargo", "+" + NIGHTLY, "rustdoc", "--offline", "--lib", "--locked", "--target", target, "-p", crate, "--",
-            "-Zunstable-options", "--output-format=json", "--document-hidden-items",
-        ], cwd=ROOT, check=True, env=env)
         current = signatures(out / target / "doc" / f"{crate}.json")
         unapproved.update(unapproved_literals(current, approved))
         snapshot = ROOT / f"docs/api/{crate}.txt"
