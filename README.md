@@ -25,8 +25,24 @@ list costs what a screenful does. A steady frame runs no bindings. Time and rand
 `gui::random`, so a recorded session (`GUI_FIELD`) replays exactly (`GUI_REPLAY`). Release notes:
 [0.2](docs/release-notes-0.2.md).
 
+## Building it
+
+A clone builds with the Rust 1.100.1 that [rustup](https://rustup.rs) installs:
+
 ```sh
+git clone https://github.com/nguyenvanduocit/shadcn-rs && cd shadcn-rs
+rustup toolchain install 1.100.1 --component clippy --component rustfmt
+export RUSTUP_TOOLCHAIN=1.100.1                  # for this shell; or write cargo +1.100.1 each time
 cargo run --release -p shadcn --example docs     # the docs and every component, in a window
+```
+
+Without the `export` cargo stops at `shadcn-forge`, the toolchain `rust-toolchain.toml` names. That is the same compiler
+with a `cargo` that builds through [Forge](https://github.com/0xtlt/forge), a build cache for several agents working in
+one checkout. To work that way, on a Mac with Apple silicon, run `tools/setup-toolchain.sh` once. It writes to
+`/Volumes/Build/shadcn-rs`; set `SHADCN_RS_TOOLCHAIN_DIR` and `SHADCN_RS_AGENT_ROOT` to use other directories. Forge is
+installed separately, and without it that `cargo` builds as usual.
+
+```sh
 cargo run --release -p shadcn --example docs -- --record | ffmpeg -f rawvideo -pixel_format rgba -video_size 1920x1200 -framerate 30 -i - -c:v libx264 -pix_fmt yuv420p docs.mp4
 ```
 
@@ -69,7 +85,11 @@ gui = { git = "https://github.com/nguyenvanduocit/shadcn-rs", tag = "v0.2.1" }
 shadcn = { git = "https://github.com/nguyenvanduocit/shadcn-rs", tag = "v0.2.1" }
 ```
 
-Rust 1.99.1, pinned by `rust-toolchain.toml`. Built and judged on macOS (Metal); Linux (Vulkan or GL) and Windows
+v0.2.1 builds with Rust 1.99.1 and needs nothing else. To follow `master`, pin a commit with `rev = "…"`, build with
+Rust 1.100.1, and copy the whole `[patch.crates-io]` table from this repository's `Cargo.toml` at that commit into your
+own workspace's root `Cargo.toml`. `master` needs a patched wgpu, and Cargo ignores the patches of a dependency.
+
+Built and judged on macOS (Metal); Linux (Vulkan or GL) and Windows
 (DX12) build through winit and wgpu. Windows and headless scenarios (`docs --shots`, `--verdict`, `--bench`) paint on
 the GPU; there is no CPU renderer. Without a GPU (CI), install a software Vulkan driver such as Mesa's lavapipe.
 

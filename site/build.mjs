@@ -659,11 +659,7 @@ for (const p of docs.pages) {
 
 The docs app is this site as a native window: every component, its demos and their code, light and dark.
 
-\`\`\`sh
-git clone ${REPO}
-cd shadcn-rs
-cargo run --release -p shadcn --example docs
-\`\`\`
+${section("README.md", "Building it")}
 
 ## Add it to a project
 
