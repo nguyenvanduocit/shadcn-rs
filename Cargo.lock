@@ -1352,6 +1352,7 @@ dependencies = [
  "raw-window-handle",
  "unicode-segmentation",
  "wgpu",
+ "winit",
  "x11-dl",
  "x11rb",
 ]

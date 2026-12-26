@@ -74,6 +74,17 @@ pub fn discard_marked_text() {
     crate::macos::discard_marked_text();
 }
 
+/// Whether an input in `window` (by the key winit's `WindowId` has) takes
+/// text from the system, on the main thread. While one does, what macOS
+/// types apart from keys goes to it: dictation, the emoji panel. Told again
+/// for each window that opens; until then, and elsewhere, nothing changes.
+pub fn takes_text(window: u64, takes: bool) {
+    #[cfg(target_os = "macos")]
+    crate::system_text::takes(window, takes);
+    #[cfg(not(target_os = "macos"))]
+    let _elsewhere = (window, takes);
+}
+
 /// Play the device's tick for a selection that changed (iOS:
 /// `UISelectionFeedbackGenerator`), on the main thread. Nothing elsewhere.
 pub fn selection_haptic() {

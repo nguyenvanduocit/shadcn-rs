@@ -45,6 +45,8 @@ pub mod pick;
 pub mod presented;
 mod scroll;
 pub mod services;
+#[cfg(target_os = "macos")]
+mod system_text;
 mod ticks;
 pub mod typing;
 #[cfg(target_os = "ios")]
@@ -55,7 +57,7 @@ mod x11;
 #[cfg(target_os = "ios")]
 pub use app::dark_mode;
 pub use app::{
-    AppActivity, Reopen, app_active, discard_marked_text, double_click_time, on_reopen, selection_haptic,
+    AppActivity, Reopen, app_active, discard_marked_text, double_click_time, on_reopen, selection_haptic, takes_text,
     watch_activity,
 };
 pub use keyboard::{KeyboardFrame, KeyboardWatch, watch_keyboard};

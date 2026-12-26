@@ -32,6 +32,11 @@ Scenario: Issue #1230
   Given texts of groups G, H and G in reading order and all of G selected by Select all
   When a text of G grows
   Then only the texts of G are selected
+
+Scenario: Issue #1236
+  Given "Xin chào." typed in an input on a Mac
+  When the user dictates a sentence after it and corrects a word of that sentence by voice
+  Then a space comes before the sentence and the corrected word replaces the old one
 ```
 
 ## Notes
@@ -57,6 +62,7 @@ Scenario: Issue #1230
 - #1223 (open, minor) · 2026-12-26 · agent · from APP-BASICS · owner NATIVE-GAPS: gui::pick::save: nobody has seen an accept give its path on the real panel. crates/gui-display/examples/save_panel_check.rs passes the name, the refused second chooser and the cancel; the accept needs a person to click Save. In the one run with a person asked to click (2026-12-26, 0c78500c) no answer came in 2 minutes, and it is not known whether Save was clicked or whether the panel showed in front. By reading, an accept goes through the same handler as the cancel and the open panel.
 - #1229 (open, minor) · 2026-12-26 · agent · from cove T-184 · owner NATIVE-GAPS: a selected text that leaves with an exit animation is still copied until the animation ends, then the selection clears. keep_area (crates/gui/src/interact/area.rs) keeps a part whose text is in the frame, and an exiting node is, though inert. Seen with a run (two paragraphs of an `each` with exit_animation: "first\n\nsecond" while the second leaves, nothing after); older than selection_cells.
 - #1230 (open, minor) · 2026-12-26 · agent · from cove T-184 · owner NATIVE-GAPS: keep_area (crates/gui/src/interact/area.rs) fills a selection again with every text between its ends, whatever group they are of, so all of a group whose texts have another group's between them takes that in once a text grows, a node comes or a cell spans more. Read in the code by the Codex review, not run; no app interleaves groups.
+- #1236 (open, long-term) · 2026-12-26 · agent · from T-438 · owner NATIVE-GAPS: macOS dictation knows nothing of the input's text (crates/gui-display/src/system_text.rs): it cannot read what stands before the caret, so the space and the capital between phrases may be wrong; a correction to a phrase already typed (insertText: with a replacement range) is added, not put in its place; and a line break said before any word is dropped, as winit's view takes no text that begins with one. Read in the code and in winit #4784, not seen with real speech. The way out is the copy of the text iOS has (ADR-0060).
 - #418 (open, long-term) · 2026-12-03 · orchestrator · from CHATCN-B08 · owner NATIVE-GAPS: gui has no OS notifications and no window-hidden state, so chatcn's run-notification hook (desktop notification when a run needs input while the tab is hidden) is not built; agent-notification covers the in-app toasts only (crates/chatcn/src/runs/agent_notification.rs) | 2026-12-26 triage: re-homed POST-RELEASE->NATIVE-GAPS; read in the code at a96aefa3, still there. environment::window_visible exists (environment.rs:53); what is left is OS notifications
 - #423 (open, long-term) · 2026-12-03 · orchestrator · from CHATCN-B08 · owner NATIVE-GAPS: gui has no embedded web content (iframe/webview), so computer-view's live view is any gui view through ComputerView::live_view, not a live page (crates/chatcn/src/runs/computer_view.rs) | 2026-12-26 triage: re-homed POST-RELEASE->NATIVE-GAPS; read in the code at a96aefa3, still there
 - #508 (open, minor) · 2026-12-04 · orchestrator · from CHATCN-B13 · owner NATIVE-GAPS: gui has no locale number formatting: product-card and order-summary write EUR as €165.00, not the locale's 165,00 € | 2026-12-26 triage: re-homed POST-RELEASE->NATIVE-GAPS; read in the code at a96aefa3, still there. primitives::number_format writes numbers, percentages and currency codes in a locale; what is left is the currency symbol

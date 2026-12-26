@@ -244,6 +244,21 @@ the research note's ladder (`docs/research-2026-12-16-window-drag.md` §5); rung
 D290 live check or probe 1 shows the strip still moves the window. A winit upgrade that adds the method to its view
 makes the add fail; `own_title_bar_drags` then returns false and the platform says so at startup.
 
+**What the system types apart from keys (sites 57 to 62, D545, 2026-12-26).** Dictation and the emoji panel insert text
+through winit's view with no key pressed. winit 0.30.13's view answers `selectedRange` with no place to insert, so
+dictation does not start (winit #4666); drops `insertText:` with nothing composed (#3342); and after a composition
+confirmed without a key it swallows the next key. `gui_display::takes_text` says which windows have an input that
+takes text, and at its first use wraps `keyDown:`, `selectedRange`, `insertText:replacementRange:` and
+`setMarkedText:selectedRange:replacementRange:` of `WinitView` (`system_text.rs`): each wrapper is added under a name of
+ours and trades places with winit's method. Where the app ends a composition it types the text itself; the wrappers
+remember it, so an input method that commits the same text late does not type it twice. Outside a key
+press, and only while an input takes text, the range is a caret at the end of what is composed, and inserted text goes
+through winit's own `setMarkedText:`, `insertText:` and an empty `setMarkedText:`, so its events keep their order. Within
+a key press winit's methods run as they are: with a caret there a held letter opens macOS's accent menu (comments of
+winit #4748). A password field does not take text, so dictation finds no place there. Where the class or a method is
+missing or has another signature, nothing is wrapped. The caret's surroundings are not told (#1236).
+`crates/gui-display/tests/system_text.rs` calls the methods of a real, hidden view.
+
 **The scroll tap (sites 13 to 15, wave C (a) round 6).** winit 0.30 folds a macOS scroll event's two phases
 (`phase`, `momentumPhase`) into one `TouchPhase` and drops its timestamp, and hands on nothing that identifies
 the `NSEvent`. Round 5 read them off `NSApplication.currentEvent` while winit's handler ran and matched by window
@@ -285,7 +300,7 @@ running app, as the live check does not create a window.
 | 23 | `resigned_active` | read AppKit's extern static `NSApplicationDidResignActiveNotification` | as site 1 |
 | 24 | `reopen_handler` | `define_class!` of an `NSObject` subclass with one method, `handleReopen:withReplyEvent:`, and `+new` | no ivars, no `Drop`; the method has an Apple Event handler's signature, two objects in, nothing out; its body catches unwinds |
 | 25 | `install_reopen` | `setEventHandler:andSelector:forEventClass:andEventID:` by `msg_send!` (objc2-foundation binds it only with `objc2-core-services`) | the selector is the handler's method; the codes are `UInt32`; the handler lives for the process |
-| 26 | `add_method` | `class_addMethod` of `mouseDownCanMoveWindow` on winit's `WinitView` class | the class is a registered one `objc_getClass` returned, which the runtime may change under its lock; the implementation is an `extern "C-unwind"` function of the receiver and selector returning `BOOL`, the signature the static type string states for the architecture (`B@:` on Apple silicon, `c@:` on Intel); it catches every unwind and only reads the view and its window on the main thread, where AppKit asks |
+| 26 | `add_method` | `class_addMethod` of `mouseDownCanMoveWindow`, and of the wrappers of site 57, on winit's `WinitView` class | of the first: the class is a registered one `objc_getClass` returned, which the runtime may change under its lock; the implementation is an `extern "C-unwind"` function of the receiver and selector returning `BOOL`, the signature the static type string states for the architecture (`B@:` on Apple silicon, `c@:` on Intel); it catches every unwind and only reads the view and its window on the main thread, where AppKit asks |
 | 27 | `window_buttons_bar` | `superview` of a window's close button: the title-bar view AppKit pins to the window's top edge, which the buttons' top is measured against (a resize gives the window its new frame before it moves that bar) | called on the main thread under a `MainThreadMarker`, on a button of a window the caller holds retained; the window's attached view hierarchy keeps the superview alive through the getter until objc2 retains it; no superview gives `None` |
 | 28 | `on_main_queue` | `addOperationWithBlock:` on `NSOperationQueue.mainQueue`: the title-bar double-click action runs after winit's event handler returns, so AppKit's zoom animation sends its resize steps to an idle handler instead of winit's queue | the block must be sendable: the helper takes only a `Fn() + Send + Sync + 'static` closure, which holds the window's address and looks the window up on the main thread when it runs, so the queue may copy, run and release it on any thread |
 | 37 | `metal_drawable` (`presented.rs`) | wgpu's `SurfaceTexture::as_hal::<Metal>` (D487), to retain the drawable an acquired frame will be presented with (D488) | wgpu's contract: the hal surface texture is not destroyed, presented or discarded through it; the guard is dropped before the function returns, so no snatch lock is held when the caller presents; the drawable is only retained |
@@ -306,6 +321,9 @@ running app, as the live check does not create a window.
 | 54 | `show` (`services.rs`, macOS) | `NSDraggingItem setDraggingFrame:contents:` with an image | the contents are of a type AppKit draws, as `NSImage` is |
 | 55 | `Source` (`services.rs`, macOS) | `define_class!` of a text drag's source: an `NSObject` that conforms to `NSDraggingSource`, main thread only, and `+new` | no ivars, no `Drop`; the protocol's one required method has the signature objc2's trait holds |
 | 56 | `style` (`ios.rs`) | `UITraitCollection userInterfaceStyle`: whether iOS shows the app in dark mode | a getter with no argument, which objc2 marks as maybe not thread-safe; read on the main thread under a `MainThreadMarker`, from the scene's own trait collection |
+| 57 | `trade` (`system_text.rs`) | `method_exchangeImplementations` of `keyDown:`, `selectedRange`, `insertText:replacementRange:` and `setMarkedText:selectedRange:replacementRange:` of winit's `WinitView`, each with a wrapper added by site 26's function | both are the class's own methods, found in its own list, so no other view changes; `wrap` checks the signature of winit's (`verify_sel`), and ours is added with the same; done once, on the main thread |
+| 58–61 | `winit_key_down`, `winit_selected_range`, `winit_insert_text`, `winit_set_marked_text` (`system_text.rs`) | `msg_send!` of winit's own four methods, under our names since the trade | called from the wrappers alone, on the receiver AppKit gave; a text is an `NSString` or what AppKit gave, a string or an attributed string; an unwind of winit's goes where it would have |
+| 62 | `marked_range` (`system_text.rs`) | `msg_send!` of `markedRange` to winit's view | its signature is checked by `wrap`; no argument |
 | – | declaration | `unsafe extern "C"` for the one ColorSync function no binding crate in the tree has | its C signature from `ColorSyncDevice.h` |
 
 Everything else goes through objc2's generated bindings, which check each message's signature.

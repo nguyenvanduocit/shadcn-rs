@@ -3297,7 +3297,11 @@ impl Platform {
         let on = target.filter(takes_input_method);
         let was = self.ime.filter(takes_input_method);
         let moved = on.map(|t| (t.field, t.run)) != was.map(|t| (t.field, t.run));
+        let window = u64::from(state.window.id());
         if moved && was.is_some() {
+            // Before the input method lets go: what it types as it does was
+            // typed by the app already.
+            gui_display::takes_text(window, false);
             state.window.set_ime_allowed(false);
             // winit forgets the marked text; the input method does too.
             gui_display::discard_marked_text();
@@ -3305,6 +3309,7 @@ impl Platform {
         if let Some(t) = on {
             if moved {
                 state.window.set_ime_allowed(true);
+                gui_display::takes_text(window, true);
             }
             state.window.set_ime_cursor_area(
                 LogicalPosition::new(t.area.x, t.area.y),

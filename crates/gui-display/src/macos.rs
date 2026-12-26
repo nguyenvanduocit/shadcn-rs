@@ -1832,9 +1832,9 @@ const BOOL_GETTER: &std::ffi::CStr = c"c@:";
 /// own already).
 #[expect(
     unsafe_code,
-    reason = "adds mouseDownCanMoveWindow to winit's view class (ADR-0029, site 26)"
+    reason = "adds a method of ours to winit's view class (ADR-0029, site 26)"
 )]
-fn add_method(
+pub(crate) fn add_method(
     class: &objc2::runtime::AnyClass,
     sel: objc2::runtime::Sel,
     imp: objc2::runtime::Imp,
@@ -1844,10 +1844,10 @@ fn add_method(
     // SAFETY: `class` is a registered class the runtime handed out
     // (`objc_getClass`), which `class_addMethod` may change (it takes the
     // runtime's lock; the method caches are flushed). `imp` is
-    // `strip_can_move_window`, an `extern "C-unwind"` function taking the
-    // receiver and the selector and returning `Bool`, the signature
-    // `types` states for the architecture (`BOOL_GETTER`), a static
-    // string the runtime may keep. The function catches every unwind.
+    // `strip_can_move_window` or a wrapper of `system_text.rs`, each an
+    // `extern "C-unwind"` function of the signature `types` states, a
+    // static string the runtime may keep. The first catches every unwind;
+    // the others let through only what winit's own method would.
     unsafe { objc2::ffi::class_addMethod(class, sel, imp, types.as_ptr()) }.as_bool()
 }
 

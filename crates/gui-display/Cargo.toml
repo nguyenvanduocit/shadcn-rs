@@ -53,7 +53,7 @@ testing = ["objc2-app-kit/NSMenu", "objc2-app-kit/NSMenuItem", "objc2-core-graph
 objc2 = "0.6"
 block2 = "0.6"
 # NSUserDefaults: the title-bar double-click setting (`AppleActionOnDoubleClick`, WINDOW-DRAG).
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSAppleEventManager", "NSArray", "NSAttributedString", "NSData", "NSDate", "NSDictionary", "NSEnumerator", "NSGeometry", "NSNotification", "NSNull", "NSObject", "NSOperation", "NSProcessInfo", "NSString", "NSURL", "NSUserDefaults", "NSValue"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSAppleEventManager", "NSArray", "NSAttributedString", "NSData", "NSDate", "NSDictionary", "NSEnumerator", "NSGeometry", "NSNotification", "NSNull", "NSObject", "NSOperation", "NSProcessInfo", "NSRange", "NSString", "NSURL", "NSUserDefaults", "NSValue"] }
 # NSEvent: a local monitor takes each scroll event to the app's window
 # whole, its phases and time (the toolkit's wheel events carry them; winit
 # 0.30 folds them into one); NSWindow and NSView, the window it goes to and
@@ -80,6 +80,14 @@ x11-dl = "2.21"
 [[test]]
 name = "live"
 harness = false
+
+[[test]]
+name = "system_text"
+harness = false
+
+# The real view the system types into (`tests/system_text.rs`), with gui's own features of winit.
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
 
 # iOS: UIKit's on-screen keyboard (its frame notifications) and the general
 # pasteboard, through objc2's generated bindings.
