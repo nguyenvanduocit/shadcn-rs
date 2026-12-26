@@ -42,6 +42,8 @@ one checkout. To work that way, on a Mac with Apple silicon, run `tools/setup-to
 `/Volumes/Build/shadcn-rs`; set `SHADCN_RS_TOOLCHAIN_DIR` and `SHADCN_RS_AGENT_ROOT` to use other directories. Forge is
 installed separately, and without it that `cargo` builds as usual.
 
+`--record` plays a tour of the docs without a window and writes its frames, which ffmpeg turns into a video:
+
 ```sh
 cargo run --release -p shadcn --example docs -- --record | ffmpeg -f rawvideo -pixel_format rgba -video_size 1920x1200 -framerate 30 -i - -c:v libx264 -pix_fmt yuv420p docs.mp4
 ```

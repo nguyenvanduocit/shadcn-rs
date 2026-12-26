@@ -89,7 +89,13 @@ pub fn render() -> Render {
                 .width(pct(100.0))
                 .suffix(trigger)
         });
-    let with_listbox = command().padding(0.0).search(search).child(picker);
+    // reka's bare `ListboxRoot`: the command's keys and filter, without its popover look or its clip.
+    let with_listbox = command()
+        .padding(0.0)
+        .background(gui::Color::TRANSPARENT)
+        .overflow(Overflow::Visible)
+        .search(search)
+        .child(picker);
     page(
         "Tags Input",
         div()

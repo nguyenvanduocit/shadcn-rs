@@ -54,6 +54,22 @@ fn gallery_api_key_label_focuses_password_input() {
     }));
 }
 
+/// Issue 1219: the listbox around a tags field is behaviour alone. A command's own popover fill showed as a page-wide
+/// box behind the field, and its rounded clip cut the field's border at the left corners.
+#[test]
+fn gallery_tags_listbox_paints_and_clips_nothing_around_its_field() {
+    let scene = gallery_fixture("tags-input", 960, 640);
+    let root = scene
+        .last()
+        .walk()
+        .find(|n| n.name == Some("command"))
+        .expect("the listbox");
+    let fill = root.look.background.filter(|c| *c != gui::Color::TRANSPARENT);
+    let clips = Some(root.bounds(OUTSIDE));
+    let clipped = scene.last().walk().filter(|n| n.clip(OUTSIDE) == clips).count();
+    assert_eq!((fill, clipped), (None, 0));
+}
+
 #[test]
 fn gallery_sidebar_follows_window_height() {
     let mut scene = gallery_fixture("sidebar", 1280, 900);
