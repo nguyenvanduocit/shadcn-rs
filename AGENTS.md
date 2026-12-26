@@ -44,7 +44,7 @@ Engineering invariants
 - A read invalidates one phase of one node. Every step equals a cold rebuild, judged by a referee that a broken
   variant shows can catch the bug. [`GUI_COLD_CHECK=1` on scenarios; seeded generators]
 - Ordinary wrong app code (a panic, re-entry, disposal mid-flight, a late answer) leaves the engine correct.
-  Hostile code gets a fault that names it. [failure-class tests, `docs/failure-classes.md`]
+  Hostile code gets a fault that names it. [`docs/failure-classes.md`: existing tests; review checklist]
 - No remount that loses state (a correctness bug, fixed like any bug). [scenario tests]
 - Time and randomness go only through `gui::clock` and `gui::random`, so replay is deterministic.
   [component lints; clippy.toml bans]
@@ -66,10 +66,11 @@ Process
   skills in `.claude/skills`: `implement-task`, `review`, `architect`, `plan-next`, `perf-check`,
   `batch-code-then-test`. Every decision is a row in `docs/decisions.tsv` with its why; a later row supersedes it.
   [review checklist]
-- Engine lane (a gui contract): research note, red failure-class tests, a generator edit, Codex + Claude review,
-  one hunt then verify only, cap 3. Port lane: port, scenarios also run cold, score not worse, one Codex review
-  for IMPORTANT findings, cap 2; engine changes are filed, not patched (D112). [review skill]
-- An IMPORTANT finding needs a code path and a repro that was run. A fix needs a test that fails without it. [review checklist]
+- Engine lane (a gui contract): research note, each failure class answered from the code, Codex + Claude review,
+  one hunt then verify only, cap 3. Port lane: port, score not worse, one Codex review for IMPORTANT findings,
+  cap 2; engine changes are filed, not patched (D112). [review skill]
+- An IMPORTANT finding needs a code path and a repro that was run. A fix for a reproduced bug needs a test that
+  fails without it. [review checklist]
 - Round caps are hard. Up to base+2 with a written reason; beyond that is the user's call. A class that
   repeats goes to the `architect` skill, not into another round. [rounds counted in the task's card]
 - Notice loops without being asked, including loops that span tasks. Signs: a rule rewritten three times or
@@ -80,19 +81,19 @@ Process
   [the user, 2026-12-12; [loop breaking](docs/process-loop-breaking.md); review checklist]
 - Out-of-scope findings become issues on the owner's kanban card ("Issues and decisions" below). A task with
   open issues is not done. A re-home names a reason a reviewer can check, not only "later". [review checklist]
-- Test a thing the way peers test it: before writing tests, look up in `references/` how the
-  closest two or three peers test the same behaviour. OS and platform integration (windows, surfaces, resize,
-  displays, input devices) is proved by small property tests plus one live check that drives the real OS path
-  (for example rune's `live_resize_check`: real drag events, PASS/FAIL, nonzero exit, under a minute), not by
-  headless simulations of the OS. Seeded generators, referees and measure harnesses are for gui engine
-  contracts. The user running the app and seeing it work is evidence (D290). [review checklist]
+- A test that is needed (D535) is written the way the closest two or three peers in `references/` test the same
+  behaviour. For OS and platform integration (windows, surfaces, resize, displays, input devices) that is small
+  property tests plus one live check that drives the real OS path (for example rune's `live_resize_check`: real
+  drag events, PASS/FAIL, nonzero exit, under a minute), not headless simulations of the OS. Seeded generators,
+  referees and measure harnesses are for gui engine contracts. The user running the app and seeing it work is
+  evidence (D290). [review checklist]
 - Develop, test and verify on macOS only. Windows and Linux (X11, Wayland) stay supported, and code for them is
   written to the same design, but it is assumed to work: no cross-target checks, no live checks on other OSes,
   and no fixes for them until an issue is reported from that OS (D302). [review checklist]
-- Test only what you just wrote (D106, D238). Never run a full suite on your own initiative; full suites run only
-  at RELEASE, launched by the owner. `tools/check.sh <paths>` runs before each commit. Local runs decide; CI does not (D102). [`tools/check.sh`]
+- Read first, test second (D535, "Verification"). Full suites run only at RELEASE, launched by the owner (D238).
+  `tools/check.sh <paths>` runs before each commit. Local runs decide; CI does not (D102). [`tools/check.sh`]
 - One checkout on `master`. Edit with Edit/Write only. No stash, restore, reset, clean, branch, worktree, hand-set
-  target dir or `/tmp`. Once a task's review passes, its tests are green and `tools/check.sh <paths>` exits 0, the
+  target dir or `/tmp`. Once a task's review passes, the tests it ran are green and `tools/check.sh <paths>` exits 0, the
   agent that did the task commits only its own paths (`git add <paths> && git commit -m "..." -- <paths>`; D474,
   superseding the merger of D336). Never commit another agent's files; push only when asked. [review checklist]
 - One writer at a time (the user, 2026-12-11, D340). Only one engineer edits source at a time; never run engineers
@@ -122,15 +123,14 @@ Measurement
   clocks, and concurrency. Record the alternatives, tradeoffs and revisit
   conditions in the ADR. A changed standing decision gets a new ADR that
   supersedes the old one.
-- **Two lanes (the user, 2026-11-30, D112).** The rules in the next bullet (peer research, failure-class
-  tests, seeded generators, two-family review) apply to the **engine lane**: a change to a gui contract
+- **Two lanes (the user, 2026-11-30, D112).** The rules in the next bullet (peer research, failure
+  classes, seeded generators) and a two-family review apply to the **engine lane**: a change to a gui contract
   (reactive, identity and structure, layout, dispatch, presence, list window). The **port lane** (moving
-  components, demos and tests to run-once, `Lay` and typed parts) has none of that: it ports,
-  adds scenario tests for the behaviour (also run with `GUI_COLD_CHECK=1`), keeps
+  components, demos and tests to run-once, `Lay` and typed parts) has none of that: it ports, keeps
   [the scoreboard](tools/score.py) from getting worse, gets one Codex review for IMPORTANT findings only,
   and has cap 2. A port that needs an engine contract changed stops and files it as an issue.
   Tasks and prompts: [goals](docs/m10/goals-2026-11-29.md).
-- Before coding an engine-lane task, research and test its failure modes first:
+- An engine-lane task starts from its failure modes:
   - **Peer research.** If its ADR has no peer section for the contract the task builds, read how the
     implementations in `references/` do it and where they break: issues, tests named after bugs,
     crbug links. Record this in `docs/research-<date>-<task>.md` with file:line citations.
@@ -147,16 +147,16 @@ Measurement
   - **Keep research targeted.** Read the two or three peers that solved the closest contract, not a
     survey: their implementation, their tests and their bug reports. Stop when the rule and its failure
     cases are clear.
-  - **Failure-class tests.** Write a test for every class in [failure classes](docs/failure-classes.md) that
-    the change touches, and show it fails before writing the code.
+  - **Failure classes.** Go through each class in [failure classes](docs/failure-classes.md) that the change
+    touches and say from the code why it holds. Write a test only for a class that reading cannot settle or a bug
+    that was reproduced, and see that test fail first.
   - **Independent referees.** A cold check or referee computes its answer independently of the live path
     and reads the real output. A deliberately broken variant shows that it catches the bug.
-  - **Test like peers (D290).** OS and platform integration is tested as peers test it: small property
-    tests plus one live check on the real OS path, not a headless simulation of the OS.
   - **A seeded generator per engine area.** Each engine area (structure and identity, presence, dispatch,
     layout, list window, reactive) has a generator that makes seeded random edits and a referee that judges
-    every step against a cold rebuild. A task that changes an area extends its generator before it asks for
-    review. A hole a reviewer finds becomes a generator edit. Review hunts once; later rounds only verify.
+    every step against a cold rebuild. Run the area's generator once, on the final code. Extend it only when the
+    change adds a state or an order of events it cannot reach and reading cannot settle it. The same rule decides
+    whether a hole found in review becomes a generator edit; a reproduced one gets a test.
   - **New classes.** When review finds a bug that fits no listed class, add the class.
 - Check decision-critical assumptions early with the relevant fixture, model,
   trace, or benchmark. Exercise new cross-layer contracts in a production-quality
@@ -183,7 +183,7 @@ Measurement
   family, corrupts state the run-once path reads, or fails a test that the change touches.
 - **Threat model for user code (the user, 2026-11-29).** The engine must stay correct when app code is
   wrong in ordinary ways: it panics, calls back into the engine, is disposed while running, or sends a
-  late answer. These are in scope, and each needs a test. App code built to defeat the engine is out of
+  late answer. These are in scope. App code built to defeat the engine is out of
   scope: `mem::forget` on an engine guard, a check opened inside `PartialEq`, `Debug` or `Hash`, interior
   mutability hidden in a value the engine was told is immutable, a destructor that reschedules itself
   without end. For those the engine reports a fault that names the cause, and no more. The workspace
@@ -308,9 +308,14 @@ approach, status, source); update its entry when a task changes an ADR's status.
 - **Local is the source of truth (the user, 2026-11-30).** Every test, check and benchmark runs locally;
   GitHub CI is not a gate for any task, and git only tracks the work. The
   [CI workflow](.github/workflows/ci.yml) lists the canonical commands; run them here.
-- **Minimal testing (the user, 2026-11-30, D106).** Test only what you changed: the touched modules' unit
-  tests, the test files that cover them, the repro, and the task's own scenario tests (those also with
-  `GUI_COLD_CHECK=1`). Before a commit, run `tools/check.sh`. It is scoped to what changed (D238): `cargo check`
+- **Read first, test second (the user, 2026-12-26, D535).** Prove a change by reading first: state its invariants,
+  the order of its state changes and its edge cases. Then run only the tests that settle what the reading cannot,
+  and add a test only for a bug that was reproduced or a contract the types do not show. Report what was not run
+  and why.
+  Run the cold check (`GUI_COLD_CHECK=1`) once, on the final code, for the test files the change touches. Start a
+  run of more than about 5 minutes only when the reading leaves a doubt it would settle, and name the doubt.
+  Existing tests stay.
+- **Before a commit**, run `tools/check.sh`. It is scoped to what changed (D238): `cargo check`
   of the workspace libraries and binaries (no linking), fmt on the changed files, clippy `-D warnings` on the
   touched crates with all targets, and the scoreboard ratchets. The motion walks, public API snapshots and
   doctests run only when gui, primitives or shadcn changed, the dependency bans only when a Cargo or deny
@@ -320,10 +325,8 @@ approach, status, source); update its entry when a task changes an ADR's status.
   **No full suite, ever, during work (the user, 2026-12-07, D238).** Full suites are extremely heavy; they run
   only at RELEASE, launched by the owner. No agent runs on its own initiative `cargo test --workspace` (plain
   or cold), a whole crate's tests (`cargo test -p <crate>` without a filter), the stress suite, the docs bench
-  over every page or a full verdict. Filter every test command to the tests you just wrote or changed; run
-  verdict only on the demos the change touches. Reviewers run only their repro tests.
-  Turn each hole a reviewer finds into a generator edit or generated test, so the class is caught by
-  machine next time.
+  over every page or a full verdict. Filter every test command; run verdict only on the demos the change
+  touches. Reviewers run only their repro tests.
 - **Release standard and scoreboard (D111, D114, D115).** The first release has a definition:
   [release standard](docs/release-standard.md). It lists criteria R1–R8 for the toolkit, a standard C1–C10 for
   each component, and invariants E that always hold. Each one has a machine check. `python3 tools/score.py`
@@ -338,8 +341,7 @@ approach, status, source); update its entry when a task changes an ADR's status.
   Append a row with `--write` when a family is done and at each release. The command exits non-zero on a RATCHET,
   or on a measure REGRESS when `--measure` runs at a major version.
 - Every scenario step must match a cold rebuild. Keep the cold path independent
-  enough to detect missed writes and structural changes. For reactive changes,
-  exercise the seeded tests against the recompute-everything oracle.
+  enough to detect missed writes and structural changes.
 - At a major version, measure render paths with deterministic counts first (`<NAME>-MEASURE` harnesses in
   `tools/measures.txt`, `score.py --measure`), then timings with the [bench](crates/shadcn/bench.sh) on a quiet
   machine, comparing like workloads and build settings. Record the workload, environment and results.

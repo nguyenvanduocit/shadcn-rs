@@ -72,8 +72,8 @@ remind() {
 -- reminder (D238) ----------------------------------------------------------------------------------------
  * The tree is shared: other agents' unfinished files are dirty too. Pass your task's paths so this check
    (and your commit) covers only your work:  tools/check.sh crates/shadcn/src/table.rs crates/shadcn/tests/table.rs
- * Tests: run only the tests you just wrote or changed, filtered by name, plus your repro and your scenarios
-   (also GUI_COLD_CHECK=1). Never cargo test --workspace, an unfiltered cargo test -p <crate>, stress,
+ * Tests (D535): run only those that settle what reading cannot, filtered by name, and GUI_COLD_CHECK=1 once, on
+   the final code, for the test files you touched. Never cargo test --workspace, an unfiltered cargo test -p <crate>, stress,
    all-page bench or full verdict: those run only at RELEASE.
  * Commit (D474): after this check passes, commit only your paths: git add <paths> && git commit -m MSG -- <paths>.
    A FAIL in a file you did not touch belongs to another task: file it as an issue, do not fix it.

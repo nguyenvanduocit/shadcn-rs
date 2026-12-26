@@ -281,8 +281,9 @@ Cập nhật lần cuối: 2026-12-07.
   [release standard](release-standard.md).
 
 ### 8.4 Danh mục lớp lỗi
-- 33 lớp bug mà review tìm thấy trong code đã qua test của chính tác giả. Mỗi task engine viết test cho các lớp nó
-  chạm tới trước khi viết code. [failure-classes.md](failure-classes.md).
+- 33 lớp bug mà review tìm thấy trong code đã qua test của chính tác giả. Mỗi task engine đi qua các
+  lớp nó chạm tới và nói từ code vì sao lớp đó vẫn đúng; chỉ viết test khi đọc code không đủ kết luận (D535).
+  [failure-classes.md](failure-classes.md).
 
 ---
 

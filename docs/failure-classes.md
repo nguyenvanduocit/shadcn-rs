@@ -1,8 +1,9 @@
 # Failure classes
 
-The kinds of bugs that review has found in code that passed its own author's tests. An engineer writes a test
-for every class that touches the change **before** writing the fix or feature, and shows it fails first. A
-reviewer probes every class that applies. When a review finds a bug that fits no class here, add the class
+The kinds of bugs that review has found in code that passed its own author's tests. The author goes
+through every class the change touches and says from the code why it holds. A test is written only for a class that
+reading cannot settle or a bug that was reproduced, and it is seen failing first (D535). A reviewer probes every
+class that applies. When a review finds a bug that fits no class here, add the class
 with its first example in the same round.
 
 Each class names the question to ask and where it bit us.
