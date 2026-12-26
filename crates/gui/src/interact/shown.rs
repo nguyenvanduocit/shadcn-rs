@@ -244,6 +244,31 @@ impl<'a> Anchor<'a> {
         }
     }
 
+    /// How far `p` is from the box on screen, and the point in the middle of
+    /// the box nearest to it ([`Around::middle`]), with `p` in the box were
+    /// each side at least `least` long; `None` farther out. Along the box's
+    /// own sides, turned as they may be, in lengths on screen.
+    fn beside(&self, p: (f32, f32), least: f32) -> Option<(f32, (f32, f32))> {
+        let (w, h) = (self.bounds.width, self.bounds.height);
+        let o = self.screen((0.0, 0.0));
+        let long = |to: (f32, f32)| (to.0 - o.0).hypot(to.1 - o.1);
+        let (wide, high) = (long(self.screen((w, 0.0))), long(self.screen((0.0, h))));
+        if !(w > 0.0 && h > 0.0 && wide > 0.0 && high > 0.0) {
+            return None;
+        }
+        let (x, y) = self.local(p)?;
+        let (x, y) = (x * (wide / w), y * (high / h));
+        let past = |at: f32, side: f32| (-at).max(at - side).max(0.0);
+        let grows = |side: f32| ((least - side) / 2.0).max(0.0);
+        let (dx, dy) = (past(x, wide), past(y, high));
+        if dx > grows(wide) || dy > grows(high) {
+            return None;
+        }
+        let r = wide.min(high) / 2.0;
+        let (mx, my) = (x.min(wide - r).max(r), y.min(high - r).max(r));
+        Some((dx.hypot(dy), self.screen((mx * (w / wide), my * (h / high)))))
+    }
+
     fn rect(&self, rect: Bounds) -> Bounds {
         let (x, y) = self.corner();
         let rect = rect.translated(x - self.origin.0, y - self.origin.1);
@@ -425,6 +450,18 @@ pub(super) struct ShownParagraph<'a> {
     pub(super) origin: (f32, f32),
 }
 
+/// A node shown near a point ([`Shown::around`]).
+pub(super) struct Around {
+    pub(super) node: usize,
+    /// How far from its box the point is on screen; 0 in it.
+    pub(super) far: f32,
+    /// The point in the middle of its box nearest to that one, on screen:
+    /// half its shorter side from its edges, along its longer one.
+    pub(super) middle: (f32, f32),
+    /// Nothing over it, it takes the point as it is.
+    pub(super) takes: bool,
+}
+
 /// What the screen showed, as one frame: the frame input is routed in
 /// for an event, the frame on screen for hover, the cursor and the input
 /// method; with no frame shown to the input side (the devtools' frame as
@@ -517,9 +554,57 @@ impl<'a> Shown<'a> {
     /// ([`shown_node`]): in what the frame showed, or, with none shown, in
     /// the frame as paint makes it ([`painted`]).
     pub(super) fn hit(&self, floor: usize, past_modal: bool, p: (f32, f32)) -> Option<usize> {
+        self.showing(|shown| shown_node(self.frame, shown, p, floor, past_modal))
+    }
+
+    /// The nodes that would show at `p` were each side of their box at least
+    /// `least` long on screen, half of what it is short at each end, bottom
+    /// first ([`crate::clip::HitView::around`]).
+    pub(super) fn around(&self, p: (f32, f32), least: f32) -> Vec<Around> {
+        self.showing(|shown| {
+            let beside = |h: &Hit| {
+                let anchor = Anchor {
+                    props: &shown.properties,
+                    scale: if shown.scale > 0.0 { shown.scale } else { 1.0 },
+                    bounds: h.rect,
+                    transform: h.transform,
+                    own: true,
+                    origin: (h.rect.x, h.rect.y),
+                    text: None,
+                };
+                anchor.beside(p, least)
+            };
+            crate::clip::HitView::of(shown, None)
+                .around(p, beside)
+                .into_iter()
+                .filter_map(|(h, (far, middle), takes)| {
+                    Some(Around {
+                        node: node_of(self.frame, h.target)?,
+                        far,
+                        middle,
+                        takes,
+                    })
+                })
+                .collect()
+        })
+    }
+
+    /// Whether node `i` is drawn, faint as it may be
+    /// ([`crate::clip::HitView::drawn`]).
+    pub(super) fn drawn(&self, i: usize) -> bool {
+        self.showing(|shown| {
+            let view = crate::clip::HitView::of(shown, None);
+            let own = |h: &&Hit| node_of(self.frame, h.target) == Some(i);
+            shown.hits.iter().filter(own).any(|h| view.drawn(h))
+        })
+    }
+
+    /// `read` what the screen showed, or, with none shown, the frame as
+    /// paint makes it ([`painted`]).
+    fn showing<T>(&self, read: impl FnOnce(&Presented) -> T) -> T {
         match self.presented {
-            Some(s) => shown_node(self.frame, s, p, floor, past_modal),
-            None => shown_node(self.frame, &painted(self.frame), p, floor, past_modal),
+            Some(s) => read(s),
+            None => read(&painted(self.frame)),
         }
     }
 

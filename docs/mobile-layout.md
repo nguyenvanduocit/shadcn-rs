@@ -29,6 +29,17 @@ rows and clamp to the minimum readable row height. Allow scrolling only when the
 content needs it. Use the same dimensions for positioning, drawing and previews.
 Avoid an extra bottom spacer when the footer already reserves the home indicator.
 
+## Draw small controls at their own size
+
+For a finger's tap a control is at least 44 by 44 pt around its middle, whatever
+size it is drawn at, so a 24 pt icon button needs no padding and no larger box for
+it. Leave room instead: the reach ends half way to the next control, at the edge of
+the row it lies in, at a dialog's edge and where its container clips. In a pressable
+row an action takes the taps within its 44 pt and the row takes the rest, so keep
+two actions 44 pt apart from middle to middle where the row has the width. A link
+in a paragraph, a slider's thumb and a splitter get no such reach: give those a
+taller line, or a larger box of their own.
+
 ## Verify on a phone
 
 Inspect the narrowest supported phone and a taller phone. Compare the first and

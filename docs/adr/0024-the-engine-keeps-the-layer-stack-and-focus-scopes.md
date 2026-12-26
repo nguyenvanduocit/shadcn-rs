@@ -211,6 +211,15 @@ and its secondary button stands for the long press.
 
 - A press released within `SLOP` = **10 px** of where it went down is a tap. 10 px is reka's NumberField distance for
   a touch or pen press.
+- A finger's tap beside a control smaller than `TARGET` = **44 px** on screen presses it, to half of what each side is
+  short of that; 44 is Apple's figure for a button and WCAG 2.5.5's (D533). The nearest control takes it, and as near
+  the one painted last. It is settled as the finger goes down; as it lifts the control has to be there still, shown
+  and within that reach, with no layer come over the finger. The tap goes to a point in the control and is one there in
+  every way: its focus, its caret, and the word a second one selects. A finger on a control reaches only one next inside
+  it, so an action comes before its row. A control reaches no farther than the one it is in: out of a row only the row
+  reaches, and its tap goes to what lies in its middle there. A layer's edge, a clip and what covers the control end the
+  reach too. A disabled control keeps its place, and one that is not drawn has none. A mouse and a pen point exactly; so
+  do a long press, a selection, a pan and a drag.
 - A press that moves past `SLOP` is a pan: a drag if a drag handler is under it, otherwise a scroll from where it went
   down. A drag declared along one axis (`Div::drag_along`) leaves a pan across it to what scrolls. What it went down
   on may be made again meanwhile, as an answer being written is: the pan goes on from the nearest node above it. When

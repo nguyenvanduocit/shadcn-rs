@@ -543,6 +543,12 @@ impl<'a> HitView<'a> {
         {
             return false;
         }
+        self.open(h, at)
+    }
+
+    /// Whether what clips box `h` lets it show at `at`: its clip chain keeps
+    /// at least half of the device pixel there.
+    fn open(&self, h: &crate::compositor::Hit, at: (f32, f32)) -> bool {
         if h.clip == 0 {
             return true;
         }
@@ -550,6 +556,37 @@ impl<'a> HitView<'a> {
             w.set(w.get().saturating_add(1));
         }
         self.keeps(h, at).is_some_and(|k| k >= 0.5)
+    }
+
+    /// Whether box `h` is drawn: at some opacity, with all it is faded in.
+    pub(crate) fn drawn(&self, h: &crate::compositor::Hit) -> bool {
+        // What is fainter adds no step to an 8 bit colour.
+        const FAINTEST: f32 = 1.0 / 255.0;
+        let mut opacity = 1.0;
+        let mut e = h.effect;
+        for _ in 0..self.props.effects.len() {
+            let Some(fx) = self.props.effect(e) else { break };
+            opacity *= fx.opacity;
+            e = fx.parent;
+        }
+        opacity >= FAINTEST
+    }
+
+    /// The boxes of those `near` picks that a box grown to `at` would show
+    /// there, bottom first, each with what `near` said of it and whether it
+    /// takes the point as it is: drawn, and not clipped away from the point.
+    pub(crate) fn around<T>(
+        &self,
+        at: (f32, f32),
+        near: impl Fn(&crate::compositor::Hit) -> Option<T>,
+    ) -> Vec<(&'a crate::compositor::Hit, T, bool)> {
+        (0_u32..)
+            .zip(self.hits)
+            .filter_map(|(place, h)| {
+                let near = near(h)?;
+                (self.drawn(h) && self.open(h, at)).then(|| (h, near, self.takes(place, h, at)))
+            })
+            .collect()
     }
 
     /// The stage of the layer of effect `e`, when one was drawn.

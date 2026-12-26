@@ -44,6 +44,14 @@ pub const DOUBLE_TAP_RADIUS: f32 = 50.0;
 /// held touch or pen press (`NumberField/utils.ts:83-93`).
 pub const SLOP: f32 = 10.0;
 
+/// How long each side of a control is for a finger at the least, in logical
+/// pixels on screen, whatever it is drawn at: a tap that misses a smaller
+/// one by no more than half of what it is short presses it
+/// (`interact/touch.rs`). Apple's Human Interface Guidelines give a
+/// button's hit region 44 by 44 points at the least, and WCAG 2.5.5 a
+/// target 44 by 44 CSS pixels.
+pub const TARGET: f32 = 44.0;
+
 /// How far from a node's edge a finger may go down to start its edge drag
 /// ([`crate::Div::edge_drag`]), in logical pixels: wider than UIKit's
 /// back swipe (about 20) for a phone in a case, narrower than paseo's

@@ -224,8 +224,9 @@ fn select_all_keeps_the_bar_for_all_of_it_and_a_tap_clears() {
     assert_eq!(p.selected().as_deref(), Some("alpha beta gamma\n\nsecond line"));
     let menu = p.menu().expect("the bar stays");
     assert!(!menu.can_select_all() && menu.bounds().height > word.height);
-    p.finger(TouchPhase::Started, (200.0, 80.0));
-    p.finger(TouchPhase::Ended, (200.0, 80.0));
+    // Off the button's reach too, whose tap this would be.
+    p.finger(TouchPhase::Started, (200.0, 95.0));
+    p.finger(TouchPhase::Ended, (200.0, 95.0));
     assert_eq!(p.selected(), None);
     assert!(p.menu().is_none());
 }

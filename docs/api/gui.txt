@@ -10497,6 +10497,7 @@ pub const gui::gesture::MULTI_CLICK: core::time::Duration
 pub const gui::gesture::MULTI_CLICK_RADIUS: f32
 pub const gui::gesture::NOISE: f32
 pub const gui::gesture::SLOP: f32
+pub const gui::gesture::TARGET: f32
 pub const gui::gpu::RASTER_BUDGET: u32
 pub const gui::grid::BLINK: core::time::Duration
 pub const gui::grid::CellText::BLANK: Self

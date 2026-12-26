@@ -143,6 +143,14 @@ const ALLOWED: &[(&str, &str)] = &[
         "brings a node into view in the layout's own scroll model (a key, focus, an accessibility action)",
     ),
     (
+        "scroll_to_show",
+        "the steps of `scroll_into_view`, for a focus and a caret too: the layout's own scroll model",
+    ),
+    (
+        "scrolled_away",
+        "the scroll model: whether a container is where it opens, for the report of state lost",
+    ),
+    (
         "hit",
         "the devtools' pick before any frame was presented: the frame as paint makes it",
     ),

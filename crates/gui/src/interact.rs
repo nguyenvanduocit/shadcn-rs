@@ -391,51 +391,56 @@ pub(crate) fn handles_presses(b: &Behaviour, user_scroll: bool) -> bool {
 
 /// Content that can own a pointer or keyboard interaction inside another control.
 fn interactive(b: &Behaviour) -> bool {
-    use accesskit::Role;
     b.focus.is_some()
         || b.field.is_some()
         || b.handlers.click.is_some()
         || b.handlers.key_down.is_some()
-        || matches!(
-            b.semantics.role,
-            Some(
-                Role::Button
-                    | Role::DefaultButton
-                    | Role::DisclosureTriangle
-                    | Role::ColorWell
-                    | Role::Link
-                    | Role::CheckBox
-                    | Role::RadioButton
-                    | Role::Switch
-                    | Role::Slider
-                    | Role::ScrollBar
-                    | Role::SpinButton
-                    | Role::ComboBox
-                    | Role::EditableComboBox
-                    | Role::ListBox
-                    | Role::ListBoxOption
-                    | Role::Tab
-                    | Role::MenuItem
-                    | Role::MenuItemCheckBox
-                    | Role::MenuItemRadio
-                    | Role::MenuListOption
-                    | Role::TreeItem
-                    | Role::TextInput
-                    | Role::MultilineTextInput
-                    | Role::SearchInput
-                    | Role::PasswordInput
-                    | Role::NumberInput
-                    | Role::DateInput
-                    | Role::DateTimeInput
-                    | Role::TimeInput
-                    | Role::WeekInput
-                    | Role::MonthInput
-                    | Role::EmailInput
-                    | Role::PhoneNumberInput
-                    | Role::UrlInput
-                    | Role::Label
-            )
+        || is_control(b)
+}
+
+/// Whether the node `b` describes says it is a control.
+fn is_control(b: &Behaviour) -> bool {
+    use accesskit::Role;
+    matches!(
+        b.semantics.role,
+        Some(
+            Role::Button
+                | Role::DefaultButton
+                | Role::DisclosureTriangle
+                | Role::ColorWell
+                | Role::Link
+                | Role::CheckBox
+                | Role::RadioButton
+                | Role::Switch
+                | Role::Slider
+                | Role::ScrollBar
+                | Role::SpinButton
+                | Role::ComboBox
+                | Role::EditableComboBox
+                | Role::ListBox
+                | Role::ListBoxOption
+                | Role::Tab
+                | Role::MenuItem
+                | Role::MenuItemCheckBox
+                | Role::MenuItemRadio
+                | Role::MenuListOption
+                | Role::TreeItem
+                | Role::TextInput
+                | Role::MultilineTextInput
+                | Role::SearchInput
+                | Role::PasswordInput
+                | Role::NumberInput
+                | Role::DateInput
+                | Role::DateTimeInput
+                | Role::TimeInput
+                | Role::WeekInput
+                | Role::MonthInput
+                | Role::EmailInput
+                | Role::PhoneNumberInput
+                | Role::UrlInput
+                | Role::Label
         )
+    )
 }
 
 /// An ancestor may drag from a disabled or unavailable control. A live text
@@ -1005,6 +1010,9 @@ struct Pointer {
     /// press and pan start from). `None` once a frame did not hold it: a
     /// node made again with the same key is another, and is not pressed.
     hit: Option<Held>,
+    /// The control beside it that a finger's tap and pressed look are for,
+    /// in place of [`Self::hit`]: settled as it goes down ([`touch`]).
+    aim: touch::Aim,
     /// The node it went down on and those above it (innermost first), kept
     /// once that node has gone ([`Self::hit`] is then `None`): a contact's
     /// tap lifting on what is left above it clicks there.
@@ -1088,6 +1096,7 @@ impl Pointer {
             id,
             kind,
             hit: None,
+            aim: touch::Aim::Exact,
             down: None,
             pans: None,
             outside_modal: None,
@@ -1133,6 +1142,27 @@ impl Pointer {
     /// that end is by it.
     fn selects_at(&self) -> (f32, f32) {
         self.grab.map_or(self.last, |g| g.moves_to(self.last))
+    }
+
+    /// The node it presses, as `frame` has it: what it went down on, or the
+    /// control beside it.
+    fn pressed(&self, frame: &Frame) -> Option<usize> {
+        match &self.aim {
+            touch::Aim::Exact => self.hit.as_ref()?.find(frame),
+            touch::Aim::At(control) => control.find(frame),
+            touch::Aim::Gone => None,
+        }
+    }
+
+    /// It is on none of the nodes that are `gone` any more: whether it
+    /// showed one pressed.
+    fn lose(&mut self, gone: impl Fn(&Held) -> bool) -> bool {
+        let hit = self.hit.take_if(|h| gone(h)).is_some();
+        let aim = matches!(&self.aim, touch::Aim::At(h) if gone(h));
+        if aim {
+            self.aim = touch::Aim::Gone;
+        }
+        (hit || aim) && self.pressing
     }
 
     /// What its pan starts from in `frame`: the node it went down on, or,
@@ -2266,16 +2296,14 @@ impl InputState {
         paths.extend(chain.iter().filter_map(|&i| frame.node(i).map(|n| n.id)));
     }
 
-    /// Write the nodes pressed: those any pointer presses (its hit and the
-    /// nodes above it), as a node is `:active` while one pointer is down on
-    /// it whatever the others do. The flags of those that left them or came
-    /// to them, and the paths the next frame is built with.
+    /// Write the nodes pressed: those any pointer presses ([`Pointer::pressed`]
+    /// and the nodes above it), as a node is `:active` while one pointer is
+    /// down on it whatever the others do. The flags of those that left them or
+    /// came to them, and the paths the next frame is built with.
     fn write_pressed(&mut self, frame: &Frame) {
         self.chain.clear();
-        for p in self.pointers.iter().filter(|p| p.pressing) {
-            let Some(h) = p.hit.as_ref().and_then(|h| h.find(frame)) else {
-                continue;
-            };
+        let pressing = self.pointers.iter().filter(|p| p.pressing);
+        for h in pressing.filter_map(|p| p.pressed(frame)) {
             self.chain.extend(frame.ancestors(h));
         }
         // Sorted, once each: the nodes marked before are too (kept so, or
@@ -3905,10 +3933,7 @@ impl InputState {
             {
                 p.holds_selected = None;
             }
-            if p.hit.as_ref().is_some_and(|h| h.find(frame).is_none()) {
-                p.hit = None;
-                unpressed |= p.pressing;
-            }
+            unpressed |= p.lose(|h| h.find(frame).is_none());
             let shown = Shown::new(frame, self.shown.as_deref(), &self.hit_keys);
             let drag = p.drag.take_if(|g| g.live(frame, &shown, drag_of).is_none());
             let raw = p.raw.take_if(|g| g.live(frame, &shown, touch_of).is_none());
@@ -4002,10 +4027,7 @@ impl InputState {
             if p.selecting.as_ref().is_some_and(gone) {
                 p.selecting = None;
             }
-            if p.hit.as_ref().is_some_and(gone) {
-                p.hit = None;
-                unpressed |= p.pressing;
-            }
+            unpressed |= p.lose(gone);
             let drag = p.drag.take_if(|g| gone(&g.node));
             let raw = p.raw.take_if(|g| gone(&g.node));
             let (id, contact, kind, last, on_control) = (p.id, p.contact(), p.kind, p.last, p.on_control);
@@ -4126,18 +4148,23 @@ impl InputState {
             Outcome::default()
         };
         let mut gesture = crate::gesture::Press::down(ev.kind, x, y, clock_now());
+        let grab = self.handle_at(frame, h, (x, y));
+        // A mouse and a pen point; a finger beside a small control is on it.
+        let aim = h
+            .filter(|_| ev.kind == PointerKind::Touch && grab.is_none())
+            .and_then(|h| self.beside(frame, h, (x, y)));
         // Beside another contact, none of them is a tap or a long press,
         // but for contacts on controls of their own.
-        let on = h.and_then(|h| touch::control(frame, h));
+        let on = aim.or(h).and_then(|h| touch::control(frame, h));
         let mut beside = false;
         for p in &mut self.pointers {
+            let its = p.pressed(frame).and_then(|h| touch::control(frame, h));
             let Some(g) = p.gesture.as_mut() else { continue };
-            let its = p.hit.as_ref().and_then(|h| h.find(frame));
-            let its = its.and_then(|h| touch::control(frame, h));
             if on.is_some() && its.is_some() && on != its {
                 continue;
             }
             g.not_single();
+            p.slides = false;
             beside = true;
         }
         // One that stops what glided under it is no tap either.
@@ -4161,7 +4188,10 @@ impl InputState {
         p.hit = h.and_then(|h| Held::of(frame, h));
         p.down = p.hit.as_ref().map(|h| std::rc::Rc::clone(&h.above));
         p.pans = p.down.clone().or_else(|| Some(Held::of(frame, pans?)?.above));
-        p.grab = self.handle_at(frame, h, (x, y));
+        p.grab = grab;
+        if let Some(control) = aim.and_then(|i| Held::of(frame, i)) {
+            p.aim = touch::Aim::At(control);
+        }
         p.pressing = !caught;
         if pans.is_none() && ev.kind == PointerKind::Touch {
             p.outside_modal = self.modal_id(frame);
@@ -4460,8 +4490,10 @@ impl InputState {
             let drags = edge.or(drags);
             // On a control, with nothing to scroll or drag that way: it
             // presses that still, while it is near it.
+            let pressed = self.pointers.get(k).and_then(|p| p.pressed(frame));
             let slides = drags.is_none()
-                && hit.is_some_and(|h| touch::control(frame, h).is_some() && !self.pan_scrolls(frame, h, pan));
+                && pressed.is_some_and(|h| touch::control(frame, h).is_some())
+                && hit.is_some_and(|h| !self.pan_scrolls(frame, h, pan));
             let near = slides && self.pointers.get(k).is_some_and(|p| self.presses(frame, p, (x, y)));
             if let Some(p) = self.pointers.get_mut(k) {
                 let one = p.gesture.is_some_and(|g| g.single);
@@ -4647,14 +4679,27 @@ impl InputState {
     /// the down and up targets share; a child removed under the finger
     /// leaves the tap to its parent). It is a press and release of that
     /// contact's own: no other pointer's press, drag or claim is touched.
+    ///
+    /// A finger that went down beside a control taps that, at a point in it,
+    /// or nothing once it is out of reach ([`touch`]).
     fn tap(
         &mut self,
         frame: &Frame,
         text: &mut TextSystem,
         ev: &TouchEvent,
-        (x, y): (f32, f32),
+        at: (f32, f32),
         contact: &Pointer,
     ) -> Outcome {
+        let (x, y) = match &contact.aim {
+            touch::Aim::Exact => at,
+            touch::Aim::At(control) => {
+                let point = control.find(frame).and_then(|i| self.tap_beside(frame, i, at));
+                let Some(point) = point else { return Outcome::redraw() };
+                point
+            }
+            touch::Aim::Gone => return Outcome::redraw(),
+        };
+        let exact = matches!(contact.aim, touch::Aim::Exact);
         let (down, held) = (contact.down.as_ref(), contact.hit.as_ref());
         let gone = held.is_none();
         let (h, ..) = self.locate(frame, x, y);
@@ -4667,7 +4712,7 @@ impl InputState {
         let on_its_own = h
             .and_then(|h| frame.node(h))
             .is_some_and(|n| down.is_some_and(|d| covers(n.id, d, gone)));
-        if !on_its_own {
+        if exact && !on_its_own {
             return Outcome::redraw();
         }
         let id = PointerId::Contact(ev.id);
@@ -4696,7 +4741,7 @@ impl InputState {
         let pressed = self.press_primary(frame, text, id, x, y);
         // Its click is the contact's: from where it went down, while that
         // is there; gone, from what is left above it, under the tap.
-        if let Some(p) = self.pointers.iter_mut().find(|p| p.id == id) {
+        if exact && let Some(p) = self.pointers.iter_mut().find(|p| p.id == id) {
             p.down = down.cloned();
             if let Some(held) = held {
                 p.hit = Some(held.clone());
