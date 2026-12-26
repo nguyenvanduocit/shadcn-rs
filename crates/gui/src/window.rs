@@ -413,7 +413,7 @@ pub(crate) enum ToPlatform {
     /// Show the system's file chooser ([`crate::pick`]), from the main
     /// thread as AppKit and UIKit ask; what it gave comes back as
     /// [`ToUi::Picked`] under the id.
-    Pick(u64, crate::pick::Source),
+    Pick(u64, crate::pick::Ask),
     /// Play the tick of a selection that changed ([`crate::haptic`]).
     SelectionHaptic,
     /// Have the system look a selected text up, or share it.
@@ -861,8 +861,8 @@ fn run_turns(
         for (id, url) in crate::open::take_pending() {
             platform(ToPlatform::OpenUrl(id, url));
         }
-        for (id, source) in crate::pick::take_pending() {
-            platform(ToPlatform::Pick(id, source));
+        for (id, ask) in crate::pick::take_pending() {
+            platform(ToPlatform::Pick(id, ask));
         }
         for asked in crate::services::take_pending() {
             // The system has the pointer then, and keeps its release.
@@ -3671,10 +3671,10 @@ impl ApplicationHandler<UserEvent> for Platform {
             // With the window gone, no one waits for the answer. The chooser
             // may answer from another thread (iOS's Photos copies each image
             // off the main thread).
-            UserEvent::Ui(ToPlatform::Pick(id, source)) => {
+            UserEvent::Ui(ToPlatform::Pick(id, ask)) => {
                 if let Some(s) = &self.state {
                     let to_ui = s.threads.to_ui.clone();
-                    gui_display::pick::pick(source, move |picked| {
+                    gui_display::pick::pick(ask, move |picked| {
                         to_ui.send(ToUi::Picked(id, picked)).ok();
                     });
                 }

@@ -8584,7 +8584,7 @@ impl gui::engine::Parts for gui::services::Asked
 impl gui::engine::Parts for gui::services::Asked
 impl gui::engine::Parts for gui::text::TextSystem
 impl gui::engine::Parts for gui::text::TextSystem
-impl gui::engine::Parts for gui_display::pick::Source
+impl gui::engine::Parts for gui_display::pick::Ask
 impl gui::engine::Parts for i128
 impl gui::engine::Parts for i16
 impl gui::engine::Parts for i32
@@ -16136,6 +16136,7 @@ pub fn gui::paint::Painter::set_window_active(&mut self, bool)
 pub fn gui::paint::Painter::stats(&self) -> gui::inspect::PaintStats
 pub fn gui::paint::window_background(&gui::layout::Frame, (u32, u32), f32, gui::color::Color) -> gui::color::Color
 pub fn gui::pick::files<C: 'static>(gui_display::pick::Source, C, gui::port::Port<(gui_display::pick::Picked, C)>)
+pub fn gui::pick::save<C: 'static>(impl core::convert::Into<alloc::string::String>, C, gui::port::Port<(gui::pick::Saved, C)>)
 pub fn gui::place::Place::all(usize) -> impl core::iter::traits::exact_size::ExactSizeIterator<Item = Self> + core::iter::traits::double_ended::DoubleEndedIterator
 pub fn gui::place::Place::all(usize) -> impl core::iter::traits::exact_size::ExactSizeIterator<Item = Self> + core::iter::traits::double_ended::DoubleEndedIterator
 pub fn gui::place::Place::assert_fields_are_eq(&self)
@@ -18616,8 +18617,8 @@ pub fn gui::window::displays() -> alloc::vec::Vec<gui::window::DisplayInfo>
 pub fn gui::window::run(&str, impl core::ops::function::FnOnce() -> alloc::boxed::Box<dyn gui::window::WindowHandler> + core::marker::Send + 'static) -> never
 pub fn gui::window::run_until_closed(&str, impl core::ops::function::FnOnce() -> alloc::boxed::Box<dyn gui::window::WindowHandler> + core::marker::Send + 'static) -> core::result::Result<(), alloc::string::String>
 pub fn gui::window::run_until_closed_with(&str, impl core::ops::function::FnOnce() -> alloc::boxed::Box<dyn gui::window::WindowHandler> + core::marker::Send + 'static, gui::window::WindowHooks) -> core::result::Result<(), alloc::string::String>
-pub fn gui_display::pick::Source::inert() -> bool
-pub fn gui_display::pick::Source::parts(self, &mut alloc::vec::Vec<alloc::boxed::Box<dyn core::any::Any>>)
+pub fn gui_display::pick::Ask::inert() -> bool
+pub fn gui_display::pick::Ask::parts(self, &mut alloc::vec::Vec<alloc::boxed::Box<dyn core::any::Any>>)
 pub fn i128::inert() -> bool
 pub fn i128::parts(self, &mut alloc::vec::Vec<alloc::boxed::Box<dyn core::any::Any>>)
 pub fn i16::inert() -> bool
@@ -21880,6 +21881,7 @@ pub type gui::motion::Properties::Output = gui::motion::Properties
 pub type gui::motion::Properties::Output = gui::motion::Properties
 pub type gui::motion::Properties::Output = gui::motion::Properties
 pub type gui::open::Opened = core::result::Result<(), alloc::string::String>
+pub type gui::pick::Saved = core::result::Result<core::option::Option<std::path::PathBuf>, alloc::string::String>
 pub type gui::prelude::Shadows = gui::value::Inline<gui::style::Shadow, 2>
 pub type gui::prelude::Stops = gui::value::Inline<gui::style::Stop, 4>
 pub type gui::prelude::Tracks = gui::value::Inline<gui::style::Track, 6>

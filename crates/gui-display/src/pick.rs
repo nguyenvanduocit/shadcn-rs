@@ -1,5 +1,6 @@
-//! The system's chooser for files the user hands the app: macOS's open
-//! panel; on iOS the Files picker (`UIDocumentPickerViewController`, which
+//! The system's choosers for files: for those the user hands the app,
+//! macOS's open panel; for where to save one, macOS's save panel. On iOS the
+//! first is the Files picker (`UIDocumentPickerViewController`, which
 //! gives a copy of each file) or the Photos picker
 //! (`PHPickerViewController`, each image in its most compatible form when
 //! it has one, so a HEIC photo usually comes as JPEG). Either way the answer is paths the app may read;
@@ -27,17 +28,27 @@ pub const SOURCES: &[Source] = &[Source::Photos, Source::Files];
 #[cfg(not(target_os = "ios"))]
 pub const SOURCES: &[Source] = &[Source::Files];
 
-/// The files chosen, as paths the app may read, in the order chosen; empty
-/// when the user cancelled. `Err` when no chooser could show, or a chosen
-/// photo could not be copied (iOS).
+/// What a chooser is shown for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Ask {
+    /// Files to read, from a source.
+    Files(Source),
+    /// Where to save a file, with the name suggested for it. macOS only:
+    /// iOS exports a file that is already written.
+    Save(String),
+}
+
+/// The files chosen, as paths the app may read, in the order chosen, or the
+/// one path to save to; empty when the user cancelled. `Err` when no chooser
+/// could show, or a chosen photo could not be copied (iOS).
 pub type Picked = Result<Vec<PathBuf>, String>;
 
-/// Show the chooser for `source`; `done` gets what was chosen once it
-/// closes, on the main thread or (iOS Photos, which copies each image off
-/// it) another. One chooser at a time: while one shows, another is refused.
+/// Show the chooser for `ask`; `done` gets what was chosen once it closes,
+/// on the main thread or (iOS Photos, which copies each image off it)
+/// another. One chooser at a time: while one shows, another is refused.
 /// Call it on the main thread.
-pub fn pick(source: Source, done: impl FnOnce(Picked) + Send + 'static) {
-    imp::pick(source, Box::new(done));
+pub fn pick(ask: Ask, done: impl FnOnce(Picked) + Send + 'static) {
+    imp::pick(ask, Box::new(done));
 }
 
 /// The paths of `urls`; one that is not a file URL is left out.
@@ -65,17 +76,18 @@ mod imp {
 
     use block2::RcBlock;
     use objc2::MainThreadMarker;
-    use objc2_app_kit::{NSModalResponse, NSModalResponseAbort, NSModalResponseOK, NSOpenPanel};
+    use objc2_app_kit::{NSModalResponse, NSModalResponseAbort, NSModalResponseOK, NSOpenPanel, NSSavePanel};
+    use objc2_foundation::{NSArray, NSString};
 
-    use super::{Done, Source, answer, paths};
+    use super::{Ask, Done, Picked, answer, paths};
 
     thread_local! {
-        /// An open panel is showing (the panel is modeless: a second one
-        /// could otherwise open beside it). Main thread only.
+        /// A panel is showing (they are modeless: a second one could
+        /// otherwise open beside it). Main thread only.
         static OPEN: Cell<bool> = const { Cell::new(false) };
     }
 
-    pub(super) fn pick(_source: Source, done: Done) {
+    pub(super) fn pick(ask: Ask, done: Done) {
         let Some(mtm) = MainThreadMarker::new() else {
             return answer(
                 done,
@@ -86,20 +98,41 @@ mod imp {
             return answer(done, Err("a file chooser is already open".to_owned()));
         }
         OPEN.set(true);
-        let panel = NSOpenPanel::openPanel(mtm);
-        panel.setCanChooseFiles(true);
-        panel.setCanChooseDirectories(false);
-        panel.setAllowsMultipleSelection(true);
+        match ask {
+            // One panel for both sources (`Source::Photos`).
+            Ask::Files(_) => {
+                let panel = NSOpenPanel::openPanel(mtm);
+                panel.setCanChooseFiles(true);
+                panel.setCanChooseDirectories(false);
+                panel.setAllowsMultipleSelection(true);
+                let chosen = panel.clone();
+                show(&panel, done, move || Ok(paths(&chosen.URLs())));
+            }
+            Ask::Save(name) => {
+                let panel = NSSavePanel::savePanel(mtm);
+                panel.setNameFieldStringValue(&NSString::from_str(&name));
+                let chosen = panel.clone();
+                show(&panel, done, move || {
+                    let to = chosen.URL().map(|url| paths(&NSArray::from_retained_slice(&[url])));
+                    to.filter(|to| !to.is_empty())
+                        .ok_or_else(|| "the save panel gave no path".to_owned())
+                });
+            }
+        }
+    }
+
+    /// Show `panel` (an open panel is a save panel too), and answer once it
+    /// closes: `chosen` reads what an OK chose.
+    fn show(panel: &NSSavePanel, done: Done, chosen: impl Fn() -> Picked + 'static) {
         // AppKit calls the handler once; the cell lets a `Fn` block run the
-        // `FnOnce` answer. The block holds the panel to read its choice and
-        // AppKit drops the block once it ran, which ends that cycle.
+        // `FnOnce` answer. The block holds the panel (`chosen`) to read its
+        // choice and AppKit drops the block once it ran, which ends that cycle.
         let done = Cell::new(Some(done));
-        let chosen = panel.clone();
         let handler = RcBlock::new(move |response: NSModalResponse| {
             OPEN.set(false);
             if let Some(done) = done.take() {
                 let picked = if response == NSModalResponseOK {
-                    Ok(paths(&chosen.URLs()))
+                    chosen()
                 } else if response == NSModalResponseAbort {
                     Err("the file chooser could not show".to_owned())
                 } else {
@@ -129,7 +162,7 @@ mod imp {
     use objc2_ui_kit::{UIDocumentPickerViewController, UIResponder, UIViewController};
     use objc2_uniform_type_identifiers::UTType;
 
-    use super::{Done, Picked, Source, answer, paths};
+    use super::{Ask, Done, Picked, Source, answer, paths};
 
     /// The chooser on screen: its delegate, which the chooser holds only
     /// weakly, and its answer until it is given. A chooser that answered
@@ -145,7 +178,13 @@ mod imp {
         static SHOWING: RefCell<Option<Showing>> = const { RefCell::new(None) };
     }
 
-    pub(super) fn pick(source: Source, done: Done) {
+    pub(super) fn pick(ask: Ask, done: Done) {
+        let Ask::Files(source) = ask else {
+            return answer(
+                done,
+                Err("choosing where to save is not supported on iOS yet".to_owned()),
+            );
+        };
         let Some(mtm) = MainThreadMarker::new() else {
             return answer(
                 done,
@@ -565,9 +604,9 @@ mod imp {
 
 #[cfg(not(any(target_os = "macos", target_os = "ios")))]
 mod imp {
-    use super::{Done, Source};
+    use super::{Ask, Done};
 
-    pub(super) fn pick(_source: Source, done: Done) {
+    pub(super) fn pick(_ask: Ask, done: Done) {
         done(Err("choosing files is not supported on this system yet".to_owned()));
     }
 }
