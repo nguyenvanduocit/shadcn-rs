@@ -375,6 +375,7 @@ fn a_space_whose_bounds_become_finite_is_hit_as_a_fresh_index_hits_it() {
     p.properties.transforms.truncate(1);
     p.properties.transforms.push(Default::default());
     p.properties.transforms[1].offset.0 = f32::MAX;
+    p.index_hits();
     let pick = |p: &_| hit_presented(s.last(), Some(p), 10., 10.);
     assert_eq!(pick(&p), None);
     p.frame += 1;
@@ -407,6 +408,9 @@ fn the_space_tree_over_twenty_thousand_spaces_costs_what_adr_0015_records() {
     p.hits = (1..=u32::from(n))
         .map(|transform| gui::compositor::Hit { transform, ..h })
         .collect();
+    // Made once with the table, as the painter makes it: a table without
+    // one is indexed anew by every hit, and no frame's tree is refit.
+    p.index_hits();
     p.properties.transforms.truncate(1);
     let root = p.properties.transforms[0];
     for i in 0..n {

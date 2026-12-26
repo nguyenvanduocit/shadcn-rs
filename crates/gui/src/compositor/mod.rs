@@ -1342,8 +1342,8 @@ impl Presented {
     }
 
     /// Tests: index the hit table set by hand, as its producer would.
-    #[cfg(test)]
-    pub(crate) fn index_hits(&mut self) {
+    #[cfg(any(test, feature = "testing"))]
+    pub fn index_hits(&mut self) {
         self.hit_index = Arc::new(crate::clip::HitIndex::made(&self.hits));
     }
 }
