@@ -8,6 +8,7 @@
     python3 tools/score.py --test-measure-parser      # run the measure parser and ratchet fixtures
     python3 tools/score.py --mono          # collect shadcn mono-stats for GATE, K8 or RELEASE
     python3 tools/score.py --test-mono     # run the mono parser and ratchet fixtures
+    python3 tools/score.py --skip-shape REASON        # leave out the design shape test (tools/check.sh decides when)
     python3 tools/score.py --write --note "PORT-form done"   # append the row to docs/m10/score.tsv
     python3 tools/score.py --family form   # that family's legacy sites as file:line (a port task's to-do)
 
@@ -745,6 +746,10 @@ def main(argv: list[str]) -> int:
             print(f"{result['measure_cases']} measure cases, {result['measure_regress']} regress, "
                   f"{result['measure_failed_cmds']} failed commands")
         return 0 if result and result["measure_regress"] == result["measure_failed_cmds"] == "0" else 1
+    skip_shape = next(iter(argv[argv.index("--skip-shape") + 1:]), "") if "--skip-shape" in argv else None
+    if skip_shape is not None and (not skip_shape or skip_shape.startswith("-") or "--write" in argv):
+        print("usage: score.py --skip-shape REASON, never with --write: a row records the shape", file=sys.stderr)
+        return 2
     fam = argv[argv.index("--family") + 1] if "--family" in argv else None
     note = argv[argv.index("--note") + 1] if "--note" in argv else ""
     sites, once, tests = scan()
@@ -760,7 +765,8 @@ def main(argv: list[str]) -> int:
            "legacy_total": str(sum(len(v) for v in sites.values())), "once_sites": str(once), "tests": str(tests)}
     for f in [*FAMILIES, "docs-app", "stress", "tests", "gui-internal", "unassigned"]:
         row[f"legacy_{f}"] = str(len(sites.get(f, [])))
-    row.update(design_shape())
+    if skip_shape is None:
+        row.update(design_shape())
     row.update(flows("--flows" in argv))
     m, mnotes = measure("--measure" in argv, commit)
     row.update(m)
@@ -778,7 +784,8 @@ def main(argv: list[str]) -> int:
     print("            " + "  ".join(f"{f} {row[f'legacy_{f}']}" for f in FAMILIES))
     print("            " + "  ".join(f"{f} {row[f'legacy_{f}']}" for f in
                                       ("docs-app", "stress", "tests", "gui-internal", "unassigned")))
-    print(f"  design    {row['design-leaves']} leaves, {row['parts-residual']} residuals, {row['parts-unread']} unread")
+    print(f"  design    skipped: {skip_shape}" if skip_shape is not None else
+          f"  design    {row['design-leaves']} leaves, {row['parts-residual']} residuals, {row['parts-unread']} unread")
     print(f"  flows     {row['flows']}" + (f", pass {row['flows_pass']} plain / {row['flows_cold_pass']} cold"
                                           if "flows_pass" in row else " (--flows to run)"))
     print(f"  measures  " + (f"{row['measure_cases']} cases, {row['measure_regress']} regress, "

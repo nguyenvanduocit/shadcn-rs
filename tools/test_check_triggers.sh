@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Function test for the workspace-check decision and the scope helpers of tools/check.sh (CHECK-SLIM). It builds
-# nothing: it sources check.sh as a library (CHECK_SH_LIB=1) and feeds workspace_plan, scope_files and stamp_hash
-# fixture inputs.
+# nothing: it sources check.sh as a library (CHECK_SH_LIB=1) and feeds workspace_plan, shape_plan, scope_files and
+# stamp_hash fixture inputs.
 # Usage: bash tools/test_check_triggers.sh   (prints PASS or FAIL, exit 1 on FAIL)
 repo="$(cd "$(dirname "$0")/.." && pwd -P)"
 cd "$repo" || exit 1
@@ -22,6 +22,21 @@ plan "K1 .cargo/config.toml alone runs it" ".cargo/config.toml" "" "" "all "
 plan "K1 a nested Cargo.toml runs it" "tools/edgescan/Cargo.toml" "" "" "all "
 plan "K1 a .toml of another name runs nothing" "clippy.toml" "" "" "none"
 plan "K1 a tools-only change runs no workspace check" "tools/check.sh" "" "" "none"
+
+# The design shape test: shape NAME FILES MODE EXPECT-PREFIX.
+shape() { files="$2"; mode="$3"
+  local got; got="$(shape_plan)"
+  case "$got" in "$4"*) echo "ok   $1 ($got)" ;; *) echo "FAIL $1: wanted $4, got $got"; fails=1 ;; esac; }
+shape "shape --full runs it with nothing changed" "" "--full" "run "
+for f in crates/shadcn/src/design/vega.rs crates/shadcn/src/design/tests/roles.tsv crates/gui/src/lib.rs \
+  crates/primitives/src/gone.rs crates/gui-tls/Cargo.toml Cargo.toml Cargo.lock rust-toolchain.toml .cargo/config.toml \
+  docs/decisions.tsv tools/score.py tools/check.sh tools/bin/cargo tools/link-gate.py; do
+  shape "shape $f runs it" "$f" "" "run "
+  shape "shape $f among others runs it" "README.md"$'\n'"$f"$'\n'"tools/kanban.py" "" "run "
+done
+shape "shape --flows keeps the scope" "docs/decisions.tsv" "--flows" "run "
+shape "shape tools, docs and board only skips it" $'tools/public_api.py\ndocs/adr/README.md\n.kanban/board.md\nAGENTS.md' "" "skip "
+shape "shape no changed file skips it" "" "" "skip "
 
 box="$repo/target/check-triggers"
 rm -rf "$box"; mkdir -p "$box"

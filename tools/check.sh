@@ -49,6 +49,15 @@ workspace_plan() {
   fi
   echo none
 }
+# Whether score.py runs the design shape test: "run <reason>" or "skip <reason>". It compiles shadcn's lib tests, so
+# any crate, manifest or toolchain change can alter its answer; it also reads docs/decisions.tsv, and score.py counts
+# the design parts no component reads from its output.
+shape_plan() {
+  if [ "$mode" = "--full" ]; then echo "run --full"; return 0; fi
+  local hit
+  hit="$(printf '%s\n' "$files" | grep -E '^crates/|(^|/)Cargo\.(toml|lock)$|^rust-toolchain\.toml$|^\.cargo/|^docs/decisions\.tsv$|^tools/(bin/|link-gate\.py$|score\.py$|check\.sh$)' | sed -n 1p || true)"
+  if [ -n "$hit" ]; then echo "run changed: $hit"; else echo "skip no crate, Cargo or toolchain file, docs/decisions.tsv or build tool changed"; fi
+}
 stamp_file() { printf '%s/check-stamp' "$(tools/bin/target-dir --used)"; }
 
 if [ -n "${CHECK_SH_LIB:-}" ]; then return 0 2>/dev/null || exit 0; fi
@@ -223,12 +232,15 @@ else
   run_steps
 fi
 
-# score.py runs the design shape test itself.
+# score.py runs the design shape test itself, unless nothing in scope can alter its answer.
 step "scoreboard ratchets"
+score=(python3 tools/score.py)
+plan="$(shape_plan)"
+case "$plan" in "skip "*) score+=(--skip-shape "${plan#skip }") ;; esac
 # D475: measure counts are performance and run only at a major version (--full, perf-check skill).
-if [ "$mode" = "--flows" ]; then python3 tools/score.py --flows || fail=1
-elif [ "$mode" = "--full" ]; then python3 tools/score.py --flows --measure || fail=1
-else python3 tools/score.py || fail=1; fi
+if [ "$mode" = "--flows" ]; then "${score[@]}" --flows || fail=1
+elif [ "$mode" = "--full" ]; then "${score[@]}" --flows --measure || fail=1
+else "${score[@]}" || fail=1; fi
 
 if [ "$fail" = 0 ]; then
   if [ -n "$stamp" ] && [ "$reused" = 0 ]; then printf '%s\n%s\n' "$stamp" "$(date '+%Y-%m-%d %H:%M:%S')" > "$(stamp_file)"; fi
