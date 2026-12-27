@@ -108,6 +108,7 @@ Option 4.
 - **No submit when clean.** A frame with nothing dirty, no animation and no damage submits nothing.
 - **Present.** `desired_maximum_frame_latency: 1` with `AutoVsync`; Metal then holds two drawables, the least
   `CAMetalLayer` allows (`references/wgpu/wgpu-types/src/surface.rs:856-866`).
+  An iOS Simulator build alone asks for 2, to avoid presents it does not show for a reason we did not find (D552).
 - **Present only what changed (M15).** The canvas is blitted, and the frame presented, only when what the window
   shows changes:
   - the frame has damage;

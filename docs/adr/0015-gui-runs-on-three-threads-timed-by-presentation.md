@@ -108,6 +108,7 @@ uses it. A click therefore hits what was on screen even while the compositor scr
   present time.
 - Reading `clock::now()` no longer starts a pipeline frame. `FRAME_INTERVAL` and `ControlFlow::WaitUntil` for
   animation are gone. The surface is `AutoVsync` with `desired_maximum_frame_latency: 1`.
+  An iOS Simulator build alone uses 2, a weaker clock there, to avoid presents it does not show (D552).
 - **Today's vsync source**, with no `unsafe`: the moment `get_current_texture` returns after blocking (more than
   ~0.5 ms) is a vblank, and the frame drawn now shows at the next one.
   - A phase estimator fits the last ~16 blocked acquires, dropping outliers beyond ¼ interval.

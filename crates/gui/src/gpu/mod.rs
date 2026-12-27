@@ -85,6 +85,16 @@ const MAX_LCD_PPEM: f32 = 48.0;
 /// The largest text kept as bitmaps in the atlas; larger is drawn as
 /// curves (glifo's cap, ADR-0016).
 const MAX_ATLAS_PPEM: f32 = 128.0;
+/// The frames a window's surface holds in flight. One: what is drawn shows
+/// at the next vsync (ADR-0016's latency of one frame), and Metal keeps two
+/// drawables.
+///
+/// Two in an iOS Simulator build. With two drawables the Simulator now and
+/// then goes on showing an earlier picture after the right one was
+/// presented; with three it did not. This avoids a fault we could not
+/// explain, in the Simulator only (D552,
+/// `docs/research-2026-12-27-lost-present.md`).
+const FRAME_LATENCY: u32 = if cfg!(target_env = "sim") { 2 } else { 1 };
 use self::contract::GLOBALS;
 
 #[cfg(any(test, feature = "testing"))]
@@ -1107,9 +1117,7 @@ impl GpuRenderer {
             width: size.width.max(1),
             height: size.height.max(1),
             present_mode: wgpu::PresentMode::AutoVsync,
-            // One frame in flight: what is drawn shows at the next vsync
-            // (ADR-0016's latency of one frame).
-            desired_maximum_frame_latency: 1,
+            desired_maximum_frame_latency: FRAME_LATENCY,
             alpha_mode: caps
                 .alpha_modes
                 .iter()
@@ -1157,7 +1165,7 @@ impl GpuRenderer {
                 width: size.0.max(1),
                 height: size.1.max(1),
                 present_mode: wgpu::PresentMode::AutoVsync,
-                desired_maximum_frame_latency: 1,
+                desired_maximum_frame_latency: FRAME_LATENCY,
                 alpha_mode: wgpu::CompositeAlphaMode::Opaque,
                 view_formats: vec![],
                 color_space: wgpu::SurfaceColorSpace::Auto,
