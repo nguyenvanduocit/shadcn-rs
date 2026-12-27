@@ -173,3 +173,64 @@ fn late_commands_after_removing_a_chat_and_questionnaire_are_inert() -> Result<(
     });
     Ok(())
 }
+
+/// How far the message that was first moves as earlier ones come in twice, the second time the last of them, under a
+/// button for them of this height.
+fn moves(button: f32) -> Result<Vec<f32>, gui::ScenarioError> {
+    let first = Signal::new(40_u64);
+    let mut scene = Scenario::measuring(
+        move || {
+            message_scroller_provider(MessageScrollerProps::default().auto_scroll(true), move |state| {
+                let list = state
+                    .viewport(
+                        move || (first.get()..80).map(|i| i.to_string()).collect::<Vec<_>>(),
+                        |id: &String| (id.as_str(), false),
+                        |_, id| gui::div().height(40.0).child(text_bound(move || id.get())),
+                    )
+                    .gap(16.0)
+                    .viewport(|v| v.padding_top(10.0))
+                    .before(move || gui::component::show(move || first.get() > 0, move || gui::div().height(button)));
+                message_scroller().child(list)
+            })
+            .into_element()
+        },
+        320,
+        300,
+        1.0,
+    )?;
+    scene.settle()?;
+    let y = |s: &Scenario, message: u64| {
+        let node = s.last().walk().find(|node| match &node.content {
+            gui::layout::Content::Text { content, .. } => content.as_ref() == message.to_string(),
+            _ => false,
+        });
+        node.map(|n| gui::testing::window_bounds(s.last(), n).y)
+            .ok_or_else(|| gui::ScenarioError::TextNotFound(message.to_string()))
+    };
+    let mut moved = Vec::new();
+    for (now, next) in [(40, 20), (20, 0)] {
+        scene.hover(100.0, 100.0);
+        scene.wheel(-10_000.0);
+        scene.settle()?;
+        let place = y(&scene, now)?;
+        assert!(
+            (place - 10.0 - button).abs() <= 1.0,
+            "the button is above message {now}: {place}"
+        );
+        scene.act("earlier messages come in", || first.set(next));
+        scene.settle()?;
+        moved.push(y(&scene, now)? - place);
+    }
+    Ok(moved)
+}
+
+/// A button above the first message goes to the new first one as earlier messages come in, and goes away with the last
+/// of them: either way the message that was first stays where it was, to the pixel.
+#[test]
+fn earlier_messages_take_the_content_before_the_first_one_with_them() -> Result<(), gui::ScenarioError> {
+    for button in [0.0, 32.0] {
+        let moved = moves(button)?;
+        assert!(moved.iter().all(|d| d.abs() < 1.0), "under {button}: {moved:?}");
+    }
+    Ok(())
+}

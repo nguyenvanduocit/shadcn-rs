@@ -10035,6 +10035,8 @@ pub fn shadcn::MessageScrollerScrollable::eq(&self, &shadcn::MessageScrollerScro
 pub fn shadcn::MessageScrollerScrollable::eq(&self, &shadcn::MessageScrollerScrollable) -> bool
 pub fn shadcn::MessageScrollerScrollable::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn shadcn::MessageScrollerScrollable::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn shadcn::MessageScrollerViewport<T>::before<E: gui::element::IntoElement>(self, impl core::ops::function::Fn() -> E + 'static) -> Self
+pub fn shadcn::MessageScrollerViewport<T>::before<E: gui::element::IntoElement>(self, impl core::ops::function::Fn() -> E + 'static) -> Self
 pub fn shadcn::MessageScrollerViewport<T>::clone(&self) -> shadcn::MessageScrollerViewport<T>
 pub fn shadcn::MessageScrollerViewport<T>::clone(&self) -> shadcn::MessageScrollerViewport<T>
 pub fn shadcn::MessageScrollerViewport<T>::gap(self, f32) -> Self

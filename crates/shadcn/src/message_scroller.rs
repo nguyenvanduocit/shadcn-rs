@@ -20,13 +20,13 @@
 //! list's offsets are its rows' boxes exactly. Scrolls jump: `gui` animates
 //! no scroll, so `behavior: "smooth"` lands at once.
 
-use gui::engine::WorldRefCell;
+use gui::engine::{WorldCell, WorldRefCell};
 use gui::hash::Set;
 use std::ops::Range;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
-use gui::list::{Edge, Hold, ListState, Stick, virtual_each_in};
+use gui::list::{Anchor, Edge, Hold, ListState, Stick, virtual_each_in};
 use gui::prelude::*;
 use gui::style::Calc;
 use gui::{
@@ -179,6 +179,8 @@ struct Engine {
     autoscrolling: Signal<bool>,
     /// The gap below every message but the last, in pixels.
     gap: f32,
+    /// The height of the content above the first message, inside that message's row.
+    before: Rc<WorldCell<f32>>,
     /// The data as last rendered: its length, first and last keys.
     len: u64,
     first: Option<ElementKey>,
@@ -214,7 +216,18 @@ impl Engine {
                 _ => 0,
             };
             if prepended > 0 {
+                let (shown, before) = (self.list.anchor(), self.before.get());
+                let free = self.current_stick() == Stick::Free;
                 self.list.splice(0, 0, prepended);
+                // What stood above the old first message leaves its row: the row starts that much lower.
+                if before > 0.0 && free && shown.row == 0 {
+                    self.list.scroll_to(
+                        Anchor::default()
+                            .row(prepended)
+                            .key(self.first)
+                            .offset(shown.offset - before),
+                    );
+                }
                 if let Some((row, _)) = &mut self.pending {
                     *row = row.saturating_add(prepended);
                 }
@@ -487,6 +500,7 @@ impl MessageScroller {
                 owner,
                 autoscrolling,
                 gap: 0.0,
+                before: Rc::new(WorldCell::new("the height before the first message", 0.0)),
                 len: 0,
                 first: None,
                 last: None,
@@ -664,6 +678,7 @@ impl MessageScroller {
             meta: Rc::new(meta),
             row: Rc::new(row),
             gap: None,
+            before: None,
             viewport: Rc::new(|v| v),
         }
     }
@@ -676,6 +691,7 @@ pub struct MessageScrollerViewport<T: 'static> {
     meta: Meta<T>,
     row: Row<T>,
     gap: Option<f32>,
+    before: Option<Rc<dyn Fn() -> Element>>,
     viewport: Rc<dyn Fn(Div) -> Div>,
     state: MessageScroller,
 }
@@ -685,6 +701,15 @@ impl<T: 'static> MessageScrollerViewport<T> {
     #[must_use]
     pub fn gap(mut self, gap: f32) -> Self {
         self.gap = Some(gap);
+        self
+    }
+
+    /// Content above the first message, such as a button that loads earlier ones. It scrolls with the thread, so
+    /// only a reader at its start sees it. Earlier messages that come in take it with them: those shown keep
+    /// their place.
+    #[must_use]
+    pub fn before<E: IntoElement>(mut self, content: impl Fn() -> E + 'static) -> Self {
+        self.before = Some(Rc::new(move || content().into_element()));
         self
     }
 
@@ -754,6 +779,7 @@ impl<T: Clone + PartialEq + 'static> MessageScrollerViewport<T> {
             row,
             viewport,
             gap,
+            before,
             state,
         } = self;
         let design = crate::use_design();
@@ -767,7 +793,7 @@ impl<T: Clone + PartialEq + 'static> MessageScrollerViewport<T> {
         let anchors = anchor_index(gui::Computed::new(move || {
             items.with(|rows| rows.iter().map(|item| anchor_meta(item).1).collect())
         }));
-        let props = state.engine.with(|e| e.props);
+        let (props, before_height) = state.engine.with(|e| (e.props, e.before.clone()));
         state.visibility.hold(state.list.derive(move |view, rows| {
             let props = props.get();
             let line = props.scroll_margin + props.scroll_previous_item_peek;
@@ -843,6 +869,19 @@ impl<T: Clone + PartialEq + 'static> MessageScrollerViewport<T> {
                     });
                     row(handle, item)
                 });
+                let before = before.clone().map(|before| {
+                    let height = Rc::clone(&before_height);
+                    gui::component::show(
+                        move || handle.index() == 0,
+                        move || {
+                            let height = Rc::clone(&height);
+                            div()
+                                .named("message-scroller-before")
+                                .on_measured(move |placed| height.set(placed.bounds.height))
+                                .child(before())
+                        },
+                    )
+                });
                 div()
                     .named("message-scroller-item")
                     // One turn occupies one position. Lists in its content
@@ -858,6 +897,7 @@ impl<T: Clone + PartialEq + 'static> MessageScrollerViewport<T> {
                             0.0
                         }
                     })
+                    .child(before)
                     .child(content)
             },
             move |v| {

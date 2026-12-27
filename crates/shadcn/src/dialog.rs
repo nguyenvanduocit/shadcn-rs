@@ -523,7 +523,16 @@ pub(crate) struct ModalLook {
 /// has one, then `content` (already its primitive's part), centred or placed
 /// by itself, for the lifetime of the root’s open presence row.
 pub(crate) fn modal_layer(overlay: Value<bool>, look: ModalLook, in_place: bool, content: impl IntoElement) -> Element {
-    let frame = modal_frame(overlay, look, content, |f| f, |o| o);
+    let safe = |side: fn(gui::Edges<f32>) -> f32| move || gui::environment::safe_area().map_or(0.0, side);
+    // Centred in what a phone's status bar and home indicator leave. A presentation context lies there already.
+    let clear = |f: Div| f.padding_top(safe(|e| e.top)).padding_bottom(safe(|e| e.bottom));
+    let frame = modal_frame(
+        overlay,
+        look,
+        content,
+        |f| if look.centred && !in_place { clear(f) } else { f },
+        |o| o,
+    );
     if in_place {
         frame.into_element()
     } else {
@@ -633,6 +642,12 @@ pub(crate) fn centred_surface() -> Div {
             fraction: 1.0,
             px: -32.0,
         })
+        // 1rem above and below as well, less in a window an on-screen keyboard shortens. What does not fit scrolls.
+        .max_height(Length::Calc {
+            fraction: 1.0,
+            px: -32.0,
+        })
+        .overflow_y(Overflow::Scroll)
         .gap(16.0)
         .max_width(move || design.dialog().max_width);
     frame(node, move |style| {
@@ -756,6 +771,61 @@ mod tests {
                 let (panel, body) = (rect(surface)?, rect("body")?);
                 assert_eq!(body.right(), panel.right() - 25.0, "{surface} at {width}");
             }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_modal_taller_than_the_window_stays_in_it_and_scrolls() -> Result<(), gui::ScenarioError> {
+        for surface in ["dialog-content", "alert-dialog-content"] {
+            let body = || div().named("body").height(700.0).flex_shrink(0.0);
+            let mut scene = Scenario::measuring(
+                move || match surface {
+                    "dialog-content" => dialog("Title", |p| {
+                        p.child(body()).footer(|f| f.child(div().named("end").size(20.0)))
+                    })
+                    .default_open(true)
+                    .into_element(),
+                    _ => crate::alert_dialog("Title", |p| {
+                        p.child(body()).footer(|f| f.child(div().named("end").size(20.0)))
+                    })
+                    .default_open(true)
+                    .into_element(),
+                },
+                390,
+                477,
+                1.0,
+            )?;
+            // An iPhone with its keyboard up.
+            scene.insets(
+                Some(gui::Edges {
+                    top: 59.0,
+                    right: 0.0,
+                    bottom: 34.0,
+                    left: 0.0,
+                }),
+                367.0,
+            );
+            scene.settle()?;
+            let rect = |scene: &Scenario, name: &str| {
+                let frame = scene.last();
+                let node = frame.walk().find(|n| n.name == Some(name));
+                node.map(|n| gui::testing::window_bounds(frame, n))
+                    .ok_or_else(|| gui::ScenarioError::TextNotFound(name.into()))
+            };
+            let panel = rect(&scene, surface)?;
+            assert_eq!((panel.y, panel.bottom()), (59.0 + 16.0, 477.0 - 16.0), "{surface}");
+            assert!(
+                rect(&scene, "end")?.y > 477.0,
+                "{surface}: its footer starts below the window"
+            );
+            scene.hover(195.0, 300.0);
+            scene.wheel(2000.0);
+            scene.settle()?;
+            assert!(
+                rect(&scene, "end")?.bottom() < panel.bottom(),
+                "{surface}: its footer scrolls into view"
+            );
         }
         Ok(())
     }
