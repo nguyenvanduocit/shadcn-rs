@@ -50,7 +50,7 @@ use crate::image::Pixels;
 use crate::profile::record::PresentRecord;
 use crate::scene::{Drawn, Held, Renderer, Scene};
 use crate::text::{GlyphUpdate, Glyphs};
-use crate::window::{Input, UserEvent};
+use crate::window::{FrameObserver, Input, UserEvent, WindowFrame};
 
 /// What the render thread is told.
 pub(crate) enum ToRender {
@@ -565,6 +565,8 @@ pub(crate) struct RenderThread {
     resize_sync: Option<Arc<resize::Sync>>,
     resize_request: Option<resize::Request>,
     surface_events: Option<winit::event_loop::EventLoopProxy<UserEvent>>,
+    /// Told of each frame tried for the window's surface.
+    on_frame: Option<FrameObserver>,
     captures: Vec<(Capture, Sender<Option<Pixels>>)>,
     /// Wayland: the frame callback came since the last present, and when.
     called_back: bool,
@@ -791,6 +793,7 @@ impl RenderThread {
             resize_sync: None,
             resize_request: None,
             surface_events: None,
+            on_frame: None,
             captures: Vec::new(),
             called_back: true,
             callback_at: None,
@@ -930,6 +933,28 @@ impl RenderThread {
         self.resize_sync = sync;
         self.surface_events = surface_events;
         self
+    }
+
+    /// Tell `observer` of each frame tried for the window's surface.
+    pub(crate) fn observed_by(mut self, observer: Option<FrameObserver>) -> Self {
+        self.on_frame = observer;
+        self
+    }
+
+    /// Tell the app's observer of a frame tried: whether it was presented,
+    /// and with the UI's content.
+    fn tell_frame(&mut self, presented: bool, content: bool) {
+        let Some(on_frame) = &mut self.on_frame else { return };
+        let Some((surface, misses)) = self.gpu.surface_state() else {
+            return;
+        };
+        on_frame(WindowFrame {
+            surface,
+            window: self.viewport.map(|(size, _)| size),
+            presented,
+            content,
+            misses,
+        });
     }
 
     fn decline_resize(&self) {
@@ -2437,6 +2462,7 @@ impl RenderThread {
         if surface && !resize_turn && self.gpu.occluded() {
             self.decline_resize();
             self.occluded_until = woke.checked_add(OCCLUDED_PROBE);
+            self.tell_frame(false, false);
             return true;
         }
         let acquired = surface && waited.is_some();
@@ -2572,6 +2598,7 @@ impl RenderThread {
         let request = self.resize.as_ref().and_then(|resize| resize.request).filter(|_| exact);
         let drawn = self.gpu.finish_draw(request.zip(self.resize_sync.as_deref()));
         let presented_now = self.gpu.presents() != presents;
+        self.tell_frame(presented_now, presented_now && exact);
         self.note_surface_loss();
         if self.gpu.occluded() {
             self.decline_resize();
