@@ -2332,6 +2332,11 @@ pub(crate) fn run_field_until_closed_with(
         eprintln!("platform thread: {applied}");
     }
     let result = event_loop.run_app(&mut platform);
+    // Off the screen at once: the threads are waited for below, and one that
+    // takes seconds to end would leave a dead window up all that time.
+    if let Some(state) = &platform.state {
+        state.window.set_visible(false);
+    }
     // The threads end before the window goes: the render thread draws into
     // its surface until then.
     let threads_failed = platform.state.as_mut().is_some_and(|state| state.threads.join());
