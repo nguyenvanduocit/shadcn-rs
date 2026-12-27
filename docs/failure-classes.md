@@ -84,7 +84,8 @@ Each class names the question to ask and where it bit us.
     separately in each queue (effects, callbacks, hooks, timers, mail, tasks), so a queue without the check
     still runs it? The test must drive every kind of engine-to-user call against that state.
     *K4d: a leaving (frozen) row's `clock::after` timer ran while its exit played; mail and port answers
-    had no check either.*
+    had no check either. D551: a leaving copy's text field was not a binding, so it kept its claim on the
+    `TextField`, wrote its scroll and showed what was typed in the field that came.*
 16. **Shared flag across owners.** A flag or queue meant for one owner (a root, a window, a control node) is
     kept once per runtime, so another owner's step clears or drains it early.
     *K4d: one runtime-wide "structure pending" flag and parked queue; resolving an unrelated root released

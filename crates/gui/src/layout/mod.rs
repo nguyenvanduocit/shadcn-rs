@@ -234,6 +234,33 @@ struct MarkWrite {
     value: crate::edit::RangeValue,
 }
 
+/// What the text field of a leaving copy showed as it left, and goes on
+/// showing while its exit plays, whatever is typed in the field since.
+#[derive(Clone)]
+struct FrozenInput {
+    shown: crate::edit::Shown,
+    preedit: Option<(usize, usize)>,
+    value: Option<crate::edit::RangeValue>,
+}
+
+impl FrozenInput {
+    /// What `content` shows, of a leaving copy that showed something.
+    fn of(
+        common: &crate::element::Common,
+        content: &Pending,
+        annotations: Option<&place::Annotations>,
+    ) -> Option<Self> {
+        match content {
+            Pending::Input(input) if common.held_by.is_some() => Some(Self {
+                shown: input.shown.clone(),
+                preedit: input.preedit,
+                value: annotations.and_then(|a| a.value.clone()),
+            }),
+            _ => None,
+        }
+    }
+}
+
 /// What a retained node needs before the frame is right again (ADR-0013's
 /// phases on the retained tree): its own, and as a summary of its subtree,
 /// so a pass walks only the paths that lead to work.
@@ -1092,8 +1119,13 @@ impl LayoutTree {
                     .as_deref()
                     .and_then(place::Annotations::mark_write)
                     .cloned();
+                let frozen_input = ex
+                    .element
+                    .common()
+                    .and_then(|c| FrozenInput::of(c, &ex.content, ex.annotations.as_deref()));
                 let selects = ex.text_part.is_some().then_some(ex.id);
                 if held.is_none()
+                    && frozen_input.is_none()
                     && tab_after.is_none()
                     && input.is_none()
                     && marks.is_none()
@@ -1107,6 +1139,7 @@ impl LayoutTree {
                 held.input = input;
                 held.marks = marks;
                 held.mark_write = mark_write.map(Box::new);
+                held.frozen_input = frozen_input;
                 held.selects = selects;
                 Some((ex.path.clone(), held))
             })

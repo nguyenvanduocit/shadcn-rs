@@ -887,7 +887,11 @@ impl LayoutTree {
             // Exactly, as a scroll container's ([`crate::compositor::motion`]).
             let end = crate::compositor::motion::units2(max);
             let mut pos = crate::compositor::motion::clamp2(want, end);
-            let reveal = asked != applied
+            // A leaving copy follows the offset within its own reach and
+            // writes none back: the field that shows the handle does.
+            let shows_handle = ex.behaviour.field.is_some();
+            let reveal = shows_handle
+                && asked != applied
                 && ex.annotations.as_deref().and_then(Annotations::mark_write).is_none()
                 && self.held.get(&ex.path).is_none_or(|h| h.mark_write.is_none());
             if reveal && !self.detached {
@@ -909,7 +913,7 @@ impl LayoutTree {
                 }
             }
             let offset = crate::compositor::motion::px2(pos);
-            if (pos != want || reveal) && !self.detached {
+            if shows_handle && (pos != want || reveal) && !self.detached {
                 self.fields.with_mut(|fields| {
                     #[cfg(test)]
                     if fields.len() == fields.capacity() {

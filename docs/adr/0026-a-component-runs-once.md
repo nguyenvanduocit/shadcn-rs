@@ -354,6 +354,8 @@ Today the virtual list chooses its window when it renders (`list/virtual_list.rs
   kept on the nodes. Only the exit animation runs; it is driven by motion and reads no app state. This keeps
   `primitives/src/presence.rs:8-9` ("nothing in it runs while it plays out"). So
   `show(|| sel.get().is_some(), || text(move || sel.get().unwrap().name))` cannot panic during the exit.
+  A text field in it keeps the text it last showed and gives its `TextField` up as it starts to leave, so the branch
+  that comes may show the same one (D551).
 - **Freezing is ordered parent first.** In one flush, a control node's structure step runs before the effects and
   bindings of its descendants. So a branch about to leave is frozen before any effect inside it runs, and a child
   effect never sees `sel == None` while its parent still shows it.

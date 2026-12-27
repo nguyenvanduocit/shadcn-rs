@@ -37,6 +37,21 @@ Scenario: Issue #1236
   Given "Xin chào." typed in an input on a Mac
   When the user dictates a sentence after it and corrects a word of that sentence by voice
   Then a space comes before the sentence and the corrected word replaces the old one
+
+Scenario: Issue #1240
+  Given two branches of a `dynamic_view` that attach one TextRef to their text, the first with an exit
+  When the second comes in and the first still leaves
+  Then the TextRef gives the lines of the second, and still does once the first is gone
+
+Scenario: Issue #1241
+  Given a text field hidden by its parent's bound display and another shown field with the same TextField
+  When the parent is shown again
+  Then the debug check names a TextField shown by two fields
+
+Scenario: Issue #1242
+  Given a focused 500 px text field with its caret past 50 px
+  When a 50 px field of the same TextField takes its place
+  Then the caret is in view without typing
 ```
 
 ## Notes
@@ -48,6 +63,9 @@ Scenario: Issue #1236
 
 ### Open issues
 
+- #1240 (open, minor) · 2026-12-27 · agent · from TEXTFIELD-EXIT · owner NATIVE-GAPS: a leaving copy keeps its TextRef (layout/place.rs:184, component/presence.rs leaving_copy clears node_ref but not text_ref), so a branch that comes in with the same TextRef may be refused as a duplicate and the reference may give the outgoing layout, or nothing once the copy is gone. Found by Codex by reading; not run.
+- #1241 (open, minor) · 2026-12-27 · agent · from TEXTFIELD-EXIT · owner NATIVE-GAPS: a hidden text field that gave its claim to a shown one (layout/field.rs claim_fields) may not ask for it again when it is shown while the other is still mounted, as an unchanged input can skip the patch: two mounted fields then share a TextField with no panic. Found by Codex by reading; not run.
+- #1242 (open, minor) · 2026-12-27 · agent · from TEXTFIELD-EXIT · owner NATIVE-GAPS: a narrower field that takes over a focused TextField opens at the old scroll offset, so a caret past its width is out of view until the next edit: the reveal was already taken by the field before it. Run on 2026-12-27: 500 px to 50 px stays at offset 0, with and without an exit.
 - #278 (open, long-term) · 2026-12-02 · orchestrator · from CHATCN-F · owner NATIVE-GAPS: Reduced motion in gui makes every transition instant; chatcn's rule (references/chatcn-docs/motion.md) keeps short opacity fades and drops only movement and scale. A 'fades only' reduced-motion policy would let chatcn follow it (crates/chatcn/src/motion.rs reduced()). | 2026-12-26 triage: re-homed POST-RELEASE->NATIVE-GAPS; read in the code at a96aefa3, still there
 - #298 (open, minor) · 2026-12-03 · orchestrator · from CHATCN-B04 · owner NATIVE-GAPS: gui image() always covers its box; there is no contain fit, so chatcn ImageFit::Contain (lightbox, tall images) sizes the box from the aspect instead of the image node fitting itself. | 2026-12-26 triage: re-homed POST-RELEASE->NATIVE-GAPS; read in the code at a96aefa3, still there
 - #301 (open, minor) · 2026-12-03 · orchestrator · from CHATCN-B04 · owner NATIVE-GAPS: gui text has no break-anywhere (overflow-wrap:anywhere) wrapping: a long unbroken token in chatcn inline code or markdown overflows its line instead of wrapping. | 2026-12-26 triage: re-homed POST-RELEASE->NATIVE-GAPS; kept open, needs a run or a closer read to confirm

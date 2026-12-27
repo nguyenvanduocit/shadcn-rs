@@ -1575,6 +1575,10 @@ impl LayoutTree {
                     Pending::Input(p) => Some(&p.shown),
                     _ => None,
                 };
+                // A leaving copy keeps what it showed: the field it left is
+                // another's now, which may show it otherwise (a password).
+                let frozen = super::FrozenInput::of(common, &ex.content, ex.annotations.as_deref())
+                    .or_else(|| self.held.get(&ex.path)?.frozen_input.clone());
                 let sample = |e: &crate::edit::TextEdit| {
                     let written = self.held.get(&ex.path).and_then(|h| h.mark_write.as_deref());
                     if let Some(mark) = written.or_else(|| ex.annotations.as_deref()?.mark_write()).cloned() {
@@ -1589,12 +1593,19 @@ impl LayoutTree {
                     }
                     (shown, preedit)
                 };
-                let (shown, preedit) = if alive {
-                    n.kind.field.edit.with(sample)
-                } else {
-                    Default::default()
+                let (shown, preedit) = match frozen {
+                    _ if !alive => Default::default(),
+                    Some(frozen) => {
+                        if let Some(annotations) = &mut ex.annotations {
+                            annotations.value = frozen.value;
+                        }
+                        (frozen.shown, frozen.preedit)
+                    }
+                    None => n.kind.field.edit.with(sample),
                 };
-                let handles = alive && n.kind.field.edit.with_untracked(crate::edit::TextEdit::has_handles);
+                let handles = alive
+                    && common.held_by.is_none()
+                    && n.kind.field.edit.with_untracked(crate::edit::TextEdit::has_handles);
                 if !multiline {
                     text.input_line = Some(crate::style::InputLine::of(&text, style.height, pass.state.scale));
                 }
@@ -1669,6 +1680,7 @@ impl LayoutTree {
                 // In particular, the initial resolve has not yet attached
                 // its field reader. A write by the mark getter can miss it.
                 if !self.detached
+                    && common.held_by.is_none()
                     && let (Pending::Input(input), Some(value)) = (&content, &annotations.value)
                     && input.field.is_alive()
                     && input.field.edit.with_untracked(crate::edit::TextEdit::revision) != value.revision()
@@ -1763,8 +1775,11 @@ impl LayoutTree {
             }
             node.leaf = leaf;
         }
+        // A leaving copy paints the text it had but shows no handle: the
+        // handle's focus, input method, caret and scroll are the mounted
+        // field's, from the pass the copy starts to leave.
         let field = match &content {
-            Pending::Input(i) if i.field.is_alive() => Some(i.field),
+            Pending::Input(i) if i.field.is_alive() && common.held_by.is_none() => Some(i.field),
             _ => None,
         };
         let inert = inherit.inert || own_inert;

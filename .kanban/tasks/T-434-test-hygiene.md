@@ -8,6 +8,16 @@
 - [ ] Generators, lints and test helpers catch what reviews found.
 
 ```gherkin
+Scenario: Issue #1238
+  Given a `show` whose branch is an `each` of two rows with exits
+  When the `show` closes
+  Then the three tests expect the rows gone at once, as ADR-0058 says
+
+Scenario: Issue #1239
+  Given a Mac busy with other builds
+  When a_device_made_again_never_holds_input_up runs ten times
+  Then it passes ten times, and still fails when a rebuild holds input up
+
 Scenario: Issue #1215
   Given a source with `type Make = dyn Fn();`, `struct Kept(Rc<Make>);` and a struct with a field `s: Signal<Option<Kept>>`
   When kept_closures reads it
@@ -27,6 +37,8 @@ Scenario: Issue #1208
 
 ### Open issues
 
+- #1238 (open, minor) · 2026-12-27 · agent · from TEXTFIELD-EXIT · owner TEST-HYGIENE: three tests of crates/gui/tests/k4d_presence.rs fail at :569 (a_hidden_deferred_sibling_does_not_end_the_in_flow_exit, a_placed_deferred_sibling_keeps_the_row_alive, a_spliced_row_keeps_exiting_with_only_one_root_placed), with and without D551. The tests assert the rule from before D486: spliced_roots puts the exits on the rows of an `each` inside a `show`, and since ADR-0058 the exits of a nested control node never hold the outer row. The engine follows the ADR; 1b5e45c8 did not touch this file. Found by reading, not by running an older build.
+- #1239 (open, minor) · 2026-12-27 · agent · from TEXTFIELD-EXIT · owner TEST-HYGIENE: crates/gui/src/compositor/tests.rs:1298 a_device_made_again_never_holds_input_up compares two p99 wall times and fails now and then on a busy Mac: 2 of 4 runs on 2026-12-27 at a load of about 10 to 25 (4.7 ms at rest, 7.8 ms rebuilding).
 - #1215 (open, minor) · 2026-12-26 · agent · from cove T-133 · owner TEST-HYGIENE: crates/gui/tests/kept_closures.rs does not count a struct as keeping a closure when it keeps it through an alias: only the alias is a hit, so the struct is no wrapper (hits_of, :680) and a signal or another store that holds the struct is not a hit. SelectionArea.actions (crates/gui/src/selection.rs:27) is one: Signal<Option<Actions>>, where Actions holds Rc<MakeActions>. Nothing is missed there, as the alias is listed and reviewed; other cases were not looked for. Read in the code at d1061594; the entry for SelectionArea.actions matched nothing.
 - #1208 (fixed, minor) · 2026-12-26 · engineer · from #187 · owner TEST-HYGIENE: six tests of crates/gui/tests/shown_frames.rs fail (the a_click_queued_under_* and a_press_queued_under_* ones that expect a caret). Each clicks an input and then queues a press at the same point with no time between them, so since 7ffc1f25 (D502) the second press is a double click and selects the word. The engine is right and the tests are stale: with `s.wait(Duration::from_millis(501))` after the first click, a_click_queued_under_a_puts_the_caret_where_a_showed_the_text passes. | 2026-12-26 agent: 501 ms before the second press; the caret is moved away first, and a last click must land on another letter, which the three masked tests did not have (they passed whatever frame the press was taken in) and now do, with wide letters; all six fail when a queued press is routed in the newest frame
 - #1009 (open, minor) · 2026-12-11 · triage · from GPU-QUICK · owner TEST-HYGIENE: compositor/thread.rs wayland_callbacks_a_present_answers_at_once_set_the_refresh asserts wall time and fails now and then on a loaded machine (docs/m10/list-heap-growth-handoff.md:95). | 2026-12-26 triage: rebuilt from docs/m10 and the commits, the old wording is lost; kept open, needs a run or a closer read to confirm

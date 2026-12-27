@@ -13,12 +13,12 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gui::app::Scenario;
-use gui::component::{dynamic_view, each, show};
+use gui::component::{dynamic_view, each, keyed, show};
 use gui::events::{Modifiers, NamedKey};
 use gui::prelude::*;
 use gui::{
-    Animation, AutoFocus, Display, Div, Element, FocusHandle, FocusScope, Layer, Positioning, Signal, deferred, div,
-    on_cleanup, text, text_bound,
+    Animation, AutoFocus, Display, Div, Element, FocusHandle, FocusScope, InputType, Layer, Positioning, Signal,
+    TextField, deferred, div, on_cleanup, text, text_bound, text_input,
 };
 
 const EXIT_MS: f32 = 200.0;
@@ -657,4 +657,159 @@ fn a_row_inside_a_never_placed_layer_ends_in_the_removal_frame() {
     assert_eq!(cleanups.get(), 1, "cleanup in the removal frame");
     wait(&mut s, ms(400));
     assert_eq!(cleanups.get(), 1, "cleanup runs once");
+}
+
+/// Where the property that makes the field's branch wait a pass is bound.
+#[derive(Clone, Copy, Debug)]
+enum BoundOn {
+    Field,
+    Around,
+    /// A `keyed` branch inside the field's own branch.
+    Nested,
+}
+
+/// Two branches that show one text field, the first 500 wide and the
+/// second 50, with an exit to play or none.
+fn one_field_in_two_branches(which: Signal<u32>, field: TextField, on: BoundOn, exit: bool) -> Scenario {
+    let lit = Signal::new(true);
+    let fade = move || if lit.get() { 1.0 } else { 0.5 };
+    scenario(move || {
+        div()
+            .child(dynamic_view(
+                move || which.get(),
+                move |k: &u32| {
+                    let width = if *k == 1 { 500.0 } else { 50.0 };
+                    let input = move || text_input(&field).width(width).height(20.0);
+                    let branch = if exit { leaving(div()) } else { div() };
+                    match on {
+                        BoundOn::Field => branch.child(input().opacity(fade)),
+                        BoundOn::Around => branch.child(div().opacity(fade).child(input())),
+                        BoundOn::Nested => branch.child(keyed(
+                            move || Some(lit.get()),
+                            |_| 0_u32,
+                            move |_| div().opacity(fade).child(input()),
+                        )),
+                    }
+                },
+            ))
+            .into_element()
+    })
+}
+
+/// The width of each text field on screen and how far it is scrolled.
+fn fields(s: &Scenario) -> Vec<(f32, f32)> {
+    let outside = gui::inspect::OUTSIDE;
+    s.last()
+        .walk()
+        .filter(|n| matches!(n.content, gui::layout::Content::Input { .. }))
+        .map(|n| (n.bounds(outside).width, n.scroll(outside).map_or(0.0, |s| s.offset.0)))
+        .collect()
+}
+
+/// A branch that leaves gives up its text field in the pass it starts to
+/// leave: the branch that comes shows the same one, has its focus and takes
+/// what is typed.
+#[test]
+fn a_leaving_branch_gives_its_text_field_to_the_one_that_comes() {
+    for on in [BoundOn::Field, BoundOn::Around, BoundOn::Nested] {
+        let which = Signal::new(1_u32);
+        let field = TextField::new("");
+        let mut s = one_field_in_two_branches(which, field, on, false);
+        act(&mut s, "focus", || field.focus.focus());
+        s.type_text("a");
+        act(&mut s, "swap", || which.set(2));
+        s.type_text("b");
+        s.settle().expect("typed");
+        assert_eq!(fields(&s).len(), 1, "{on:?}: the old field is gone");
+        assert_eq!(field.text(), "ab", "{on:?}: typing goes on in the new field");
+        act(&mut s, "focus again", || field.focus.focus());
+        s.type_text("c");
+        assert_eq!(field.text(), "abc", "{on:?}: and once focused again");
+    }
+}
+
+/// The same while the old branch plays its exit, and back: the branch that
+/// is revived claims its field again.
+#[test]
+fn a_revived_branch_claims_its_text_field_again() {
+    for on in [BoundOn::Field, BoundOn::Around, BoundOn::Nested] {
+        let which = Signal::new(1_u32);
+        let field = TextField::new("");
+        let mut s = one_field_in_two_branches(which, field, on, true);
+        act(&mut s, "focus", || field.focus.focus());
+        for (to, typed, text) in [(2, "b", "b"), (1, "c", "bc"), (2, "d", "bcd")] {
+            act(&mut s, "swap", || which.set(to));
+            wait(&mut s, ms(50));
+            assert_eq!(fields(&s).len(), 2, "{on:?} to {to}: the other still leaves");
+            s.type_text(typed);
+            s.settle().expect("typed");
+            assert_eq!(field.text(), text, "{on:?} to {to}");
+        }
+        wait(&mut s, ms(400));
+        s.type_text("e");
+        assert_eq!(field.text(), "bcde", "{on:?}: the exit's end takes nothing away");
+    }
+}
+
+/// The plain field of a password leaves as the hidden one comes: what is
+/// typed since shows in dots alone, and a revived plain field shows it.
+#[test]
+fn a_leaving_text_field_keeps_the_text_it_had() {
+    let hidden = Signal::new(false);
+    let field = TextField::new("");
+    let mut s = scenario(move || {
+        div()
+            .child(dynamic_view(
+                move || hidden.get(),
+                move |hidden: &bool| {
+                    let kind = if *hidden { InputType::Password } else { InputType::Text };
+                    leaving(div()).child(text_input(&field).input_type(kind).width(200.0).height(20.0))
+                },
+            ))
+            .into_element()
+    });
+    let shown = |s: &Scenario| {
+        let mut all: Vec<String> = s
+            .last()
+            .walk()
+            .filter_map(|n| match &n.content {
+                gui::layout::Content::Input { edit, .. } => Some(edit.text.to_string()),
+                _ => None,
+            })
+            .collect();
+        all.sort();
+        all
+    };
+    act(&mut s, "focus", || field.focus.focus());
+    s.type_text("a");
+    s.settle().expect("typed");
+    act(&mut s, "hide", || hidden.set(true));
+    s.type_text("b");
+    s.settle().expect("typed");
+    assert_eq!(shown(&s), ["a", "••"], "the copy keeps the text it had");
+    act(&mut s, "show again", || hidden.set(false));
+    assert_eq!(shown(&s), ["ab", "••"], "the revived field shows the text now");
+}
+
+/// A leaving copy wider than its text has nowhere to scroll: it does not
+/// take the field the other branch shows back to its start.
+#[test]
+fn a_leaving_branch_does_not_scroll_the_text_field_it_gave_up() {
+    let which = Signal::new(1_u32);
+    let field = TextField::new("");
+    let mut s = one_field_in_two_branches(which, field, BoundOn::Field, true);
+    act(&mut s, "focus", || field.focus.focus());
+    act(&mut s, "swap", || which.set(2));
+    s.type_text("a text wider than fifty");
+    s.settle().expect("typed");
+    let scrolled = |s: &Scenario| fields(s).into_iter().find(|f| f.0 < 100.0).map(|f| f.1);
+    let while_leaving = scrolled(&s);
+    assert_eq!(fields(&s).len(), 2, "the old field still leaves");
+    assert!(
+        while_leaving.is_some_and(|x| x > 20.0),
+        "the caret is in view: {while_leaving:?}"
+    );
+    wait(&mut s, ms(400));
+    assert_eq!(fields(&s).len(), 1);
+    assert_eq!(scrolled(&s), while_leaving);
 }

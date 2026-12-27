@@ -578,6 +578,8 @@ pub(super) struct HeldNode {
     pub(super) selects: Option<crate::geometry::NodeId>,
     /// What a field was showing when its mark getter wrote its next value.
     pub(super) mark_write: Option<Box<super::MarkWrite>>,
+    /// What the text field of a leaving copy keeps showing.
+    pub(super) frozen_input: Option<super::FrozenInput>,
     /// Its held bound attributes ([`super::attrs::AttrBinding`]).
     pub(super) attrs: Vec<super::attrs::HeldAttr>,
 }
@@ -612,6 +614,7 @@ impl HeldNode {
             draw: draw.and_then(Tracked::held),
             marks: None,
             mark_write: None,
+            frozen_input: None,
             attrs: attrs.map(super::attrs::AttrBinding::held).unwrap_or_default(),
         };
         (!held.style.is_empty()
