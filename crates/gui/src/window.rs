@@ -2333,8 +2333,14 @@ pub(crate) fn run_field_until_closed_with(
     }
     let result = event_loop.run_app(&mut platform);
     // Off the screen at once: the threads are waited for below, and one that
-    // takes seconds to end would leave a dead window up all that time.
-    if let Some(state) = &platform.state {
+    // takes seconds to end would leave a dead window up all that time. On
+    // Windows winit first maximizes a maximized window again, which shows and
+    // activates it, so that one stays; an app that wants it gone hides it
+    // natively, and a window hidden so is left alone.
+    if let Some(state) = &platform.state
+        && state.window.is_visible() != Some(false)
+        && !(cfg!(windows) && state.window.is_maximized())
+    {
         state.window.set_visible(false);
     }
     // The threads end before the window goes: the render thread draws into
