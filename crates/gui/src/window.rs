@@ -1520,7 +1520,8 @@ impl Threads {
 
     /// The window has closed: the UI thread ends its loop and drops the
     /// handler (the app and what it owns), then the render thread ends.
-    /// Waits for both; `true` when one of them panicked. A field session
+    /// Waits for both, for the render thread [`RENDER_END`] at most; `true`
+    /// when one of them panicked. A field session
     /// keeps its own bounded drain ([`Threads::finish_field`]).
     fn join(&mut self) -> bool {
         if self.field.is_some() {
@@ -1532,7 +1533,15 @@ impl Threads {
         self.to_ui.send(ToUi::Quit).ok();
         let mut failed = self.ui.take().is_some_and(|ui| ui.join().is_err());
         self.to_render.send(ToRender::Quit).ok();
-        failed |= self.render.take().is_some_and(|render| render.join().is_err());
+        if let Some(render) = self.render.take() {
+            let now = Instant::now();
+            crate::field::wait_until(&render, now.checked_add(RENDER_END).unwrap_or(now));
+            if render.is_finished() {
+                failed |= render.join().is_err();
+            } else {
+                eprintln!("the render thread still ends after {RENDER_END:?}; the close goes on without it");
+            }
+        }
         failed
     }
     /// Send `input`, which came at `at` with `shown` on screen and was made
@@ -2133,6 +2142,12 @@ pub enum CloseAction {
 /// How long a quit waits for the app to drop: a UI thread that hangs cannot
 /// block it.
 const QUIT: Duration = Duration::from_secs(1);
+
+/// How long a closed window waits for its render thread. All that is left to
+/// it is to drop the GPU device, and a driver can hang there: NVIDIA's
+/// ShadowPlay hook held `vkDestroyDevice` for more than 10 s. The process's
+/// end frees what the thread did not.
+const RENDER_END: Duration = Duration::from_secs(1);
 
 struct Platform {
     title: String,
