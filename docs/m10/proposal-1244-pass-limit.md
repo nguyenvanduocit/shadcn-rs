@@ -1,0 +1,204 @@
+# The message scroller at the four-round limit (#1244)
+
+28 December 2026. A proposal; no source was changed. Runs are on macOS, debug, at a7a3157f and 3d57b3bb.
+
+## In short
+
+* The two sites the field names, `message_scroller.rs:518` and `:520`, are mostly bystanders. A bare list with no scroller
+  reaches the limit too. The rounds go to the list, which looks for the rows to build.
+* **The report is the wrong way round.** In every frame it reported, the rows were drawn right. In every frame that drew
+  the rows wrong, it said nothing.
+* The wrong picture is a real bug: for one frame a gap or a jump, mostly when long replies fold or the thread is swapped.
+* Advised: make the report tell the truth (A), and let a list that comes up short build twice as many rows each round (B).
+
+## What the rounds do
+
+A frame lays out, runs the hooks after layout, and lays out again while they changed something, at most four rounds
+(`lay_out_once`, crates/gui/src/app.rs). The writes in order, for a user turn that comes in when each row's height is known only
+after its content was measured (traced):
+
+1. The new message is anchored: `Engine::data` calls `place_turn`, which calls `set_stick`. The new row is built at a first height.
+2. Round 1: the content's measure writes the row's height. The list measures its rows, wants another window or offset, and
+   asks for a round. It returns before it publishes (`laid_out`, crates/gui/src/list/virtual_list.rs), so the scroller
+   hears nothing.
+3. Round 2: the row has its height. The list moves again and asks again. Still nothing published.
+4. Round 3: the list has settled and publishes view, rows, stick, anchor and window. The watch at `:520` sees `top` grow while
+   it sticks, and sets `autoscrolling`. The effect at `:518` hears it and calls `hide_scrollbar`, which writes `no_scrollbar`. The
+   thumb's `display` is a layout property, so that is one more round.
+5. Round 4: nothing is left to do. But this is the limit, so both effects are named.
+
+The sites are named because writers are collected over all rounds. An effect that wrote once, for good reason, is named with
+the rest.
+
+It happens long after opening because any new message, growth or fold that costs the list three rounds gets there. `autoscrolling`
+falls back after 180 ms, so the next move of the end writes it again.
+
+## Is the picture wrong?
+
+Seeded walks: 125 threads, 1,125 edits (open, grow, append, prepend, fold, swap), each drawn frame compared with the next ones. Rounds
+were counted with the `focus_settled` phase mark.
+
+| Following the end | Scroller | Bare list |
+|---|---:|---:|
+| Frames that used four rounds | 157 | 125 |
+| Reported | 123 | 96 |
+| ... rows drawn wrong | **0** | **0** |
+| ... nothing held back for the next frame | 96 | 74 |
+| Not reported | 34 | 29 |
+| ... rows drawn wrong | **10** | **10** |
+| Rows drawn wrong in frames of fewer rounds | 0 | 0 |
+
+With the reader scrolled up before each edit, 145 scroller frames used four rounds. 3 drew rows wrong, none of them reported: two
+folds and one prepend, where what was being read jumped for a frame. The bare list had 4.
+
+* **Reported frames** have the right rows. In 27 of the 123 the list's new values reach their readers one frame later, and in 4 of
+  those the scrollbar's thumb is a frame late. The button that jumps to the end and the unread position hear it in that next
+  frame too (by reading, ADR-0054 "At the pass cap").
+* **Unreported frames** can be wrong, because the list ran out of rounds before it published. No effect ran, so there is no
+  writer, and the report needs one (`!writers.is_empty()`). Six replies of 1,000 px fold to 24 px in a view 560 px high: the rows
+  end at 304 px, with 256 px blank below, and the next frame is right. With twelve folds the next frame was still wrong.
+
+The cause of the wrong picture: the list picks its rows by the heights it last measured. Replies read before are down as 1,000 px, so
+it builds one or two more, finds them 24 px high, and asks again. Four rounds are not enough. The same fold with replies never read
+came out right.
+
+## To reproduce
+
+As `crates/shadcn/tests/pass_limit.rs`. Both fail today: `(304.0, 560.0)` against `(560.0, 560.0)`, and `4 rounds`. The second also
+prints the two sites the field names.
+
+```rust
+use std::time::Duration;
+
+use gui::prelude::*;
+use gui::{Scenario, ScenarioError, Signal, div};
+use shadcn::{MessageScrollerProps, message_scroller, message_scroller_provider};
+
+type Rows = Signal<Vec<(String, f32)>>;
+
+/// A thread 560 px high that follows its end; the message `new` is an anchored turn. `two_steps`: a row's height is
+/// known once its content was measured.
+fn thread(rows: Rows, two_steps: bool) -> Result<Scenario, ScenarioError> {
+    let mut scene = Scenario::measuring(
+        move || {
+            let props = MessageScrollerProps::default().auto_scroll(true);
+            let body = message_scroller_provider(props, move |state| {
+                message_scroller().child(state.viewport(
+                    rows,
+                    |(id, _): &(String, f32)| (id.as_str(), id == "new"),
+                    move |_, row| {
+                        let height = move || row.with(|(_, h)| *h);
+                        if !two_steps {
+                            return div().height(height);
+                        }
+                        let measured = Signal::new(0.0_f32);
+                        div()
+                            .height(move || measured.get().max(20.0))
+                            .child(div().height(height).on_measured(move |p| measured.set(p.bounds.height)))
+                    },
+                ))
+            });
+            div().width(900.0).height(560.0).child(body).into_element()
+        },
+        900,
+        560,
+        1.0,
+    )?;
+    for _ in 0..3 {
+        scene.settle()?;
+    }
+    // Past the time the scrollbar stays hidden after a scroll of the engine's.
+    scene.wait(Duration::from_millis(400));
+    scene.settle()?;
+    Ok(scene)
+}
+
+fn rows(n: usize, height: f32) -> Rows {
+    Signal::new((0..n).map(|i| (format!("m{i}"), height)).collect())
+}
+
+/// The bottom of the last row drawn, from the viewport's top.
+fn last_bottom(scene: &Scenario) -> f32 {
+    let frame = scene.last();
+    frame
+        .walk()
+        .filter(|n| n.name == Some("message-scroller-item"))
+        .map(|n| gui::testing::window_bounds(frame, n))
+        .fold(f32::MIN, |bottom, b| bottom.max(b.y + b.height))
+}
+
+/// Long replies that were read before fold at the end of the thread: the first frame drawn shows the end, with no
+/// gap below it.
+#[test]
+fn replies_that_fold_leave_no_gap_for_a_frame() -> Result<(), ScenarioError> {
+    let rows = rows(60, 1000.0);
+    let mut scene = thread(rows, false)?;
+    scene.hover(200.0, 200.0);
+    // Read them, so the list knows their heights, and come back to the end.
+    for dy in [-400.0, 400.0] {
+        for _ in 0..40 {
+            scene.wheel(dy);
+            scene.settle()?;
+        }
+    }
+    scene.act("fold", || rows.update(|r| r.iter_mut().rev().take(6).for_each(|r| r.1 = 24.0)));
+    scene.frame("folded")?;
+    let first = last_bottom(&scene);
+    scene.frame("next")?;
+    assert_eq!((first, last_bottom(&scene)), (560.0, 560.0), "the first frame, the next one");
+    Ok(())
+}
+
+/// A message comes in: its frame settles below the limit of four rounds.
+#[test]
+fn a_message_that_comes_in_settles_below_the_limit() -> Result<(), ScenarioError> {
+    let rows = rows(40, 300.0);
+    let mut scene = thread(rows, true)?;
+    scene.act("append", || rows.update(|r| r.push(("new".to_owned(), 44.0))));
+    gui::testing::phase::arm().expect("the instruction counter");
+    scene.frame("appended")?;
+    let rounds = gui::testing::phase::take().marks_of("focus_settled");
+    assert!(rounds < 4, "{rounds} rounds");
+    Ok(())
+}
+```
+
+## Peers
+
+`references/` is not on this machine; these were read on GitHub on 28 December, at the commits named.
+
+* **Compose** (androidx 343371e8, `LazyListMeasure.kt:249-256, 290-, 354-367`) and **GPUI** (dae5f999, `list.rs:1080-1235`) never
+  guess here. One measure builds and measures row after row until the view is full, then walks back from the end if it is not.
+* **Flutter** (df2f99c3, `viewport.dart:1744-1770`) corrects the offset in a loop inside layout, at most 10 rounds for each child.
+  In debug it throws when there is **still no agreement**, not when the last round was needed. It tells listeners of new metrics
+  after the frame (`scroll_position.dart:710-717`).
+* **Chrome** (2b91c73c, `local_frame_view.cc:2648-2675`) reports a ResizeObserver loop only when notifications were
+  **left undelivered**, and schedules the next frame.
+* **use-stick-to-bottom** (`useStickToBottom.ts`) follows from a ResizeObserver, and reads the browser's finished layout.
+
+So two of them report what is left over, where we report who took part. And the two closest lists fill the view in one measure.
+
+## Remedies
+
+| | What | Cost | What it gives |
+|---|---|---|---|
+| **A** | At round four, report only when work is left: the list still wants another window or offset, a request is open, or a held value differs. With or without a writer. Name the list, and the effects of the last round only. | Small. `app.rs`, `laid_out`, `ScrollHandle::after_layout`. Engine lane. | In the walk about 96 of 123 reports would go, and the 10 wrong frames that say nothing today would be reported. Fixes no picture. |
+| **B** | A list whose built rows do not fill the view builds twice as many more each round (1, 2, 4, 8), within the row budget it has. | Small to medium. `choose_at` and what it remembers between rounds. Engine lane: the list generator and the cold check. | The gap when replies fold or the thread changes. The price: some rows built for nothing, in such a frame only. |
+| **C** | Fill the view inside one measure, as Compose and GPUI do. | Large. Rows would be built during layout, against run-once and the one-pass layout (ADR-0026, ADR-0027). A new ADR. | No rounds for finding rows at all. |
+
+Raising the limit of four is not a remedy: it hides the report, and a longer fold gets there again.
+
+Taking the scrollbar's thumb out of layout would save the round that `:518` costs in every frame that follows the end. It is a
+performance change, so it belongs to PERF-1.
+
+**Advised: A and B, each its own commit, B first if only one.** B removes a bug people can see. A makes the field count that bug
+instead of harmless frames, and shows whether B was enough. C only if, after both, the field still shows frames left short.
+
+## Confidence
+
+* HIGH, by running: the two sites, the rounds, which frames were wrong, both tests.
+* MEDIUM: the cause of the short window. It is read in the code and fits the test with and without known heights; no fix was tried.
+* LOW: how well B works. It has not been built.
+* Not known: how often Cove's users see the gap. The field cannot count it before A. That Cove's rows lay out in two steps is an
+  assumption; plain rows reached the limit seldom while growing or appending, and mostly on folds and swaps.
+* The walks compared each frame with the ones after it. They do not show that where the thread came to rest was right.
