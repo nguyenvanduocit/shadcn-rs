@@ -92,6 +92,7 @@
 #[non_exhaustive] pub struct gui::figure::Stroke
 #[non_exhaustive] pub struct gui::focus::FocusScope
 #[non_exhaustive] pub struct gui::gpu::GpuOptions
+#[non_exhaustive] pub struct gui::gpu::SurfaceMisses
 #[non_exhaustive] pub struct gui::grid::GridMouse
 #[non_exhaustive] pub struct gui::grid::GridScroll
 #[non_exhaustive] pub struct gui::heap::Heap
@@ -187,6 +188,7 @@
 #[non_exhaustive] pub struct gui::window::Chrome
 #[non_exhaustive] pub struct gui::window::DisplayInfo
 #[non_exhaustive] pub struct gui::window::Wake
+#[non_exhaustive] pub struct gui::window::WindowFrame
 #[non_exhaustive] pub struct gui::window::WindowHooks
 #[non_exhaustive] pub struct gui::window::decoration::Chrome
 impl !core::marker::Freeze for gui::app::Pipeline
@@ -729,6 +731,7 @@ impl core::clone::Clone for gui::geometry::PathSeg
 impl core::clone::Clone for gui::gesture::Gesture
 impl core::clone::Clone for gui::gesture::Phase
 impl core::clone::Clone for gui::gpu::GpuOptions
+impl core::clone::Clone for gui::gpu::SurfaceMisses
 impl core::clone::Clone for gui::grid::CellText
 impl core::clone::Clone for gui::grid::Cursor
 impl core::clone::Clone for gui::grid::CursorShape
@@ -1086,6 +1089,7 @@ impl core::clone::Clone for gui::window::Input
 impl core::clone::Clone for gui::window::PointerResampler
 impl core::clone::Clone for gui::window::TitleBar
 impl core::clone::Clone for gui::window::Wake
+impl core::clone::Clone for gui::window::WindowFrame
 impl core::clone::Clone for gui::window::decoration::Caption
 impl core::clone::Clone for gui::window::decoration::Chrome
 impl core::clone::Clone for gui::window::decoration::Chrome
@@ -1213,6 +1217,7 @@ impl core::clone::TrivialClone for gui::geometry::PathSeg
 impl core::clone::TrivialClone for gui::gesture::Gesture
 impl core::clone::TrivialClone for gui::gesture::Phase
 impl core::clone::TrivialClone for gui::gpu::GpuOptions
+impl core::clone::TrivialClone for gui::gpu::SurfaceMisses
 impl core::clone::TrivialClone for gui::grid::Cursor
 impl core::clone::TrivialClone for gui::grid::CursorShape
 impl core::clone::TrivialClone for gui::grid::GridMouse
@@ -1481,6 +1486,7 @@ impl core::clone::TrivialClone for gui::window::CloseAction
 impl core::clone::TrivialClone for gui::window::DisplayInfo
 impl core::clone::TrivialClone for gui::window::TitleBar
 impl core::clone::TrivialClone for gui::window::Wake
+impl core::clone::TrivialClone for gui::window::WindowFrame
 impl core::clone::TrivialClone for gui::window::decoration::Edge
 impl core::clone::TrivialClone for gui::window::decoration::Edge
 impl core::clone::TrivialClone for gui::window::decoration::WindowAction
@@ -1606,6 +1612,7 @@ impl core::cmp::Eq for gui::geometry::NodeId
 impl core::cmp::Eq for gui::geometry::NodePath
 impl core::cmp::Eq for gui::geometry::PathSeg
 impl core::cmp::Eq for gui::gesture::Phase
+impl core::cmp::Eq for gui::gpu::SurfaceMisses
 impl core::cmp::Eq for gui::grid::CellText
 impl core::cmp::Eq for gui::grid::CursorShape
 impl core::cmp::Eq for gui::grid::GridMouse
@@ -1779,6 +1786,7 @@ impl core::cmp::Eq for gui::window::CloseAction
 impl core::cmp::Eq for gui::window::DisplayInfo
 impl core::cmp::Eq for gui::window::TitleBar
 impl core::cmp::Eq for gui::window::Wake
+impl core::cmp::Eq for gui::window::WindowFrame
 impl core::cmp::Eq for gui::window::decoration::Chrome
 impl core::cmp::Eq for gui::window::decoration::Chrome
 impl core::cmp::Eq for gui::window::decoration::Edge
@@ -1983,6 +1991,7 @@ impl core::cmp::PartialEq for gui::geometry::NodePath
 impl core::cmp::PartialEq for gui::geometry::PathSeg
 impl core::cmp::PartialEq for gui::gesture::Gesture
 impl core::cmp::PartialEq for gui::gesture::Phase
+impl core::cmp::PartialEq for gui::gpu::SurfaceMisses
 impl core::cmp::PartialEq for gui::grid::CellText
 impl core::cmp::PartialEq for gui::grid::Cursor
 impl core::cmp::PartialEq for gui::grid::CursorShape
@@ -2315,6 +2324,7 @@ impl core::cmp::PartialEq for gui::window::DisplayInfo
 impl core::cmp::PartialEq for gui::window::Input
 impl core::cmp::PartialEq for gui::window::TitleBar
 impl core::cmp::PartialEq for gui::window::Wake
+impl core::cmp::PartialEq for gui::window::WindowFrame
 impl core::cmp::PartialEq for gui::window::decoration::Caption
 impl core::cmp::PartialEq for gui::window::decoration::Chrome
 impl core::cmp::PartialEq for gui::window::decoration::Chrome
@@ -2436,6 +2446,7 @@ impl core::default::Default for gui::geometry::Bounds
 impl core::default::Default for gui::geometry::NodeId
 impl core::default::Default for gui::geometry::NodePath
 impl core::default::Default for gui::gpu::GpuOptions
+impl core::default::Default for gui::gpu::SurfaceMisses
 impl core::default::Default for gui::grid::CellText
 impl core::default::Default for gui::grid::Cursor
 impl core::default::Default for gui::grid::CursorShape
@@ -2832,6 +2843,7 @@ impl core::fmt::Debug for gui::gesture::Gesture
 impl core::fmt::Debug for gui::gesture::Phase
 impl core::fmt::Debug for gui::gpu::GpuError
 impl core::fmt::Debug for gui::gpu::GpuOptions
+impl core::fmt::Debug for gui::gpu::SurfaceMisses
 impl core::fmt::Debug for gui::grid::CellText
 impl core::fmt::Debug for gui::grid::Cursor
 impl core::fmt::Debug for gui::grid::CursorShape
@@ -3191,6 +3203,7 @@ impl core::fmt::Debug for gui::window::Input
 impl core::fmt::Debug for gui::window::PointerResampler
 impl core::fmt::Debug for gui::window::TitleBar
 impl core::fmt::Debug for gui::window::Wake
+impl core::fmt::Debug for gui::window::WindowFrame
 impl core::fmt::Debug for gui::window::decoration::Caption
 impl core::fmt::Debug for gui::window::decoration::Chrome
 impl core::fmt::Debug for gui::window::decoration::Chrome
@@ -3451,6 +3464,7 @@ impl core::marker::Copy for gui::geometry::PathSeg
 impl core::marker::Copy for gui::gesture::Gesture
 impl core::marker::Copy for gui::gesture::Phase
 impl core::marker::Copy for gui::gpu::GpuOptions
+impl core::marker::Copy for gui::gpu::SurfaceMisses
 impl core::marker::Copy for gui::grid::Cursor
 impl core::marker::Copy for gui::grid::CursorShape
 impl core::marker::Copy for gui::grid::GridMouse
@@ -3719,6 +3733,7 @@ impl core::marker::Copy for gui::window::CloseAction
 impl core::marker::Copy for gui::window::DisplayInfo
 impl core::marker::Copy for gui::window::TitleBar
 impl core::marker::Copy for gui::window::Wake
+impl core::marker::Copy for gui::window::WindowFrame
 impl core::marker::Copy for gui::window::decoration::Edge
 impl core::marker::Copy for gui::window::decoration::Edge
 impl core::marker::Copy for gui::window::decoration::WindowAction
@@ -3962,6 +3977,7 @@ impl core::marker::Freeze for gui::gesture::Gesture
 impl core::marker::Freeze for gui::gesture::Phase
 impl core::marker::Freeze for gui::gpu::GpuError
 impl core::marker::Freeze for gui::gpu::GpuOptions
+impl core::marker::Freeze for gui::gpu::SurfaceMisses
 impl core::marker::Freeze for gui::grid::CellText
 impl core::marker::Freeze for gui::grid::Cursor
 impl core::marker::Freeze for gui::grid::CursorShape
@@ -4335,6 +4351,7 @@ impl core::marker::Freeze for gui::window::Offscreen
 impl core::marker::Freeze for gui::window::PointerResampler
 impl core::marker::Freeze for gui::window::TitleBar
 impl core::marker::Freeze for gui::window::Wake
+impl core::marker::Freeze for gui::window::WindowFrame
 impl core::marker::Freeze for gui::window::WindowHooks
 impl core::marker::Freeze for gui::window::decoration::Caption
 impl core::marker::Freeze for gui::window::decoration::Chrome
@@ -4542,6 +4559,7 @@ impl core::marker::Send for gui::gesture::Phase
 impl core::marker::Send for gui::gpu::GpuError
 impl core::marker::Send for gui::gpu::GpuOptions
 impl core::marker::Send for gui::gpu::GpuRenderer
+impl core::marker::Send for gui::gpu::SurfaceMisses
 impl core::marker::Send for gui::grid::CellText
 impl core::marker::Send for gui::grid::Cursor
 impl core::marker::Send for gui::grid::CursorShape
@@ -4883,6 +4901,7 @@ impl core::marker::Send for gui::window::Offscreen
 impl core::marker::Send for gui::window::PointerResampler
 impl core::marker::Send for gui::window::TitleBar
 impl core::marker::Send for gui::window::Wake
+impl core::marker::Send for gui::window::WindowFrame
 impl core::marker::Send for gui::window::decoration::Caption
 impl core::marker::Send for gui::window::decoration::Chrome
 impl core::marker::Send for gui::window::decoration::Chrome
@@ -5060,6 +5079,7 @@ impl core::marker::StructuralPartialEq for gui::geometry::NodeId
 impl core::marker::StructuralPartialEq for gui::geometry::PathSeg
 impl core::marker::StructuralPartialEq for gui::gesture::Gesture
 impl core::marker::StructuralPartialEq for gui::gesture::Phase
+impl core::marker::StructuralPartialEq for gui::gpu::SurfaceMisses
 impl core::marker::StructuralPartialEq for gui::grid::CellText
 impl core::marker::StructuralPartialEq for gui::grid::Cursor
 impl core::marker::StructuralPartialEq for gui::grid::CursorShape
@@ -5383,6 +5403,7 @@ impl core::marker::StructuralPartialEq for gui::window::DisplayInfo
 impl core::marker::StructuralPartialEq for gui::window::Input
 impl core::marker::StructuralPartialEq for gui::window::TitleBar
 impl core::marker::StructuralPartialEq for gui::window::Wake
+impl core::marker::StructuralPartialEq for gui::window::WindowFrame
 impl core::marker::StructuralPartialEq for gui::window::decoration::Caption
 impl core::marker::StructuralPartialEq for gui::window::decoration::Chrome
 impl core::marker::StructuralPartialEq for gui::window::decoration::Chrome
@@ -5587,6 +5608,7 @@ impl core::marker::Sync for gui::gesture::Gesture
 impl core::marker::Sync for gui::gesture::Phase
 impl core::marker::Sync for gui::gpu::GpuError
 impl core::marker::Sync for gui::gpu::GpuOptions
+impl core::marker::Sync for gui::gpu::SurfaceMisses
 impl core::marker::Sync for gui::grid::CellText
 impl core::marker::Sync for gui::grid::Cursor
 impl core::marker::Sync for gui::grid::CursorShape
@@ -5927,6 +5949,7 @@ impl core::marker::Sync for gui::window::Offscreen
 impl core::marker::Sync for gui::window::PointerResampler
 impl core::marker::Sync for gui::window::TitleBar
 impl core::marker::Sync for gui::window::Wake
+impl core::marker::Sync for gui::window::WindowFrame
 impl core::marker::Sync for gui::window::decoration::Caption
 impl core::marker::Sync for gui::window::decoration::Chrome
 impl core::marker::Sync for gui::window::decoration::Chrome
@@ -6181,6 +6204,7 @@ impl core::marker::Unpin for gui::gesture::Phase
 impl core::marker::Unpin for gui::gpu::GpuError
 impl core::marker::Unpin for gui::gpu::GpuOptions
 impl core::marker::Unpin for gui::gpu::GpuRenderer
+impl core::marker::Unpin for gui::gpu::SurfaceMisses
 impl core::marker::Unpin for gui::grid::CellText
 impl core::marker::Unpin for gui::grid::Cursor
 impl core::marker::Unpin for gui::grid::CursorShape
@@ -6562,6 +6586,7 @@ impl core::marker::Unpin for gui::window::Offscreen
 impl core::marker::Unpin for gui::window::PointerResampler
 impl core::marker::Unpin for gui::window::TitleBar
 impl core::marker::Unpin for gui::window::Wake
+impl core::marker::Unpin for gui::window::WindowFrame
 impl core::marker::Unpin for gui::window::WindowHooks
 impl core::marker::Unpin for gui::window::decoration::Caption
 impl core::marker::Unpin for gui::window::decoration::Chrome
@@ -6817,6 +6842,7 @@ impl core::marker::UnsafeUnpin for gui::gesture::Phase
 impl core::marker::UnsafeUnpin for gui::gpu::GpuError
 impl core::marker::UnsafeUnpin for gui::gpu::GpuOptions
 impl core::marker::UnsafeUnpin for gui::gpu::GpuRenderer
+impl core::marker::UnsafeUnpin for gui::gpu::SurfaceMisses
 impl core::marker::UnsafeUnpin for gui::grid::CellText
 impl core::marker::UnsafeUnpin for gui::grid::Cursor
 impl core::marker::UnsafeUnpin for gui::grid::CursorShape
@@ -7198,6 +7224,7 @@ impl core::marker::UnsafeUnpin for gui::window::Offscreen
 impl core::marker::UnsafeUnpin for gui::window::PointerResampler
 impl core::marker::UnsafeUnpin for gui::window::TitleBar
 impl core::marker::UnsafeUnpin for gui::window::Wake
+impl core::marker::UnsafeUnpin for gui::window::WindowFrame
 impl core::marker::UnsafeUnpin for gui::window::WindowHooks
 impl core::marker::UnsafeUnpin for gui::window::decoration::Caption
 impl core::marker::UnsafeUnpin for gui::window::decoration::Chrome
@@ -7422,6 +7449,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for gui::gesture::Gesture
 impl core::panic::unwind_safe::RefUnwindSafe for gui::gesture::Phase
 impl core::panic::unwind_safe::RefUnwindSafe for gui::gpu::GpuError
 impl core::panic::unwind_safe::RefUnwindSafe for gui::gpu::GpuOptions
+impl core::panic::unwind_safe::RefUnwindSafe for gui::gpu::SurfaceMisses
 impl core::panic::unwind_safe::RefUnwindSafe for gui::grid::CellText
 impl core::panic::unwind_safe::RefUnwindSafe for gui::grid::Cursor
 impl core::panic::unwind_safe::RefUnwindSafe for gui::grid::CursorShape
@@ -7775,6 +7803,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for gui::window::Input
 impl core::panic::unwind_safe::RefUnwindSafe for gui::window::PointerResampler
 impl core::panic::unwind_safe::RefUnwindSafe for gui::window::TitleBar
 impl core::panic::unwind_safe::RefUnwindSafe for gui::window::Wake
+impl core::panic::unwind_safe::RefUnwindSafe for gui::window::WindowFrame
 impl core::panic::unwind_safe::RefUnwindSafe for gui::window::decoration::Caption
 impl core::panic::unwind_safe::RefUnwindSafe for gui::window::decoration::Chrome
 impl core::panic::unwind_safe::RefUnwindSafe for gui::window::decoration::Chrome
@@ -7993,6 +8022,7 @@ impl core::panic::unwind_safe::UnwindSafe for gui::gesture::Gesture
 impl core::panic::unwind_safe::UnwindSafe for gui::gesture::Phase
 impl core::panic::unwind_safe::UnwindSafe for gui::gpu::GpuError
 impl core::panic::unwind_safe::UnwindSafe for gui::gpu::GpuOptions
+impl core::panic::unwind_safe::UnwindSafe for gui::gpu::SurfaceMisses
 impl core::panic::unwind_safe::UnwindSafe for gui::grid::CellText
 impl core::panic::unwind_safe::UnwindSafe for gui::grid::Cursor
 impl core::panic::unwind_safe::UnwindSafe for gui::grid::CursorShape
@@ -8347,6 +8377,7 @@ impl core::panic::unwind_safe::UnwindSafe for gui::window::Input
 impl core::panic::unwind_safe::UnwindSafe for gui::window::PointerResampler
 impl core::panic::unwind_safe::UnwindSafe for gui::window::TitleBar
 impl core::panic::unwind_safe::UnwindSafe for gui::window::Wake
+impl core::panic::unwind_safe::UnwindSafe for gui::window::WindowFrame
 impl core::panic::unwind_safe::UnwindSafe for gui::window::decoration::Caption
 impl core::panic::unwind_safe::UnwindSafe for gui::window::decoration::Chrome
 impl core::panic::unwind_safe::UnwindSafe for gui::window::decoration::Chrome
@@ -14795,6 +14826,11 @@ pub fn gui::gpu::GpuRenderer::resize(&mut self, (u32, u32))
 pub fn gui::gpu::GpuRenderer::set_raster_blocking(&mut self, bool)
 pub fn gui::gpu::GpuRenderer::shown_stages(&self) -> alloc::sync::Arc<[gui::scene_types::LayerStage]>
 pub fn gui::gpu::GpuRenderer::wake_on_lost(&self, impl core::ops::function::Fn() + core::marker::Send + 'static)
+pub fn gui::gpu::SurfaceMisses::assert_fields_are_eq(&self)
+pub fn gui::gpu::SurfaceMisses::clone(&self) -> gui::gpu::SurfaceMisses
+pub fn gui::gpu::SurfaceMisses::default() -> gui::gpu::SurfaceMisses
+pub fn gui::gpu::SurfaceMisses::eq(&self, &gui::gpu::SurfaceMisses) -> bool
+pub fn gui::gpu::SurfaceMisses::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn gui::grid::CellText::assert_fields_are_eq(&self)
 pub fn gui::grid::CellText::clone(&self) -> gui::grid::CellText
 pub fn gui::grid::CellText::default() -> Self
@@ -18643,6 +18679,10 @@ pub fn gui::window::Wake::clone(&self) -> gui::window::Wake
 pub fn gui::window::Wake::default() -> gui::window::Wake
 pub fn gui::window::Wake::eq(&self, &gui::window::Wake) -> bool
 pub fn gui::window::Wake::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::window::WindowFrame::assert_fields_are_eq(&self)
+pub fn gui::window::WindowFrame::clone(&self) -> gui::window::WindowFrame
+pub fn gui::window::WindowFrame::eq(&self, &gui::window::WindowFrame) -> bool
+pub fn gui::window::WindowFrame::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn gui::window::WindowHandler::access_reset(&mut self)
 pub fn gui::window::WindowHandler::access_update(&mut self, f32, &str) -> accesskit::TreeUpdate
 pub fn gui::window::WindowHandler::chrome(&mut self, gui::window::decoration::Chrome) -> bool
@@ -18671,6 +18711,7 @@ pub fn gui::window::WindowHandler::typed_into(&mut self) -> core::option::Option
 pub fn gui::window::WindowHandler::visible(&mut self, bool)
 pub fn gui::window::WindowHandler::window_actions(&mut self) -> alloc::vec::Vec<gui::window::decoration::WindowAction>
 pub fn gui::window::WindowHooks::default() -> gui::window::WindowHooks
+pub fn gui::window::WindowHooks::on_frame(self, core::option::Option<gui::window::FrameObserver>) -> Self
 pub fn gui::window::WindowHooks::on_open(self, core::option::Option<alloc::boxed::Box<dyn core::ops::function::FnOnce(raw_window_handle::RawWindowHandle)>>) -> Self
 pub fn gui::window::WindowHooks::on_typing(self, core::option::Option<alloc::boxed::Box<dyn core::ops::function::FnMut(bool)>>) -> Self
 pub fn gui::window::decoration::Caption::clone(&self) -> gui::window::decoration::Caption
@@ -19883,6 +19924,11 @@ pub gui::gesture::Phase::Pressed
 pub gui::gpu::GpuOptions::atlas_side: u32
 pub gui::gpu::GpuOptions::dual_source: bool
 pub gui::gpu::GpuOptions::max_pages: u32
+pub gui::gpu::SurfaceMisses::invalid: u64
+pub gui::gpu::SurfaceMisses::lost: u64
+pub gui::gpu::SurfaceMisses::occluded: u64
+pub gui::gpu::SurfaceMisses::outdated: u64
+pub gui::gpu::SurfaceMisses::timeout: u64
 pub gui::grid::Cursor::blinking: bool
 pub gui::grid::Cursor::color: gui::color::Color
 pub gui::grid::Cursor::point: gui::grid::GridPoint
@@ -21433,7 +21479,13 @@ pub gui::window::WindowAction::Minimize
 pub gui::window::WindowAction::Move
 pub gui::window::WindowAction::Resize(gui::window::decoration::Edge)
 pub gui::window::WindowAction::ToggleMaximize
+pub gui::window::WindowFrame::content: bool
+pub gui::window::WindowFrame::misses: gui::gpu::SurfaceMisses
+pub gui::window::WindowFrame::presented: bool
+pub gui::window::WindowFrame::surface: (u32, u32)
+pub gui::window::WindowFrame::window: core::option::Option<(u32, u32)>
 pub gui::window::WindowHooks::close: gui::window::CloseAction
+pub gui::window::WindowHooks::on_frame: core::option::Option<gui::window::FrameObserver>
 pub gui::window::WindowHooks::on_open: core::option::Option<alloc::boxed::Box<dyn core::ops::function::FnOnce(raw_window_handle::RawWindowHandle)>>
 pub gui::window::WindowHooks::on_typing: core::option::Option<alloc::boxed::Box<dyn core::ops::function::FnMut(bool)>>
 pub gui::window::WindowHooks::open_inactive: bool
@@ -22001,6 +22053,7 @@ pub type gui::style::Shadows = gui::value::Inline<gui::style::Shadow, 2>
 pub type gui::style::Stops = gui::value::Inline<gui::style::Stop, 4>
 pub type gui::style::Tracks = gui::value::Inline<gui::style::Track, 6>
 pub type gui::value::Inline<T, N>::Target = [T]
+pub type gui::window::FrameObserver = alloc::boxed::Box<(dyn core::ops::function::FnMut(gui::window::WindowFrame) + core::marker::Send)>
 pub type gui::window::decoration::Actions = alloc::rc::Rc<gui::engine::WorldRefCell<alloc::vec::Vec<gui::window::decoration::WindowAction>>>
 pub use gui::AriaCurrent
 pub use gui::AutoComplete
@@ -22317,6 +22370,7 @@ shape struct gui::geometry::NodePath opaque private_fields
 shape struct gui::gpu::GpuError opaque private_fields
 shape struct gui::gpu::GpuOptions non_exhaustive
 shape struct gui::gpu::GpuRenderer opaque private_fields
+shape struct gui::gpu::SurfaceMisses non_exhaustive
 shape struct gui::grid::CellText opaque private_fields
 shape struct gui::grid::Cursor literal
 shape struct gui::grid::Grid opaque private_fields
@@ -22495,6 +22549,7 @@ shape struct gui::window::DisplayInfo non_exhaustive
 shape struct gui::window::Offscreen opaque private_fields
 shape struct gui::window::PointerResampler opaque private_fields
 shape struct gui::window::Wake non_exhaustive
+shape struct gui::window::WindowFrame non_exhaustive
 shape struct gui::window::WindowHooks non_exhaustive
 shape struct gui::window::decoration::Caption opaque private_fields
 shape struct gui::window::decoration::Chrome non_exhaustive
