@@ -2891,19 +2891,7 @@ impl Platform {
                 self.follow_chrome();
             }
             WindowEvent::ThemeChanged(_) => self.follow_chrome(),
-            WindowEvent::Occluded(hidden) => {
-                if let Some(s) = &mut self.state {
-                    s.visible = !hidden;
-                }
-                self.tell(Said::Visible(!hidden));
-                // On iOS this is the app entering or leaving the background. It may be suspended as soon as this
-                // returns, and killed with no more word (D555).
-                if cfg!(target_os = "ios")
-                    && let Some((session, _)) = self.state.as_ref().and_then(|s| s.threads.field.as_ref())
-                {
-                    session.background(hidden, Duration::from_millis(100));
-                }
-            }
+            WindowEvent::Occluded(hidden) => self.occluded(hidden),
             WindowEvent::Resized(size) => {
                 // A configure: maximized or fullscreen may have changed with the size.
                 self.follow_chrome();
@@ -3195,6 +3183,21 @@ impl Platform {
         }
     }
 
+    /// The window can be seen or not, as winit tells it.
+    fn occluded(&mut self, hidden: bool) {
+        if let Some(s) = &mut self.state {
+            s.visible = !hidden;
+        }
+        self.tell(Said::Visible(!hidden));
+        // On iOS this is the app entering or leaving the background. It may be suspended as soon as this
+        // returns, and killed with no more word (D555).
+        if cfg!(target_os = "ios")
+            && let Some((session, _)) = self.state.as_ref().and_then(|s| s.threads.field.as_ref())
+        {
+            session.background(hidden, Duration::from_millis(100));
+        }
+    }
+
     /// The window cannot run: the error ends `run` with it. On iOS the event
     /// loop never returns, so the error is also written out where it happens.
     fn fail(&mut self, event_loop: &ActiveEventLoop, error: String) {
@@ -3444,6 +3447,18 @@ impl ApplicationHandler<UserEvent> for Platform {
         }
     }
 
+    /// On iOS the window opens as the app has launched, as UIKit's own apps
+    /// do it, not as it first becomes active (`resumed` there): iOS also
+    /// launches an app in the background, for a push, a background task or a
+    /// message of the watch, and that one becomes active when the user opens
+    /// it, maybe never (D572).
+    #[cfg(target_os = "ios")]
+    fn new_events(&mut self, event_loop: &ActiveEventLoop, cause: winit::event::StartCause) {
+        if cause == winit::event::StartCause::Init {
+            self.resumed(event_loop);
+        }
+    }
+
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         let Some(start) = self.start.take() else {
             // iOS resumes the app each time it becomes active, and tells
@@ -3639,6 +3654,12 @@ impl ApplicationHandler<UserEvent> for Platform {
                 }
             }),
         });
+        // Launched in the background: iOS lets nothing be drawn there. winit
+        // tells of the way to the foreground (`Occluded`), not of this.
+        #[cfg(target_os = "ios")]
+        if gui_display::in_background() {
+            self.occluded(true);
+        }
         // The monitor's own rate, as reported: what bounds the fit.
         self.follow_display();
         // Sent before the size, so the first frame is laid out with them.

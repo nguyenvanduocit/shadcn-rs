@@ -51,6 +51,14 @@ pub fn dark_mode() -> bool {
     crate::ios::dark_mode()
 }
 
+/// Whether iOS runs the app in the background (`applicationState`), where it
+/// may also launch it. `false` off the main thread.
+#[cfg(target_os = "ios")]
+#[must_use]
+pub fn in_background() -> bool {
+    crate::ios::in_background()
+}
+
 /// How soon a press follows the last to be a double click, as the user set
 /// it for the system (macOS: `NSEvent.doubleClickInterval`). `None` where it
 /// is not read.

@@ -19,9 +19,9 @@ use objc2_foundation::{
     NSNotification, NSNotificationCenter, NSNotificationName, NSPoint, NSRect, NSSize, NSString, NSValue,
 };
 use objc2_ui_kit::{
-    UIApplication, UIKeyboardFrameEndUserInfoKey, UIKeyboardWillChangeFrameNotification, UISceneActivationState,
-    UISelectionFeedbackGenerator, UITextLoupeSession, UITraitCollection, UIUserInterfaceStyle, UIViewController,
-    UIWindow, UIWindowScene,
+    UIApplication, UIApplicationState, UIKeyboardFrameEndUserInfoKey, UIKeyboardWillChangeFrameNotification,
+    UISceneActivationState, UISelectionFeedbackGenerator, UITextLoupeSession, UITraitCollection, UIUserInterfaceStyle,
+    UIViewController, UIWindow, UIWindowScene,
 };
 
 /// The view controller on top of the key window of the scene in the
@@ -92,6 +92,12 @@ pub(crate) fn dark_mode() -> bool {
         let scene = scenes.iter().find_map(|scene| scene.downcast::<UIWindowScene>().ok());
         scene.is_some_and(|scene| style(&scene.traitCollection()) == UIUserInterfaceStyle::Dark)
     })
+}
+
+/// Whether the app runs in the background; `false` off the main thread.
+pub(crate) fn in_background() -> bool {
+    MainThreadMarker::new()
+        .is_some_and(|mtm| UIApplication::sharedApplication(mtm).applicationState() == UIApplicationState::Background)
 }
 
 /// The key window of the scene in the foreground.

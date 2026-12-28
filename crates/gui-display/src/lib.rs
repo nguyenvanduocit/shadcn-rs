@@ -58,12 +58,12 @@ mod uitext;
 #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
 mod x11;
 
-#[cfg(target_os = "ios")]
-pub use app::dark_mode;
 pub use app::{
     AppActivity, Reopen, app_active, discard_marked_text, double_click_time, on_reopen, selection_haptic, takes_text,
     watch_activity,
 };
+#[cfg(target_os = "ios")]
+pub use app::{dark_mode, in_background};
 pub use keyboard::{KeyboardFrame, KeyboardWatch, watch_keyboard};
 pub use loupe::Loupe;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
