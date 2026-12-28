@@ -19,6 +19,7 @@ wrapper() { env -u CARGO_TARGET_DIR -u CARGO_BUILD_BUILD_DIR -u __FORGE_WRAPPER 
 
 agent "$box/agents/stale"                       # positive control: the prune removes it
 agent "$box/agents/busy"; mkdir "$box/agents/busy/nightly"   # S1: a fresh top-level entry keeps it
+agent "$box/agents/nomark"; rm "$box/agents/nomark/.used"   # D569: no marker, so it is marked and judged from then
 agent "$box/agents/marked"                      # S1: the nightly steps mark `.used` when they start
 agent "$box/outside/victim"; ln -s ../outside/victim "$box/agents/link"   # S2: a symlinked entry
 agent "$box/cache/other"                        # S2: sibling of an explicit CARGO_TARGET_DIR
@@ -35,6 +36,7 @@ for _ in $(seq 50); do [ -d "$box/agents/stale" ] || break; sleep 0.1; done
 check "prune removes a dir unused for two days" '[ ! -d "$box/agents/stale" ]'
 check "prune keeps a dir with a fresh top-level entry (S1)" '[ -d "$box/agents/busy" ]'
 check "prune keeps a dir whose nightly step marked .used (S1)" '[ -d "$box/agents/marked" ]'
+check "prune marks a dir with no .used and keeps it (D569)" '[ -e "$box/agents/nomark/.used" ]'
 check "prune skips a symlinked entry and its target (S2)" '[ -L "$box/agents/link" ] && [ -e "$box/outside/victim/.used" ]'
 
 # Run 2: an explicit CARGO_TARGET_DIR outside the agents root: no prune of its siblings.
