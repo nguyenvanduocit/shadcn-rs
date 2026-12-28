@@ -1183,3 +1183,245 @@ fn input_modality_is_one_fact_and_decides_the_ring_of_every_focus_move() {
         "code focusing under Keyboard shows the ring, as `:focus-visible` after a key"
     );
 }
+
+/// A page with an "Outside" button and a layer open beside its trigger. Every
+/// one of the three holds a piece that `pieces` replaces, as a button drawn
+/// from data that arrives is replaced.
+struct Replaced {
+    s: Scenario,
+    pieces: Signal<u32>,
+    open: Signal<bool>,
+    nested: Signal<bool>,
+    log: Log,
+    clicks: Rc<Cell<u32>>,
+    field: FocusHandle,
+}
+
+fn replaced(modal: bool) -> Replaced {
+    let (pieces, open, nested) = (Signal::new(0_u32), Signal::new(true), Signal::new(false));
+    let log: Log = Rc::default();
+    let veto = Rc::new(Cell::new(false));
+    let clicks = Rc::new(Cell::new(0));
+    let field = FocusHandle::new();
+    let (l, c) = (Rc::clone(&log), Rc::clone(&clicks));
+    let s = scenario(move || {
+        let piece = move |name: &'static str| {
+            let c = Rc::clone(&c);
+            gui::component::redraw(
+                move || pieces.get(),
+                move |_| {
+                    let c = Rc::clone(&c);
+                    div()
+                        .width(120.0)
+                        .height(30.0)
+                        .child(text(name))
+                        .on_click(move |_| c.set(c.get() + 1))
+                },
+            )
+        };
+        let content = piece.clone();
+        let popover = gui::component::show(
+            move || open.get(),
+            move || {
+                let layer = Layer::new().modal(modal).focus_scope(FocusScope::new().trapped(modal));
+                let inner = content.clone();
+                let menu = gui::component::show(
+                    move || nested.get(),
+                    move || {
+                        deferred(
+                            Positioning::At { x: 500.0, y: 400.0 },
+                            div().layer(Layer::new()).child(inner("Nested")),
+                        )
+                    },
+                );
+                deferred(
+                    Positioning::At { x: 300.0, y: 300.0 },
+                    div()
+                        .layer(answering("layer", layer, open, &l, &veto))
+                        .child(div().track_focus(field).width(120.0).height(30.0))
+                        .child(content("Inside"))
+                        .child(menu),
+                )
+            },
+        );
+        div()
+            .display(Display::Flex)
+            .gap(300.0)
+            .child(div().child(piece("Trigger")).child(popover))
+            .child(piece("Outside"))
+            .into_element()
+    });
+    Replaced {
+        s,
+        pieces,
+        open,
+        nested,
+        log,
+        clicks,
+        field,
+    }
+}
+
+type Press = (&'static str, fn(&mut Scenario, (f32, f32)));
+
+/// A press at a point in every way a pointer can.
+const PRESSES: [Press; 4] = [
+    ("mouse", |s, at| {
+        s.click(at.0, at.1);
+    }),
+    ("secondary", |s, at| {
+        s.secondary_click(at.0, at.1);
+    }),
+    ("pen", |s, at| {
+        s.send(touch_at(PointerKind::Pen, TouchPhase::Started, at));
+        s.send(touch_at(PointerKind::Pen, TouchPhase::Ended, at));
+    }),
+    ("finger", |s, at| {
+        s.send(touch_at(PointerKind::Touch, TouchPhase::Started, at));
+        s.send(touch_at(PointerKind::Touch, TouchPhase::Ended, at));
+    }),
+];
+
+fn touch_at(kind: PointerKind, phase: TouchPhase, (x, y): (f32, f32)) -> Input {
+    Input::Touch(TouchEvent::for_test(7, kind, phase, x, y))
+}
+
+/// The screen shows a piece that the frame since replaced (the signal was
+/// written, that frame is not presented yet). A press on it is inside the
+/// layer it was drawn in: the layer is not asked to close, focus stays, and
+/// neither it nor what took its place is clicked.
+#[test]
+fn a_press_on_a_node_replaced_since_it_was_shown_is_still_inside_its_layer() {
+    for modal in [true, false] {
+        for (how, press) in PRESSES {
+            let mut r = replaced(modal);
+            assert!(focused(&mut r.s, r.field), "the layer's field has focus");
+            let inside = at(&r.s, "Inside");
+            r.s.act("the piece is replaced", || r.pieces.set(1));
+            press(&mut r.s, inside);
+            r.s.settle().expect("settled");
+            assert_eq!(taken(&r.log), [""; 0], "{how}, modal {modal}: no request to close");
+            assert!(r.open.get_untracked(), "{how}, modal {modal}: still open");
+            assert!(focused(&mut r.s, r.field), "{how}, modal {modal}: focus stays");
+            assert_eq!(r.clicks.get(), 0, "{how}, modal {modal}: nothing is clicked");
+            r.s.click(inside.0, inside.1);
+            assert_eq!(r.clicks.get(), 1, "{how}, modal {modal}: once shown, the new piece is");
+        }
+    }
+}
+
+/// The trigger of a layer that is not modal is inside it, replaced or not.
+#[test]
+fn a_press_on_a_replaced_piece_of_the_trigger_is_inside_its_layer() {
+    for (how, press) in PRESSES {
+        let mut r = replaced(false);
+        let trigger = at(&r.s, "Trigger");
+        r.s.act("the piece is replaced", || r.pieces.set(1));
+        press(&mut r.s, trigger);
+        assert_eq!(taken(&r.log), [""; 0], "{how}: no request to close");
+        assert!(r.open.get_untracked(), "{how}");
+    }
+}
+
+/// A layer opened from this one closed since it was shown: a press on its
+/// picture was in a layer declared in this one, so inside this one too.
+#[test]
+fn a_press_on_a_nested_layer_closed_since_it_was_shown_is_inside_the_one_around_it() {
+    for modal in [true, false] {
+        for (how, press) in PRESSES {
+            let mut r = replaced(modal);
+            r.s.act("open the nested layer", || r.nested.set(true));
+            r.s.settle().expect("settled");
+            let nested = at(&r.s, "Nested");
+            r.s.act("close it", || r.nested.set(false));
+            press(&mut r.s, nested);
+            assert_eq!(taken(&r.log), [""; 0], "{how}, modal {modal}: no request to close");
+            assert!(r.open.get_untracked(), "{how}, modal {modal}");
+        }
+    }
+}
+
+/// The same with a finger that lifts after the frame without the nested layer
+/// is presented: it went down inside, so its tap is no tap outside.
+#[test]
+fn a_finger_down_on_a_nested_layer_closed_since_and_up_later_closes_nothing() {
+    let mut r = replaced(true);
+    r.s.act("open the nested layer", || r.nested.set(true));
+    r.s.settle().expect("settled");
+    let nested = at(&r.s, "Nested");
+    r.s.act("close it", || r.nested.set(false));
+    r.s.send(touch_at(PointerKind::Touch, TouchPhase::Started, nested));
+    r.s.settle().expect("presented without it");
+    r.s.send(touch_at(PointerKind::Touch, TouchPhase::Ended, nested));
+    assert_eq!(taken(&r.log), [""; 0]);
+    assert!(r.open.get_untracked());
+}
+
+/// What was outside when it was shown is outside: a page whose content keeps
+/// being replaced still closes a layer over it.
+#[test]
+fn a_press_on_a_replaced_piece_outside_a_layer_still_closes_it() {
+    for modal in [true, false] {
+        for (how, press) in PRESSES {
+            let mut r = replaced(modal);
+            let outside = at(&r.s, "Outside");
+            r.s.act("the piece is replaced", || r.pieces.set(1));
+            press(&mut r.s, outside);
+            assert_eq!(taken(&r.log).len(), 1, "{how}, modal {modal}: asked once");
+            assert!(!r.open.get_untracked(), "{how}, modal {modal}: closed");
+            assert_eq!(r.clicks.get(), 0, "{how}, modal {modal}: nothing is clicked");
+        }
+    }
+}
+
+/// A finger is asked for as it lifts. The piece it went down on is replaced
+/// meanwhile, shown so or not: its tap is inside or outside by where it went
+/// down, and clicks nothing.
+#[test]
+fn a_finger_whose_piece_is_replaced_under_it_is_judged_by_where_it_went_down() {
+    for shown in [true, false] {
+        for (name, asked) in [("Inside", 0), ("Trigger", 0), ("Outside", 1)] {
+            let mut r = replaced(false);
+            let point = at(&r.s, name);
+            r.s.send(touch_at(PointerKind::Touch, TouchPhase::Started, point));
+            r.s.act("the piece is replaced", || r.pieces.set(1));
+            if shown {
+                r.s.settle().expect("presented");
+            }
+            r.s.send(touch_at(PointerKind::Touch, TouchPhase::Ended, point));
+            assert_eq!(taken(&r.log).len(), asked, "{name}, shown {shown}");
+            assert_eq!(r.open.get_untracked(), asked == 0, "{name}, shown {shown}");
+            assert_eq!(r.clicks.get(), 0, "{name}, shown {shown}: nothing is clicked");
+        }
+    }
+}
+
+/// A press on a node that is gone does nothing to the text selected
+/// elsewhere, as it does nothing to the focus.
+#[test]
+fn a_press_on_a_replaced_node_keeps_the_text_selected() {
+    let pieces = Signal::new(0_u32);
+    let area = gui::SelectionArea::new();
+    let mut s = scenario(move || {
+        div()
+            .child(div().height(40.0).selection_area(&area).child(text("some words")))
+            .child(gui::component::redraw(
+                move || pieces.get(),
+                |_| div().width(120.0).height(30.0).child(text("Piece")).on_click(|_| {}),
+            ))
+            .into_element()
+    });
+    s.drag((2.0, 8.0), (60.0, 8.0));
+    s.settle().expect("settled");
+    assert!(s.read(|| area.selected()).is_some(), "some text is selected");
+    let piece = at(&s, "Piece");
+    s.act("the piece is replaced", || pieces.set(1));
+    s.click(piece.0, piece.1);
+    assert!(s.read(|| area.selected()).is_some(), "still selected");
+    s.settle().expect("settled");
+    s.click(700.0, 500.0);
+    assert!(
+        s.read(|| area.selected()).is_none(),
+        "a press on nothing at all clears it"
+    );
+}

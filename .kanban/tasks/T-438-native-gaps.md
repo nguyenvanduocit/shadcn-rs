@@ -62,6 +62,16 @@ Scenario: Issue #1243
   Given a window on a real iPhone or Mac whose last picture was presented and never shown
   When nothing changes after it
   Then the window still comes to show that picture
+
+Scenario: Issue #1258
+  Given a dialog on screen whose button the next frame, not presented yet, replaces
+  When that button is pressed
+  Then the dialog stays open and nothing is clicked
+
+Scenario: Issue #1259
+  Given master
+  When `cargo test -p gui --test shown_reads` runs
+  Then it passes, each read of laid-out geometry either through `Shown` or listed with why
 ```
 
 ## Notes
@@ -73,6 +83,8 @@ Scenario: Issue #1243
 
 ### Open issues
 
+- #1258 (fixed, systemic) · 2026-12-28 · agent · from cove · owner NATIVE-GAPS: a press on a button inside a dialog closed the dialog as if it were outside, when an update that was not on screen yet had replaced the button. `dismiss_outside` (crates/gui/src/interact.rs) read a target that is gone as outside every layer. | 2026-12-28 agent: D564, the presented frame says what each node was in; crates/gui/tests/layers.rs, `a_press_on_a_node_replaced_since_it_was_shown_is_still_inside_its_layer` and the six tests after it
+- #1259 (open, minor) · 2026-12-28 · agent · from #1258 · owner NATIVE-GAPS: `input_reads_geometry_only_through_what_was_shown` (crates/gui/tests/shown_reads.rs) fails on master: `now`, `keeps_latch` and `scrolls_on` of crates/gui/src/interact.rs read the laid-out scroll and are not in its `ALLOWED` list. Each needs a look at whether it may, then a line there or a read through `Shown`.
 - #1252 (open, minor) · 2026-12-28 · agent · from #1244 · owner NATIVE-GAPS: two lists of kept closures are out of date, so their tests fail on master: `every_closure_kept_is_stored_or_said_why` (crates/gui/tests/kept_closures.rs) misses `CHECKS` and `Answer` of crates/gui/src/speech.rs, and `every_kept_closure_is_reviewed` (crates/gui/tests/process_state.rs) misses `Answer` and `MessageScrollerViewport.before` of crates/shadcn/src/message_scroller.rs. Each needs a look at how the closure is called, then its line.
 - #1243 (open, long-term) · 2026-12-27 · agent · from STALE-PICTURE · owner NATIVE-GAPS: a present that is lost on a real device would stay on screen, because `present_to` (crates/gui/src/gpu/mod.rs) clears `stale` as it submits, and the frames after it have no damage and present nothing. Seen only in the iOS Simulator (10 of 102 quick drags; avoided there by D552), never looked for on a device. macOS is told of a drawable that was never shown (gui-display/src/presented.rs) and uses it for telemetry only; iOS is not wired. Numbers: docs/research-2026-12-27-lost-present.md. | 2026-12-28 agent: field data cannot show it: all 208,690 presents of 12 iPhone sessions carry a shown time, taken from the next drawable or a prediction, never from the display.
 - #1240 (open, minor) · 2026-12-27 · agent · from TEXTFIELD-EXIT · owner NATIVE-GAPS: a leaving copy keeps its TextRef (layout/place.rs:184, component/presence.rs leaving_copy clears node_ref but not text_ref), so a branch that comes in with the same TextRef may be refused as a duplicate and the reference may give the outgoing layout, or nothing once the copy is gone. Found by Codex by reading; not run.

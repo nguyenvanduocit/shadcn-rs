@@ -527,6 +527,28 @@ pub struct Compositing {
     /// ([`crate::layout::Frame::dismissable_open`]): no press moves the
     /// window, as the press is that layer's to close ([`window_part_at`]).
     pub(crate) dismiss_open: bool,
+    /// Where each node of the frame was ([`ShownAbove`]).
+    pub(crate) above: ShownAbove,
+}
+
+/// What each node of a frame was in, by the index of its slot: the node's
+/// slot, and the slot of its parent or, for a layer's root, of the node the
+/// layer was declared in ([`crate::layout::Frame::up`]). So a node that input
+/// lands on and that was removed since still says where it was
+/// ([`Presented::above`]), as a DOM event keeps its composed path.
+pub(crate) type ShownAbove = Arc<[Option<(crate::layout::Slot, Option<crate::layout::Slot>)>]>;
+
+/// The nodes the one at `slot` was in by `table`, innermost first, itself
+/// left out.
+pub(crate) fn above_in(
+    table: &ShownAbove,
+    slot: crate::layout::Slot,
+) -> impl Iterator<Item = crate::layout::Slot> + '_ {
+    let up = |slot: crate::layout::Slot| {
+        let (node, up) = (*table.get(slot.index())?)?;
+        up.filter(|_| node == slot)
+    };
+    std::iter::successors(up(slot), move |&slot| up(slot))
 }
 
 impl Default for Compositing {
@@ -543,6 +565,7 @@ impl Default for Compositing {
             index: Arc::default(),
             sticky: Arc::default(),
             dismiss_open: false,
+            above: Arc::default(),
         }
     }
 }
@@ -939,6 +962,7 @@ pub struct Commit {
     /// Their index, with them ([`Compositing::hit_index`]).
     pub(crate) hit_index: Option<Arc<crate::clip::HitIndex>>,
     pub(crate) recipients: Option<Arc<[RecipientGeometry]>>,
+    pub(crate) above: Option<ShownAbove>,
     /// Replacement motion records when they changed.
     pub moving: Option<Arc<[MovingNode]>>,
     /// Replacement text geometry when it changed.
@@ -985,6 +1009,7 @@ impl Commit {
         self.hits = None;
         self.hit_index = None;
         self.recipients = None;
+        self.above = None;
         self.moving = None;
         self.texts = None;
         self.drawings = None;
@@ -1032,6 +1057,7 @@ impl Commit {
         self.hits = replaced(&before.hits, &nc.hits).then(|| Arc::clone(&nc.hits));
         self.hit_index = self.hits.is_some().then(|| Arc::clone(&nc.hit_index));
         self.recipients = replaced(&before.recipients, &nc.recipients).then(|| Arc::clone(&nc.recipients));
+        self.above = replaced(&before.above, &nc.above).then(|| Arc::clone(&nc.above));
         self.moving = replaced(&before.moving, &nc.moving).then(|| Arc::clone(&nc.moving));
         self.texts = replaced(&before.texts, &nc.texts).then(|| Arc::clone(&nc.texts));
         self.drawings = (!Arc::ptr_eq(&before.drawings, &nc.drawings)).then(|| Arc::clone(&nc.drawings));
@@ -1048,6 +1074,7 @@ impl Commit {
             && self.sticky.is_none()
             && self.hits.is_none()
             && self.recipients.is_none()
+            && self.above.is_none()
             && self.moving.is_none()
             && self.texts.is_none()
             && self.drawings.is_none()
@@ -1176,6 +1203,8 @@ gui_api! {
         /// ([`Compositing::hit_index`]).
         pub(crate) hit_index: Arc<crate::clip::HitIndex>,
         pub(crate) recipients: Arc<[RecipientGeometry]>,
+        /// What each of its nodes was in ([`Self::above`]).
+        pub(crate) above: ShownAbove,
         /// Scroll offsets as they appeared in the presented frame.
         pub scrollers: Arc<[ScrollNode]>,
         /// The text its boxes showed ([`Compositing::texts`]), shared as its
@@ -1269,6 +1298,7 @@ impl Presented {
         self.hits = Arc::clone(&scene.compositing.hits);
         self.hit_index = Arc::clone(&scene.compositing.hit_index);
         self.recipients = Arc::clone(&scene.compositing.recipients);
+        self.above = Arc::clone(&scene.compositing.above);
         self.scrollers = Arc::clone(&scene.compositing.scrollers);
         self.scroll.index = Some(Arc::clone(&scene.compositing.index));
         self.texts = Arc::clone(&scene.compositing.texts);
@@ -1282,6 +1312,12 @@ impl Presented {
         let i = usize::try_from(*self.scroll.index.as_ref()?.by_instance.get(&instance)?).ok()?;
         let node = self.scrollers.get(i)?;
         Some(node.drawn_pos(self.scroll.get(i)?.pos))
+    }
+
+    /// The nodes the one at `slot` was in when this frame was made, through
+    /// layers, innermost first, itself left out ([`ShownAbove`]).
+    pub(crate) fn above(&self, slot: crate::layout::Slot) -> impl Iterator<Item = crate::layout::Slot> + '_ {
+        above_in(&self.above, slot)
     }
 
     /// The scroll containers `hit` is in, innermost first.
@@ -2253,6 +2289,9 @@ impl Compositor {
         }
         if let Some(r) = commit.recipients.take() {
             scene.compositing.recipients = r;
+        }
+        if let Some(a) = commit.above.take() {
+            scene.compositing.above = a;
         }
         if let Some(m) = commit.moving.take() {
             scene.compositing.moving = m;

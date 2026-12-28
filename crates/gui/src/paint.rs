@@ -274,6 +274,9 @@ struct TablesWork {
     /// the moving nodes' (what a patch writes, [`Painter::patch_tables`]).
     hit_of: Vec<Option<u32>>,
     moving_of: Vec<Option<u32>>,
+    /// Per frame node: its slot and the slot it is in
+    /// ([`crate::compositor::ShownAbove`]).
+    above: Vec<Option<(crate::layout::Slot, Option<crate::layout::Slot>)>>,
     /// The modal floor the tables were walked at.
     floor: usize,
     /// The frame they were walked in showed a layer that a press outside
@@ -319,6 +322,8 @@ struct Entry {
     recipient: Option<RecipientGeometry>,
     text: Option<Arc<ShownText>>,
     moving: Option<(MovingNode, Option<GridChange>)>,
+    /// Its slot and the slot it is in ([`crate::compositor::ShownAbove`]).
+    above: Option<(crate::layout::Slot, Option<crate::layout::Slot>)>,
 }
 
 impl Entry {
@@ -2478,7 +2483,8 @@ impl Painter {
             let inherits_alike = self.pointer_of.get(i) == Some(&entry.pointer())
                 && work.instance_of.get(i) == Some(&entry.instance)
                 && work.wheel_below.get(i) == Some(&entry.routes_wheel)
-                && work.scroller_of.get(i) == Some(&entry.within);
+                && work.scroller_of.get(i) == Some(&entry.within)
+                && work.above.get(i) == Some(&entry.above);
             if !inherits_alike {
                 return false;
             }
@@ -2682,6 +2688,7 @@ impl Painter {
             instance_of,
             hit_of,
             moving_of,
+            above,
             floor: _,
             dismiss_open: _,
             grids,
@@ -2697,6 +2704,7 @@ impl Painter {
         drawings.clear();
         hit_of.clear();
         moving_of.clear();
+        above.clear();
         // The scroll container each node is in, itself when it is one.
         scroller_of.clear();
         // Whether a wheel handler is on the node or on an ancestor below
@@ -2735,6 +2743,7 @@ impl Painter {
         scroller_of.resize(n, None);
         hit_of.resize(n, None);
         moving_of.resize(n, None);
+        above.resize(n, None);
         work.floor = floor;
         work.dismiss_open = frame.dismissable_open();
         TableRecording { work, was, floor }
@@ -2889,6 +2898,9 @@ impl Painter {
             recipient,
             text,
             moving,
+            above: frame
+                .address(i)
+                .map(|slot| (slot, frame.up(i).and_then(|up| frame.address(up)))),
         }
     }
 
@@ -2918,10 +2930,14 @@ impl Painter {
             instance_of,
             hit_of,
             moving_of,
+            above,
             grids,
             drawings,
             ..
         } = work;
+        if let Some(at) = above.get_mut(i) {
+            *at = entry.above;
+        }
         if entry.barrier {
             hits.push(Hit {
                 rect: frame.viewport(SIGHT),
@@ -3166,6 +3182,9 @@ impl Painter {
         let c = &mut self.compositing;
         let work = &mut self.tables_work;
         c.dismiss_open = work.dismiss_open;
+        if *c.above != *work.above {
+            c.above = Arc::from(work.above.as_slice());
+        }
         let (scrollers, hits) = (&work.scrollers, &work.hits);
         let mut reindex = false;
         if *c.scrollers != **scrollers {
@@ -5113,6 +5132,24 @@ fn tables_differ(frame: &Frame, a: &Scene, b: &Scene) -> Option<String> {
             return Some(format!("hit {i} differs:\n{x:?}\nagainst\n{y:?}"));
         }
     }
+    // What each hit was in, by the hits among it: slots are each frame's own.
+    let by_slot = |c: &Compositing| -> crate::hash::Map<crate::layout::Slot, NodeKey> {
+        c.hits
+            .iter()
+            .filter_map(|h| Some((h.target.slot?, h.target.key)))
+            .collect()
+    };
+    let (keys_a, keys_b) = (by_slot(ca), by_slot(cb));
+    for (x, y) in ca.hits.iter().zip(cb.hits.iter()) {
+        let (Some(slot_a), Some(slot_b)) = (x.target.slot, y.target.slot) else {
+            continue;
+        };
+        let above_a = crate::compositor::above_in(&ca.above, slot_a).map(|s| keys_a.get(&s));
+        let above_b = crate::compositor::above_in(&cb.above, slot_b).map(|s| keys_b.get(&s));
+        if !above_a.eq(above_b) {
+            return Some(format!("what the hit {:?} was in differs", x.target.key));
+        }
+    }
     if ca.texts.len() != cb.texts.len() {
         return Some(format!("{} hit texts against {}", ca.texts.len(), cb.texts.len()));
     }
@@ -6094,7 +6131,12 @@ mod tests {
         assert!(!scene.compositing.scrollers.is_empty(), "a scroll container");
         assert!(!scene.compositing.texts.is_empty(), "a field's text");
         type Break = (&'static str, fn(&mut Compositing));
-        let broken: [Break; 12] = [
+        let broken: [Break; 13] = [
+            ("what a node was in", |c| {
+                if let Some(at) = Arc::make_mut(&mut c.above).last_mut().and_then(Option::as_mut) {
+                    at.1 = None;
+                }
+            }),
             // Review r1 P1: a plain container's extents are the frame's.
             ("a plain scroller's end", |c| {
                 if let Some(sc) = Arc::make_mut(&mut c.scrollers).first_mut() {

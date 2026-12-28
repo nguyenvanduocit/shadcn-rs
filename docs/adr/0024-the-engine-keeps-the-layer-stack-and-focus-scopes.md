@@ -79,6 +79,14 @@ any of these holds:
 - `e` is not modal and `h` is in its owner's subtree (pressing a popover's own trigger is not a press outside it; reka
   excludes the trigger by hand in each component).
 
+Whether a press is inside is decided by the frame it was hit-tested in, the one on screen (D564). A node removed
+since then, by an update that is not on screen yet, was in what it was in then: the presented frame says which nodes
+those are (`ShownAbove`), and the press counts as one on the innermost of them that is left. The node itself is not
+clicked, nor what took its place, and focus, selection and composed text stay. A finger, which is asked for as it
+lifts, is judged by where it went down. Radix (`dismissable-layer.tsx`, a flag set while the event is captured and
+`composedPath()`) and Base UI (`useDismiss.ts`, `insideReactTree` and the event's composed path) decide the same way:
+once, on the tree the event was dispatched on.
+
 The climb stops at the main tree and at `e`'s own layer. So a dialog's overlay, a sibling of the content in the
 content's layer, is outside the content, and a press on it is `PointerOutside`.
 

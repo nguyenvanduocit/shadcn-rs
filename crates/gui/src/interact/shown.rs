@@ -450,6 +450,13 @@ pub(super) struct ShownParagraph<'a> {
     pub(super) origin: (f32, f32),
 }
 
+/// A node the screen shows that the frame laid out no longer has
+/// ([`Shown::gone`]).
+pub(super) struct Gone {
+    /// The innermost node it was in that is still there, through layers.
+    pub(super) within: Option<usize>,
+}
+
 /// A node shown near a point ([`Shown::around`]).
 pub(super) struct Around {
     pub(super) node: usize,
@@ -606,6 +613,18 @@ impl<'a> Shown<'a> {
             Some(s) => read(s),
             None => read(&painted(self.frame)),
         }
+    }
+
+    /// Where the node the screen showed at `p` was, when it is gone from the
+    /// frame laid out ([`Self::hit`] then finds nothing); `None` when it is
+    /// there, or nothing was shown there that takes the pointer.
+    pub(super) fn gone(&self, p: (f32, f32)) -> Option<Gone> {
+        let shown = self.presented?;
+        let target = crate::clip::hit_in(shown, p, |_| true)?;
+        let slot = target.slot.filter(|_| node_of(self.frame, target).is_none())?;
+        Some(Gone {
+            within: shown.above(slot).find_map(|slot| self.frame.at_address(slot)),
+        })
     }
 
     /// The innermost scroll container the screen showed at `(x, y)` that is

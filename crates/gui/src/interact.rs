@@ -1122,6 +1122,10 @@ struct Pointer {
     /// A finger can land on empty space because a modal blocks the tree
     /// below. Only that same modal may receive the resulting outside tap.
     outside_modal: Option<NodeId>,
+    /// What it went down on was gone already: the innermost node left of
+    /// those that was in ([`Shown::gone`]), by which its tap is inside a
+    /// layer or outside it.
+    gone_in: Option<NodeId>,
     /// Its hit and the nodes above it show pressed (`:active`).
     pressing: bool,
     /// Where it went down, and where it was last, on screen.
@@ -1200,6 +1204,7 @@ impl Pointer {
             down: None,
             pans: None,
             outside_modal: None,
+            gone_in: None,
             pressing: false,
             start: at,
             last: at,
@@ -2177,6 +2182,12 @@ impl InputState {
         }
     }
 
+    /// Where the node shown at `at` was, when a press there found nothing
+    /// (`h`, [`Self::locate`]) because that node is gone ([`Shown::gone`]).
+    fn gone_at(&self, frame: &Frame, h: Option<usize>, at: (f32, f32)) -> Option<shown::Gone> {
+        h.is_none().then(|| self.shown(frame).gone(at)).flatten()
+    }
+
     /// The scroll container the screen showed at `at`, where what it showed
     /// there is gone ([`Shown::scroller`]).
     fn scroller_at(&self, frame: &Frame, at: (f32, f32)) -> Option<usize> {
@@ -2833,6 +2844,11 @@ impl InputState {
     /// of to close, top first: at or above the top modal layer, as the
     /// frame was when the press came (a layer its handlers open is not
     /// asked). What they answered.
+    ///
+    /// What the press is inside is decided by the frame it landed in, as a
+    /// DOM event's composed path is: a node removed since was in what it was
+    /// in then, so the press counts as one on the innermost of those that is
+    /// left. With none left, no layer is known to be outside it.
     fn dismiss_outside(&mut self, frame: &Frame, h: Option<usize>, press: PointerOutside) -> Outcome {
         self.dismiss_outside_closing(frame, h, press).0
     }
@@ -2840,6 +2856,11 @@ impl InputState {
     /// [`Self::dismiss_outside`], and whether the top modal layer answered
     /// that it closes.
     fn dismiss_outside_closing(&mut self, frame: &Frame, h: Option<usize>, press: PointerOutside) -> (Outcome, bool) {
+        let h = match self.gone_at(frame, h, (press.x, press.y)) {
+            Some(gone) if gone.within.is_none() => return (Outcome::default(), false),
+            Some(gone) => gone.within,
+            None => h,
+        };
         let top_modal = self
             .layers
             .modal
@@ -3042,8 +3063,13 @@ impl InputState {
         // A press inside a disabled subtree moves no focus and places no
         // caret; its gestures pass the subtree by (`Reach::Gesture`).
         let disabled = h.is_some_and(|h| disabled(frame, h));
-        self.finish_composition();
-        self.apply_press_focus(frame, &chain);
+        // A press on a node that is gone does nothing: what is composed, the
+        // focus and the selection stay as they are.
+        let gone = self.gone_at(frame, h, (x, y)).is_some();
+        if !gone {
+            self.finish_composition();
+            self.apply_press_focus(frame, &chain);
+        }
         let hit_box = h.map(|h| self.box_on_screen(frame, h));
         let Some(p) = self.pointers.iter_mut().find(|p| p.id == id) else {
             return out;
@@ -3057,7 +3083,7 @@ impl InputState {
         p.claimed = false;
         let kind = p.kind;
         self.write_pressed(frame);
-        if !disabled && !self.holds_selected(frame, text, id, &chain, (x, y)) {
+        if !gone && !disabled && !self.holds_selected(frame, text, id, &chain, (x, y)) {
             self.press_text(frame, text, id, &chain, (x, y));
         }
         // A press and a drag are gestures: they pass a disabled or
@@ -4350,8 +4376,10 @@ impl InputState {
         }
         p.pressing = !caught;
         p.shows = self.shows(frame, h);
-        if pans.is_none() && ev.kind == PointerKind::Touch {
-            p.outside_modal = self.modal_id(frame);
+        match self.gone_at(frame, h, (x, y)) {
+            Some(gone) => p.gone_in = gone.within.and_then(|i| frame.node(i)).map(|n| n.id),
+            None if pans.is_none() && ev.kind == PointerKind::Touch => p.outside_modal = self.modal_id(frame),
+            None => {}
         }
         p.raw = raw;
         p.gesture = Some(gesture);
@@ -4968,7 +4996,19 @@ impl InputState {
             .and_then(|h| frame.node(h))
             .is_some_and(|n| down.is_some_and(|d| covers(n.id, d, gone)));
         if exact && !on_its_own {
-            return Outcome::redraw();
+            // What it went down on is gone: nothing is tapped, and the
+            // innermost node left of those that was in says which layers the
+            // tap is outside of. One below the top modal layer says nothing:
+            // that layer opened after the finger went down.
+            let lost = held.and_then(|held| held.find(frame)).is_none();
+            let left = contact
+                .gone_in
+                .or_else(|| down?.iter().copied().find(|&id| frame.index_of(id).is_some()))
+                .and_then(|id| frame.index_of(id))
+                .filter(|&i| lost && ev.kind == PointerKind::Touch && !self.layers.blocked(frame, i));
+            let Some(left) = left else { return Outcome::redraw() };
+            let press = self.outside_at(x, y, ev.kind, PointerButton::Primary);
+            return Outcome::redraw().merge(self.dismiss_outside(frame, Some(left), press));
         }
         let id = PointerId::Contact(ev.id);
         let count = self.count_tap(contact, (x, y));
