@@ -239,6 +239,8 @@ struct Window {
     occluded: bool,
     /// Frames presented since the renderer was made.
     presents: u64,
+    /// Asks for a texture that gave none.
+    misses: SurfaceMisses,
     /// Metal's reports of when each frame reached the screen (D488).
     #[cfg(target_os = "macos")]
     presented: Option<(
@@ -266,6 +268,22 @@ enum Surface {
     /// A display with no OS behind it (tests).
     #[cfg(any(test, feature = "testing"))]
     Virtual(Virtual),
+}
+
+/// Asks for a surface texture that gave none, by the surface's reason.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SurfaceMisses {
+    /// Configured otherwise than the window is by then.
+    pub outdated: u64,
+    /// The OS let go of the surface.
+    pub lost: u64,
+    /// The window cannot be shown (minimized, covered).
+    pub occluded: u64,
+    /// No texture came free in time.
+    pub timeout: u64,
+    /// The ask was refused as invalid.
+    pub invalid: u64,
 }
 
 /// What taking a surface's next texture gave.
@@ -404,10 +422,26 @@ impl Window {
                             .is_some_and(|(before, sync)| sync.transaction_acquire(before)),
                     })
                 }
-                wgpu::CurrentSurfaceTexture::Outdated => Taken::Outdated,
-                wgpu::CurrentSurfaceTexture::Lost => Taken::Lost,
-                wgpu::CurrentSurfaceTexture::Occluded => Taken::Occluded,
-                _ => Taken::None,
+                wgpu::CurrentSurfaceTexture::Outdated => {
+                    self.misses.outdated = self.misses.outdated.saturating_add(1);
+                    Taken::Outdated
+                }
+                wgpu::CurrentSurfaceTexture::Lost => {
+                    self.misses.lost = self.misses.lost.saturating_add(1);
+                    Taken::Lost
+                }
+                wgpu::CurrentSurfaceTexture::Occluded => {
+                    self.misses.occluded = self.misses.occluded.saturating_add(1);
+                    Taken::Occluded
+                }
+                wgpu::CurrentSurfaceTexture::Timeout => {
+                    self.misses.timeout = self.misses.timeout.saturating_add(1);
+                    Taken::None
+                }
+                wgpu::CurrentSurfaceTexture::Validation => {
+                    self.misses.invalid = self.misses.invalid.saturating_add(1);
+                    Taken::None
+                }
             },
             #[cfg(target_os = "macos")]
             Surface::Making { .. } => Taken::None,
@@ -1138,6 +1172,7 @@ impl GpuRenderer {
             stale: true,
             occluded: false,
             presents: 0,
+            misses: SurfaceMisses::default(),
             #[cfg(target_os = "macos")]
             presented: Some(gui_display::presented::presented_channel()),
             presented_tag: None,
@@ -1176,6 +1211,7 @@ impl GpuRenderer {
             stale: true,
             occluded: false,
             presents: 0,
+            misses: SurfaceMisses::default(),
             #[cfg(target_os = "macos")]
             presented: None,
             presented_tag: None,
@@ -1766,6 +1802,12 @@ impl GpuRenderer {
     /// that it cannot be shown (wgpu's `Occluded`: minimized, covered).
     pub(crate) fn occluded(&self) -> bool {
         self.window.as_ref().is_some_and(|w| w.occluded)
+    }
+
+    /// The size the window's surface is configured to, and the asks for a
+    /// texture that gave none since the renderer was made.
+    pub(crate) fn surface_state(&self) -> Option<((u32, u32), SurfaceMisses)> {
+        self.window.as_ref().map(|w| (w.size(), w.misses))
     }
 
     /// Frames presented to the window since the renderer was made.

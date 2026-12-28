@@ -1520,7 +1520,8 @@ impl Threads {
 
     /// The window has closed: the UI thread ends its loop and drops the
     /// handler (the app and what it owns), then the render thread ends.
-    /// Waits for both; `true` when one of them panicked. A field session
+    /// Waits for both, for the render thread [`RENDER_END`] at most; `true`
+    /// when one of them panicked. A field session
     /// keeps its own bounded drain ([`Threads::finish_field`]).
     fn join(&mut self) -> bool {
         if self.field.is_some() {
@@ -1532,7 +1533,15 @@ impl Threads {
         self.to_ui.send(ToUi::Quit).ok();
         let mut failed = self.ui.take().is_some_and(|ui| ui.join().is_err());
         self.to_render.send(ToRender::Quit).ok();
-        failed |= self.render.take().is_some_and(|render| render.join().is_err());
+        if let Some(render) = self.render.take() {
+            let now = Instant::now();
+            crate::field::wait_until(&render, now.checked_add(RENDER_END).unwrap_or(now));
+            if render.is_finished() {
+                failed |= render.join().is_err();
+            } else {
+                eprintln!("the render thread still ends after {RENDER_END:?}; the close goes on without it");
+            }
+        }
         failed
     }
     /// Send `input`, which came at `at` with `shown` on screen and was made
@@ -1723,6 +1732,7 @@ struct Diagnostics {
     field: Option<crate::field::Session>,
     resize: Option<Arc<resize::Sync>>,
     surface_events: Option<EventLoopProxy<UserEvent>>,
+    on_frame: Option<FrameObserver>,
 }
 
 fn spawn(
@@ -1739,6 +1749,7 @@ fn spawn(
         field,
         resize,
         surface_events,
+        on_frame,
     } = diagnostics;
     let (to_ui, ui_rx) = mpsc::channel::<ToUi>();
     let (to_render, render_rx) = mpsc::channel::<ToRender>();
@@ -1803,7 +1814,8 @@ fn spawn(
         log,
     )
     .forwarding(Arc::clone(&forwarding))
-    .sync_resize(resize, surface_events);
+    .sync_resize(resize, surface_events)
+    .observed_by(on_frame);
     let noted = Arc::clone(&priorities);
     let render_thread = std::thread::Builder::new()
         .name("gui render".to_owned())
@@ -2011,6 +2023,28 @@ impl NativeKeyPairs {
     }
 }
 
+/// What [`WindowHooks::on_frame`] is called with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct WindowFrame {
+    /// The size the surface is configured to, in physical pixels.
+    pub surface: (u32, u32),
+    /// The window's size as the render thread last heard it; none before
+    /// it heard any.
+    pub window: Option<(u32, u32)>,
+    /// Whether it was presented; a frame that changed nothing is not.
+    pub presented: bool,
+    /// Whether it was presented with the UI laid out at the window's size,
+    /// not with the last picture held while a new size is laid out.
+    pub content: bool,
+    /// Asks for a surface texture that gave none, since the GPU device was
+    /// last made.
+    pub misses: crate::gpu::SurfaceMisses,
+}
+
+/// Called with each frame tried for the window.
+pub type FrameObserver = Box<dyn FnMut(WindowFrame) + Send>;
+
 /// Ways into the native window for an app that needs more than the window
 /// itself gives, such as one that must never take focus from another app.
 /// The handle lets the app change the window natively (this crate forbids
@@ -2028,6 +2062,10 @@ pub struct WindowHooks {
     /// Called outside any window message whenever the frame on screen
     /// changes whether an input that takes typed keys has focus.
     pub on_typing: Option<Box<dyn FnMut(bool)>>,
+    /// Called on the render thread, unlike the others, after each frame
+    /// tried for the window: what a window that stays blank did instead of
+    /// drawing. It runs in the frame's time, so it only notes.
+    pub on_frame: Option<FrameObserver>,
     /// What closing the window does: end the app ([`CloseAction::Exit`],
     /// the default) or hide the window while the app runs on
     /// ([`CloseAction::Hide`]).
@@ -2046,6 +2084,8 @@ impl WindowHooks {
         on_open: Option<Box<dyn FnOnce(RawWindowHandle)>> => [],
         /// Set [`on_typing`](Self::on_typing).
         on_typing: Option<Box<dyn FnMut(bool)>> => [],
+        /// Set [`on_frame`](Self::on_frame).
+        on_frame: Option<FrameObserver> => [],
         /// Set [`close`](Self::close).
         close: CloseAction => [const],
         /// Set [`title_bar`](Self::title_bar).
@@ -2102,6 +2142,12 @@ pub enum CloseAction {
 /// How long a quit waits for the app to drop: a UI thread that hangs cannot
 /// block it.
 const QUIT: Duration = Duration::from_secs(1);
+
+/// How long a closed window waits for its render thread. All that is left to
+/// it is to drop the GPU device, and a driver can hang there: NVIDIA's
+/// ShadowPlay hook held `vkDestroyDevice` for more than 10 s. The process's
+/// end frees what the thread did not.
+const RENDER_END: Duration = Duration::from_secs(1);
 
 struct Platform {
     title: String,
@@ -2301,6 +2347,17 @@ pub(crate) fn run_field_until_closed_with(
         eprintln!("platform thread: {applied}");
     }
     let result = event_loop.run_app(&mut platform);
+    // Off the screen at once: the threads are waited for below, and one that
+    // takes seconds to end would leave a dead window up all that time. On
+    // Windows winit first maximizes a maximized window again, which shows and
+    // activates it, so that one stays; an app that wants it gone hides it
+    // natively, and a window hidden so is left alone.
+    if let Some(state) = &platform.state
+        && state.window.is_visible() != Some(false)
+        && !(cfg!(windows) && state.window.is_maximized())
+    {
+        state.window.set_visible(false);
+    }
     // The threads end before the window goes: the render thread draws into
     // its surface until then.
     let threads_failed = platform.state.as_mut().is_some_and(|state| state.threads.join());
@@ -3500,6 +3557,7 @@ impl ApplicationHandler<UserEvent> for Platform {
                 field,
                 resize: resize.clone(),
                 surface_events: Some(self.proxy.clone()),
+                on_frame: self.hooks.on_frame.take(),
                 ..Diagnostics::default()
             },
         ) {
