@@ -7,7 +7,10 @@ use crate::{
 };
 use gui::prelude::*;
 use gui::value::{IntoValue, Value};
-use gui::{Animation, Bind, Div, Element, Icon, Length, Model, Positioning, Text, deferred, div, icon, text};
+use gui::{
+    Animation, Bind, Computed, Div, Element, Icon, Length, Model, Positioning, ScrollHandle, Text, deferred, div, icon,
+    text,
+};
 pub use primitives::dialog::{OpenAutoFocus, Veto};
 pub use primitives::visually_hidden::{Hidden, visually_hidden};
 use primitives::{
@@ -351,7 +354,13 @@ impl Panel {
             (None, None) => surface.children(body),
             (Some(footer), inner) => {
                 // What a presentation context leaves is not known here, so there the panel scrolls whole.
-                let body = scrolls_above(self.scroller.clone(), !in_place).children(body);
+                let scroller = scrolls_above(self.scroller.clone(), !in_place);
+                let (surface, scroller) = if matches!(d, Modal::Dialog(_)) && self.look.close_button {
+                    clears_close(surface, scroller, self.look.centred)
+                } else {
+                    (surface, scroller)
+                };
+                let body = scroller.children(body);
                 let parts = [body.into_element(), footer.clone()];
                 let surface = if matches!(d, Modal::Drawer(_)) {
                     surface
@@ -370,7 +379,7 @@ impl Panel {
         match d {
             Modal::Dialog(dialog) => {
                 let surface = surface.when(self.look.close_button, |s| {
-                    s.child(corner_close(dialog, !self.look.centred))
+                    s.child(corner_close(dialog, self.look.centred))
                 });
                 modal_layer(overlay, self.look, in_place, dialog.content(surface))
             }
@@ -383,7 +392,8 @@ impl Panel {
 /// The window height, in points, from which a panel's footer stays put: the
 /// margins around a dialog (32), its border (2), its top padding (24), one
 /// field under its label (14 + 8 + 36), the gap below (16) and a barred
-/// footer of one row of buttons (1 + 24 + 36 + 24). In a shorter window (a
+/// footer of one row of buttons (1 + 24 + 36 + 24). Below a corner X the body
+/// starts up to 12 lower, which the gap holds. In a shorter window (a
 /// phone on its side with its keyboard up) the footer would leave the body
 /// less than a field, so it scrolls with the body.
 const FOOTER_STAYS_FROM: f32 = 217.0;
@@ -423,6 +433,38 @@ fn scrolls_above(d: Div, may_stay: bool) -> Div {
         .flex_grow(1.0)
         .flex_shrink(move || if stays() { 1.0 } else { 0.0 })
         .overflow_y(move || if stays() { Overflow::Scroll } else { Overflow::Visible })
+}
+
+/// `surface` and its `scroller`, which starts below the corner X while its
+/// content does not fit, so that nothing scrolls under the X. A panel that
+/// fits has the boxes of its look. Decided by the last layout, which is
+/// followed by another in the same frame when that changes.
+fn clears_close(surface: Div, scroller: Div, centred: bool) -> (Div, Div) {
+    /// Room for a focus ring above the first part, which scrolls away.
+    const RING: f32 = 4.0;
+    let design = crate::use_design();
+    let (panel, body) = (ScrollHandle::new(), ScrollHandle::new());
+    // The X's lower edge, from the panel's.
+    let close = move || close_inset(&design, centred) + CLOSE_SIZE;
+    // How far a centred look's scroller covers the panel's padding ([`centred_scroller`]).
+    let covers = move || if centred { design.space().s6 } else { 0.0 };
+    // The panel's own top padding, which the app may have set.
+    let pad = Computed::new(move || panel.layout().map_or_else(covers, |l| l.padding.top));
+    let inside = move || (pad.get() - close()).max(RING);
+    let cut = Computed::new(move || {
+        body.layout().is_some_and(|l| {
+            // What starting below the X added to what was laid out: without it, would the content fit?
+            let below = (l.padding.top - covers()).abs() > 0.5;
+            let added = if below { close() + inside() - pad.get() } else { 0.0 };
+            // The range is not rounded to pixels: this much is the error of the sums.
+            l.max.1 - added > 0.01
+        })
+    });
+    let scroller = scroller
+        .track_scroll(&body)
+        .margin_top(move || if cut.get() { close() - pad.get() } else { -covers() })
+        .padding_top(move || if cut.get() { inside() } else { covers() });
+    (surface.track_scroll(&panel), scroller)
 }
 
 /// `d` with `px` more room below its content, taken from the gap under it:
@@ -696,8 +738,20 @@ fn modal_frame(
         .child(content)
 }
 
+/// The side of the X in a modal's corner.
+const CLOSE_SIZE: f32 = 16.0;
+
+/// How far the X lies from the panel's top and right edges.
+fn close_inset(design: &crate::design::DesignHandle, centred: bool) -> f32 {
+    if centred {
+        design.close().dialog
+    } else {
+        design.sheet().close_offset
+    }
+}
+
 /// The close button in a modal's top-right corner: an X at 70% opacity.
-fn corner_close(dialog: Dialog, sheet: bool) -> Element {
+fn corner_close(dialog: Dialog, centred: bool) -> Element {
     let design = crate::use_design();
     let t = use_theme();
     let i = Interaction::new();
@@ -712,16 +766,12 @@ fn corner_close(dialog: Dialog, sheet: bool) -> Element {
                 .cursor(Cursor::Pointer)
                 .focusable()
                 .aria_label("Close")
-                .child(icon(Icon::X)),
+                .child(icon(Icon::X).size(CLOSE_SIZE)),
         )
         .into_element()
         .restyle(move |s| {
             let close = design.close();
-            let inset = if sheet {
-                design.sheet().close_offset
-            } else {
-                close.dialog
-            };
+            let inset = close_inset(&design, centred);
             s.top(inset)
                 .right(inset)
                 .background(close.filled.then(|| t.color(ColorRole::Secondary)))

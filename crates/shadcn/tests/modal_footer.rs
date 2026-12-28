@@ -12,6 +12,7 @@ use gui::geometry::NodeId;
 use gui::prelude::*;
 use gui::window::Input;
 use gui::{Bounds, Edges, Element, PointerKind, Signal, TextField, TouchEvent, TouchPhase, component::once, div};
+use shadcn::design::{Design, LUMA, LYRA, MAIA, MIRA, NOVA, RHEA, SERA, VEGA};
 use shadcn::{
     ButtonSize, ButtonVariant, DrawerDirection, SheetSide, alert_dialog, button, dialog, drawer, input, sheet,
 };
@@ -169,6 +170,155 @@ fn the_footer_and_the_focused_field_stay_above_a_keyboard() {
             "{name}: the field is above the button: {field:?} {save:?}"
         );
         assert!(p.node("f0").1.y < 0.0, "{name}: the body scrolled to show it");
+    }
+}
+
+fn presets() -> [Design; 8] {
+    [VEGA, NOVA, MAIA, LYRA, MIRA, LUMA, RHEA, SERA]
+}
+
+/// The panels with an X in their corner.
+const WITH_AN_X: [(&str, Panel); 4] = [
+    ("dialog", a_dialog),
+    ("bottom sheet", a_bottom_sheet),
+    ("top sheet", a_top_sheet),
+    ("side sheet", a_side_sheet),
+];
+
+/// What scrolls above a footer is cut below the corner X in every preset, at
+/// any offset, and the X closes the panel from there.
+#[test]
+fn nothing_scrolls_under_the_corner_x() {
+    for (name, panel) in WITH_AN_X {
+        for preset in presets() {
+            let mut p = Phone::new(panel, 390, 844);
+            p.s.act(preset.name, || shadcn::use_design().set(preset.clone()));
+            p.keyboard((390, 844), 458);
+            let start = p.node("f0").1.y;
+            let x = p.node("dialog-close").1;
+            for _ in 0..8 {
+                let port = p.node("dialog-body").1;
+                assert!(port.y >= x.bottom(), "{name} {}: {port:?} {x:?}", preset.name);
+                p.s.hover(195.0, 150.0);
+                p.s.wheel(15.0);
+                p.s.settle().expect("scrolled");
+            }
+            assert!(p.node("f0").1.y < start - 50.0, "{name} {}: it scrolled", preset.name);
+            assert_eq!(p.node("dialog-close").1, x, "{name} {}: the X stays put", preset.name);
+            p.s.click(x.x + x.width / 2.0, x.y + x.height / 2.0);
+            p.s.settle().expect("closed");
+            let open = p.open;
+            assert!(!p.s.read(|| open.get()), "{name} {}: the X closes it", preset.name);
+        }
+    }
+}
+
+/// Room is kept beside the X only where the panel is too tall: one that fits,
+/// to the last point, has the boxes it has in a tall window.
+#[test]
+fn a_panel_that_fits_keeps_its_boxes_beside_the_x() {
+    let bare: Panel = |open, last| {
+        dialog("Token", move |p| {
+            p.padding(0.0).child(form(last)).footer(|f| f.child(save()))
+        })
+        .open(open)
+        .into_element()
+    };
+    let panels: [(&str, Panel, u32); 3] = [
+        ("dialog", a_dialog, 32),
+        ("bottom sheet", a_bottom_sheet, 0),
+        ("bare", bare, 32),
+    ];
+    for (name, panel, margins) in panels {
+        let surface = if name == "bottom sheet" {
+            "sheet-content"
+        } else {
+            "dialog-content"
+        };
+        let mut p = Phone::new(panel, 390, 844);
+        let boxes = |p: &Phone| {
+            let top = p.node(surface).1.y;
+            ["dialog-body", "f0", "last", "save"].map(|n| {
+                let b = p.node(n).1;
+                (b.x, b.y - top, b.width, b.height)
+            })
+        };
+        let whole = boxes(&p);
+        let tall = p.node(surface).1.height;
+        let points = (0..844_u16).find(|h| f32::from(*h) >= tall).expect("it fits a phone");
+        let needs = u32::from(points) + margins;
+        // Down past where it stops fitting by more than the X's room, and back up.
+        for height in (needs - 45..=needs + 3).rev().chain(needs - 45..=needs + 3) {
+            p.s.resize(390, height).expect("resized");
+            p.s.settle().expect("settled");
+            if height >= needs {
+                assert_eq!(boxes(&p), whole, "{name} at {height}, needs {needs}");
+            } else {
+                let (port, x) = (p.node("dialog-body").1, p.node("dialog-close").1);
+                assert!(
+                    port.y >= x.bottom(),
+                    "{name} at {height}, needs {needs}: {port:?} {x:?}"
+                );
+            }
+        }
+    }
+}
+
+/// Content a quarter of a point too tall starts below the X, and content that
+/// just fits does not, whichever way it came there and at any scale.
+#[test]
+fn room_is_kept_from_the_first_fraction_that_scrolls() {
+    for scale in [1.0, 1.5, 2.0] {
+        // A panel of 300 in a window that leaves it 300: its border, its padding, its text and its gaps take the rest.
+        let height = Signal::new(100.0_f32);
+        let mut s = Scenario::measuring(
+            move || {
+                dialog("Token", |p| {
+                    p.child(div().named("content").height(move || height.get()))
+                        .footer(|f| f.child(save()))
+                })
+                .default_open(true)
+                .into_element()
+            },
+            390,
+            332,
+            scale,
+        )
+        .expect("a scenario");
+        s.settle().expect("open");
+        let bounds = |s: &Scenario, name: &str| {
+            let frame = s.last();
+            let node = frame.walk().find(|n| n.name == Some(name)).expect("a named node");
+            gui::testing::window_bounds(frame, node)
+        };
+        let fits = 100.0 + 300.0 - bounds(&s, "dialog-content").height;
+        let quarters = [-0.5, -0.25, 0.0, 0.25, 0.5, 0.75, 1.0, 11.75, 12.0, 12.25];
+        for over in quarters.into_iter().chain(quarters.into_iter().rev()) {
+            s.act("content", || height.set(fits + over));
+            s.settle().expect("settled");
+            let (port, x) = (bounds(&s, "dialog-body"), bounds(&s, "dialog-close"));
+            assert_eq!(
+                port.y >= x.bottom(),
+                over > 0.0,
+                "{over} over at {scale}: {port:?} {x:?}"
+            );
+        }
+    }
+}
+
+/// At the least height a footer stays at, a field under its label still has
+/// room between the X and the footer.
+#[test]
+fn a_field_has_room_below_the_x_where_the_footer_just_stays() {
+    for (name, panel) in WITH_AN_X {
+        for preset in presets() {
+            let mut p = Phone::new(panel, 390, 844);
+            p.s.act(preset.name, || shadcn::use_design().set(preset.clone()));
+            p.keyboard((390, 844), 844 - 217);
+            let (port, save) = (p.node("dialog-body").1, p.node("save").1);
+            assert!(save.bottom() <= 217.0, "{name} {}: {save:?}", preset.name);
+            assert!(port.height >= 58.0, "{name} {}: {port:?}", preset.name);
+        }
     }
 }
 
