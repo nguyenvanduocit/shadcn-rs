@@ -114,8 +114,12 @@ struct Panel {
     hidden_header: bool,
     title: Text,
     description: Option<Text>,
-    footer: Div,
+    /// What [`ModalPanel::footer`] builds on.
+    footer_part: Div,
     body: Vec<Element>,
+    footer: Option<Element>,
+    /// What the header and the body scroll in above a footer.
+    scroller: Div,
     inner: Option<Div>,
     look: ModalLook,
 }
@@ -124,6 +128,9 @@ pub(crate) struct PanelStyle {
     pub(crate) header: fn(Div) -> Div,
     pub(crate) title: fn(Text) -> Text,
     pub(crate) footer: Div,
+    /// Lays out the header and the body above a footer as `surface` lays
+    /// them out without one.
+    pub(crate) scroller: Div,
     pub(crate) look: ModalLook,
 }
 
@@ -173,11 +180,12 @@ impl<K> ModalPanel<'_, K> {
         );
         self
     }
-    /// Adds the footer content below the main body.
+    /// Adds the footer below the header and the body. It stays in view: where
+    /// the panel is taller than its room (a phone's keyboard is up), the
+    /// header and the body scroll above it. Buttons added with
+    /// [`Self::child`] scroll with the body. A second call replaces the first.
     pub fn footer(mut self, f: impl for<'s> FnOnce(Parts<'s, ModalFooter<K>>) -> Parts<'s, ModalFooter<K>>) -> Self {
-        self.panel
-            .body
-            .push(build(self.panel.footer.clone(), ModalFooter(PhantomData), f).into_element());
+        self.panel.footer = Some(build(self.panel.footer_part.clone(), ModalFooter(PhantomData), f).into_element());
         self
     }
     /// Visually hides the panel header.
@@ -337,9 +345,27 @@ impl Panel {
         }))
         .when(self.hidden_header, |h| visually_hidden(h, Hidden::Visually));
         let body = std::iter::once(header.into_element()).chain(self.body.iter().cloned());
-        let surface = match &self.inner {
-            Some(wrapper) => self.surface.clone().child(wrapper.clone().children(body)),
-            None => self.surface.clone().children(body),
+        let surface = self.surface.clone();
+        let surface = match (&self.footer, &self.inner) {
+            (None, Some(wrapper)) => surface.child(wrapper.clone().children(body)),
+            (None, None) => surface.children(body),
+            (Some(footer), inner) => {
+                // What a presentation context leaves is not known here, so there the panel scrolls whole.
+                let body = scrolls_above(self.scroller.clone(), !in_place).children(body);
+                let parts = [body.into_element(), footer.clone()];
+                let surface = if matches!(d, Modal::Drawer(_)) {
+                    surface
+                } else {
+                    holds_footer(surface)
+                };
+                let wrapped = |d: Div| holds_footer(d).flex(Flex::AUTO).min_height(0.0).children(parts.clone());
+                match inner {
+                    Some(wrapper) => surface.child(wrapped(wrapper.clone())),
+                    // Its handle and its floating frame lie beside the parts and do not scroll.
+                    None if matches!(d, Modal::Drawer(_)) => surface.child(wrapped(div())),
+                    None => surface.children(parts),
+                }
+            }
         };
         match d {
             Modal::Dialog(dialog) => {
@@ -352,6 +378,73 @@ impl Panel {
             Modal::Drawer(drawer) => crate::drawer::drawer_layer(drawer, overlay, surface, self.look),
         }
     }
+}
+
+/// The window height, in points, from which a panel's footer stays put: the
+/// margins around a dialog (32), its border (2), its top padding (24), one
+/// field under its label (14 + 8 + 36), the gap below (16) and a barred
+/// footer of one row of buttons (1 + 24 + 36 + 24). In a shorter window (a
+/// phone on its side with its keyboard up) the footer would leave the body
+/// less than a field, so it scrolls with the body.
+const FOOTER_STAYS_FROM: f32 = 217.0;
+
+/// Whether the window, less what the system covers, is tall enough for a
+/// footer that stays put (tracked). The keyboard's height is off it already.
+fn footer_stays() -> bool {
+    let covered = gui::environment::safe_area().map_or(0.0, |e| e.top + e.bottom);
+    gui::environment::window_size().is_none_or(|(_, height)| height - covered >= FOOTER_STAYS_FROM)
+}
+
+/// `d` as the column that holds a panel's scroller and its footer, no taller
+/// than its room. It scrolls as a whole while the footer does not stay put.
+/// What the app chose for the panel stays: only a look's own values change.
+fn holds_footer(mut d: Div) -> Div {
+    let style = d.style_mut();
+    if matches!(style.display, Display::Grid | Display::Block) {
+        style.display = Display::Flex;
+        style.flex_direction = FlexDirection::Column;
+    }
+    if style.overflow_y == Overflow::Visible {
+        style.overflow_y = Overflow::Scroll;
+    }
+    if style.max_height == Length::Auto {
+        style.max_height = Length::Fraction(1.0);
+    }
+    d
+}
+
+/// `d` as what gives way in that column: where the footer `may_stay`, it
+/// scrolls while the footer does stay put. Bound, so that nothing mounts
+/// again as a keyboard comes and goes.
+fn scrolls_above(d: Div, may_stay: bool) -> Div {
+    let stays = move || may_stay && footer_stays();
+    d.named("dialog-body")
+        .min_height(0.0)
+        .flex_grow(1.0)
+        .flex_shrink(move || if stays() { 1.0 } else { 0.0 })
+        .overflow_y(move || if stays() { Overflow::Scroll } else { Overflow::Visible })
+}
+
+/// `d` with `px` more room below its content, taken from the gap under it:
+/// a scroller cuts what reaches out of it, as a field's focus ring does.
+pub(crate) fn reaches_down(d: Div, px: impl Fn() -> f32 + Copy + 'static) -> Div {
+    d.padding_bottom(px).margin_bottom(move || -px())
+}
+
+/// The scroller of a centred modal, `gap` between its parts: it covers the
+/// panel's padding, so content is cut at the panel's edge.
+pub(crate) fn centred_scroller(gap: impl Fn() -> f32 + Copy + 'static) -> Div {
+    let design = crate::use_design();
+    let pad = move || design.space().s6;
+    let body = div()
+        .display(Display::Grid)
+        .grid_columns(vec![gui::Track::Fr(1.0)])
+        .gap(gap)
+        .padding_x(pad)
+        .margin_x(move || -pad())
+        .padding_top(pad)
+        .margin_top(move || -pad());
+    reaches_down(body, gap)
 }
 
 pub(crate) fn modal_root<K, P>(
@@ -368,7 +461,9 @@ pub(crate) fn modal_root<K, P>(
         header: style.header,
         hidden_header: false,
         title: (style.title)(title.into().0),
-        footer: style.footer,
+        footer_part: style.footer.flex_shrink(0.0),
+        footer: None,
+        scroller: style.scroller,
         description: None,
         inner: None,
         body: Vec::new(),
@@ -456,6 +551,7 @@ pub fn dialog(
             surface: centred_surface().named("dialog-content"),
             header: dialog_header,
             footer: dialog_footer(),
+            scroller: centred_scroller(|| 16.0),
             title: |t| {
                 t.named("dialog-title")
                     .text_size(18.0)
@@ -827,16 +923,16 @@ mod tests {
             };
             let panel = rect(&scene, surface)?;
             assert_eq!((panel.y, panel.bottom()), (59.0 + 16.0, 477.0 - 16.0), "{surface}");
-            assert!(
-                rect(&scene, "end")?.y > 477.0,
-                "{surface}: its footer starts below the window"
-            );
+            let footer = rect(&scene, "end")?;
+            assert!(footer.bottom() < panel.bottom(), "{surface}: its footer is in view");
+            assert!(rect(&scene, "body")?.bottom() > footer.y, "{surface}: its body goes on");
             scene.hover(195.0, 300.0);
             scene.wheel(2000.0);
             scene.settle()?;
+            assert_eq!(rect(&scene, "end")?, footer, "{surface}: its footer stays");
             assert!(
-                rect(&scene, "end")?.bottom() < panel.bottom(),
-                "{surface}: its footer scrolls into view"
+                rect(&scene, "body")?.bottom() <= footer.y,
+                "{surface}: its body scrolls to its end above the footer"
             );
         }
         Ok(())

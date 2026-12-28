@@ -1,7 +1,8 @@
 //! A titled panel with swipe dismissal and optional snap points.
 use crate::design::{DrawerFrame, use_design};
 use crate::dialog::{
-    Modal, ModalLook, ModalPanel, ModalRoot, ModalTitle, PanelStyle, modal_layer_with, modal_root, read_policy,
+    Modal, ModalLook, ModalPanel, ModalRoot, ModalTitle, PanelStyle, modal_layer_with, modal_root, reaches_down,
+    read_policy,
 };
 use crate::sheet::slide;
 use crate::theme::{ColorRole, use_theme};
@@ -90,6 +91,11 @@ pub fn drawer(
             surface,
             header: drawer_header,
             footer: drawer_footer(),
+            // Its parts have no gap: into the footer's padding, by a focus ring.
+            scroller: reaches_down(
+                div().display(Display::Flex).flex_direction(FlexDirection::Column),
+                || 4.0,
+            ),
             title: |t| t.named("drawer-title").font_weight(600),
             look: ModalLook {
                 centred: false,

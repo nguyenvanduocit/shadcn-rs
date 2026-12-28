@@ -11291,6 +11291,8 @@ pub fn shadcn::ToasterPosition::hash<__H: core::hash::Hasher>(&self, &mut __H)
 pub fn shadcn::ToasterPosition::hash<__H: core::hash::Hasher>(&self, &mut __H)
 pub fn shadcn::Toggle::child(self, impl gui::element::IntoElement) -> Self
 pub fn shadcn::Toggle::child(self, impl gui::element::IntoElement) -> Self
+pub fn shadcn::Toggle::class(self, impl core::ops::function::Fn(gui::element::Div) -> gui::element::Div + 'static) -> Self
+pub fn shadcn::Toggle::class(self, impl core::ops::function::Fn(gui::element::Div) -> gui::element::Div + 'static) -> Self
 pub fn shadcn::Toggle::clone(&self) -> shadcn::Toggle
 pub fn shadcn::Toggle::clone(&self) -> shadcn::Toggle
 pub fn shadcn::Toggle::default_pressed(self, bool) -> Self

@@ -1,5 +1,7 @@
 //! A titled dialog sliding in from one edge of the window.
-use crate::dialog::{DialogProps, ModalLook, ModalPanel, ModalRoot, ModalTitle, PanelStyle, modal_root, mount_dialog};
+use crate::dialog::{
+    DialogProps, ModalLook, ModalPanel, ModalRoot, ModalTitle, PanelStyle, modal_root, mount_dialog, reaches_down,
+};
 use crate::theme::{ColorRole, use_theme};
 use gui::prelude::*;
 use gui::style::Calc;
@@ -33,6 +35,13 @@ pub fn sheet(
             surface: surface(side),
             header: sheet_header,
             footer: sheet_footer(),
+            scroller: reaches_down(
+                div()
+                    .display(Display::Flex)
+                    .flex_direction(FlexDirection::Column)
+                    .gap(16.0),
+                || 16.0,
+            ),
             title: |t| t.named("sheet-title").font_weight(600),
             look: ModalLook {
                 centred: false,

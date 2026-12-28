@@ -78,6 +78,16 @@ Scenario: Issue #1261
   When it opens
   Then its search field has focus or not as the owner decides, by one rule for every command
 
+Scenario: Issue #1264
+  Given a dialog, sheet or drawer with a `.footer`, taller than what a phone's keyboard leaves
+  When its last field is tapped
+  Then the field and the footer are both in view, and the header and body scroll above the footer
+
+Scenario: Issue #1265
+  Given a sheet or a drawer on an iPhone with a home indicator, its keyboard down
+  When it is open
+  Then its content and its footer clear the status bar and the home indicator
+
 Scenario: Issue #1259
   Given master
   When `cargo test -p gui --test shown_reads` runs
@@ -96,6 +106,8 @@ Scenario: Issue #1259
 - #1258 (fixed, systemic) · 2026-12-28 · agent · from cove · owner NATIVE-GAPS: a press on a button inside a dialog closed the dialog as if it were outside, when an update that was not on screen yet had replaced the button. `dismiss_outside` (crates/gui/src/interact.rs) read a target that is gone as outside every layer. | 2026-12-28 agent: D564, the presented frame says what each node was in; crates/gui/tests/layers.rs, `a_press_on_a_node_replaced_since_it_was_shown_is_still_inside_its_layer` and the six tests after it
 - #1260 (fixed, systemic) · 2026-12-28 · agent · from cove · owner NATIVE-GAPS: on an iPhone a dialog with a field opens with the keyboard over it, because opening focuses its first Tab stop. | 2026-12-28 agent: D565, crates/shadcn/tests/open_auto_focus.rs
 - #1261 (open, minor) · 2026-12-28 · agent · from #1260 · owner NATIVE-GAPS: a dialog or popover that holds a command still opens with the keyboard up on an iPhone, because `command_input` (crates/shadcn/src/command.rs) and the list combobox (crates/shadcn/src/combobox.rs) focus their search field themselves as they mount, and D565 lets such focus win. Needs a decision: a palette is opened to type in. Found by Codex by reading; not run.
+- #1264 (fixed, systemic) · 2026-12-28 · agent · from cove · owner NATIVE-GAPS: on a phone with the keyboard up, a dialog's footer scrolled away with its content, and a sheet's or a drawer's could leave the window. | 2026-12-28 agent: D567, crates/shadcn/tests/modal_footer.rs
+- #1265 (open, minor) · 2026-12-28 · agent · from #1264 · owner NATIVE-GAPS: sheets and drawers do not read the safe area, so with the keyboard down their edge can lie under the status bar or the home indicator. `modal_layer` (crates/shadcn/src/dialog.rs) clears it for centred panels only, and the drawer's `modal_layer_with` never. Found by reading; not seen on a device. Clearing it changes their look.
 - #1259 (open, minor) · 2026-12-28 · agent · from #1258 · owner NATIVE-GAPS: `input_reads_geometry_only_through_what_was_shown` (crates/gui/tests/shown_reads.rs) fails on master: `now`, `keeps_latch` and `scrolls_on` of crates/gui/src/interact.rs read the laid-out scroll and are not in its `ALLOWED` list. Each needs a look at whether it may, then a line there or a read through `Shown`.
 - #1252 (open, minor) · 2026-12-28 · agent · from #1244 · owner NATIVE-GAPS: two lists of kept closures are out of date, so their tests fail on master: `every_closure_kept_is_stored_or_said_why` (crates/gui/tests/kept_closures.rs) misses `CHECKS` and `Answer` of crates/gui/src/speech.rs, and `every_kept_closure_is_reviewed` (crates/gui/tests/process_state.rs) misses `Answer` and `MessageScrollerViewport.before` of crates/shadcn/src/message_scroller.rs. Each needs a look at how the closure is called, then its line.
 - #1243 (open, long-term) · 2026-12-27 · agent · from STALE-PICTURE · owner NATIVE-GAPS: a present that is lost on a real device would stay on screen, because `present_to` (crates/gui/src/gpu/mod.rs) clears `stale` as it submits, and the frames after it have no damage and present nothing. Seen only in the iOS Simulator (10 of 102 quick drags; avoided there by D552), never looked for on a device. macOS is told of a drawable that was never shown (gui-display/src/presented.rs) and uses it for telemetry only; iOS is not wired. Numbers: docs/research-2026-12-27-lost-present.md. | 2026-12-28 agent: field data cannot show it: all 208,690 presents of 12 iPhone sessions carry a shown time, taken from the next drawable or a prediction, never from the display.

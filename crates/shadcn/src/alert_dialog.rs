@@ -2,8 +2,8 @@
 use crate::base_parts::Parts;
 use crate::button::{Button, ButtonSize, ButtonVariant, button};
 use crate::dialog::{
-    Modal, ModalFooter, ModalLook, ModalPanel, ModalRoot, ModalTitle, PanelStyle, Veto, centred_surface, dialog_footer,
-    dialog_header, modal_root,
+    Modal, ModalFooter, ModalLook, ModalPanel, ModalRoot, ModalTitle, PanelStyle, Veto, centred_scroller,
+    centred_surface, dialog_footer, dialog_header, modal_root,
 };
 use gui::prelude::*;
 use gui::{Bind, FocusHandle};
@@ -43,6 +43,7 @@ pub fn alert_dialog(
                 .gap(move || design.dialog().alert_gap),
             header: |column| dialog_header(column).named("alert-dialog-header"),
             footer: dialog_footer().named("alert-dialog-footer"),
+            scroller: centred_scroller(move || design.dialog().alert_gap),
             title: |t| {
                 t.named("alert-dialog-title")
                     .text_size(18.0)
