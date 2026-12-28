@@ -168,8 +168,11 @@ impl Config {
     }
 
     /// [`Config::new`] with its reports in the per-user data folder of `app`: `<data>/<app name>/telemetry`, where
-    /// `<data>` is `~/Library/Application Support` on macOS and iOS, `%LOCALAPPDATA%` on Windows and `$XDG_DATA_HOME`
-    /// (or `~/.local/share`) elsewhere; the system's temporary folder when none of those is set.
+    /// `<data>` is `~/Library/Application Support` on macOS, `~/Library/Caches` on iOS, `%LOCALAPPDATA%` on Windows and
+    /// `$XDG_DATA_HOME` (or `~/.local/share`) elsewhere; the system's temporary folder when none of those is set.
+    ///
+    /// iOS leaves Caches out of backups and may clear it when storage is short: reports not yet sent and the day's
+    /// volume count are then lost.
     #[must_use]
     pub fn for_app(app: gui::field::App) -> Self {
         Self::new(app, data_directory(app.name))
@@ -607,9 +610,12 @@ fn data_directory(name: &str) -> PathBuf {
             .filter(|home| !home.is_empty())
             .map(PathBuf::from)
     };
-    // An app on an iPhone cannot write at the top of its home, where `.local` would go (issue 1245).
-    let base = if cfg!(any(target_os = "macos", target_os = "ios")) {
+    let base = if cfg!(target_os = "macos") {
         home().map(|home| home.join("Library").join("Application Support"))
+    } else if cfg!(target_os = "ios") {
+        // An app cannot write at the top of its home, and Application Support goes into the user's backups, where
+        // records of how they used the app have no place (issue 1245, D557).
+        home().map(|home| home.join("Library").join("Caches"))
     } else if cfg!(windows) {
         std::env::var_os("LOCALAPPDATA")
             .filter(|dir| !dir.is_empty())

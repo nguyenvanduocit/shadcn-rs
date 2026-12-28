@@ -27,7 +27,8 @@ That save, and dropping `Telemetry`, wait at most 1 s for the writes and never f
 the writes are done; what is not in the spool after 1 s (a stalled disk) is lost if the process ends.
 
 `Config::for_app` keeps the field reports and the spool in the app's per-user data folder (`Library/Application Support`
-on macOS and iOS); `Config::new` takes another folder.
+on macOS, `Library/Caches` on iOS); `Config::new` takes another folder. iOS leaves Caches out of backups and may clear
+it when storage is short: reports not yet sent and the day's volume count are then lost.
 
 To opt out, pass `Config::enabled(false)` (with `shadcn::run_with`), or `Config::record_input(false)` to keep the rest
 and drop input. `GUI_TELEMETRY=off` switches it off whatever the app asks. A replay (`GUI_REPLAY`) never sends.
