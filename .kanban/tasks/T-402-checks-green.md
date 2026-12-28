@@ -1,5 +1,5 @@
 # T-402: CHECKS-GREEN
-> tools/check.sh passes on an unchanged checkout.
+> tools/release-check.sh passes on an unchanged checkout.
 
 - **priority**: medium
 - **effort**: S
@@ -7,7 +7,7 @@
 ## Criteria
 - [x] Scenario: An unchanged checkout passes
   - Given master with nothing edited
-  - When tools/check.sh runs over gui, primitives and shadcn
+  - When tools/release-check.sh runs
   - Then it ends without FAIL
 
 ## Notes

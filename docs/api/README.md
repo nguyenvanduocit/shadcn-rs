@@ -14,4 +14,4 @@ python3 tools/public_api.py
 
 Run `python3 tools/public_api.py --write` after an approved API change. Review the three text diffs. The fixture and the workspace comparison run with `python3 -m unittest discover -s tools -p test_public_api.py`.
 
-`tools/check.sh` runs the comparison, the fixtures and the typed-part compiler diagnostics offline. `python3 tools/score.py --release` also checks the snapshots and exits unsuccessfully on a mismatch. Install the pinned tools and cache workspace dependencies before running either gate offline.
+At RELEASE, `tools/release-check.sh` runs the comparison, the fixtures and the typed-part compiler diagnostics offline. `python3 tools/score.py --release` also checks the snapshots and exits unsuccessfully on a mismatch. Install the pinned tools and cache workspace dependencies before running either gate offline.

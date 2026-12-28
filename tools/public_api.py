@@ -44,8 +44,8 @@ def nightly_target_dir():
     `cargo +nightly-…` is rustup's nightly cargo, not tools/bin/cargo, so by default it would build in the
     shared target/ and in the user config's shared build-dir, and wait on their locks. It builds in this
     agent's own dir instead, as tools/bin/cargo sets both, apart from the pinned toolchain's artifacts; the
-    nightly doctests in tools/check.sh do the same. `--used` marks the agent dir used now, as the wrapper
-    does, so the one-day prune keeps it.
+    nightly doctests in tools/release-check.sh do the same. `--used` marks the agent dir used now, as the
+    wrapper does, so the one-day prune keeps it.
     """
     agent = subprocess.check_output(["sh", str(ROOT / "tools" / "bin" / "target-dir"), "--used"], text=True).strip()
     out = Path(agent) / "nightly"

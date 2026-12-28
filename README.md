@@ -97,14 +97,22 @@ the GPU; there is no CPU renderer. Without a GPU (CI), install a software Vulkan
 
 ## Checking it
 
-Before a commit, run `tools/check.sh`. It builds the workspace with all targets and `--locked`, checks the public API
-snapshots in `docs/api/`, checks the format of the changed files, runs clippy with `-D warnings` on the touched crates,
-checks the dependency bans (`deny.toml`) and runs the scoreboard ratchets. Local runs decide. The CI workflow
-(`.github/workflows/ci.yml`) lists the same commands:
+Before a commit, check the files and crates you changed, and run the tests that cover the change:
 
 ```sh
-tools/check.sh                                   # the pre-commit set
-tools/check.sh --flows                           # also the cross-component flows, plain and cold, and the measures
+rustfmt --edition 2024 --check <changed .rs files>
+cargo clippy -p <touched crate> --all-targets --locked -- -D warnings
+cargo test -p <touched crate> --test <file> <filter>
+```
+
+A release runs every check on every crate: the workspace build, format, clippy, the public API snapshots in `docs/api/`,
+doctests, the motion referee, the dependency bans (`deny.toml`) and the scoreboard ratchets. Local runs decide; the CI
+workflow (`.github/workflows/ci.yml`) lists its own commands:
+
+```sh
+tools/release-check.sh                           # every check
+tools/release-check.sh --flows                   # also the cross-component flows, plain and cold
+tools/release-check.sh --flows --measure         # also the measure harnesses, for a major version
 cargo deny check                                 # advisories, licences, bans, sources (deny.toml)
 ```
 

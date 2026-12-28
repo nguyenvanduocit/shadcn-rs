@@ -263,7 +263,7 @@ Native behaviour is unchanged by every item below.
 - Wasm size (raw and brotli), first-frame time, frame time, and input-to-rAF latency (the event `timeStamp` to the
   rAF that consumed it) are recorded in a `docs/m10/` note, against the budgets the performance-dx-lead sets. The
   note proposes 4 MB brotli per demo and 1.5 s to the first frame on a cached load.
-- Native is unchanged: `tools/check.sh` is clean, and `score.py --measure` counts do not rise.
+- Native is unchanged: `tools/release-check.sh` is clean, and `score.py --measure` counts do not rise.
 - **First steps, before any port:** questions 1–3, the step split, `sys.rs`, the clock type, the async GPU
   constructor and the serial layout path.
 

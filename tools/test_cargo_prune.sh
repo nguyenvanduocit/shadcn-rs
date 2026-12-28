@@ -27,7 +27,7 @@ SHADCN_RS_AGENT_ROOT="$box/agents" SHADCN_RS_AGENT=marked tools/bin/target-dir -
 SHADCN_RS_AGENT_ROOT="$box/agents" SHADCN_RS_AGENT=marked2 python3 -c \
   'import sys; sys.path.insert(0, "tools"); import public_api; public_api.nightly_target_dir()'
 check "public_api.py nightly_target_dir() marks .used" '[ -n "$(find "$box/agents/marked2/.used" -mmin -5 2>/dev/null)" ]'
-check "check.sh nightly() marks .used" 'grep -q "target-dir --used" tools/check.sh'
+check "release-check.sh nightly() marks .used" 'grep -q "target-dir --used" tools/release-check.sh'
 
 # Run 1: the canonical agents root; the hourly stamp is absent, so the background prune runs.
 wrapper

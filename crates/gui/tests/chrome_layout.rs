@@ -1156,7 +1156,7 @@ fn check_ratio_cases(html: &str, golden: &str) {
 
 #[test]
 fn class58_ownership_rejects_method_references() {
-    let script = include_str!("../../../tools/check.sh")
+    let script = include_str!("../../../tools/release-check.sh")
         .split("# D426.")
         .nth(1)
         .expect("ownership scan");

@@ -1,4 +1,4 @@
-# Generic-edge scan allowlist (tools/edgescan, run by tools/check.sh; D262, D269, AGENTS.md "Engineering invariants").
+# Generic-edge scan allowlist (tools/edgescan, run by tools/release-check.sh; D262, D269, AGENTS.md "Performance targets").
 # Columns, tab-separated:  path  item  rule  reason
 #   keep row:  item = the key the scan prints: `<Type<T> as Trait>::fn`, `Type<T>::fn`, `Trait::fn`, a free fn's
 #              name or `outer::inner`, without spaces; rule = fat | closure | * (both). A site that stays generic on

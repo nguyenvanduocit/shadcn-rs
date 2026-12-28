@@ -1,6 +1,6 @@
 #!/bin/sh
-# `cargo` for this repo (D236, D237). Agents, check.sh, score.py, measures.txt, the bench and verdict all call
-# plain `cargo` and get, without naming any of it:
+# `cargo` for this repo (D236, D237). Agents, release-check.sh, score.py, measures.txt, the bench and verdict all
+# call plain `cargo` and get, without naming any of it:
 #   - Forge (https://github.com/0xtlt/forge) for the commands that compile; the rest go to the real cargo;
 #   - a target and build directory per agent (tools/bin/target-dir), so agents never queue on one build lock;
 #   - cargo's per-unit locks (-Zfine-grain-locking) for subagents that share their agent's directory.

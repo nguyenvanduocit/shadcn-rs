@@ -355,7 +355,7 @@ damage" held for the canvas alone, and no list above said so.
 | Goal | Result |
 | --- | --- |
 | A frame that redraws part of a layer shows what a renderer that kept nothing draws | `seeded_edits_inside_layers_leave_what_a_fresh_renderer_draws`: 240 edits in masked, filtered, faded, turned, blurred and backdrop layers in one another |
-| The cost follows the change | `a_small_change_in_a_layer_redraws_its_own_box`; `tests/small_change.rs`, in every task (`tools/check.sh`) |
+| The cost follows the change | `a_small_change_in_a_layer_redraws_its_own_box`; `tests/small_change.rs`, at RELEASE (`tools/release-check.sh`) and in a task that changes what it counts |
 
 ## Revisit when
 

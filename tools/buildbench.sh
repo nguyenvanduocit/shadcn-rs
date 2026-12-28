@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build-loop bench (D348, issue 967; P0 of docs/m10/build-speed-plan-2026-12-11.md). Measures the loops the
 # plan's targets G1-G5 are judged by and appends one row per measurement to docs/m10/build-speed.tsv.
-# Runs only on request, never from tools/check.sh. Take it only on a quiet machine.
+# Runs only on request, never from another script. Take it only on a quiet machine.
 #
 #   tools/buildbench.sh [--case cold|incr|check]... [--bg 0|2]... [--runs N] [--file PATH]
 #                       [--cleanup] [--force] [--dry-run]
@@ -12,9 +12,9 @@
 #   cold   `cargo test -p gui --lib --no-run` in a fresh agent dir (removed again after the measurement)
 #   incr   the same after `touch PATH` in a warm agent dir (cargo rebuilds a path dep on a newer mtime; rustc's
 #          incremental cache then sees unchanged source, so this is the floor of a one-line edit)
-#   check  `tools/check.sh PATH` after `touch PATH`, warm; check.sh scopes itself by `git diff`, so PATH must
-#          already differ from HEAD, else the case is skipped
-# PATH defaults to the first changed .rs file under crates/gui/src (else crates/gui/src/lib.rs, check skipped).
+#   check  the format and clippy steps before a commit (AGENTS.md "Verification", D562) after `touch PATH`, warm:
+#          rustfmt on PATH, then clippy on every target of gui
+# PATH defaults to the first changed .rs file under crates/gui/src (else crates/gui/src/lib.rs).
 #
 # Background (--bg 2): two loops, each in its own agent dir (BUILDBENCH-bg-1, -2), run `cargo clean -p gui` then
 # `cargo test -p gui --lib --no-run` until the measured command ends, so they are compiling `gui` throughout.
@@ -272,9 +272,7 @@ if [ -z "$file" ]; then
 fi
 [ -f "$file" ] || die "no such file: $file"
 case "$file" in crates/gui/*.rs) ;; *) die "--file must be a .rs file under crates/gui: $file" ;; esac
-file_dirty=0
-git diff --quiet HEAD -- "$file" || file_dirty=1
-say "file $file ($([ "$file_dirty" = 1 ] && echo "differs from HEAD" || echo "same as HEAD: check case skipped"))"
+say "file $file"
 
 # Not remembered: --cleanup keeps the logs (a few KB), so the background loops' iteration times stay checkable.
 [ "$dry" = 1 ] || mkdir -p "$scratch"
@@ -315,6 +313,8 @@ measure() {
 }
 
 # -- cases ----------------------------------------------------------------------------------------------------
+# The check case's command; $1 is PATH.
+check_steps='rustfmt --edition 2024 --check "$1" && cargo clippy -p gui --all-targets --locked -- -D warnings'
 for bg in "${bgs[@]}"; do
   for case in "${cases[@]}"; do
     for n in $(seq 1 "$runs"); do
@@ -333,12 +333,11 @@ for bg in "${bgs[@]}"; do
           measure incr "$bg" "$key" "touch $file" cargo test -p gui --lib --no-run
           ;;
         check)
-          if [ "$file_dirty" = 0 ]; then say "check: $file is the same as HEAD, skipped (pass --file with a changed gui file)"; continue; fi
           remember "$key"
-          say "warming $key with one check.sh run (unmeasured, its result ignored)"
-          runlog "$scratch/$key-warm.log" env SHADCN_RS_AGENT="$key" tools/check.sh "$file" || true
+          say "warming $key (unmeasured, its result ignored)"
+          runlog "$scratch/$key-warm.log" env SHADCN_RS_AGENT="$key" bash -c "$check_steps" check "$file" || true
           run touch "$file"
-          measure check "$bg" "$key" "touch $file" tools/check.sh "$file"
+          measure check "$bg" "$key" "rustfmt and clippy, touch $file" bash -c "$check_steps" check "$file"
           ;;
       esac
     done

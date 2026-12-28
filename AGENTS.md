@@ -38,8 +38,8 @@ Product
 
 Engineering invariants
 - No unsafe code outside `crates/gui-display` (ADR-0029). [`forbid(unsafe_code)`; gui-display site lints]
-- Library code cannot panic or silently change a value. [workspace clippy denies; `tools/check.sh`]
-- No dependency on unsafe global state (alien-signals). [`deny.toml` bans; `tools/check.sh`]
+- Library code cannot panic or silently change a value. [workspace clippy denies]
+- No dependency on unsafe global state (alien-signals). [`deny.toml` bans, checked at RELEASE by `tools/release-check.sh`]
 - Dependencies go `shadcn` → `primitives` → `gui`, and primitives carry no styling. [crate graph; styling: review checklist, no machine check yet]
 - A read invalidates one phase of one node. Every step equals a cold rebuild, judged by a referee that a broken
   variant shows can catch the bug. [`GUI_COLD_CHECK=1` on scenarios; seeded generators]
@@ -51,14 +51,14 @@ Engineering invariants
 - A small change costs its own size, whatever holds it: the same edit in ten times the content visits no more nodes
   and redraws no more pixels (D519). Counts, not times. A new kind of container, or a new way for one node to change,
   is a line in the test. A loop that plays needs no UI frame, unless it lays out (D521): a new property to animate is
-  a line there too. [`crates/gui/tests/small_change.rs`; `tools/check.sh`]
+  a line there too. [`crates/gui/tests/small_change.rs`: at RELEASE, and in a task that changes what it counts]
 
 Performance targets, checked and fixed only at a major version `n.0.0` (D475; `perf-check` skill)
 - No per-row work in a long list, no redraw in a steady frame; setups, unmounts and bindings per interaction do
   not rise. [`score.py --measure`]
 - A generic fn in gui, primitives or shadcn that takes a closure or an element only boxes it or forwards it to a
   non-generic or per-T helper, except a small inlinable hot path whose cold and debug-only steps are out of line;
-  dyn at most once per user-code call, never per read. [`tools/check.sh --full` generic-edge scan; mono-stats]
+  dyn at most once per user-code call, never per read. [generic-edge scan in `tools/release-check.sh`; mono-stats]
 - Bench timings, allocations, memory and frame budgets. [bench, `docs/plan-2026-11-21.md` budgets]
 
 Process
@@ -91,9 +91,10 @@ Process
   written to the same design, but it is assumed to work: no cross-target checks, no live checks on other OSes,
   and no fixes for them until an issue is reported from that OS (D302). [review checklist]
 - Read first, test second (D535, "Verification"). Full suites run only at RELEASE, launched by the owner (D238).
-  `tools/check.sh <paths>` runs before each commit. Local runs decide; CI does not (D102). [`tools/check.sh`]
+  Format, clippy and the covering tests of what you changed pass before each commit (D562, "Verification"). Local runs
+  decide; CI does not (D102). [review checklist]
 - One checkout on `master`. Edit with Edit/Write only. No stash, restore, reset, clean, branch, worktree, hand-set
-  target dir or `/tmp`. Once a task's review passes, the tests it ran are green and `tools/check.sh <paths>` exits 0, the
+  target dir or `/tmp`. Once a task's review passes and the steps before a commit pass, the
   agent that did the task commits only its own paths (`git add <paths> && git commit -m "..." -- <paths>`; D474,
   superseding the merger of D336). Never commit another agent's files; push only when asked. [review checklist]
 - One writer at a time (the user, 2026-12-11, D340). Only one engineer edits source at a time; never run engineers
@@ -315,13 +316,13 @@ approach, status, source); update its entry when a task changes an ADR's status.
   Run the cold check (`GUI_COLD_CHECK=1`) once, on the final code, for the test files the change touches. Start a
   run of more than about 5 minutes only when the reading leaves a doubt it would settle, and name the doubt.
   Existing tests stay.
-- **Before a commit**, run `tools/check.sh`. It is scoped to what changed (D238): `cargo check`
-  of the workspace libraries and binaries (no linking), fmt on the changed files, clippy `-D warnings` on the
-  touched crates with all targets, and the scoreboard ratchets. The motion walks, public API snapshots and
-  doctests run only when gui, primitives or shadcn changed, the dependency bans only when a Cargo or deny
-  file changed. `tools/check.sh --full` runs every step on every crate and is for RELEASE only.
-  Pass your task's claimed paths (`tools/check.sh <paths>`) so the scope is your files, not other agents'
-  dirty ones; it prints these rules as a reminder.
+- **Before a commit (the user, 2026-12-28, D562)**, run these, only for the files and crates you changed:
+  1. `rustfmt --edition 2024 --check <changed .rs files>`
+  2. `cargo clippy -p <touched crate> --all-targets --locked -- -D warnings`
+  3. the filtered tests that cover the change (D535)
+
+  `tools/release-check.sh` runs every check on every crate. It is heavy and runs only at RELEASE, launched by the
+  owner; `--flows` adds the composition flows, `--measure` the measure harnesses of a major version.
   **No full suite, ever, during work (the user, 2026-12-07, D238).** Full suites are extremely heavy; they run
   only at RELEASE, launched by the owner. No agent runs on its own initiative `cargo test --workspace` (plain
   or cold), a whole crate's tests (`cargo test -p <crate>` without a filter), the stress suite, the docs bench
