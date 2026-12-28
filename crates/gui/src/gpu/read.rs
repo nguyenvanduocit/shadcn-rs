@@ -554,7 +554,7 @@ impl GpuRenderer {
         // Grown to the largest read, rounded so a size that moves a little
         // keeps its textures.
         let round = |v: u32| v.div_ceil(256).saturating_mul(256).max(256);
-        let max = self.device.limits().max_texture_dimension_2d;
+        let max = self.layer_limit;
         let size = (round(w).min(max), round(h).min(max));
         for k in 0..2 {
             let fits = r
@@ -570,7 +570,7 @@ impl GpuRenderer {
                         &self.layouts.extra,
                         size,
                         self.format,
-                        None,
+                        &[],
                     ));
                 }
                 r.made = u64::MAX;

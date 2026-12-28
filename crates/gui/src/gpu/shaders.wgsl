@@ -129,7 +129,7 @@ fn quad_of(at: u32, kind: u32) -> vec4<f32> {
         case KIND_SHADOW: {
             return outset(w4(at + 4u), wf(at + 20u) * 3.0 + 1.0);
         }
-        case KIND_TEXT_THROUGH, KIND_LAYER: {
+        case KIND_TEXT_THROUGH, KIND_LAYER, KIND_THROUGH: {
             return w4(at + 4u);
         }
         default: {
@@ -375,6 +375,103 @@ fn saturated(px: vec4<f32>, k: f32) -> vec4<f32> {
     return vec4<f32>(clamp(rgb, vec3<f32>(0.0), vec3<f32>(px.a)), px.a);
 }
 
+// `shape_cov` of a pixel `fine` of which make one of `rect`'s along each
+// axis: exact by area without corners, else by distance as fine as the
+// finer axis (as a clip in a scaled space, `entry_seen`).
+fn fine_cov(p: vec2<f32>, rect: vec4<f32>, radii: vec4<f32>, k: f32, fine: vec2<f32>) -> f32 {
+    if (max(max(radii.x, radii.y), max(radii.z, radii.w)) <= 0.0) {
+        return rrect_cov(p * fine, rect * fine.xyxy, radii);
+    }
+    let by = max(fine.x, fine.y);
+    return shape_cov(p * by, rect * by, radii * by, k);
+}
+
+// The alpha at `p` of the shadow of record `at`, for a pixel `fine` of
+// which make one of the record's along each axis.
+fn shadow_alpha(at: u32, p: vec2<f32>, fine: vec2<f32>) -> f32 {
+    let a = w4(at + 4u);
+    let a_radii = w4(at + 8u);
+    let sigma = wf(at + 20u);
+    var k = 1.0;
+    if ((word(at) & F_CURVE) != 0u) {
+        k = wf(at + 21u);
+    }
+    var alpha: f32;
+    if (sigma <= 0.0) {
+        alpha = fine_cov(p, a, a_radii, k, fine);
+    } else if (k == 1.0) {
+        alpha = blurred_rrect(p, a, a_radii, sigma);
+    } else {
+        alpha = blurred_shape(p, a, a_radii, k, sigma);
+    }
+    // CSS draws a shadow only outside the box casting it.
+    return alpha * (1.0 - fine_cov(p, w4(at + 12u), w4(at + 16u), k, fine));
+}
+
+// The colour at `p` of the image of record `at`, read at `level` of its
+// texture, for a pixel `fine` of which make one of the record's along each
+// axis.
+fn image_color(at: u32, p: vec2<f32>, fine: vec2<f32>, level: f32) -> vec4<f32> {
+    // Where the whole image lands, covering the box.
+    let placed = w4(at + 12u);
+    let uv = (p - placed.xy) / placed.zw;
+    var k = 1.0;
+    if ((word(at) & F_CURVE) != 0u) {
+        k = wf(at + 16u);
+    }
+    let cov = fine_cov(p, w4(at + 4u), w4(at + 8u), k, fine);
+    return textureSampleLevel(extra, linear_sampler, uv, level) * cov;
+}
+
+// The colour at `p` (its record's pixels) of the colour glyph of record `at`.
+fn color_glyph(at: u32, p: vec2<f32>) -> vec4<f32> {
+    let wh = word(at + 6u);
+    let slot = word(at + 7u);
+    let q = vec2<i32>(floor(p - vec2<f32>(wf(at + 4u), wf(at + 5u))));
+    if (any(q < vec2<i32>(0)) || q.x >= i32(wh & PAIR_MASK) || q.y >= i32(wh >> PAIR_SHIFT)) {
+        return vec4<f32>(0.0);
+    }
+    let page = i32((word(at) >> ARG_LOW_SHIFT) & ARG_MASK);
+    let texel = vec2<i32>(i32(slot & PAIR_MASK), i32(slot >> PAIR_SHIFT)) + q;
+    return textureLoad(color_atlas, texel, page, 0) * wcolor(at + 2u).a;
+}
+
+// What the pixel at `window` covers of the shadow, image or colour glyph
+// whose own record lies in the through record `at`: the mean of `n` by `n`
+// parts of the pixel, each as smooth as a pixel its size. An image is read
+// at the level whose texels are a part's size; an atlas has no levels, so a
+// glyph takes a part a texel, sixteen a side at most.
+fn through(at: u32, window: vec2<f32>) -> vec4<f32> {
+    let m = w4(at + 8u);
+    let lin = mat2x2<f32>(m.xy, m.zw);
+    let centre = lin * window + vec2<f32>(wf(at + 12u), wf(at + 13u));
+    let own = at + 14u;
+    let kind = word(own) & HEAD_KIND_MASK;
+    // The record's pixels one of the target's spans along each axis.
+    let span = max(vec2<f32>(length(m.xz), length(m.yw)), vec2<f32>(1e-6));
+    let n = clamp(ceil(max(span.x, span.y)), 1.0, select(4.0, 16.0, kind == KIND_COLOR));
+    let fine = n / span;
+    var level = 0.0;
+    if (kind == KIND_IMAGE) {
+        let texels = vec2<f32>(textureDimensions(extra)) / max(w4(own + 12u).zw, vec2<f32>(1e-6)) / fine;
+        level = max(log2(max(texels.x, texels.y)), 0.0);
+    }
+    let parts = u32(n);
+    var sum = vec4<f32>(0.0);
+    for (var i = 0u; i < parts * parts; i += 1u) {
+        let part = (vec2<f32>(f32(i % parts), f32(i / parts)) + 0.5) / n - 0.5;
+        let p = centre + lin * part;
+        if (kind == KIND_IMAGE) {
+            sum += image_color(own, p, fine, level);
+        } else if (kind == KIND_SHADOW) {
+            sum += premul(wcolor(own + 2u)) * shadow_alpha(own, p, fine);
+        } else if (kind == KIND_COLOR) {
+            sum += color_glyph(own, p);
+        }
+    }
+    return sum / (n * n);
+}
+
 // A primitive's premultiplied colour, and what of each channel of the
 // target it covers (its alpha, but per stripe for subpixel text).
 struct Shaded {
@@ -413,24 +510,10 @@ fn shade(input: Varying) -> Shaded {
             out = premul(color) * cov;
         }
         case KIND_SHADOW: {
-            let a = w4(at + 4u);
-            let a_radii = w4(at + 8u);
-            let sigma = wf(at + 20u);
-            var k = 1.0;
-            if ((head & F_CURVE) != 0u) {
-                k = wf(at + 21u);
-            }
-            var alpha: f32;
-            if (sigma <= 0.0) {
-                alpha = shape_cov(p, a, a_radii, k);
-            } else if (k == 1.0) {
-                alpha = blurred_rrect(p, a, a_radii, sigma);
-            } else {
-                alpha = blurred_shape(p, a, a_radii, k, sigma);
-            }
-            // CSS draws a shadow only outside the box casting it.
-            alpha = alpha * (1.0 - shape_cov(p, w4(at + 12u), w4(at + 16u), k));
-            out = premul(color) * alpha;
+            out = premul(color) * shadow_alpha(at, p, vec2<f32>(1.0));
+        }
+        case KIND_THROUGH: {
+            out = through(at, window);
         }
         case KIND_GRADIENT: {
             let count = (head >> ARG_LOW_SHIFT) & ARG_MASK;
@@ -470,14 +553,7 @@ fn shade(input: Varying) -> Shaded {
             }
         }
         case KIND_IMAGE: {
-            // Where the whole image lands, covering the box.
-            let placed = w4(at + 12u);
-            let uv = (p - placed.xy) / placed.zw;
-            var k = 1.0;
-            if ((head & F_CURVE) != 0u) {
-                k = wf(at + 16u);
-            }
-            out = textureSampleLevel(extra, linear_sampler, uv, 0.0) * shape_cov(p, w4(at + 4u), w4(at + 8u), k);
+            out = image_color(at, p, vec2<f32>(1.0), 0.0);
         }
         case KIND_LAYER: {
             // The group's region, inverse transform, mask and trailing

@@ -5839,3 +5839,232 @@ fn a_small_change_in_a_layer_redraws_its_own_box() {
     gpu.end_frame();
     assert_eq!((d.layers, d.layer_damage, d.damage), (1, 196, 196), "{d}");
 }
+
+/// An image `side` texels each way, black but for the texels `white`.
+fn image_of(side: u32, white: impl Fn(u32, u32) -> bool) -> ImageSource {
+    let rgba: Vec<u8> = (0..side)
+        .flat_map(|y| (0..side).map(move |x| (x, y)))
+        .flat_map(|(x, y)| if white(x, y) { [255; 4] } else { [0, 0, 0, 255] })
+        .collect();
+    ImageSource::from_rgba(side, side, &rgba).expect("an image")
+}
+
+/// Images (fine lines, round corners, thinner than a pixel once scaled) and
+/// shadows over a board of 640 by 640.
+fn pictures() -> Vec<Item> {
+    let image = |source: &ImageSource, bounds: Bounds, radius: f32| Item::Image {
+        source: source.clone(),
+        bounds,
+        radius: Corners::all(radius),
+        curve: crate::shape::ROUND,
+    };
+    let shadow = |bounds: Bounds, blur: f32| Item::Shadow {
+        bounds,
+        radius: Corners::all(20.0),
+        curve: crate::shape::ROUND,
+        shadow: crate::style::Shadow {
+            x: 15.0,
+            y: 25.0,
+            blur,
+            spread: 5.0,
+            color: Color::BLACK,
+        },
+    };
+    let lines = image_of(250, |x, _| x % 5 != 0);
+    let black = image_of(8, |_, _| false);
+    vec![
+        image(&lines, rect(20.0, 20.0, 250.0, 250.0), 0.0),
+        image(&black, rect(335.0, 35.0, 230.0, 230.0), 80.0),
+        image(&black, rect(303.0, 20.0, 4.0, 560.0), 0.0),
+        shadow(rect(50.0, 350.0, 180.0, 180.0), 60.0),
+        shadow(rect(350.0, 350.0, 180.0, 180.0), 0.0),
+    ]
+}
+
+/// The board of `items`, seen at a tenth from `at` across and down it,
+/// under an effect of `opacity`.
+fn board(items: Vec<Item>, at: i32, opacity: f32) -> Scene {
+    let mut scene = Scene::new((64, 64), 1.0, Some(Color::WHITE));
+    let moved = at.saturating_neg() / 10;
+    let corner = (i32_to_f32(moved), i32_to_f32(moved));
+    let scaled = scene.add_transform(
+        corner,
+        Some(GroupTransform {
+            origin: corner,
+            scale: (0.1, 0.1),
+            rotate: 0.0,
+        }),
+    );
+    let effect = scene.add_effect(EffectNode {
+        transform: scaled,
+        transformed: true,
+        opacity,
+        region: Some(PixelRect {
+            x: moved,
+            y: moved,
+            width: 640,
+            height: 640,
+        }),
+        ..EffectNode::default()
+    });
+    scene.push_under(
+        State {
+            transform: scaled,
+            clip: 0,
+            effect,
+        },
+        items,
+    );
+    scene
+}
+
+/// How far apart `shot` and the mean of each ten by ten pixels of the
+/// board drawn at its own size are, at most.
+fn off_the_mean(gpu: &mut GpuRenderer, text: &mut Glyphs, items: Vec<Item>, shot: &Pixels) -> f32 {
+    let mut own = Scene::new((640, 640), 1.0, Some(Color::WHITE));
+    own.push(items);
+    let own = gpu.capture(&own, None, text).expect("the board at its own size");
+    let mut most = 0.0_f32;
+    for (y, top) in (0_u32..).zip((0..640).step_by(10)) {
+        for (x, left) in (0_u32..).zip((0..640).step_by(10)) {
+            let cell = own.crop(left, top, 10, 10).expect("a cell");
+            let sum: u32 = cell.data().iter().step_by(4).map(|r| u32::from(*r)).sum();
+            let mean = crate::convert::u32_to_f32(sum) / 100.0;
+            most = most.max((mean - f32::from(at(shot, x, y)[0])).abs());
+        }
+    }
+    most
+}
+
+/// Under a scale that shows more of a group than a texture may hold, its
+/// images and shadows draw straight through the scale: all of it shows, as
+/// smooth as its own pixels averaged.
+#[test]
+fn a_group_larger_than_a_texture_shows_whole() {
+    let mut gpu = gpu();
+    let mut text = Glyphs::for_os();
+    gpu.layer_limit = 256;
+    let scene = board(pictures(), 0, 1.0);
+    gpu.render(&scene, &Changed::all(), &mut text);
+    let drawn = gpu.drawn();
+    gpu.end_frame();
+    let shot = gpu.read_canvas().expect("a canvas");
+    assert_eq!(drawn.layers, 0, "no layer holds it: {drawn}");
+    let most = off_the_mean(&mut gpu, &mut text, pictures(), &shot);
+    assert!(most <= 6.0, "{most} levels off the board's own pixels averaged");
+}
+
+/// A group whose visible part fits a texture keeps its layer.
+#[test]
+fn a_group_that_fits_a_texture_keeps_its_layer() {
+    let mut gpu = gpu();
+    let mut text = Glyphs::for_os();
+    for (limit, layers) in [(640, 1), (639, 0)] {
+        gpu.layer_limit = limit;
+        gpu.render(&board(pictures(), 0, 1.0), &Changed::all(), &mut text);
+        assert_eq!(gpu.drawn().layers, layers, "a limit of {limit}");
+        gpu.end_frame();
+    }
+}
+
+/// Panned until what shows fits a texture and back, drawn from what
+/// changed: each step is what a renderer that saw nothing before draws.
+#[test]
+fn a_pan_across_the_limit_is_drawn_as_afresh() {
+    let mut gpu = gpu();
+    let mut cold = self::gpu();
+    let mut text = Glyphs::for_os();
+    gpu.layer_limit = 400;
+    cold.layer_limit = 400;
+    let chunks = board(pictures(), 0, 1.0).chunks;
+    let mut layered = Vec::new();
+    for (step, at) in [0, 200, 300, 230, 0, 400].into_iter().enumerate() {
+        let mut scene = board(Vec::new(), at, 1.0);
+        // The same recording at each step, moved.
+        scene.chunks.clone_from(&chunks);
+        let changed = if step == 0 {
+            Changed::all()
+        } else {
+            Changed {
+                transforms: vec![1],
+                effects: vec![1],
+                ..Changed::default()
+            }
+        };
+        gpu.render(&scene, &changed, &mut text);
+        layered.push(gpu.drawn().layers + gpu.drawn().layers_kept > 0);
+        gpu.end_frame();
+        cold.layers.clear();
+        cold.canvas = None;
+        cold.render(&scene, &Changed::all(), &mut text);
+        cold.end_frame();
+        assert_eq!(
+            gpu.read_canvas().expect("a canvas").data(),
+            cold.read_canvas().expect("a canvas").data(),
+            "step {step}, from {at}"
+        );
+    }
+    assert_eq!(layered, [false, false, true, false, false, true]);
+}
+
+/// Under a scale of one axis alone, images keep the size of the other.
+#[test]
+fn an_image_through_a_scale_of_one_axis_is_as_sharp_along_the_other() {
+    let mut gpu = gpu();
+    let mut text = Glyphs::for_os();
+    gpu.layer_limit = 256;
+    let black = image_of(8, |_, _| false);
+    let bar = |bounds: Bounds| Item::Image {
+        source: black.clone(),
+        bounds,
+        radius: Corners::default(),
+        curve: crate::shape::ROUND,
+    };
+    let items = vec![bar(rect(0.0, 20.0, 640.0, 10.0)), bar(rect(300.0, 40.0, 5.0, 20.0))];
+    let mut scene = board(items, 0, 1.0);
+    let matrix = scene.properties.transforms[1].matrix.as_mut().expect("a scale");
+    matrix.scale = (0.1, 1.0);
+    gpu.render(&scene, &Changed::all(), &mut text);
+    assert_eq!(gpu.drawn().layers, 0, "{}", gpu.drawn());
+    gpu.end_frame();
+    let shot = gpu.read_canvas().expect("a canvas");
+    for y in 18..32 {
+        let shade = if (20..30).contains(&y) { 0 } else { 255 };
+        assert_eq!(at(&shot, 32, y)[0], shade, "row {y}");
+    }
+    assert!(half_grey(at(&shot, 30, 50)), "half a pixel wide");
+}
+
+/// Drawn straight through a scale, an image is cut by a clip above it, by
+/// a rounded one under the scale, and faded with its group.
+#[test]
+fn an_image_through_a_scale_is_clipped_and_faded() {
+    let mut gpu = gpu();
+    let mut text = Glyphs::for_os();
+    gpu.layer_limit = 256;
+    let black = Item::Image {
+        source: image_of(8, |_, _| false),
+        bounds: rect(0.0, 0.0, 640.0, 640.0),
+        radius: Corners::default(),
+        curve: crate::shape::ROUND,
+    };
+    let mut scene = board(vec![black], 0, 0.5);
+    let outer = scene.add_clip(square_clip(rect(0.0, 0.0, 32.0, 64.0)), 0);
+    let inner = scene.add_clip(
+        Clip {
+            bounds: rect(0.0, 0.0, 640.0, 640.0),
+            radius: Corners::all(200.0),
+            curve: crate::shape::ROUND,
+        },
+        1,
+    );
+    scene.properties.clips[usize::try_from(inner).unwrap()].parent = outer;
+    scene.chunks[0].state.clip = inner;
+    gpu.render(&scene, &Changed::all(), &mut text);
+    assert_eq!(gpu.drawn().layers, 0, "{}", gpu.drawn());
+    gpu.end_frame();
+    let shot = gpu.read_canvas().expect("a canvas");
+    assert!(half_grey(at(&shot, 16, 32)), "inside both, half faded");
+    assert_eq!(at(&shot, 40, 32), [255; 4], "past the clip above the scale");
+    assert_eq!(at(&shot, 2, 2), [255; 4], "past the round corner under it");
+}

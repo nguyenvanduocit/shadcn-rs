@@ -6,8 +6,9 @@
 //! cannot be had otherwise: a filter or a mask (they read the group's
 //! pixels as one), an opacity below one over primitives that overlap
 //! (faded one by one, the overlap would show), a scale or turn of what
-//! cannot be drawn through it (a shadow, an image, a colour glyph,
-//! text-through). Otherwise its opacity is multiplied into its primitives
+//! cannot be drawn through it ([`Through`]; a shadow, an image or a colour
+//! glyph is, resampled by itself, once its group shows more than a texture
+//! may hold). Otherwise its opacity is multiplied into its primitives
 //! ("folded", the property table's effect entry) and they draw straight,
 //! a transformed one through its matrix (quads as paths, text from its
 //! curves). Which of these an effect is follows what it holds each frame;
@@ -29,7 +30,7 @@ use std::sync::Arc;
 use std::task::Poll;
 
 use super::batch::Calls;
-use super::chunks::{Seg, line_and_stops};
+use super::chunks::{Encoding, Seg, Through, line_and_stops};
 use super::clips::{ClipKeys, ClipTree, ENTRY, IDENTITY, KeyTarget, compose, intersect, mapped};
 use super::damage::{Rect, group};
 use super::marks::{Inner, Mark, Marks as Shows};
@@ -44,7 +45,7 @@ use crate::color::Color;
 use crate::figure::{Path, PathStyle};
 use crate::geometry::Bounds;
 use crate::image::Pixels;
-use crate::scene::{Changed, ChunkId, Clip, Drawn, Gradient, Item, Marks, PixelRect, Properties, Scene};
+use crate::scene::{Changed, ChunkId, Clip, Drawn, EffectNode, Gradient, Item, Marks, PixelRect, Properties, Scene};
 use crate::style::{Corners, Filter};
 use crate::text::gamma::MaskGamma;
 use crate::text::{GlyphKey, Glyphs};
@@ -826,8 +827,9 @@ pub(super) struct FrameWork {
     built: Built,
     /// One entry's draws, as they are put into a part.
     entry: Vec<Op>,
-    /// A transient record's words.
+    /// A transient record's words, and an item's own record in it.
     words: Vec<u32>,
+    encoding: Encoding,
     /// The globals being laid out, and a table's floats as bytes.
     globals: Vec<u8>,
     bytes: Vec<u8>,
@@ -1004,19 +1006,27 @@ impl GpuRenderer {
 
     /// What effect `id` needs, holding chunks `list`: a layer, or its
     /// opacity folded, or nothing shown (its fold is set later).
-    fn effect_fx(&mut self, scene: &Scene, id: u32, list: &[usize], chains: &[Vec<u32>]) -> Option<Fx> {
+    fn effect_fx(
+        &mut self,
+        scene: &Scene,
+        id: u32,
+        list: &[usize],
+        chains: &[Vec<u32>],
+        viewport: PixelRect,
+    ) -> Option<Fx> {
         let node = scene.properties.effect(id)?;
         let skip = node.opacity <= 0.0 || node.region.is_none();
         let has_blur = node.blur_motion || node.filters.has_blur();
         let mut layered = node.blur_motion || node.filters.has_operations() || node.mask.is_some();
         if node.transformed && !layered {
-            layered = !list.iter().all(|i| {
-                scene
-                    .chunks
-                    .get(*i)
-                    .and_then(|c| self.kept.get(&c.id))
-                    .is_none_or(|k| k.drawable)
-            });
+            let shown = self.shown_region(&scene.properties, node, viewport);
+            let fits = shown.width <= self.layer_limit && shown.height <= self.layer_limit;
+            // What a layer is made for: resampled ones too while it fits.
+            let least = if fits { Through::Sampled } else { Through::Layer };
+            layered = list
+                .iter()
+                .filter_map(|i| self.kept.get(&scene.chunks.get(*i)?.id))
+                .any(|kept| kept.through >= least);
         }
         let mut folded = false;
         if node.opacity < 1.0 && !layered && !skip {
@@ -1055,27 +1065,30 @@ impl GpuRenderer {
         }
     }
 
+    /// What of effect `node`'s region `viewport` shows (in the effect's own
+    /// space), its blur's input included: all of a region no larger than
+    /// `viewport`, so that a layer keeps its texels as it moves.
+    fn shown_region(&self, props: &Properties, node: &EffectNode, viewport: PixelRect) -> PixelRect {
+        let region = node.region.unwrap_or_default();
+        if region.width <= viewport.width && region.height <= viewport.height {
+            return region;
+        }
+        let visible = compose(props, node.transform, 0)
+            .and_then(path::invert)
+            .and_then(|m| Rect::covering(mapped(rect_of(viewport), m)))
+            .map_or(viewport, pixel_bounds);
+        let margin = super::read::blur_input_margin(&node.filters);
+        clamp_rect(region, outset_pixels(visible, margin, self.layer_limit))
+    }
+
     /// Layer `l`'s region and map into the layer `outer` it composites into.
     fn layer_shape(&self, scene: &Scene, l: u32, outer: u32, viewport: PixelRect) -> (PixelRect, Option<[f32; 6]>) {
         let props = &scene.properties;
-        let max = self.device.limits().max_texture_dimension_2d;
+        let max = self.layer_limit;
         let node = props.effect(l);
-        let region = node.and_then(|n| n.region).unwrap_or_default();
         // Effect metadata travels with the commit. Bound its backing texture
         // here, after composition has placed the group for this refresh.
-        // A layer that already fits can keep all its texels as it moves.
-        let region = if region.width <= viewport.width && region.height <= viewport.height {
-            region
-        } else {
-            let visible = node
-                .and_then(|n| compose(props, n.transform, 0))
-                .and_then(path::invert)
-                .and_then(|m| Rect::covering(mapped(rect_of(viewport), m)))
-                .map_or(viewport, pixel_bounds);
-            let margin = node.map_or(0, |n| super::read::blur_input_margin(&n.filters));
-            let visible = outset_pixels(visible, margin, max);
-            clamp_rect(region, visible)
-        };
+        let region = node.map_or_else(PixelRect::default, |n| self.shown_region(props, n, viewport));
         let region = if region.width > max || region.height > max {
             clamp_rect(region, viewport)
         } else {
@@ -1117,7 +1130,7 @@ impl GpuRenderer {
                 continue;
             };
             let id = u32::try_from(e).unwrap_or(0);
-            if let Some(f) = self.effect_fx(scene, id, list, &chains)
+            if let Some(f) = self.effect_fx(scene, id, list, &chains, viewport)
                 && let Some(slot) = fx.get_mut(e)
             {
                 *slot = f;
@@ -1473,7 +1486,7 @@ impl GpuRenderer {
             let mut next = if list.is_empty() {
                 Fx::default()
             } else {
-                self.effect_fx(scene, e, list, &plan.chains)?
+                self.effect_fx(scene, e, list, &plan.chains, plan.viewport)?
             };
             if let Some(slot) = plan.fx.get_mut(i) {
                 *slot = next;
@@ -1750,7 +1763,7 @@ impl GpuRenderer {
         let props = &scene.properties;
         let s = scene.scale;
         let mut h = DefaultHasher::new();
-        let limit = self.device.limits().max_texture_dimension_2d;
+        let limit = self.layer_limit;
         let below = |i: usize| chains.get(i).into_iter().flatten().copied().take_while(|id| *id != e);
         let halo = |i| {
             let mut bound: Option<(u32, Rect)> = None;
@@ -1842,7 +1855,7 @@ impl GpuRenderer {
         let (base, o) = (lp.base, lp.clip);
         let mut region = base;
         if depth < 64 {
-            let max = self.device.limits().max_texture_dimension_2d;
+            let max = self.layer_limit;
             for &child in &children {
                 self.layer_content(scene, plan, child, depth.saturating_add(1));
                 if let Some(lp) = plan.layers.get(&child)
@@ -2042,7 +2055,7 @@ impl GpuRenderer {
     }
 
     fn layer_output(&self, lp: &LayerPlan) -> PixelRect {
-        outset_pixels(lp.region, lp.blur, self.device.limits().max_texture_dimension_2d)
+        outset_pixels(lp.region, lp.blur, self.layer_limit)
     }
 
     /// The pixels layer `l`'s composite covers in its target.
@@ -3282,12 +3295,76 @@ impl GpuRenderer {
                 // Its one chain, across the scales and turns: each clip
                 // tested in its own space.
                 let clip = self.pclip(props, c.state.clip, target);
+                // Its state without its offset, which `g` holds.
+                let mut state = None;
                 for (n, item) in display.items.iter().enumerate() {
+                    if Through::of(item) == Through::Sampled {
+                        let slot =
+                            *state.get_or_insert_with(|| self.transient_slot([0, c.state.clip, c.state.effect, 0]));
+                        self.through_ops(ops, item, s, g, visible, slot, c.id, text);
+                        continue;
+                    }
                     let moved = display.sliding.filter(|m| m.item == n).map(|m| m.moved(item, slide));
                     let item = moved.as_ref().unwrap_or(item);
                     self.matrix_ops(ops, item, s, g, visible, clip, 0, fold, text);
                 }
             }
+        }
+    }
+
+    /// A shadow, an image or a colour glyph drawn through `g` (its space to
+    /// the target), resampled by itself: a record of this frame, under the
+    /// state `slot`.
+    #[expect(clippy::too_many_arguments, reason = "an item and where it is drawn")]
+    fn through_ops(
+        &mut self,
+        ops: &mut Vec<Op>,
+        item: &Item,
+        s: f32,
+        g: [f32; 6],
+        visible: [f32; 4],
+        slot: u32,
+        id: ChunkId,
+        text: &mut Glyphs,
+    ) {
+        let (Some(inverse), Some(reach)) = (path::invert(g), item.reach(s)) else {
+            return;
+        };
+        let q = mapped(reach, g);
+        let q = [q[0] - 1.0, q[1] - 1.0, q[2] + 1.0, q[3] + 1.0];
+        let shown = intersect(q, visible);
+        if shown[0] >= shown[2] || shown[1] >= shown[3] {
+            return;
+        }
+        if let Item::Image { source, .. } = item {
+            self.image_levels(source);
+        }
+        let mut enc = std::mem::take(&mut self.work.encoding);
+        self.encode_items(std::slice::from_ref(item), s, false, slot, id, &mut enc, text);
+        let extra = enc.segs.first().and_then(|seg| match seg {
+            Seg::Quads { extra, .. } => Some(*extra),
+            _ => None,
+        });
+        let mut words = std::mem::take(&mut self.work.words);
+        words.clear();
+        record::Through {
+            slot,
+            quad: [q[0], q[1], q[2] - q[0], q[3] - q[1]],
+            inverse,
+            record: &enc.words,
+        }
+        .push(&mut words);
+        self.work.encoding = enc.emptied();
+        let at = extra.and_then(|extra| Some((extra, self.transient_record(&words)?)));
+        self.work.words = words;
+        if let Some((extra, at)) = at {
+            push_op(
+                ops,
+                Op::Quads {
+                    extra,
+                    instances: at..at.saturating_add(1),
+                },
+            );
         }
     }
 
@@ -3489,8 +3566,8 @@ impl GpuRenderer {
                 let m = path::then([s, 0.0, 0.0, s, origin.0 * s, origin.1 * s], g);
                 self.push_path(ops, path, style, m, visible, device, local, alpha);
             }
-            // An effect is drawn through its matrix only when it holds none of these.
-            // A read is never drawn through a matrix: an effect over it takes a layer.
+            // The first two are resampled by themselves ([`Self::through_ops`]);
+            // an effect that holds one of the others takes a layer ([`Through`]).
             Item::Shadow { .. }
             | Item::Image { .. }
             | Item::TextThrough { .. }

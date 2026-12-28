@@ -221,6 +221,13 @@ Not met in M5a: storage data is not split into 128 MiB pages (see below).
   and the signature of its content, while the effect was layered in the last frame, younger than 120 frames and
   within 64 MB, so a fade or move of a layered group composites it again and draws none of it. `Drawn` counts layers
   drawn, kept and folded.
+- **A group larger than a texture (D563).** A scaled or turned group whose shown part is larger than the device's
+  texture limit, and that needs a layer only for its shadows, images and colour glyphs, gets none: each of them is
+  drawn straight through the matrix by a record of its own frame (`KIND_THROUGH`), which holds the inverse map and the
+  item's own record. The shader takes the mean of up to 4×4 parts of the pixel (16×16 for a colour glyph), and reads
+  an image at the mip level whose texels are a part's size; the levels are averaged on the CPU the first time an image
+  is drawn so. The other kinds, and groups that need a layer for an overlapping opacity, a filter or a mask, are still
+  cut to the window's size in their own pixels (#1256).
 - **Devtools.** `FrameReport` carries `paint` (chunks recorded, why, moved), `laid_out` (layout placements) and
   `drawn` (submitted, chunks encoded, bytes uploaded, damage pixels and rectangles, layers drawn, kept, folded);
   `inspect`'s report prints them, and `held` adds the chunks and the canvas.

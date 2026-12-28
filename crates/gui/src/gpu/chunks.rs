@@ -51,15 +51,53 @@ pub(super) struct Kept {
     pub canvases: Vec<u64>,
     /// Its text-through masks.
     pub masks: Vec<Texture>,
-    /// Every item can be drawn under a scale or a turn (quads as paths,
-    /// glyphs as curves).
-    pub drawable: bool,
+    /// How its items go through a scale or a turn: as the least able does.
+    pub through: Through,
     pub display: Arc<Display>,
     pub seen: u64,
     /// Of this frame only (an overlay): let go when the frame ends.
     pub transient: bool,
     /// It holds its atlas pages and images ([`GpuRenderer::unpin`]).
     pub pinned: bool,
+}
+
+/// How an item is drawn under a scale or a turn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Through {
+    /// Straight, at any size: a quad as a path, a glyph as its curves.
+    #[default]
+    Shape,
+    /// In its group's layer, which is resampled. Straight, resampled by
+    /// itself ([`record::Through`]), where that layer would be larger than
+    /// a texture may be.
+    Sampled,
+    /// Only in its group's layer.
+    Layer,
+}
+
+impl Through {
+    pub(super) fn of(item: &Item) -> Self {
+        match item {
+            Item::Rect { .. }
+            | Item::RoundedRect { .. }
+            | Item::Band { .. }
+            | Item::Superellipse { .. }
+            | Item::Gradient { .. }
+            | Item::Icon { .. }
+            | Item::Path { .. } => Self::Shape,
+            Item::Glyph { key, .. } if key.is_color() => Self::Sampled,
+            Item::Glyph { .. } => Self::Shape,
+            // One that casts nothing draws nothing.
+            Item::Shadow { .. } if item.reach(1.0).is_none() => Self::Shape,
+            Item::Shadow { .. } | Item::Image { .. } => Self::Sampled,
+            // Read back, or drawn by their kind each frame, in their target.
+            Item::TextThrough { .. }
+            | Item::Data(_)
+            | Item::World(_)
+            | Item::Backdrop { .. }
+            | Item::Blended { .. } => Self::Layer,
+        }
+    }
 }
 
 /// A run of what a chunk draws.
@@ -95,7 +133,7 @@ pub(super) struct Encoding {
     pub pages: [u64; 2],
     pub images: Vec<ImageSource>,
     pub canvases: Vec<u64>,
-    pub drawable: bool,
+    pub through: Through,
     /// Text-through masks: their region and items.
     pub masks: Vec<(PixelRect, Vec<Item>)>,
     /// The item that slides, if one.
@@ -103,6 +141,23 @@ pub(super) struct Encoding {
 }
 
 impl Encoding {
+    /// Nothing, in the room of what one item was encoded in.
+    pub(super) fn emptied(mut self) -> Self {
+        self.words.clear();
+        self.starts.clear();
+        self.segs.clear();
+        self.rects.clear();
+        self.images.clear();
+        Self {
+            words: self.words,
+            starts: self.starts,
+            segs: self.segs,
+            rects: self.rects,
+            images: self.images,
+            ..Self::default()
+        }
+    }
+
     /// Item `n`'s tile and room (physical), when it is the one that slides.
     fn sliding(&self, n: u32, s: f32) -> Option<record::Sliding> {
         let m = self.sliding.filter(|m| u32::try_from(m.item).is_ok_and(|i| i == n))?;
@@ -265,7 +320,6 @@ impl GpuRenderer {
         }
         let slot = old.as_ref().map_or_else(|| self.slots.take(), |k| k.slot);
         let mut enc = Encoding {
-            drawable: true,
             sliding: chunk.display.sliding,
             ..Encoding::default()
         };
@@ -304,7 +358,7 @@ impl GpuRenderer {
             images: enc.images,
             canvases: enc.canvases,
             masks,
-            drawable: enc.drawable,
+            through: enc.through,
             display: Arc::clone(&chunk.display),
             seen: self.frame,
             transient,
@@ -405,6 +459,7 @@ impl GpuRenderer {
         let mut items = (0_u32..).zip(items).peekable();
         while let Some((n, item)) = items.next() {
             enc.reach(item.reach(s));
+            enc.through = enc.through.max(Through::of(item));
             match item {
                 Item::Rect { bounds, color } => {
                     let rect = phys(*bounds, s);
@@ -491,7 +546,6 @@ impl GpuRenderer {
                     if shape.is_empty() {
                         continue;
                     }
-                    enc.drawable = false;
                     if let Some(r) = item.reach(s) {
                         enc.rect(r);
                     }
@@ -532,9 +586,6 @@ impl GpuRenderer {
                     });
                 }
                 Item::Glyph { key, x, y, color } => {
-                    if key.is_color() {
-                        enc.drawable = false;
-                    }
                     if wants_curves(key, false) {
                         if let Some(r) = item.reach(s) {
                             enc.rect(r);
@@ -624,7 +675,6 @@ impl GpuRenderer {
                     radius,
                     curve,
                 } => {
-                    enc.drawable = false;
                     if !self.image(source) {
                         continue;
                     }
@@ -666,9 +716,7 @@ impl GpuRenderer {
                     curve,
                     backdrop,
                 } => {
-                    // Read back each frame it is drawn, in its target: never
-                    // through a matrix (an effect over it takes a layer).
-                    enc.drawable = false;
+                    // Read back each frame it is drawn, in its target.
                     let r = corners(phys(*bounds, s));
                     enc.rect(r);
                     if backdrop.blur > 0.0 {
@@ -717,14 +765,11 @@ impl GpuRenderer {
                     }
                 }
                 Item::Blended { outer, .. } => {
-                    enc.drawable = false;
                     enc.rect(corners(phys(*outer, s)));
                     enc.segs.push(Seg::Item(n));
                 }
                 Item::Data(_) | Item::World(_) => {
-                    // Drawn by its kind each frame, through no matrix: under
-                    // a scale or turn its effect takes a layer.
-                    enc.drawable = false;
+                    // Drawn by its kind each frame.
                     if let Item::World(v) = item {
                         enc.canvases.push(v.key);
                     }
@@ -739,7 +784,6 @@ impl GpuRenderer {
                     background,
                     fill,
                 } => {
-                    enc.drawable = false;
                     let k = u32::try_from(enc.masks.len()).unwrap_or(u32::MAX);
                     enc.masks.push((*region, mask.clone()));
                     let r = super::frame::pixel_rect(*region);

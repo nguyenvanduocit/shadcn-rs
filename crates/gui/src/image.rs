@@ -178,6 +178,49 @@ impl Pixels {
         Some(out)
     }
 
+    /// The image at half its size (rounded down, a pixel at least), each
+    /// pixel the mean of the area it covers; `None` for a single pixel.
+    pub(crate) fn halved(&self) -> Option<Self> {
+        if self.width == 1 && self.height == 1 {
+            return None;
+        }
+        let mut out = Self::new((self.width / 2).max(1), (self.height / 2).max(1))?;
+        // What pixel `i` of `to` covers of `from` pixels: each and how much of it.
+        let spans = |from: u32, to: u32| -> Vec<Vec<(u32, f32)>> {
+            // In parts of which `to` make a pixel of `from`.
+            (0..to)
+                .map(|i| {
+                    let (start, end) = (i.saturating_mul(from), i.saturating_add(1).saturating_mul(from));
+                    let first = start.checked_div(to).unwrap_or(0);
+                    (first..from)
+                        .map(|j| (j, j.saturating_mul(to), j.saturating_add(1).saturating_mul(to)))
+                        .take_while(|(_, lo, _)| *lo < end)
+                        .map(|(j, lo, hi)| {
+                            let part = hi.min(end).saturating_sub(lo.max(start));
+                            (j, crate::convert::u32_to_f32(part) / crate::convert::u32_to_f32(from))
+                        })
+                        .collect()
+                })
+                .collect()
+        };
+        let (across, down) = (spans(self.width, out.width), spans(self.height, out.height));
+        let cells = down
+            .iter()
+            .flat_map(|rows| across.iter().map(move |columns| (rows, columns)));
+        for (px, (rows, columns)) in out.data.as_chunks_mut::<4>().0.iter_mut().zip(cells) {
+            let mut sum = [0.0_f32; 4];
+            for (y, tall) in rows {
+                for (x, wide) in columns {
+                    for (s, c) in sum.iter_mut().zip(self.pixel(*x, *y)?) {
+                        *s += f32::from(c) * tall * wide;
+                    }
+                }
+            }
+            *px = sum.map(|c| crate::convert::unit_to_u8(c / 255.0));
+        }
+        Some(out)
+    }
+
     /// `other` painted over this image with its top left at `(x, y)`, faded
     /// to `opacity` (source over, premultiplied).
     pub fn draw(&mut self, other: &Self, x: i32, y: i32, opacity: f32) {

@@ -56,6 +56,13 @@ Scenario: Issue #1235
   Then identify which operations produced unchanged output and verify the edit costs its own size as the thread grows
 ```
 
+```gherkin
+Scenario: Issue #1257
+  Given a group at a small scale whose shown pixels just fit the largest texture
+  When it is drawn through a layer
+  Then the layer takes the memory of what shows on the screen, not of the group's own pixels
+```
+
 ## Notes
 
 - lane: normal
@@ -65,6 +72,7 @@ Scenario: Issue #1235
 
 ### Open issues
 
+- #1257 (open, long-term) · 2026-12-28 · agent · from #1255 · owner PERF-1: a layer is made at the group's own size, however small it is drawn. By arithmetic, a group of 16,360 px a side at 1/20 takes 16,360² × 4 bytes, about 1 GiB, to show 818 px; `LAYER_BUDGET` (64 MiB) bounds only the layers kept. Drawing such a group straight (D563) or at a smaller raster scale (#1256) well below the texture limit would end it. Beside it: an image first drawn straight gets its mip levels on the CPU in that frame, and its first level is uploaded a second time; not timed.
 - #1232 (open, long-term) · 2026-12-26 · agent · from FIELD-FOLLOWUP · owner PERF-1: In separate Cove samples of 40 logs, 28 input-latency events carry compositor jank and 22 over-budget events carry GPU jank. Split gestures, scheduling and app work when checking presentation at 1.0.0. See docs/m10/field-followup-2026-12-26.md. | 2026-12-28 agent: in one decoded Mac half hour, 81% of the frames with under 8 ms of work in each stage reached the screen 33 to 50 ms after they began, so the 50 ms threshold sits on the normal path; look there first. Part of the count is false (#1246). See docs/m10/field-followup-2026-12-28.md.
 - #1233 (open, long-term) · 2026-12-26 · agent · from FIELD-FOLLOWUP · owner PERF-1: The 40 sampled scroll-row-work triggers each have one resident Record caused by Scroll. Resolve the recurring keyed chat subtree and separate resident work from rows entering the window. Compare #1096. | 2026-12-28 agent: 2 in 13.8 Mac hours, both on eab2f039, against 11.9 an hour from 12-23 to 12-26; none in 7.7 hours on 25793bcf and later. Which change did it is not known.
 - #1234 (open, long-term) · 2026-12-26 · agent · from FIELD-FOLLOWUP · owner PERF-1: The 40 sampled steady-redraw triggers have no frame cause, yet individual operations include Mail, Scroll and Timer. Trace cause propagation before attributing this to idle rendering. | 2026-12-28 agent: none in 13.8 Mac and 5.6 iPhone hours, after 3 in the 46 hours before.

@@ -48,6 +48,7 @@ pub(super) const RECORDS: &[Const] = &[
     ("KIND_TEXT_THROUGH", Value::U32(record::KIND_TEXT_THROUGH)),
     ("KIND_LCD", Value::U32(record::KIND_LCD)),
     ("KIND_READ", Value::U32(record::KIND_READ)),
+    ("KIND_THROUGH", Value::U32(record::KIND_THROUGH)),
     ("READ_BACKDROP", Value::U32(record::READ_BACKDROP)),
     ("READ_DARKEN", Value::U32(record::READ_DARKEN)),
     ("READ_LIGHTEN", Value::U32(record::READ_LIGHTEN)),

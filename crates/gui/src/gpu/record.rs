@@ -17,6 +17,7 @@
 //! | its corners a superellipse (shadow, image) | +1 | +4 |
 //! | gradient | 16 + 3 a stop | |
 //! | what lies below, read back (backdrop, blended border) | 27 | 108 |
+//! | a shadow, image or colour glyph through a scale or turn | 14 + its own | |
 //!
 //! The 256-byte primitive it replaces held all of them in sixteen `vec4`s.
 
@@ -31,6 +32,7 @@ pub(crate) const KIND_LAYER: u32 = 7;
 pub(crate) const KIND_TEXT_THROUGH: u32 = 8;
 pub(crate) const KIND_LCD: u32 = 9;
 pub(crate) const KIND_READ: u32 = 10;
+pub(crate) const KIND_THROUGH: u32 = 11;
 
 /// What a read record does with what lies below (its head's bits 16..24).
 pub(crate) const READ_BACKDROP: u32 = 0;
@@ -422,6 +424,28 @@ impl Layer<'_> {
         out.extend(f(line));
         push_stops(out, stops.get(..255).unwrap_or(&stops));
         out.extend(colors().flat_map(|pair| pair.map(f32::to_bits)));
+    }
+}
+
+/// A shadow, an image or a colour glyph seen through a scale or a turn:
+/// each pixel of the target averages what it covers of it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Through<'a> {
+    pub slot: u32,
+    /// The pixels it may touch in its target.
+    pub quad: [f32; 4],
+    /// From its target's pixels into its own space.
+    pub inverse: [f32; 6],
+    /// Its own record.
+    pub record: &'a [u32],
+}
+
+impl Through<'_> {
+    pub(crate) fn push(&self, out: &mut Vec<u32>) {
+        out.extend([KIND_THROUGH, self.slot, 0, 0]);
+        out.extend(f(self.quad));
+        out.extend(self.inverse.map(f32::to_bits));
+        out.extend(self.record);
     }
 }
 

@@ -979,6 +979,9 @@ pub struct GpuRenderer {
     device: wgpu::Device,
     queue: wgpu::Queue,
     format: wgpu::TextureFormat,
+    /// The longest side of a texture a layer or its blur is drawn into: the
+    /// device's own limit (a test sets it low).
+    layer_limit: u32,
     /// Dual-source blending is on: subpixel text can be drawn.
     dual_source: bool,
     pipelines: Pipelines,
@@ -1627,6 +1630,7 @@ impl GpuRenderer {
             label: Some("gui linear"),
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
             ..Default::default()
         });
         let blank = texture(
@@ -1635,7 +1639,7 @@ impl GpuRenderer {
             &layouts.extra,
             (1, 1),
             wgpu::TextureFormat::Rgba8Unorm,
-            Some(&[0, 0, 0, 0]),
+            &[&[0, 0, 0, 0]],
         );
         let gamma = GammaParams::linux();
         let gamma_texture = device.create_texture(&wgpu::TextureDescriptor {
@@ -1662,6 +1666,7 @@ impl GpuRenderer {
             options,
             lost,
             wake,
+            layer_limit: limits.max_texture_dimension_2d,
             dual_source,
             foreground: crate::hash::Map::default(),
             gamma_texture,
@@ -2195,12 +2200,38 @@ impl GpuRenderer {
                             layout,
                             size,
                             wgpu::TextureFormat::Rgba8Unorm,
-                            Some(source.0.data()),
+                            &[source.0.data()],
                         ),
                     }
                 })
             })
             .is_some()
+    }
+
+    /// `source`, on the GPU, with its smaller levels, each half the size of
+    /// the one before: what draws it far smaller reads one of them. Made
+    /// the first time that is asked, and kept as the image is.
+    fn image_levels(&mut self, source: &ImageSource) {
+        if !self.image(source) {
+            return;
+        }
+        let (device, queue, layout) = (&self.device, &self.queue, &self.layouts.extra);
+        let Some(image) = self.images.get_or_insert_with(image_key(source), || None) else {
+            return;
+        };
+        let size = source.size();
+        if image.texture.texture.mip_level_count() > 1 || size == (1, 1) {
+            return;
+        }
+        let mut smaller: Vec<Pixels> = Vec::new();
+        while let Some(next) = smaller.last().unwrap_or(&source.0).halved() {
+            smaller.push(next);
+        }
+        let levels: Vec<&[u8]> = std::iter::once(source.0.data())
+            .chain(smaller.iter().map(Pixels::data))
+            .collect();
+        self.bind_groups_made = self.bind_groups_made.saturating_add(1);
+        image.texture = texture(device, queue, layout, size, wgpu::TextureFormat::Rgba8Unorm, &levels);
     }
 
     /// A texture `size` to draw a layer or mask into.
@@ -2210,7 +2241,7 @@ impl GpuRenderer {
         {
             self.layer_textures_made = self.layer_textures_made.saturating_add(1);
         }
-        texture(&self.device, &self.queue, &self.layouts.extra, size, self.format, None)
+        texture(&self.device, &self.queue, &self.layouts.extra, size, self.format, &[])
     }
 
     fn begin_read_back(&self, texture: &wgpu::Texture, size: (u32, u32)) -> Readback {
@@ -2561,15 +2592,16 @@ fn instance() -> wgpu::Instance {
         .clone()
 }
 
-/// A texture `size`, filled with `data` (rows of `size.0` RGBA pixels) when
-/// given, and the bind group that reads it.
+/// A texture `size`, filled with `levels` (rows of RGBA pixels, each level
+/// half the size of the one before) when given, and the bind group that
+/// reads it.
 fn texture(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     layout: &wgpu::BindGroupLayout,
     size: (u32, u32),
     format: wgpu::TextureFormat,
-    data: Option<&[u8]>,
+    levels: &[&[u8]],
 ) -> Texture {
     let extent = wgpu::Extent3d {
         width: size.0.max(1),
@@ -2579,7 +2611,7 @@ fn texture(
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("gui texture"),
         size: extent,
-        mip_level_count: 1,
+        mip_level_count: u32::try_from(levels.len()).unwrap_or(1).max(1),
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format,
@@ -2591,16 +2623,20 @@ fn texture(
         view_formats: &[],
         texture_binding_view_dimension: None,
     });
-    if let Some(data) = data {
+    for (level, data) in (0_u32..).zip(levels) {
+        let size = extent.mip_level_size(level, wgpu::TextureDimension::D2);
         queue.write_texture(
-            texture.as_image_copy(),
+            wgpu::TexelCopyTextureInfo {
+                mip_level: level,
+                ..texture.as_image_copy()
+            },
             data,
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
-                bytes_per_row: Some(extent.width.saturating_mul(4)),
-                rows_per_image: Some(extent.height),
+                bytes_per_row: Some(size.width.saturating_mul(4)),
+                rows_per_image: Some(size.height),
             },
-            extent,
+            size,
         );
     }
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
