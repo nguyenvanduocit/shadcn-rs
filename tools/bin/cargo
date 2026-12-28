@@ -40,7 +40,8 @@ export CARGO_UNSTABLE_FINE_GRAIN_LOCKING=true
 # was three days; a finished task's dir holds ~5 GB the disk needs back, issue 970). Only the agents root that
 # tools/bin/target-dir keys into is swept: a hand-set CARGO_TARGET_DIR elsewhere never prunes its siblings. A
 # symlinked entry is skipped. "Unused" means `.used` and every top-level entry are a day old, so a build that
-# bypasses this wrapper (the nightly steps, which also mark `.used` through `target-dir --used`) is kept.
+# bypasses this wrapper (the nightly steps, which also mark `.used` through `target-dir --used`) is kept. An entry
+# with no `.used` (a removal cut short, a build without this wrapper) is marked now and judged from then (D569).
 root="$(cd "$(dirname "$CARGO_TARGET_DIR")" 2>/dev/null && pwd -P)"
 agents="$(cd "$(dirname "$("$here/target-dir")")" 2>/dev/null && pwd -P)"
 stamp="$root/.pruned"
@@ -50,7 +51,7 @@ if [ -n "$agents" ] && [ "$root" = "$agents" ] &&
   ( for d in "$root"/*/; do
       d="${d%/}"
       [ -L "$d" ] && continue
-      [ -e "$d/.used" ] || continue
+      [ -e "$d/.used" ] || { touch "$d/.used"; continue; }
       [ -n "$(find "$d" -mindepth 1 -maxdepth 1 -mtime -1 2>/dev/null | head -n 1)" ] && continue
       rm -rf "$d"
     done ) >/dev/null 2>&1 &
