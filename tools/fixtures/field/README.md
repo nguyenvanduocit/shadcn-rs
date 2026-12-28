@@ -60,7 +60,8 @@ Every log carries gui-telemetry's decoration: `ddsource`, `service`, `version`, 
   the session records, and so on, kept while that window lives; 0 is no window; past 65,534 windows every later one
   is 65,535 with the record's clipped flag set (issue 927).
   `frames_sent` and `frames_unsent` count frames kept and left out of the window's share. `presents_sent`
-  and `presents_unsent` count whole presents kept and left out. `presents_dropped` counts the feed's lost
+  and `presents_unsent` count whole presents kept and left out. `presents_repeated` counts those that only drew a
+  shown commit again and were left out for that (D574). `presents_dropped` counts the feed's lost
   presents, `gpu_times_lost` counts lost timings and `incidents_unsent` counts perf incidents left out.
   Process usage travels in `resident_bytes` and `cpu_us`.
 - `frames`: `window_index`, `frames` (records in the blob), optional `presents` count, and `blob`. A window

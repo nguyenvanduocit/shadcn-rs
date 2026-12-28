@@ -657,6 +657,55 @@ impl Drop for Closed {
     }
 }
 
+/// Finds the presents that only draw a shown commit again, as a loop that plays does at each step (D574).
+#[derive(Default)]
+struct Repeats {
+    last: Option<Shown>,
+    /// The second whose present was taken.
+    second: Option<u64>,
+}
+
+/// The last present that reached the screen.
+struct Shown {
+    sequence: u32,
+    commit: u64,
+    /// How long after its target it showed.
+    lag_ns: u64,
+}
+
+impl Repeats {
+    /// Whether `present` says nothing the ones before it did not: it shows their commit again, with no input and no
+    /// gesture's end (a RUM action names both), within the frame's GPU budget, no later after its target than the one
+    /// before, in a second that has one. Lateness is judged against the target, so a pause of the loop is not late.
+    fn repeats(&mut self, present: &Present) -> bool {
+        let sequence = present.sequence();
+        if !present.on_screen() || self.last.as_ref().is_some_and(|last| sequence <= last.sequence) {
+            return false;
+        }
+        let commit = present.commit();
+        let lag_ns = present.shown_ns().saturating_sub(present.target_ns());
+        let half_frame = present.interval_ns / 2;
+        let again = self
+            .last
+            .replace(Shown {
+                sequence,
+                commit,
+                lag_ns,
+            })
+            .is_some_and(|last| last.commit == commit && lag_ns <= last.lag_ns.saturating_add(half_frame));
+        let second = Some(present.drawing_ns() / 1_000_000_000);
+        let repeats = again
+            && self.second == second
+            && present.members.is_empty()
+            && present.gesture.is_none()
+            && u64::from(present.gpu_ns()) <= present.interval_ns;
+        if !repeats {
+            self.second = second;
+        }
+        repeats
+    }
+}
+
 /// The windows of one session's records.
 pub(crate) struct Windows {
     profile: WindowProfile,
@@ -670,6 +719,7 @@ pub(crate) struct Windows {
     presents_dropped: u64,
     gpu_times_lost: u64,
     presents: BTreeMap<u64, Vec<Arc<Present>>>,
+    repeats: Repeats,
     window: u16,
     last_closed: Option<u64>,
     perf: Perf,
@@ -697,6 +747,7 @@ impl Windows {
             presents_dropped: 0,
             gpu_times_lost: 0,
             presents: BTreeMap::new(),
+            repeats: Repeats::default(),
             window: 0,
             last_closed: None,
             perf: Perf::default(),
@@ -879,6 +930,7 @@ impl Windows {
             "frames_unsent",
             "presents_sent",
             "presents_unsent",
+            "presents_repeated",
             "incidents_unsent",
         ] {
             window.insert(key.to_owned(), u64::MAX.into());
@@ -951,6 +1003,11 @@ impl Windows {
                 }
             }
         }
+        // D574: the local trace and RUM took every present in `Collector::drain`; leave none out before that.
+        presents.sort_by_key(|present| present.sequence());
+        let drawn = presents.len();
+        presents.retain(|present| !self.repeats.repeats(present));
+        let presents_repeated = drawn.saturating_sub(presents.len());
         let profile_end = logs.len();
         let mut incidents_unsent = 0u64;
         for incident in std::mem::take(&mut open.incidents) {
@@ -971,6 +1028,7 @@ impl Windows {
             window.insert("frames_unsent".to_owned(), Value::from(unsent));
             window.insert("presents_sent".to_owned(), chosen.presents_sent.into());
             window.insert("presents_unsent".to_owned(), chosen.presents_unsent.into());
+            window.insert("presents_repeated".to_owned(), presents_repeated.into());
             window.insert("incidents_unsent".to_owned(), incidents_unsent.into());
         }
         self.ready.push(Closed {
@@ -1694,6 +1752,103 @@ mod tests {
         assert_ne!(alpha, beta, "two bodies named Card sign apart");
         assert_eq!(alpha, shifted, "a line shift keeps the signature");
         assert_ne!(alpha, labelled, "a label is part of a kind");
+    }
+
+    /// D574: a loop that plays draws one commit again at each step. One of them a second goes, with every present that
+    /// says more, and the window counts the others.
+    #[test]
+    fn a_loops_redraws_go_once_a_second_and_are_counted() {
+        const STEP: u64 = 16_666_667;
+        // (sequence, commit, when it was aimed at, how long after that it showed or `None`, GPU time)
+        let present = |sequence: u32, commit: u64, target: u64, lag: Option<u64>, gpu: u32| {
+            let mut header = [0; encode::PRESENT_BYTES];
+            header[0] = 2;
+            header[4..8].copy_from_slice(&gpu.to_le_bytes());
+            header[8..16].copy_from_slice(&commit.to_le_bytes());
+            header[24..32].copy_from_slice(&target.to_le_bytes());
+            header[32..40].copy_from_slice(&(target - STEP / 2).to_le_bytes());
+            header[48..56].copy_from_slice(&lag.map_or(0, |lag| target + lag).to_le_bytes());
+            header[56..60].copy_from_slice(&sequence.to_le_bytes());
+            Arc::new(Present {
+                drawn: None,
+                header,
+                members: Vec::new(),
+                interval_ns: STEP,
+                gesture: None,
+            })
+        };
+        let on_time = Some(STEP);
+        let at = |step: u64| 10_000_000 + step * STEP;
+        let sent = |presents: &[Arc<Present>]| {
+            let mut w = windows();
+            for present in presents {
+                w.stage_present(Arc::clone(present));
+            }
+            w.advance(1, 0);
+            let logs = closed(&mut w).remove(0);
+            let blobs: Vec<_> = logs.iter().filter_map(|log| log.get("blob")?.as_str()).collect();
+            let mut sequences: Vec<u32> = decode_blobs(&blobs)
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|blob| blob[1].as_array().unwrap().clone())
+                .map(|row| u32::from_le_bytes(read_hex(row[0].as_str().unwrap(), 56)))
+                .collect();
+            sequences.sort_unstable();
+            assert_eq!(logs[0]["presents_unsent"], 0);
+            (sequences, logs[0]["presents_repeated"].as_u64())
+        };
+        // Two seconds of one commit: the first, and one in each second after it.
+        let mut playing: Vec<_> = (0..120u32)
+            .map(|i| present(i + 1, 7, at(u64::from(i)), on_time, 500_000))
+            .collect();
+        assert_eq!(sent(&playing), (vec![1, 61], Some(118)));
+        // A new commit, one that never showed, the next that shows it, a late one and a heavy one.
+        playing[10] = present(11, 8, at(10), on_time, 500_000);
+        playing[20] = present(21, 9, at(20), None, 500_000);
+        playing[21] = present(22, 9, at(21), on_time, 500_000);
+        for i in (11..20).chain(22..120) {
+            let commit = if i < 20 { 8 } else { 9 };
+            let late = if i == 30 { Some(2 * STEP) } else { on_time };
+            let gpu = if i == 40 { 20_000_000 } else { 500_000 };
+            playing[i] = present(
+                u32::try_from(i + 1).unwrap(),
+                commit,
+                at(u64::try_from(i).unwrap()),
+                late,
+                gpu,
+            );
+        }
+        assert_eq!(sent(&playing), (vec![1, 11, 21, 22, 31, 41, 61], Some(113)));
+        // A loop that stopped for half a second and plays again is not late for that.
+        let paused: Vec<_> = [0, 1, 2, 32, 33]
+            .iter()
+            .zip(1u32..)
+            .map(|(step, sequence)| present(sequence, 7, at(*step), on_time, 500_000))
+            .collect();
+        assert_eq!(sent(&paused), (vec![1], Some(4)));
+        // One drawn offscreen for a hidden window has a shown time, but the next is the first anyone sees.
+        let mut hidden: Vec<_> = (0..4u32)
+            .map(|i| present(i + 1, 7, at(u64::from(i)), on_time, 500_000))
+            .collect();
+        Arc::get_mut(&mut hidden[0]).unwrap().header[1] = 128;
+        assert_eq!(sent(&hidden), (vec![1, 2], Some(2)));
+        // The first of a commit goes also when a later one of it came in first.
+        let early = present(1, 7, at(0), on_time, 500_000);
+        let later: Vec<_> = (1..4u32)
+            .map(|i| present(i + 1, 7, at(u64::from(i)), on_time, 500_000))
+            .collect();
+        let mut w = windows();
+        for present in later {
+            w.stage_present(present);
+        }
+        w.advance(1, 0);
+        w.stage_present(early);
+        w.advance(2, 0);
+        let logs = closed(&mut w);
+        assert_eq!(logs[1][0]["presents_repeated"], 0);
+        assert_eq!(logs[1][0]["presents_sent"], 1);
     }
 
     #[test]

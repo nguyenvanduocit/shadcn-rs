@@ -125,12 +125,29 @@ impl Present {
         (flags & 1 == 0 && commit != 0).then_some(commit)
     }
 
+    pub(crate) fn gpu_ns(&self) -> u32 {
+        u32_at(&self.header, 4).unwrap_or_default()
+    }
+
+    pub(crate) fn target_ns(&self) -> u64 {
+        u64_at(&self.header, 24).unwrap_or_default()
+    }
+
     pub(crate) fn drawing_ns(&self) -> u64 {
         u64_at(&self.header, 32).unwrap_or_default()
     }
 
     pub(crate) fn shown_ns(&self) -> u64 {
         u64_at(&self.header, 48).unwrap_or_default()
+    }
+
+    /// Whether it reached the screen: its present neither failed nor went offscreen for a hidden window.
+    pub(crate) fn on_screen(&self) -> bool {
+        self.shown_ns() != 0
+            && self
+                .header
+                .get(1)
+                .is_some_and(|flags| flags & crate::trace::OFFSCREEN == 0)
     }
 
     pub(crate) fn sequence(&self) -> u32 {

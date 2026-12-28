@@ -13,9 +13,14 @@ pub(crate) const WINDOW_NS: u64 = 10_000_000_000;
 pub(crate) const ACTIVE_MINUTE_BYTES: usize = 512_000;
 /// Windows in a minute.
 pub(crate) const WINDOWS_PER_MINUTE: usize = 6;
-/// D310: one install's logs per day (125 MB), everything sent: the hard cap. Past it a window keeps its `window` log
-/// first, then its frames in order of interest; what is dropped is counted.
+/// D310: one install's logs per day (125 MB), everything sent: the hard cap.
 pub(crate) const DAY_BYTES: u64 = 131_072_000;
+/// D574: the part of the day kept for the session log, recorder incidents and the app's own logs (8 MB): warnings,
+/// errors and measurements still go on a day whose frames spent the rest.
+const LOGS_RESERVE_BYTES: u64 = 8_192_000;
+/// The part of the day windows and RUM share. Past it a window keeps its `window` log first, then its frames in order
+/// of interest; what is dropped is counted.
+pub(crate) const RECORDS_DAY_BYTES: u64 = DAY_BYTES.saturating_sub(LOGS_RESERVE_BYTES);
 /// The spool's most bytes (50 MB); the oldest windows are dropped first, and counted.
 pub(crate) const SPOOL_BYTES: u64 = 52_428_800;
 

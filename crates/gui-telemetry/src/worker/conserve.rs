@@ -16,7 +16,7 @@ use serde_json::{Map, Value};
 use super::{AppEvent, Counters, Kind, Message, Worker};
 use crate::spool::Spool;
 use crate::testkit::{self, Stub};
-use crate::volume::{DAY_BYTES, WINDOW_NS};
+use crate::volume::{RECORDS_DAY_BYTES, WINDOW_NS};
 use crate::wall::Wall;
 use crate::window::Windows;
 use crate::{Config, epoch_millis};
@@ -491,7 +491,7 @@ fn field_send_c_daily_rum() {
         rum.error(2, "test", Value::Null);
         let volume = worker.config.directory.join("spool/volume");
         let day = epoch_millis() / 86_400_000;
-        let before = DAY_BYTES - room;
+        let before = RECORDS_DAY_BYTES - room;
         std::fs::write(&volume, format!("{day} {before}\n")).unwrap();
         worker.send(true);
         let lines: Vec<_> = worker
@@ -521,7 +521,7 @@ fn field_send_c_action_requires_view() {
     let room = u64::try_from(rum.fixture_action()).unwrap();
     worker.rum = Some(rum);
     let volume = worker.config.directory.join("spool/volume");
-    let before = format!("{} {}\n", epoch_millis() / 86_400_000, DAY_BYTES - room);
+    let before = format!("{} {}\n", epoch_millis() / 86_400_000, RECORDS_DAY_BYTES - room);
     std::fs::write(&volume, &before).unwrap();
     worker.send(true);
     assert!(worker.spool.items().is_empty());
@@ -544,7 +544,7 @@ fn field_send_c_priority_frames_precede_events_ordinary_follow() {
     let volume = worker.config.directory.join("spool/volume");
     std::fs::write(
         volume,
-        format!("{} {}\n", epoch_millis() / 86_400_000, DAY_BYTES - room),
+        format!("{} {}\n", epoch_millis() / 86_400_000, RECORDS_DAY_BYTES - room),
     )
     .unwrap();
     worker.events.push(super::base("event", "app event"));
@@ -575,7 +575,11 @@ fn field_send_c_priority_frames_precede_events_ordinary_follow() {
         name: gui::profile::PageLabel::Named("nineteen"),
     });
     let volume = worker.config.directory.join("spool/volume");
-    std::fs::write(&volume, format!("{} {DAY_BYTES}\n", epoch_millis() / 86_400_000)).unwrap();
+    std::fs::write(
+        &volume,
+        format!("{} {RECORDS_DAY_BYTES}\n", epoch_millis() / 86_400_000),
+    )
+    .unwrap();
     windows.block(&testkit::block(WINDOW_NS + 1, 19, 0, 0, 1), 0);
     windows.close(None, 0);
     worker.windows = windows.take().0;
@@ -777,15 +781,15 @@ fn run(seed: u64, tag: &str) -> Result<Arrived, String> {
     let spool_dir = dir.join("spool");
     std::fs::create_dir_all(&spool_dir).map_err(|e| e.to_string())?;
     let today = epoch_millis().checked_div(86_400_000).unwrap_or(0);
-    // The day's cap: untouched, or a few windows' worth left.
+    // The records' part of the day's cap: untouched, or a few windows' worth left.
     let left = if rng.below(2) == 0 {
-        DAY_BYTES
+        RECORDS_DAY_BYTES
     } else {
         rng.below(300_000)
     };
     std::fs::write(
         spool_dir.join("volume"),
-        format!("{today} {}\n", DAY_BYTES.saturating_sub(left)),
+        format!("{today} {}\n", RECORDS_DAY_BYTES.saturating_sub(left)),
     )
     .map_err(|e| e.to_string())?;
     // Odd seeds also run RUM (review r1 N2): views and actions, refused, evicted and split like any group.
@@ -924,7 +928,7 @@ fn run(seed: u64, tag: &str) -> Result<Arrived, String> {
         steps,
         logs,
         rum: stub.rum_events(),
-        whole_day: left == DAY_BYTES,
+        whole_day: left == RECORDS_DAY_BYTES,
     })
 }
 

@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::path::PathBuf;
 
-use crate::volume::{DAY_BYTES, SPOOL_BYTES};
+use crate::volume::{DAY_BYTES, RECORDS_DAY_BYTES, SPOOL_BYTES};
 use crate::worker::{Counters, Loss, is_window};
 
 /// What a spooled group holds.
@@ -43,6 +43,14 @@ impl Kind {
             Self::Window => 'w',
             Self::Other => 'o',
             Self::Rum => 'r',
+        }
+    }
+
+    /// How far today's bytes may go when a group of this kind is charged (D574).
+    fn day_bytes(self) -> u64 {
+        match self {
+            Self::Window | Self::Rum => RECORDS_DAY_BYTES,
+            Self::Session | Self::Other => DAY_BYTES,
         }
     }
 }
@@ -453,13 +461,15 @@ impl Spool {
         Self::new(folder.join("spool"), tag, SPOOL_BYTES)
     }
 
-    /// Whether a log of `bytes` still fits today's cap: [`Self::admit_day`] of one log.
+    /// Whether a log of `bytes` that may use the whole day still fits it: [`Self::admit_day`] of one log.
+    #[cfg(test)]
     pub(crate) fn take_day(&mut self, now_ms: u64, bytes: usize) -> bool {
-        self.admit_day(now_ms, |charge| charge(bytes))
+        self.admit_day(now_ms, Kind::Other, |charge| charge(bytes))
     }
 
-    /// `decide` which logs go today (D310), on the epoch day of `now_ms`: it asks `charge` for each log's bytes, in
-    /// order of interest, and is told whether they still fit the cap; those that do are counted against it. The
+    /// `decide` which logs of `kind` go today (D310), on the epoch day of `now_ms`: it asks `charge` for each log's
+    /// bytes, in order of interest, and is told whether they still fit the kind's part of the cap
+    /// ([`Kind::day_bytes`]); those that do are counted against the one ledger. The
     /// ledger is read once and written once, however many logs it decides on: a file update for each stalled the
     /// worker long enough for the record pool to fill. `decide` runs under the ledger's lock, which other workers
     /// wait [`DAY_LOCK_TRIES`] ms for, so it only compares sizes: what it decides on is serialised before.
@@ -467,13 +477,23 @@ impl Spool {
     /// Another holder's turn is waited out (issue 1078). An I/O error, or a holder stopped in its turn, admits
     /// nothing: `decide` runs again with every charge refused, so it must change nothing itself. The stable sidecar
     /// protects the ledger across replacement.
-    pub(crate) fn admit_day<R>(&mut self, now_ms: u64, decide: impl Fn(&mut dyn FnMut(usize) -> bool) -> R) -> R {
-        self.charge_day(now_ms, &decide)
+    pub(crate) fn admit_day<R>(
+        &mut self,
+        now_ms: u64,
+        kind: Kind,
+        decide: impl Fn(&mut dyn FnMut(usize) -> bool) -> R,
+    ) -> R {
+        self.charge_day(now_ms, kind.day_bytes(), &decide)
             .unwrap_or_else(|| decide(&mut |_| false))
     }
 
-    /// [`Self::admit_day`]; `None` when the ledger could not be locked, read or written.
-    fn charge_day<R>(&mut self, now_ms: u64, decide: impl Fn(&mut dyn FnMut(usize) -> bool) -> R) -> Option<R> {
+    /// [`Self::admit_day`] up to `most` bytes; `None` when the ledger could not be locked, read or written.
+    fn charge_day<R>(
+        &mut self,
+        now_ms: u64,
+        most: u64,
+        decide: impl Fn(&mut dyn FnMut(usize) -> bool) -> R,
+    ) -> Option<R> {
         let _claim = match &self.dir {
             Some(dir) => Some(lock_file_waiting(&dir.join(DAY_LOCK))?),
             None => None,
@@ -489,7 +509,7 @@ impl Spool {
         let mut charged = false;
         let decided = decide(&mut |bytes| {
             let after = used.saturating_add(u64::try_from(bytes).unwrap_or(u64::MAX));
-            let fits = after <= DAY_BYTES;
+            let fits = after <= most;
             if fits {
                 used = after;
                 charged = true;
@@ -553,7 +573,8 @@ impl Spool {
             let first = lines.first()?;
             let window = crate::worker::with_carry(first, &c.text)?;
             let extra = window.len().saturating_sub(first.len());
-            if u64::try_from(extra).ok()? > room || (extra > 0 && !self.take_day(now_ms, extra)) {
+            if u64::try_from(extra).ok()? > room || (extra > 0 && !self.admit_day(now_ms, kind, |charge| charge(extra)))
+            {
                 return None;
             }
             Some(window + body.get(first.len()..)?)
@@ -975,10 +996,10 @@ mod tests {
         let decide = |charge: &mut dyn FnMut(usize) -> bool| [5, 10, 3].map(&mut *charge);
         // The ledger's replacement cannot be written: its name is taken by a folder.
         fs::create_dir(dir.join(DAY_PENDING)).unwrap();
-        assert_eq!(spool.admit_day(day, decide), [false; 3]);
+        assert_eq!(spool.admit_day(day, Kind::Other, decide), [false; 3]);
         assert_eq!(spool.read_day(), Some((1, DAY_BYTES - 9)));
         fs::remove_dir(dir.join(DAY_PENDING)).unwrap();
-        assert_eq!(spool.admit_day(day, decide), [true, false, true]);
+        assert_eq!(spool.admit_day(day, Kind::Other, decide), [true, false, true]);
         assert_eq!(spool.read_day(), Some((1, DAY_BYTES - 1)));
         assert_eq!(spool.day_writes, before + 2, "one write for each charge of three logs");
         drop(fs::remove_dir_all(dir));

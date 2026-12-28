@@ -1346,7 +1346,7 @@ def window_telemetry(session):
             if dig(log, key) is not None:
                 extras[dig(log, "window_index")][key] += dig(log, key)
     fields = ("frames_sent", "frames_unsent", "frames_dropped", "presents_sent", "presents_unsent",
-              "presents_dropped", "gpu_times_lost", "incidents_unsent", "resident_bytes", "cpu_us")
+              "presents_repeated", "presents_dropped", "gpu_times_lost", "incidents_unsent", "resident_bytes", "cpu_us")
     for w in session.windows:
         info = {key: dig(w, key) for key in fields if dig(w, key) is not None}
         dropped = dict(dig(w, "dropped") or {})

@@ -956,7 +956,7 @@ impl Worker {
         }
         let window = kind == Kind::Window;
         let lost_before = *window_lost;
-        let losses = self.spool.admit_day(now, |charge| {
+        let losses = self.spool.admit_day(now, kind, |charge| {
             let mut lost = lost_before;
             let mut losses = Vec::with_capacity(waiting.len());
             for (line, fate) in &waiting {
@@ -1096,7 +1096,7 @@ impl Worker {
                             .rum
                             .as_mut()
                             .and_then(|rum| rum.snapshot_view(&id))
-                            .filter(|snapshot| self.spool.take_day(now, snapshot.len()));
+                            .filter(|snapshot| self.spool.admit_day(now, Kind::Rum, |charge| charge(snapshot.len())));
                         let goes = snapshot.is_some();
                         if let Some(snapshot) = snapshot {
                             out.push(snapshot);
@@ -1177,7 +1177,9 @@ impl Worker {
             let (lines, views) = if waiting.is_empty() {
                 Default::default()
             } else {
-                let decision = self.spool.admit_day(now, |charge| rum.decide(&waiting, charge));
+                let decision = self
+                    .spool
+                    .admit_day(now, Kind::Rum, |charge| rum.decide(&waiting, charge));
                 rum.admit_lines(waiting, decision)
             };
             self.counters.add("rum", rum.take_dropped());
@@ -1667,7 +1669,7 @@ mod tests {
         worker.send(false);
         worker.finish_answers(Duration::from_secs(5));
         assert_eq!(counters.rejected.load(Ordering::Relaxed), 1);
-        let used = usize::try_from(crate::volume::DAY_BYTES.saturating_sub(10_000)).unwrap();
+        let used = usize::try_from(crate::volume::RECORDS_DAY_BYTES.saturating_sub(10_000)).unwrap();
         assert!(worker.spool.take_day(epoch_millis(), used));
         let mut windows = Windows::new(Arc::clone(&counters), 200);
         for id in 1..=40u16 {
@@ -1733,7 +1735,7 @@ mod tests {
         );
         let before = worker.spool.items().len();
         // What is left of the day: 2,000 bytes.
-        let used = usize::try_from(crate::volume::DAY_BYTES.saturating_sub(2_000)).unwrap();
+        let used = usize::try_from(crate::volume::RECORDS_DAY_BYTES.saturating_sub(2_000)).unwrap();
         assert!(worker.spool.take_day(epoch_millis(), used));
         let mut window = base("window", "window profile");
         window.insert("profile".to_owned(), "p".repeat(3_000).into());

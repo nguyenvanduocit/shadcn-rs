@@ -145,7 +145,7 @@ struct Shown {
 }
 
 /// [`gui`]'s present flags the reader names.
-const OFFSCREEN: u8 = 128;
+pub(crate) const OFFSCREEN: u8 = 128;
 const ESTIMATED: u8 = 8;
 
 /// A trace file read back.

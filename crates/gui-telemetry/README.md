@@ -56,7 +56,8 @@ Every log carries: `ddsource` (`gui`), `service` (app name), `version`, `commit`
   - `window_index` (session time over 10 s, a plain integer), `t0_ns`, `dur_ns`, `frames` (every frame drawn),
     `frames_dropped` (frames the engine's record pool had no room for), `frames_sent` (frames in the window's
     `frames` logs) and `frames_unsent` (frames left out by the volume share). `presents_sent` and `presents_unsent` count
-    whole presents sent and left out by the share. `presents_dropped` counts whole presents lost by the feed,
+    whole presents sent and left out by the share. `presents_repeated` counts those that only drew a shown commit
+    again, as a playing loop does, and stayed behind (D574, below). `presents_dropped` counts whole presents lost by the feed,
     and `gpu_times_lost` counts GPU timings lost by the engine. `incidents_unsent` counts perf incidents left out
     by the window share;
   - `profile`: what ran in the window, as stacks of page, cause (a signal's name, an input kind and sequence, a
@@ -130,7 +131,14 @@ Every number is in `src/volume.rs` (D310 for the caps, D304 for the intake's lim
   window and its records take at most a sixth of it, about 85 KB. The window log comes first (its profile within
   10 KB before deflate), followed by its names, perf incidents, and frame and present records in the remaining
   space. A window log goes out only if the worker has records or losses to report.
-- Logs and RUM share 125 MB per install per day. Among pending records the owner admits window profiles first,
+- Every UI frame's record goes while it fits these shares. A present that only draws a shown commit again goes once a
+  second (D574). The others are counted in `presents_repeated`, unless they show an input, end a gesture, never
+  reached the screen, took the GPU longer than a frame, or showed more than half a frame later after their target than
+  the present before.
+  The local trace keeps every present.
+- Logs and RUM share 125 MB per install per day. Windows and RUM may use 122,880,000 bytes of it. The last 8 MB are
+  for the session log, recorder incidents and the app's own logs and events, so a warning still goes on a day whose
+  frames spent the rest (D574). Among pending records the owner admits window profiles first,
   then detector and jank frames, RUM actions/errors/long tasks, RUM views, app events, and ordinary frames.
   An action and its first pending view snapshot share one admission. Subsequent actions pay only their own bytes.
   Drops count in `dropped.volume`, `dropped.volume_frames` and `dropped.rum`. A refused window takes its frames with it. The day's ledger

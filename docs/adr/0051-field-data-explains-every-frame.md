@@ -436,7 +436,9 @@ The next start sends whatever is left.
   `frames` logs: at most 500 KB per active minute and 125 MB per install per day. A window and its frames logs take
   at most a sixth of a minute's bytes. Names are charged first; a name is cut to 256 B. When frames do not fit,
   they are kept in this order: detector, jank, input-to-shown over 50 ms, one baseline per second, then the rest.
-  Frames left out are counted. Measured: a quiet session sends every frame (about 225–300 KB a minute). A busy
+  Frames left out are counted. A present that only draws a shown commit again goes once a second and is otherwise
+  counted in `presents_repeated`, and the last 8 MB of the day are for the session log, recorder incidents and the
+  app's own logs (D574). Measured: a quiet session sends every frame (about 225–300 KB a minute). A busy
   120 Hz session sends 68–97% of its frames at about 500 KB (`crates/gui-telemetry/src/measure.rs`). A frames blob
   delta-coded across frames is the open lever for sending every frame there.
 - Decided (D328, D329; FIELD-DELTA, not yet built): frames blob v3 sends every frame of the three `measure.rs`
@@ -467,7 +469,7 @@ gui-telemetry's decoration: `ddsource`, `service`, `version`, `commit`, `session
 | kind | content | target size |
 |---|---|---|
 | `session` | `mono0_epoch_ms`, `os`, `arch`, `cpus`, `displays` (currently empty), `telemetry_version` (2), `gui`, `telemetry` (crate version), `build` (`debug\|release`), `report_folder` (`ok` or the kind of error, D554) | once per run |
-| `window` | `window_index`, `t0_ns`, `dur_ns`, `frames`, `frames_dropped`, `frames_sent`, `frames_unsent`, `presents_sent`, `presents_unsent`, `presents_dropped`, `gpu_times_lost`, `incidents_unsent`, `profile_folded`, `names`, optional `names_cut`, `pages`, `profile`, `resident_bytes`, `cpu_us`, `dropped.*` | profile ≤ 10 KiB before deflate |
+| `window` | `window_index`, `t0_ns`, `dur_ns`, `frames`, `frames_dropped`, `frames_sent`, `frames_unsent`, `presents_sent`, `presents_unsent`, `presents_repeated`, `presents_dropped`, `gpu_times_lost`, `incidents_unsent`, `profile_folded`, `names`, optional `names_cut`, `pages`, `profile`, `resident_bytes`, `cpu_us`, `dropped.*` | profile ≤ 10 KiB before deflate |
 | `frames` | `window_index`, `frames`, optional `presents` count, `blob`. A names spill has zero frames, an empty v2 blob, a `names` delta and optional `names_cut`. | about 48 KiB |
 | `incident` | §5 fields. A gesture uses `window`, `input_seq` (its first), and `present_seq` when a present carried its end. A standalone gesture omits `frame` and `present_seq`. | perf capture ≤ 32 KiB, deduplicated |
 | `event` | app-provided attributes under `app.<key>` | charged to the daily cap |

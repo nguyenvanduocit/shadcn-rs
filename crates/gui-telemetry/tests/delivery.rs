@@ -246,7 +246,7 @@ fn frame() {
     s.settle().unwrap();
 }
 
-/// X5: workers of one install, one after the other, share its daily cap.
+/// X5: workers of one install, one after the other, share its daily cap: here 4,000 B left of the records' part (D574).
 #[test]
 fn live_workers_share_one_daily_cap() {
     let dir = folder("daily");
@@ -257,7 +257,7 @@ fn live_workers_share_one_daily_cap() {
         .as_secs()
         .checked_div(86_400)
         .unwrap();
-    fs::write(dir.join("spool/volume"), format!("{day} 131068000\n")).unwrap();
+    fs::write(dir.join("spool/volume"), format!("{day} 122876000\n")).unwrap();
     let (url, got) = intake(&[]);
     let first = Telemetry::start(config(&url, &dir, "review"));
     let second = Telemetry::start(config(&url, &dir, "review"));

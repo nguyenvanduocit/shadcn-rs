@@ -10,7 +10,7 @@ use super::{Kind, Worker};
 use crate::epoch_millis;
 use crate::spool::Spool;
 use crate::testkit;
-use crate::volume::{DAY_BYTES, WINDOW_NS};
+use crate::volume::{RECORDS_DAY_BYTES, WINDOW_NS};
 use crate::window::Windows;
 use gui::profile::{NameDelta, PageLabel};
 
@@ -435,10 +435,10 @@ fn class42_a_split_rum_group_of_another_run_holds_back_its_orphaned_actions() {
     );
 }
 
-/// Issue 902 (D326): recorder incidents found while windows close take their turn after the window profiles of
-/// the same wake: with room left for one profile, the profile goes and the incident is counted.
+/// D574: once records have taken their part of the day, with room left for one profile, the profile goes and the frames
+/// are counted; a recorder incident and the app's own log go from the reserve.
 #[test]
-fn incidents_are_admitted_after_the_window_profiles_of_their_wake() {
+fn incidents_and_app_logs_go_when_the_day_of_the_records_is_spent() {
     let (mut worker, _stub) = offline_worker("incident-order");
     let reports = worker.config.directory.join("reports");
     std::fs::create_dir_all(&reports).unwrap();
@@ -455,23 +455,22 @@ fn incidents_are_admitted_after_the_window_profiles_of_their_wake() {
     let volume = worker.config.directory.join("spool/volume");
     std::fs::write(
         volume,
-        format!("{} {}\n", epoch_millis() / 86_400_000, DAY_BYTES - room),
+        format!("{} {}\n", epoch_millis() / 86_400_000, RECORDS_DAY_BYTES - room),
     )
     .unwrap();
     // One wake: windows closed, incidents looked for, then the send.
     worker.collect_incidents();
+    worker.events.push(super::base("log", "app log"));
     worker.send(true);
     let logs = spooled(&worker);
     assert!(
         logs.iter().any(|l| l["kind"] == "window"),
         "the profile went first: {logs:?}"
     );
-    assert!(!logs.iter().any(|l| l["kind"] == "incident"), "{logs:?}");
-    assert_eq!(
-        worker.counters.take_count("volume"),
-        2,
-        "the incident and the frames log"
-    );
+    assert!(logs.iter().any(|l| l["kind"] == "incident"), "{logs:?}");
+    assert!(logs.iter().any(|l| l["kind"] == "log"), "{logs:?}");
+    assert!(!logs.iter().any(|l| l["kind"] == "frames"), "{logs:?}");
+    assert_eq!(worker.counters.take_count("volume"), 1, "the frames log");
 }
 
 /// Codex r1 finding 5 (issue 902): the reports folder attached twice before one send (two attaches queued while the
