@@ -11,7 +11,7 @@ what came of the remedies.
   the rows wrong, it said nothing.
 * The wrong picture is a real bug: for one frame a gap or a jump, mostly when long replies fold or the thread is swapped.
 * Done: a list that still wants to move gets up to eight rounds (E, D558). Building more rows a round (B) was tried and failed.
-  Making the report tell the truth (A) comes on top.
+  The report now names what a frame leaves undone (A, D559).
 
 ## What the rounds do
 
@@ -220,6 +220,26 @@ up to 8 rounds, the ones after the fourth only for a list that still wants anoth
   replies fold.
 
 C is reconsidered if the field still shows frames left short.
+
+## The report after A (D559)
+
+The same walks with E and A, the frames that reached round four, by what they report. "Off" is a frame whose rows or whose
+scrollbar thumb differ from the ones after it.
+
+| | At the limit | Reported before A | Reported with A | Of those off: rows, thumb only | Of those that look right | Off and not reported |
+|---|---:|---:|---:|---:|---:|---:|
+| Scroller, following the end | 157 | 123 | 25 | 3, 18 | 4 | 0 |
+| Bare list, following the end | 125 | 96 | 29 | 3, 20 | 6 | 0 |
+| Scroller, reader scrolled up | 146 | 126 | 25 | 0, 12 | 13 | 0 |
+| Bare list, reader scrolled up | 118 | 92 | 25 | 1, 15 | 9 | 0 |
+
+* **All 7 frames with wrong rows are reported,** as `late-size`. The five that show one row or none are among them: the list is
+  content and asks for nothing, but the row's height is a signal written after the last layout that read it.
+* **Of the 34 silent frames of the first walk,** the 3 still wrong are reported, 14 have a late thumb and are reported, 4 look
+  right and are reported, 13 are right and stay silent. (E had put the other 7 of the 10 wrong ones right.)
+* **The frames that look right and are reported** are mostly `late-size` for a row just outside the view. Telling these apart
+  would need to know which row a signal belongs to.
+* The 32 px left when twelve replies fold are reported as `list-window`.
 
 ## Confidence
 

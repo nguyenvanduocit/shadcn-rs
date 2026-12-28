@@ -406,10 +406,7 @@ pub fn virtual_each_in<E: IntoElement>(
         lists.write(s.0, |st| {
             st.scroll.mark_feedback();
             st.windowed = true;
-            #[cfg(debug_assertions)]
-            {
-                st.row_budget.source = Some(row_source);
-            }
+            st.row_budget.source = Some(row_source);
         })
     });
     let rows: Rc<dyn ListRows> = Rc::new(rows);

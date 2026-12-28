@@ -1345,6 +1345,22 @@ pub(crate) fn fault(kind: &'static str, site: &'static str, phase: &'static str)
     with_live(|live| live.incident(Incident::new(kind, site, phase, None, [None; 3], live.frame)));
 }
 
+/// A frame ran out of layout passes with work left over (D559). `reason`,
+/// in the record's phase, says which kind; records from before the rule have
+/// "layout" there and name whoever wrote.
+pub(crate) fn layout_feedback(reason: &'static str, site: Option<&'static std::panic::Location<'static>>) {
+    with_live(|live| {
+        live.incident(Incident::new(
+            "layout-feedback",
+            site.map_or("scroller", |site| site.file()),
+            reason,
+            site.map(|site| (site.file().to_owned(), site.line())),
+            [None; 3],
+            live.frame,
+        ));
+    });
+}
+
 pub(crate) fn text_range_fault(kind: &'static str, site: &'static std::panic::Location<'static>) {
     with_live(|live| {
         live.incident(Incident::new(
@@ -1729,6 +1745,30 @@ mod tests {
                 .lines()
                 .any(|line| { line.contains(" incident text-geometry-self-read ") && line.contains(&site) })),
             "fault at {site}: {reports:?}"
+        );
+        fs::remove_dir_all(config.directory).expect("remove fixture");
+    }
+
+    /// The record says which kind of work was left and where, so it is told
+    /// from the ones of before D559 (phase "layout", no location).
+    #[test]
+    fn layout_feedback_is_recorded_with_its_reason_and_place() {
+        let (config, header) = fixture("layout-feedback");
+        let session = Session::start(config.clone(), &header).expect("session");
+        enter_ui(Some(session.sender.clone()));
+        let site = std::panic::Location::caller();
+        super::layout_feedback("late-size", Some(site));
+        LIVE.with_borrow_mut(Option::take);
+        session.finish();
+        let reports = logs(&config.directory);
+        let place = format!("{}:{}", site.file(), site.line());
+        assert!(
+            reports.iter().flat_map(|report| report.lines()).any(|line| {
+                line.contains(" incident layout-feedback ")
+                    && line.contains(" phase late-size ")
+                    && line.contains(&place)
+            }),
+            "{place}: {reports:?}"
         );
         fs::remove_dir_all(config.directory).expect("remove fixture");
     }

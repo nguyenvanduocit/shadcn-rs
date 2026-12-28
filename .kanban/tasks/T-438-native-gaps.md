@@ -8,6 +8,11 @@
 - [ ] What gui does not offer and no app has needed yet.
 
 ```gherkin
+Scenario: Issue #1252
+  Given the closures gui and shadcn keep
+  When every_closure_kept_is_stored_or_said_why and every_kept_closure_is_reviewed run
+  Then both pass, with a reason for each closure
+
 Scenario: Issue #1220
   Given an iOS app with a file it has written
   When the user exports it and chooses a folder in Files
@@ -68,6 +73,7 @@ Scenario: Issue #1243
 
 ### Open issues
 
+- #1252 (open, minor) · 2026-12-28 · agent · from #1244 · owner NATIVE-GAPS: two lists of kept closures are out of date, so their tests fail on master: `every_closure_kept_is_stored_or_said_why` (crates/gui/tests/kept_closures.rs) misses `CHECKS` and `Answer` of crates/gui/src/speech.rs, and `every_kept_closure_is_reviewed` (crates/gui/tests/process_state.rs) misses `Answer` and `MessageScrollerViewport.before` of crates/shadcn/src/message_scroller.rs. Each needs a look at how the closure is called, then its line.
 - #1243 (open, long-term) · 2026-12-27 · agent · from STALE-PICTURE · owner NATIVE-GAPS: a present that is lost on a real device would stay on screen, because `present_to` (crates/gui/src/gpu/mod.rs) clears `stale` as it submits, and the frames after it have no damage and present nothing. Seen only in the iOS Simulator (10 of 102 quick drags; avoided there by D552), never looked for on a device. macOS is told of a drawable that was never shown (gui-display/src/presented.rs) and uses it for telemetry only; iOS is not wired. Numbers: docs/research-2026-12-27-lost-present.md. | 2026-12-28 agent: field data cannot show it: all 208,690 presents of 12 iPhone sessions carry a shown time, taken from the next drawable or a prediction, never from the display.
 - #1240 (open, minor) · 2026-12-27 · agent · from TEXTFIELD-EXIT · owner NATIVE-GAPS: a leaving copy keeps its TextRef (layout/place.rs:184, component/presence.rs leaving_copy clears node_ref but not text_ref), so a branch that comes in with the same TextRef may be refused as a duplicate and the reference may give the outgoing layout, or nothing once the copy is gone. Found by Codex by reading; not run.
 - #1241 (open, minor) · 2026-12-27 · agent · from TEXTFIELD-EXIT · owner NATIVE-GAPS: a hidden text field that gave its claim to a shown one (layout/field.rs claim_fields) may not ask for it again when it is shown while the other is still mounted, as an unchanged input can skip the patch: two mounted fields then share a TextField with no panic. Found by Codex by reading; not run.

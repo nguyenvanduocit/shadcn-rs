@@ -242,7 +242,7 @@ fn evict_heights(s: &mut State, measured: bool, can: bool) -> bool {
 #[derive(Clone, Copy)]
 struct RowBudget {
     scale: f32,
-    #[cfg(debug_assertions)]
+    /// Where the rows are declared: what names the list in a report.
     source: Option<crate::access::RowSource>,
     /// The fault was raised: once per list.
     #[cfg(debug_assertions)]
@@ -2729,7 +2729,6 @@ impl ListState {
             viewport: (0.0, 0.0),
             row_budget: RowBudget {
                 scale: 1.0,
-                #[cfg(debug_assertions)]
                 source: None,
                 #[cfg(debug_assertions)]
                 raised: false,
@@ -4554,6 +4553,10 @@ impl ListState {
         let wheels = scroll.accepted_steps();
         if !publish {
             let list = *self;
+            if retry {
+                let rows = self.peek(|s| s.row_budget.source.map(|source| source.site));
+                crate::reactive::LayoutFeedback::cut(rows.flatten());
+            }
             crate::reactive::LayoutFeedback::defer(Box::new(move || {
                 if list.is_alive() {
                     if retry && !stalled {

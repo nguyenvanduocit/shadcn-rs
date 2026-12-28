@@ -550,6 +550,9 @@ pub(crate) struct Runtime {
     pub(crate) late: Vec<LateWrite>,
     /// The enclosing frame collects writers across its layout passes.
     feedback: Option<FeedbackPass>,
+    /// Where the signals were made that a layout wrote with readers and no
+    /// pass sure to follow, since [`LayoutFeedback::take_unsettled`].
+    unsettled: LayoutSites,
     /// While a cold frame runs: its undo log ([`ColdLog`]).
     #[cfg(debug_assertions)]
     cold: Option<Box<ColdLog>>,
@@ -2231,6 +2234,15 @@ impl Runtime {
     /// the cause its readers are marked with: the write's own, or what the
     /// code that wrote it runs for, when that is caused.
     fn wrote_cause(&mut self, i: usize, wakes: bool) -> crate::profile::Cause {
+        if wakes
+            && self.phase == Phase::Layout
+            && !self.settles
+            && self.feedback.is_none()
+            && let Some(site) = self.node(i).map(|n| n.created_at)
+            && !self.unsettled.contains(&site)
+        {
+            self.unsettled.push(site);
+        }
         if self.feedback.is_some()
             && self.flushing
             && let Some(site) = self
@@ -3446,7 +3458,8 @@ fn refresh_once(id: NodeId, flags: u8) {
     }
 }
 
-type LayoutWriters = smallvec::SmallVec<[&'static Location<'static>; 4]>;
+pub(crate) type LayoutSites = smallvec::SmallVec<[&'static Location<'static>; 4]>;
+type CutLists = smallvec::SmallVec<[Option<&'static Location<'static>>; 1]>;
 
 /// Commands can run under an effect or a binding. Keep the allocation
 /// owner and suspend only its dependency collection, even on unwind.
@@ -3472,7 +3485,10 @@ struct FeedbackPass {
     // A watcher may execute under a different ambient window from the
     // one whose layout is being settled.
     window: crate::focus::WindowId,
-    writers: LayoutWriters,
+    writers: LayoutSites,
+    /// The lists that end the frame wanting another window or offset, by
+    /// where their rows are declared.
+    cut: CutLists,
     requested: bool,
     deferred: Vec<Box<dyn FnOnce()>>,
     round: Round,
@@ -3592,7 +3608,8 @@ impl LayoutFeedback {
         Self(with(|rt| {
             rt.feedback.replace(FeedbackPass {
                 window: crate::focus::window_id(),
-                writers: LayoutWriters::new(),
+                writers: LayoutSites::new(),
+                cut: CutLists::new(),
                 requested: false,
                 deferred: Vec::new(),
                 round,
@@ -3602,7 +3619,31 @@ impl LayoutFeedback {
         }))
     }
 
-    pub(crate) fn finish(self) -> LayoutWriters {
+    /// The list of rows declared at `of` ends the frame unsettled.
+    pub(crate) fn cut(of: Option<&'static Location<'static>>) {
+        with(|rt| {
+            if let Some(pass) = &mut rt.feedback {
+                pass.cut.push(of);
+            }
+        });
+    }
+
+    pub(crate) fn take_cut(&self) -> CutLists {
+        with(|rt| {
+            rt.feedback
+                .as_mut()
+                .map(|pass| std::mem::take(&mut pass.cut))
+                .unwrap_or_default()
+        })
+    }
+
+    /// The signals written in a layout that nothing was sure to follow,
+    /// since this was last asked.
+    pub(crate) fn take_unsettled() -> LayoutSites {
+        with(|rt| std::mem::take(&mut rt.unsettled))
+    }
+
+    pub(crate) fn finish(self) -> LayoutSites {
         with(|rt| rt.feedback.take().map(|pass| pass.writers).unwrap_or_default())
     }
 }

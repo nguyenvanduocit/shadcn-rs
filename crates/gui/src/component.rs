@@ -1041,6 +1041,17 @@ pub(crate) fn frame_due() {
     crate::profile::wire::frame_requested();
 }
 
+/// Whether `f` changes what a layout, a paint or a render has read. A frame
+/// due before it stays due.
+pub(crate) fn makes_due(f: impl FnOnce()) -> bool {
+    let marked = || MARKED.with(|m| m.borrow().len());
+    let (was, before) = (FRAME_DUE.replace(false), marked());
+    f();
+    let now = FRAME_DUE.get();
+    FRAME_DUE.set(was || now);
+    now || marked() > before
+}
+
 fn with_tree<R>(f: impl FnOnce(&mut Tree) -> R) -> R {
     #[cfg(debug_assertions)]
     crate::engine::no_component_context();

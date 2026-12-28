@@ -15,6 +15,13 @@ Scenario: Issue #1209
 ```
 
 ```gherkin
+Scenario: Issue #1250
+  Given a message scroller that follows its end
+  When a message comes in and the scrollbar is hidden for the scroll
+  Then hiding the thumb takes no round of layout
+```
+
+```gherkin
 Scenario: Issue #1222
   Given 20,000 scrolled spaces and a hit table indexed once
   When a fresh frame moves every space and the pointer is hit, in a release build on a quiet machine
@@ -63,6 +70,7 @@ Scenario: Issue #1235
 - #1234 (open, long-term) · 2026-12-26 · agent · from FIELD-FOLLOWUP · owner PERF-1: The 40 sampled steady-redraw triggers have no frame cause, yet individual operations include Mail, Scroll and Timer. Trace cause propagation before attributing this to idle rendering. | 2026-12-28 agent: none in 13.8 Mac and 5.6 iPhone hours, after 3 in the 46 hours before.
 - #1235 (open, long-term) · 2026-12-26 · agent · from FIELD-FOLLOWUP · owner PERF-1: In 40 waste triggers, recorded and laid-out chat content recurs among the timed entries. Identify the sites with unchanged output before changing invalidation. | 2026-12-28 agent: still there, 14.4 an hour on the Mac (8.3 from 12-23 to 12-26) and 18.5 on the iPhone (36.8).
 
+- #1250 (open, minor) · 2026-12-28 · agent · from #1244 · owner PERF-1: a message scroller that follows its end hides its scrollbar as it scrolls itself (`hide_scrollbar`, the effect "No scrollbar while the engine scrolls the thread itself" in crates/shadcn/src/message_scroller.rs). The thumb's `display` is a layout property, so that is one more round of layout in every such frame, and often the fourth. Take the thumb out of layout, so that hiding it is paint only (docs/m10/proposal-1244-pass-limit.md, "What the rounds do").
 - #1222 (open, minor) · 2026-12-26 · engineer · from fast tests · owner PERF-1: the refit of the hit index over 20,000 spaces has not been timed since 3a476797: its test hit a table without an index, so every hit built one and no frame's tree was refit, until cc93dd31. A debug build beside other tests now gives first hit 33.3 ms, refit 19.9 ms, packed again 35.8 ms, misses 16 to 30 µs; ADR-0015's release figures are 3.9–9.5 ms, 0.3–0.8 ms, 0.9–1.9 ms and 0.11–0.34 µs. Every debug figure is higher, so this shows no regression yet. Run: `cargo test --release --locked -p gui --test shown_frames the_space_tree_over_twenty_thousand_spaces_costs_what_adr_0015_records -- --exact --nocapture`.
 - #1209 (open, minor) · 2026-12-26 · engineer · from #187 · owner PERF-1: a warm frame allocates where the tests want nothing: the *_allocates_nothing tests of crates/gui/tests/interaction.rs (16 bytes each) and presented_routing.rs recipient_width_edit_keeps_paint_allocation_count (one allocation per width edit). The commit that brought it is not known.
 - #55 (open, long-term) · 2026-11-27 · orchestrator · from K4e · owner PERF-1: A resolve of a node with n children allocates a count growing with log2 n (n=10: 6, 80: 9, 640: 12, 5000: 15 per pass; a Vec of ~160-byte items rebuilt from empty each layout, likely the flex item list in layout/engine/flex.rs). Hide/reveal adds a constant on top (test hide_and_reveal_allocate_alike_at_ten_and_a_thousand_nodes). Keep a per-node scratch for it. | 2026-11-29: L2 replaces the flex item list; L2 should keep this at zero. | 2026-12-07 orchestrator: re-homed M14->POST-RELEASE: user-approved triage 2026-12-07: owner milestone has no ledger task (old M-plan, BACKLOG, F3/F4, text/a11y); field data ranks it after release | 2026-12-26 triage: re-homed POST-RELEASE->PERF-1; kept open, needs a run or a closer read to confirm

@@ -1,5 +1,6 @@
 //! ADR-0054. The referee observes the presented tree and owns the data model.
 use super::*;
+use crate::app::LeftOver;
 use crate::list::virtual_list::LIST_STEPS;
 use crate::list::{Edge, Hold, RowLayout, Stick};
 use crate::reactive::{Effect, Scope, watch};
@@ -20,10 +21,103 @@ fn class2_feedback_loop_names_the_effect_at_the_pass_limit() {
     );
     scene.act("start feedback", || list.scroll_to_row(1));
     scene.frame("bounded").unwrap();
-    assert_eq!(scene.feedback_faults(), &[effect.created_at()]);
+    scene.frame("told a frame late").unwrap();
+    assert_eq!(scene.left_over(), &[(LeftOver::Output, Some(effect.created_at()))]);
     effect.dispose();
     scene.settle().unwrap();
-    assert!(scene.feedback_faults().is_empty());
+    scene.frame("at rest").unwrap();
+    assert!(scene.left_over().is_empty());
+}
+
+/// A list 100 px high in which row 92 grows by 20 px each time it is
+/// measured, up to 200, a box as high as the list's offset beside it when `beside`, and
+/// an effect that takes the list to row 2, 3 and then `last`, a round each.
+fn three_more_rounds(last: u64, beside: bool) -> (Scenario, Effect) {
+    let list = ListState::new(20.0);
+    let mut scene = hundred(move || {
+        let rows = virtual_each(
+            &list,
+            || 100,
+            |i| i,
+            |row| {
+                let (height, late) = (Signal::new(20.0_f32), row.index() == 92);
+                div().height(move || height.get()).on_measured(move |p| {
+                    if late && p.bounds.height < 200.0 {
+                        height.set(p.bounds.height + 20.0);
+                    }
+                })
+            },
+        );
+        let offset = move || {
+            if beside {
+                crate::convert::f64_to_f32(list.view().top)
+            } else {
+                1.0
+            }
+        };
+        div()
+            .height(100.0)
+            .child(rows.height(100.0))
+            .child(div().height(offset).width(5.0))
+            .into_element()
+    });
+    // Its thumb is drawn with the values held back.
+    scene.act("no thumb", || list.hide_scrollbar(true));
+    scene.settle().unwrap();
+    let steps = watch(
+        move || list.view().top,
+        move |top, _| match *top {
+            20.0 => list.scroll_to_row(2),
+            40.0 => list.scroll_to_row(3),
+            60.0 => list.scroll_to_row(last),
+            _ => {}
+        },
+    );
+    scene.act("start", || list.scroll_to_row(1));
+    (scene, steps)
+}
+
+#[test]
+fn class2_a_frame_that_ends_right_in_its_last_round_reports_nothing() {
+    let (mut scene, steps) = three_more_rounds(4, false);
+    for frame in ["right in the fourth round", "told", "at rest"] {
+        scene.frame(frame).unwrap();
+        assert_eq!(scene.left_over(), &[], "{frame}");
+    }
+    steps.dispose();
+}
+
+#[test]
+fn class2_what_is_drawn_a_frame_late_names_the_effect_of_the_last_round() {
+    let (mut scene, steps) = three_more_rounds(4, true);
+    scene.frame("the box has the offset of a round before").unwrap();
+    assert_eq!(scene.left_over(), &[]);
+    scene.frame("told").unwrap();
+    assert_eq!(scene.left_over(), &[(LeftOver::Output, Some(steps.created_at()))]);
+    scene.frame("at rest").unwrap();
+    assert_eq!(scene.left_over(), &[]);
+    steps.dispose();
+}
+
+#[test]
+fn class2_a_row_measured_in_the_last_round_is_reported_by_its_size() {
+    let (mut scene, steps) = three_more_rounds(90, false);
+    // Drawn with a height it no longer has: a cold frame differs in that row.
+    scene.check_cold(false);
+    scene.frame("row 92 still grows").unwrap();
+    // The offset of the list that moved for it is named as well.
+    let left = scene.left_over();
+    assert!(left.iter().all(|&(what, _)| what == LeftOver::Size), "{left:?}");
+    assert!(
+        left.iter().any(|(_, at)| at.is_some_and(|at| at.file() == file!())),
+        "{left:?}"
+    );
+    for _ in 0..3 {
+        scene.settle().unwrap();
+    }
+    scene.frame("at rest").unwrap();
+    assert_eq!(scene.left_over(), &[]);
+    steps.dispose();
 }
 
 /// A list that never agrees with itself ends its frame at the last round
@@ -43,7 +137,15 @@ fn class2_a_list_that_never_settles_stops_at_eight_rounds_and_rests() {
     BROKEN.set(Some(Broken::NeverPlaced));
     for row in [1, 2] {
         scene.act("edit", || list.scroll_to_row(row));
-        let frames: Vec<_> = (0..6).map(|_| rounds(&mut scene)).collect();
+        let first = rounds(&mut scene);
+        let [(LeftOver::List, Some(rows))] = scene.left_over() else {
+            panic!("{:?}", scene.left_over());
+        };
+        assert_eq!(rows.file(), file!());
+        let frames: Vec<_> = std::iter::once(first)
+            .chain((1..6).map(|_| rounds(&mut scene)))
+            .collect();
+        assert_eq!(scene.left_over(), &[], "at rest");
         assert_eq!(frames[0], 8, "{frames:?}");
         assert!(frames[3..].iter().all(|&n| n <= 1), "at rest: {frames:?}");
         assert_eq!(frame_anchor(&scene, 100, |_| 20.0).row, row);
@@ -594,7 +696,8 @@ fn class2_scroll_outputs_defer_the_final_permitted_pass() {
     assert_eq!(*log.borrow(), [20.0, 40.0, 60.0]);
     scene.frame("first feedback after the cap").unwrap();
     assert_eq!(*log.borrow(), [20.0, 40.0, 60.0, 80.0]);
-    assert!(scene.feedback_faults().is_empty());
+    // The rows were right in the first frame; the scrollbar's thumb was not.
+    assert_eq!(scene.left_over(), &[(LeftOver::Output, Some(steps.created_at()))]);
     steps.dispose();
 }
 
@@ -610,7 +713,8 @@ fn feedback_with_telemetry(row: u64, cold: bool) {
     );
     scene.act("start cycle", || list.scroll_to_row(row));
     scene.frame("bounded").unwrap();
-    let faults = scene.feedback_faults();
+    scene.frame("told a frame late").unwrap();
+    let faults: Vec<_> = scene.left_over().iter().filter_map(|&(_, site)| site).collect();
     cycle.dispose();
     passive.dispose();
     assert_ne!(passive.created_at(), cycle.created_at());

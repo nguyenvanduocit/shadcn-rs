@@ -15,6 +15,7 @@ Decisions:
 - D431: getters and commands read different things (class 60).
 - D432: one snapshot at the pass cap, position kept apart from layout, one request slot per handle.
 - D558: a list that wants another window or offset has up to eight passes, everything else four (#1249).
+- D559: a frame at the pass cap reports what it leaves undone, not who wrote (#1244).
 - D435: one follow tolerance, owned by the engine (FOLLOW-WITHIN, #1122).
 - D436: enabling follow only arms; setters are judged against the last settled placement; one tolerance per scroller
   (class 61).
@@ -86,7 +87,7 @@ Rules for publishing and reacting:
 - The runtime flushes effects at the write, so an effect runs inside the hook step and under the gate. If it writes
   anything, the step returns `true` and the frame lays out again under `LAYOUT_PASSES`. Feedback therefore shows in
   the same frame, as it does today.
-- A loop that reaches the pass cap reports the sites of the effects that wrote during the cycle.
+- A frame that reaches the pass cap reports what it leaves undone, if anything ("At the pass cap", rule 6).
 
 `ListState::on_layout` and `ScrollHandle::on_layout` are deleted. `ScrollHandle::layout()`, which is already tracked,
 is the only way to read a scroller's geometry. The one-shot `component::after_layout(f)` remains as the escape hatch.
@@ -263,6 +264,19 @@ place that decides. "The last permitted pass" below is the fourth and each one a
 4. A `ScrollHandle` has one request slot, `Pending::{Offset, Reveal { key, align }, End}`, with a generation. A newer
    request replaces the older one whole. A replaced request's bookkeeping (`edge_request`, `jumped`) cannot touch it.
 5. The thumb is one frame late at the cap by rule 1. That is consistent with the cold rebuild, and accepted.
+6. A frame that uses its last pass is no fault; one that ends with work left over is reported (D559), as the incident
+   `layout-feedback` with one of these words as its phase:
+   - `list-window`: a list is cut while it wants other rows or another offset. Named by where its rows are declared.
+   - `late-size`: a layout wrote a signal after the last layout that read it, as a row does that learns its height once
+     its content is measured. Named by where the signal is made. This is how a list content with a provisional height
+     is seen: it asks for nothing itself. A row built just outside the view counts too.
+   - `scroll-request`: a request is still open.
+   - `late-output`: publishing what was held (rule 1) changes something the capped frame drew. Known, and reported, at
+     the start of the next frame, only if nothing above was. Named by the effects that wrote after the fourth pass or
+     a later one, not by everyone who wrote in the frame. A reader that only takes note of the value is no report.
+     It is judged by what publishing invalidates, not by comparing pictures. So a binding that reads the value and comes
+     to the same result counts, as does one in another window; and one that something else had already made due by then
+     is missed.
 
 **One follow tolerance, owned by the engine (D435, amends D412 and D429).**
 

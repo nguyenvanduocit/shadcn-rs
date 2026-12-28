@@ -105,11 +105,15 @@ impl Drop for Routing<'_> {
 pub struct Pipeline {
     /// Outputs of the last permitted placement, owned by this window.
     deferred_scroll: Vec<Box<dyn FnOnce()>>,
+    /// The effects that wrote last in the frame [`Self::deferred_scroll`] is
+    /// from, to name if publishing it changes what is drawn. `None` when that frame
+    /// has been reported already.
+    deferred_by: Option<reactive::LayoutSites>,
     /// Tests of state outside the layout diff can inspect the actual rebuild.
     #[cfg(all(test, debug_assertions))]
     pub(crate) cold_referee: Option<fn(&Frame, &Frame)>,
     #[cfg(test)]
-    feedback_faults: Vec<&'static std::panic::Location<'static>>,
+    left_over: Vec<(LeftOver, Site)>,
     /// Its window's close as it ends (`Closing`): first, so before the
     /// rest of it drops.
     _closing: crate::engine::Ends<Closing>,
@@ -325,8 +329,9 @@ impl Pipeline {
         };
         Self {
             #[cfg(test)]
-            feedback_faults: Vec::new(),
+            left_over: Vec::new(),
             deferred_scroll: Vec::new(),
+            deferred_by: None,
             #[cfg(all(test, debug_assertions))]
             cold_referee: None,
             _closing: crate::engine::Ends::new(Closing {
@@ -1214,25 +1219,38 @@ impl Pipeline {
         let mut timings = Timings::default();
         #[cfg(test)]
         {
-            self.feedback_faults.clear();
+            self.left_over.clear();
             self.tree.over_alignment_rebuilds = 0;
             self.tree.over_alignment_round_fault = None;
         }
         if !self.deferred_scroll.is_empty() {
             let deferred = std::mem::take(&mut self.deferred_scroll);
-            self.tree.frame_for_callbacks().with_current(|| {
-                let feedback = reactive::LayoutFeedback::begin(reactive::Round::Open, false);
-                crate::batch(|| {
-                    for publish in deferred {
-                        publish();
-                    }
+            let by = self.deferred_by.take();
+            // Known only now: whether what the frame before held changes
+            // anything it drew.
+            let changes = crate::component::makes_due(|| {
+                self.tree.frame_for_callbacks().with_current(|| {
+                    let feedback = reactive::LayoutFeedback::begin(reactive::Round::Open, false);
+                    crate::batch(|| {
+                        for publish in deferred {
+                            publish();
+                        }
+                    });
+                    // The upcoming placement already incorporates these writes.
+                    let _ = feedback.finish();
                 });
-                // The upcoming placement already incorporates these writes.
-                let _ = feedback.finish();
             });
+            if let Some(by) = by.filter(|_| changes) {
+                for &site in &by {
+                    self.report_left(LeftOver::Output, Some(site));
+                }
+                if by.is_empty() {
+                    self.report_left(LeftOver::Output, None);
+                }
+            }
         }
         let mut again = self.pass_aligned(&mut timings, 0);
-        let mut writers = smallvec::SmallVec::<[_; 4]>::new();
+        let mut writers = reactive::LayoutSites::new();
         // What a scroll handle's hook changes after layout (an offset, a spacer
         // below the content), a node that starts leaving and a height that
         // was measured show in this frame, not the next.
@@ -1265,7 +1283,7 @@ impl Pipeline {
             let frame = self.tree.frame_for_callbacks();
             #[cfg(feature = "testing")]
             crate::testing::phase::mark("hook_scroll");
-            let (hooks, requested, over) = frame.with_current(|| {
+            let (hooks, requested, over, cut) = frame.with_current(|| {
                 let feedback = reactive::LayoutFeedback::begin(round, !self.deferred_scroll.is_empty());
                 let scrolled = after_layout(frame);
                 let requested = feedback.has_request();
@@ -1274,25 +1292,16 @@ impl Pipeline {
                     // In the order laid out: a later round's outputs win.
                     self.deferred_scroll.extend(feedback.take_deferred());
                 }
-                writers.extend(feedback.finish());
-                // A passive watcher can write before the one changing
-                // layout. Report all participants, including earlier passes.
-                if !writers.is_empty() && over {
-                    writers.sort_unstable();
-                    writers.dedup();
-                    for &site in &writers {
-                        eprintln!(
-                            "gui: post-layout writer at {site} in a frame reaching the {LAYOUT_PASSES}-pass limit"
-                        );
-                        crate::field::fault("layout-feedback", site.file(), "layout");
-                        #[cfg(test)]
-                        self.feedback_faults.push(site);
-                    }
+                let cut = feedback.take_cut();
+                let wrote = feedback.finish();
+                if pass.saturating_add(1) >= LAYOUT_PASSES {
+                    // The last effects that got a pass for what they wrote.
+                    writers.extend(wrote);
                 }
                 if round != reactive::Round::Open {
                     // What else is due waits for the next frame, whether
                     // or not a list goes on.
-                    return (true, requested, over);
+                    return (true, requested, over, cut);
                 }
                 // Ordinary writes count through the layout and structure
                 // marks they actually produced, never the writer log.
@@ -1309,11 +1318,13 @@ impl Pipeline {
                     scrolled | posted | settled | crate::component::end_hidden_exits(),
                     requested,
                     over,
+                    cut,
                 )
             });
             #[cfg(feature = "testing")]
             crate::testing::phase::mark("take_due");
-            let busy = hooks | again | moved | crate::component::take_due();
+            let due = crate::component::take_due();
+            let busy = hooks | again | moved | due;
             // The frame's last pass: focus left on a node it does not show
             // goes, and what shows focus is laid out once more.
             #[cfg(feature = "testing")]
@@ -1333,8 +1344,11 @@ impl Pipeline {
                 if requested || !self.deferred_scroll.is_empty() {
                     crate::component::frame_due();
                 }
+                self.report_unsettled(&cut, requested, due, writers);
                 break;
             }
+            // Only what the last layout leaves counts.
+            let _ = reactive::LayoutFeedback::take_unsettled();
             again = self.pass_aligned(&mut timings, pass);
         }
         // Out of passes: the last one's lost focus goes all the same, and
@@ -1344,6 +1358,39 @@ impl Pipeline {
             self.input_state.sync_focus(&self.tree);
         }
         timings
+    }
+
+    /// Report what a frame that ran out of passes leaves undone, if anything
+    /// (D559): the lists cut, a request nobody took, the sizes written after
+    /// the last layout that read them. Whether a held output matters shows
+    /// as it is published: `writers` are kept to name then.
+    fn report_unsettled(&mut self, cut: &[Site], requested: bool, due: bool, mut writers: reactive::LayoutSites) {
+        let sizes = reactive::LayoutFeedback::take_unsettled();
+        let sizes = if due { sizes.as_slice() } else { &[] };
+        for &of in cut {
+            self.report_left(LeftOver::List, of);
+        }
+        for &site in sizes {
+            self.report_left(LeftOver::Size, Some(site));
+        }
+        if requested && cut.is_empty() {
+            self.report_left(LeftOver::Request, None);
+        }
+        writers.sort_unstable();
+        writers.dedup();
+        let reported = requested || !cut.is_empty() || !sizes.is_empty();
+        self.deferred_by = (!reported).then_some(writers);
+    }
+
+    fn report_left(&mut self, what: LeftOver, site: Site) {
+        let (reason, text) = what.words();
+        match site {
+            Some(site) => eprintln!("gui: a frame ran out of layout passes: {text}, at {site}"),
+            None => eprintln!("gui: a frame ran out of layout passes: {text}"),
+        }
+        crate::field::layout_feedback(reason, site);
+        #[cfg(test)]
+        self.left_over.push((what, site));
     }
 
     /// A measured Over layer can need two more builds before the regular
@@ -2300,6 +2347,37 @@ const LAYOUT_PASSES: usize = 4;
 /// what a list or a scroll handle publishes is held for the next frame, so
 /// an effect that writes never earns a round there.
 const LIST_PASSES: usize = 8;
+
+/// Where what a frame leaves undone comes from in the app's code, if known.
+type Site = Option<&'static std::panic::Location<'static>>;
+
+/// Work a frame leaves undone when its layout passes are used up (D559).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LeftOver {
+    /// A list wants another window or offset than the one drawn.
+    List,
+    /// A size was written after the last layout that read it.
+    Size,
+    /// A scroll container still has a child to bring into view.
+    Request,
+    /// What a list or a scroller tells its readers is drawn a frame late.
+    Output,
+}
+
+impl LeftOver {
+    /// The word a field record has for it, and the sentence on stderr.
+    fn words(self) -> (&'static str, &'static str) {
+        match self {
+            Self::List => ("list-window", "a list still wants other rows or another offset"),
+            Self::Size => ("late-size", "a value was written after the last layout that read it"),
+            Self::Request => ("scroll-request", "a scroll request is still open"),
+            Self::Output => (
+                "late-output",
+                "what a list or a scroller tells its readers was drawn one frame late, after a round asked for by an effect",
+            ),
+        }
+    }
+}
 
 /// How many animations ending one after another [`Scenario::rest`] waits for.
 const REST_STEPS: usize = 8;
@@ -3772,8 +3850,8 @@ impl Scenario {
     }
 
     #[cfg(test)]
-    pub(crate) fn feedback_faults(&self) -> &[&'static std::panic::Location<'static>] {
-        &self.pipeline.feedback_faults
+    pub(crate) fn left_over(&self) -> &[(LeftOver, Site)] {
+        &self.pipeline.left_over
     }
 
     #[cfg(test)]
