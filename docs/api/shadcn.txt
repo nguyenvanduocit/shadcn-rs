@@ -10931,6 +10931,8 @@ pub fn shadcn::SliderRoot::named(self, &'static str) -> Self
 pub fn shadcn::SliderRoot::named(self, &'static str) -> Self
 pub fn shadcn::SliderRoot::on_change(self, impl core::convert::Into<gui::component::Callback<alloc::vec::Vec<f64>>>) -> Self
 pub fn shadcn::SliderRoot::on_change(self, impl core::convert::Into<gui::component::Callback<alloc::vec::Vec<f64>>>) -> Self
+pub fn shadcn::SliderRoot::on_commit(self, impl core::convert::Into<gui::component::Callback<alloc::vec::Vec<f64>>>) -> Self
+pub fn shadcn::SliderRoot::on_commit(self, impl core::convert::Into<gui::component::Callback<alloc::vec::Vec<f64>>>) -> Self
 pub fn shadcn::SliderRoot::step<M>(self, impl gui::value::IntoValue<f64, M>) -> Self
 pub fn shadcn::SliderRoot::step<M>(self, impl gui::value::IntoValue<f64, M>) -> Self
 pub fn shadcn::SliderRoot::style_and_bindings(&mut self) -> (&mut gui::style::Style, core::option::Option<&mut gui::value::Bindings>)

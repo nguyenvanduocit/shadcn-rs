@@ -19,6 +19,7 @@ use primitives::{Availability, use_direction};
 #[derive(Clone)]
 pub struct SliderRoot {
     value: Bind<Vec<f64>>,
+    on_commit: Option<gui::Callback<Vec<f64>>>,
     orientation: Prop<Orientation>,
     min: Prop<f64>,
     max: Prop<f64>,
@@ -44,6 +45,7 @@ pub fn slider<M>(orientation: impl IntoValue<Orientation, M>) -> SliderRoot {
         .min_height(move || if horizontal() { Length::Auto } else { px(176.0) });
     SliderRoot {
         value: Bind::default_value(vec![0.0]),
+        on_commit: None,
         orientation,
         min: Prop::fixed(0.0),
         max: Prop::fixed(100.0),
@@ -74,6 +76,12 @@ impl SliderRoot {
     /// Calls the supplied callback with the updated value.
     pub fn on_change(mut self, f: impl Into<gui::Callback<Vec<f64>>>) -> Self {
         self.value = self.value.on_change(f);
+        self
+    }
+    /// Calls the supplied callback with the values at each commit: a key that changed one, or a release that ended a
+    /// drag that changed one.
+    pub fn on_commit(mut self, f: impl Into<gui::Callback<Vec<f64>>>) -> Self {
+        self.on_commit = Some(f.into());
         self
     }
     /// Sets the lower bound for the slider value.
@@ -107,6 +115,9 @@ impl IntoElement for SliderRoot {
     fn into_element(self) -> gui::Element {
         gui::component::once::component(move || {
             let slider = Slider::new(gui::component::once::use_model(self.value), use_direction(None));
+            if let Some(f) = self.on_commit {
+                slider.set_on_commit(f);
+            }
             let config = move || {
                 (
                     SliderConfig::default()
@@ -260,7 +271,50 @@ fn f64_to_f32(v: f64) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gui::window::Input;
     use gui::{Color, Scenario, ScenarioError};
+    use std::sync::mpsc;
+
+    #[test]
+    fn a_drag_commits_once_and_a_press_that_changes_nothing_does_not() -> Result<(), ScenarioError> {
+        let (changed, changes) = mpsc::channel();
+        let (committed, commits) = mpsc::channel();
+        let mut scene = Scenario::measuring(
+            move || {
+                slider(Orientation::Horizontal)
+                    .default_value(vec![50.0])
+                    .on_change(move |v| changed.send(v).expect("heard"))
+                    .on_commit(move |v| committed.send(v).expect("heard"))
+            },
+            320,
+            80,
+            1.0,
+        )?;
+        scene.settle()?;
+        let thumb = scene
+            .last()
+            .walk()
+            .find(|node| node.name == Some("slider-thumb"))
+            .expect("mounted slider thumb")
+            .bounds(gui::inspect::OUTSIDE);
+        let (x, y) = (thumb.x + thumb.width / 2.0, thumb.y + thumb.height / 2.0);
+
+        scene.click(x, y);
+        scene.settle()?;
+        assert_eq!((changes.try_iter().count(), commits.try_iter().count()), (0, 0));
+
+        scene.send(Input::MouseDown { x, y });
+        for dx in [30.0, 60.0, 90.0] {
+            scene.hover(x + dx, y);
+            scene.settle()?;
+        }
+        let heard: Vec<Vec<f64>> = changes.try_iter().collect();
+        assert!(heard.len() > 1, "{heard:?}");
+        assert_eq!(commits.try_iter().count(), 0, "the drag goes on");
+        scene.send(Input::MouseUp { x: x + 90.0, y });
+        assert_eq!(commits.try_iter().collect::<Vec<_>>(), heard[heard.len() - 1..]);
+        Ok(())
+    }
 
     #[test]
     fn luma_replaces_the_resting_thumb_ring_on_hover_and_focus() -> Result<(), ScenarioError> {
