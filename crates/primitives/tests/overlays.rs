@@ -34,7 +34,7 @@ use gui::{
     deferred, div, text,
 };
 use primitives::alert_dialog::{AlertDialog, AlertDialogOptions};
-use primitives::dialog::{Dialog, DialogOptions, Missing};
+use primitives::dialog::{Dialog, DialogOptions, Missing, OpenAutoFocus};
 use primitives::drawer::{ChangeReason, Drawer, DrawerModal, DrawerOptions, DrawerProvider, FinalFocus, SnapPoint};
 use primitives::hover_card::{CLOSE_DELAY, HoverCard, HoverCardOptions, OPEN_DELAY};
 use primitives::popover::{Popover, PopoverOptions};
@@ -490,7 +490,7 @@ struct AlertPage {
     action: FocusHandle,
 }
 
-fn alert_page(open_auto_focus: bool) -> AlertPage {
+fn alert_page(open_auto_focus: OpenAutoFocus) -> AlertPage {
     let (cancel, action) = (FocusHandle::new(), FocusHandle::new());
     let got: Got<AlertDialog> = Rc::default();
     let g = Rc::clone(&got);
@@ -535,7 +535,7 @@ fn alert_page(open_auto_focus: bool) -> AlertPage {
 
 #[test]
 fn an_alert_dialog_focuses_cancel_and_closes_only_by_its_buttons_or_escape() {
-    let mut p = alert_page(true);
+    let mut p = alert_page(OpenAutoFocus::Auto);
     click(&mut p.s, TRIGGER);
     assert!(p.alert.is_open());
     assert!(focused(&mut p.s, p.cancel), "Cancel takes focus, whatever comes first");
@@ -556,7 +556,7 @@ fn an_alert_dialog_whose_auto_focus_is_prevented_leaves_focus_alone() {
     // reka focuses Cancel even then; the caller's prevention wins here.
     // Focus left behind a modal is not kept there: the trap pulls it to
     // the first Tab stop, unless the caller focused one of its own.
-    let mut p = alert_page(false);
+    let mut p = alert_page(OpenAutoFocus::Keep);
     click(&mut p.s, TRIGGER);
     assert!(p.alert.is_open());
     assert!(!focused(&mut p.s, p.cancel), "Cancel is not focused");
@@ -916,7 +916,7 @@ fn a_drawer_asks_before_each_change_and_closes_when_swiped_away() {
         Drawer::new(open, None, move || {
             DrawerOptions::default()
                 .modal(DrawerModal::On)
-                .initial_focus(AutoFocus::First)
+                .initial_focus(Some(AutoFocus::First))
                 .veto(Some(gui::Callback::new({
                     let heard = Rc::clone(&heard);
                     let refuse = Rc::clone(&refuse);

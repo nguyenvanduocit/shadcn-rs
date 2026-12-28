@@ -17,7 +17,7 @@ use gui::component::once::UseModel;
 use gui::element::Node;
 use gui::{Div, FocusHandle};
 
-use crate::dialog::{Dialog, DialogOptions, Kind, Missing, Veto};
+use crate::dialog::{Dialog, DialogOptions, Kind, Missing, OpenAutoFocus, Veto};
 use crate::presence::Presence;
 
 /// What an alert dialog's caller chooses.
@@ -29,8 +29,9 @@ pub struct AlertDialogOptions {
     pub in_place: bool,
     /// Kept mounted while closed (reka's `forceMount`).
     pub keep_mounted: bool,
-    /// Focus moves to the Cancel (or the first Tab stop) as it opens.
-    pub open_auto_focus: bool,
+    /// Where focus goes as it opens: by default its Cancel, or its first Tab
+    /// stop.
+    pub open_auto_focus: OpenAutoFocus,
     /// Focus goes back as it closes.
     pub close_auto_focus: bool,
     /// Asked before Escape closes it.
@@ -43,7 +44,7 @@ impl AlertDialogOptions {
     setters!(const
         in_place: bool,
         keep_mounted: bool,
-        open_auto_focus: bool,
+        open_auto_focus: OpenAutoFocus,
         close_auto_focus: bool,
         described: bool,
     );
@@ -57,7 +58,7 @@ impl Default for AlertDialogOptions {
         Self {
             in_place: false,
             keep_mounted: false,
-            open_auto_focus: true,
+            open_auto_focus: OpenAutoFocus::Auto,
             close_auto_focus: true,
             veto: None,
             described: true,

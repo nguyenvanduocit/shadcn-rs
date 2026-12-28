@@ -81,7 +81,7 @@ use gui::{
     FocusScope, HasPopup, Layer, PointerKind, Role, Signal, Stage,
 };
 
-use crate::dialog::{Missing, Names, PartNames, is_context_press};
+use crate::dialog::{Missing, Names, OpenAutoFocus, PartNames, is_context_press};
 use crate::presence::Presence;
 use crate::relation::{Linked, Points};
 
@@ -218,9 +218,9 @@ pub struct DrawerOptions {
     pub direction: SwipeDirection,
     /// Kept mounted while closed (reka's `forceMount`).
     pub keep_mounted: bool,
-    /// Where focus goes as it opens (reka's `initialFocus`: the first Tab
-    /// stop by default, nowhere, or a node).
-    pub initial_focus: AutoFocus,
+    /// Where focus goes as it opens (reka's `initialFocus`: a place, a node
+    /// or nowhere); none, as a dialog's ([`OpenAutoFocus::Auto`]).
+    pub initial_focus: Option<AutoFocus>,
     /// Where focus goes as it closes.
     pub final_focus: FinalFocus,
     /// The heights it rests at (reka's `snapPoints`); none: fully open.
@@ -248,7 +248,7 @@ impl DrawerOptions {
     setters!(
         modal: DrawerModal,
         direction: SwipeDirection,
-        initial_focus: AutoFocus,
+        initial_focus: Option<AutoFocus>,
         final_focus: FinalFocus,
         snap_points: Vec<SnapPoint>,
         veto: Option<Callback<(bool, ChangeReason), Dismiss>>,
@@ -262,7 +262,7 @@ impl Default for DrawerOptions {
             modal: DrawerModal::On,
             direction: SwipeDirection::Down,
             keep_mounted: false,
-            initial_focus: AutoFocus::First,
+            initial_focus: None,
             final_focus: FinalFocus::Trigger,
             snap_points: Vec::new(),
             sequential_snap: false,
@@ -1313,7 +1313,8 @@ impl Drawer {
             DrawerModal::TrapFocus => (false, true, DismissPolicy::DEFAULT),
             DrawerModal::Off => (false, false, DismissPolicy::DEFAULT),
         };
-        let scope = FocusScope::new().trapped(trapped).auto_focus(o.initial_focus);
+        let initial = o.initial_focus.unwrap_or_else(|| OpenAutoFocus::Auto.scope(trapped));
+        let scope = FocusScope::new().trapped(trapped).auto_focus(initial);
         let scope = match o.final_focus {
             FinalFocus::Trigger => scope.restore(true).return_to(self.trigger),
             FinalFocus::Node(h) => scope.restore(true).return_to(h),

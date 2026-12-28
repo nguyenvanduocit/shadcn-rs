@@ -29,8 +29,9 @@
 //!   `escapeKeyDown`, `pointerDownOutside`, `focusOutside` and
 //!   `interactOutside`, typed by [`DismissReason`]).
 //! - **Opening** focuses the content's first Tab stop, else the content
-//!   (the engine's `AutoFocus::First`, a text field's text selected); a
-//!   caller may keep focus where it is ([`DialogOptions::open_auto_focus`]).
+//!   (a text field's text selected); on a phone or a tablet the content
+//!   itself. A caller may ask for the first stop everywhere, or keep focus
+//!   where it is ([`OpenAutoFocus`]).
 //! - **Closing** gives focus back to what held it as it opened, else to the
 //!   trigger, unless something else took focus meanwhile (the engine's
 //!   restore rule); a caller may keep it ([`DialogOptions::close_auto_focus`]).
@@ -77,6 +78,42 @@ use crate::relation::{Linked, Points};
 /// `interactOutside`): [`Dismiss::Veto`] keeps it open.
 pub type Veto = Callback<DismissReason, Dismiss>;
 
+/// Where focus goes as a dialog, a sheet, a drawer or a popover opens.
+/// Content that takes focus by itself as it mounts keeps it, whatever is
+/// said here.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OpenAutoFocus {
+    /// Its first Tab stop, a text field's text selected; on a device pointed
+    /// at with a finger first ([`gui::environment::touch_primary`]) the
+    /// panel itself, so a field in it does not raise the on-screen keyboard
+    /// over it before it is tapped (Base UI's default initial focus). An
+    /// alert dialog focuses its Cancel, else its first Tab stop, on every
+    /// device: it asks for an answer.
+    #[default]
+    Auto,
+    /// Its first Tab stop on every device: for a panel opened to type in.
+    First,
+    /// Focus stays where it is, and the caller moves it if it wants. A
+    /// trapped panel still takes focus held outside it, to its first Tab
+    /// stop or, on a device pointed at with a finger first, to itself.
+    Keep,
+}
+
+impl OpenAutoFocus {
+    /// What the engine's focus scope does, `trapped` or not: the one place
+    /// that asks whether a finger comes first.
+    pub(crate) fn scope(self, trapped: bool) -> AutoFocus {
+        match self {
+            Self::First => AutoFocus::First,
+            Self::Auto if gui::environment::touch_primary() => AutoFocus::Region,
+            Self::Auto => AutoFocus::First,
+            // The trap would pull focus to the first Tab stop.
+            Self::Keep if trapped && gui::environment::touch_primary() => AutoFocus::Region,
+            Self::Keep => AutoFocus::Keep,
+        }
+    }
+}
+
 /// What a dialog's caller chooses (reka's `DialogRoot` and `DialogContent`
 /// props), read when the content renders and when a request arrives.
 #[derive(Clone, Debug, PartialEq)]
@@ -93,9 +130,8 @@ pub struct DialogOptions {
     /// Kept mounted while closed (reka's `forceMount`, `unmountOnHide`
     /// false).
     pub keep_mounted: bool,
-    /// Focus moves into the content as it opens (reka's `openAutoFocus`
-    /// not prevented).
-    pub open_auto_focus: bool,
+    /// Where focus goes as it opens (reka's `openAutoFocus`).
+    pub open_auto_focus: OpenAutoFocus,
     /// Focus goes back as it closes (reka's `closeAutoFocus` not
     /// prevented).
     pub close_auto_focus: bool,
@@ -112,7 +148,7 @@ impl DialogOptions {
         modal: bool,
         in_place: bool,
         keep_mounted: bool,
-        open_auto_focus: bool,
+        open_auto_focus: OpenAutoFocus,
         close_auto_focus: bool,
         described: bool,
     );
@@ -127,7 +163,7 @@ impl Default for DialogOptions {
             modal: true,
             in_place: false,
             keep_mounted: false,
-            open_auto_focus: true,
+            open_auto_focus: OpenAutoFocus::Auto,
             close_auto_focus: true,
             veto: None,
             described: true,
@@ -537,13 +573,12 @@ impl Dialog {
             (Kind::Dialog, true) => DismissPolicy::NONE.escape(true).pointer_outside(true),
             (Kind::Dialog, false) => DismissPolicy::DEFAULT,
         };
-        let auto_focus = match (o.open_auto_focus, self.kind, self.cancel.get()) {
-            // A caller keeping focus wins, an alert dialog's Cancel too:
-            // reka's `AlertDialogContent` focuses its Cancel whether or not
-            // `openAutoFocus` was prevented (research §7, a reka bug).
-            (false, ..) => AutoFocus::Keep,
-            (true, Kind::Alert, Some(cancel)) => AutoFocus::Node(cancel),
-            (true, ..) => AutoFocus::First,
+        let auto_focus = match (o.open_auto_focus, self.kind) {
+            // Only when its caller said nothing: reka's `AlertDialogContent`
+            // focuses its Cancel whether or not `openAutoFocus` was
+            // prevented (research §7, a reka bug).
+            (OpenAutoFocus::Auto, Kind::Alert) => self.cancel.get().map_or(AutoFocus::First, AutoFocus::Node),
+            (at, _) => at.scope(window_modal),
         };
         let scope = FocusScope::new()
             .trapped(window_modal)

@@ -8,7 +8,7 @@ use crate::{
 use gui::prelude::*;
 use gui::value::{IntoValue, Value};
 use gui::{Animation, Bind, Div, Element, Icon, Length, Model, Positioning, Text, deferred, div, icon, text};
-pub use primitives::dialog::Veto;
+pub use primitives::dialog::{OpenAutoFocus, Veto};
 pub use primitives::visually_hidden::{Hidden, visually_hidden};
 use primitives::{
     alert_dialog::AlertDialog,
@@ -398,6 +398,8 @@ pub struct DialogProps {
     pub modal: Value<bool>,
     /// Presented in a presentation context rather than over the window.
     pub in_place: bool,
+    /// Where focus goes as it opens.
+    pub open_auto_focus: OpenAutoFocus,
     /// Callback consulted before dismissal.
     pub veto: Option<Veto>,
 }
@@ -406,6 +408,7 @@ impl DialogProps {
     setters!(
         modal: Value<bool>,
         in_place: bool,
+        open_auto_focus: OpenAutoFocus,
         veto: Option<Veto>,
     );
 }
@@ -414,6 +417,7 @@ impl Default for DialogProps {
         Self {
             modal: Value::Fixed(true),
             in_place: false,
+            open_auto_focus: OpenAutoFocus::Auto,
             veto: None,
         }
     }
@@ -432,6 +436,7 @@ pub(crate) fn mount_dialog(props: DialogProps, open: Bind<bool>, described: bool
         DialogOptions::default()
             .modal(read_policy(&props.modal))
             .in_place(props.in_place)
+            .open_auto_focus(props.open_auto_focus)
             .veto(props.veto.clone())
             .described(described)
     });
@@ -478,6 +483,13 @@ impl ModalRoot<DialogProps> {
     /// context's content, rather than over the window.
     pub fn in_place(mut self) -> Self {
         self.props.in_place = true;
+        self
+    }
+    /// Chooses where focus goes as it opens: by default the first Tab stop,
+    /// on a phone or a tablet the panel itself, so its fields do not raise
+    /// the keyboard. [`OpenAutoFocus::First`] suits a dialog opened to type in.
+    pub fn open_auto_focus(mut self, at: OpenAutoFocus) -> Self {
+        self.props.open_auto_focus = at;
         self
     }
     /// Installs a callback that can veto dismissal.

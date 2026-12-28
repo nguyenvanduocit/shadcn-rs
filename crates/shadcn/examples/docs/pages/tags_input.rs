@@ -1,8 +1,8 @@
 use gui::prelude::*;
 use gui::{Icon, KeyEvent, Modifiers, NamedKey, ScenarioError, Signal, div, icon};
 use shadcn::{
-    ButtonSize, ButtonVariant, CommandItem, CommandSection, TagsInputRoot, button, command, command_list, popover,
-    tags_input, tags_input_input,
+    ButtonSize, ButtonVariant, CommandItem, CommandSection, OpenAutoFocus, TagsInputRoot, button, command,
+    command_list, popover, tags_input, tags_input_input,
 };
 
 use crate::{Render, Shot, demo, page, section};
@@ -78,17 +78,19 @@ pub fn render() -> Render {
         .align_self(Align::Start)
         .margin_left(Length::Auto)
         .child(icon(Icon::ChevronDown).size(14.0));
-    let picker = popover(trigger, |panel| panel.open_auto_focus(false).padding(4.0).child(list))
-        .open(open)
-        .width(300.0)
-        .wrap_trigger(move |trigger| {
-            tags_input(filter.clone())
-                .model(frameworks)
-                .text(search)
-                .add_on_enter(false)
-                .width(pct(100.0))
-                .suffix(trigger)
-        });
+    let picker = popover(trigger, |panel| {
+        panel.open_auto_focus(OpenAutoFocus::Keep).padding(4.0).child(list)
+    })
+    .open(open)
+    .width(300.0)
+    .wrap_trigger(move |trigger| {
+        tags_input(filter.clone())
+            .model(frameworks)
+            .text(search)
+            .add_on_enter(false)
+            .width(pct(100.0))
+            .suffix(trigger)
+    });
     // reka's bare `ListboxRoot`: the command's keys and filter, without its popover look or its clip.
     let with_listbox = command()
         .padding(0.0)

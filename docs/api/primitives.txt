@@ -330,6 +330,7 @@ impl core::clone::Clone for primitives::date_picker::DateRangePicker
 impl core::clone::Clone for primitives::dialog::Dialog
 impl core::clone::Clone for primitives::dialog::DialogOptions
 impl core::clone::Clone for primitives::dialog::Missing
+impl core::clone::Clone for primitives::dialog::OpenAutoFocus
 impl core::clone::Clone for primitives::direction::DirectionScope
 impl core::clone::Clone for primitives::direction::DirectionScope
 impl core::clone::Clone for primitives::direction::ReadDirection
@@ -531,6 +532,7 @@ impl core::clone::TrivialClone for primitives::date_field::Segment
 impl core::clone::TrivialClone for primitives::date_field::Steps
 impl core::clone::TrivialClone for primitives::date_field::Typed
 impl core::clone::TrivialClone for primitives::dialog::Missing
+impl core::clone::TrivialClone for primitives::dialog::OpenAutoFocus
 impl core::clone::TrivialClone for primitives::direction::DirectionScope
 impl core::clone::TrivialClone for primitives::direction::DirectionScope
 impl core::clone::TrivialClone for primitives::direction::ReadDirection
@@ -683,6 +685,7 @@ impl core::cmp::Eq for primitives::date_field::Segment
 impl core::cmp::Eq for primitives::date_field::Steps
 impl core::cmp::Eq for primitives::date_field::Typed
 impl core::cmp::Eq for primitives::dialog::Missing
+impl core::cmp::Eq for primitives::dialog::OpenAutoFocus
 impl core::cmp::Eq for primitives::drawer::ChangeReason
 impl core::cmp::Eq for primitives::drawer::DrawerModal
 impl core::cmp::Eq for primitives::drawer::FinalFocus
@@ -828,6 +831,7 @@ impl core::cmp::PartialEq for primitives::date_field::Typed
 impl core::cmp::PartialEq for primitives::dialog::Dialog
 impl core::cmp::PartialEq for primitives::dialog::DialogOptions
 impl core::cmp::PartialEq for primitives::dialog::Missing
+impl core::cmp::PartialEq for primitives::dialog::OpenAutoFocus
 impl core::cmp::PartialEq for primitives::direction::DirectionScope
 impl core::cmp::PartialEq for primitives::direction::DirectionScope
 impl core::cmp::PartialEq for primitives::direction::ReadDirection
@@ -1008,6 +1012,7 @@ impl core::default::Default for primitives::date_field::DateRangeEntry
 impl core::default::Default for primitives::date_field::Precision
 impl core::default::Default for primitives::date_field::Steps
 impl core::default::Default for primitives::dialog::DialogOptions
+impl core::default::Default for primitives::dialog::OpenAutoFocus
 impl core::default::Default for primitives::drawer::DrawerModal
 impl core::default::Default for primitives::drawer::DrawerOptions
 impl core::default::Default for primitives::drawer::DrawerProvider
@@ -1148,6 +1153,7 @@ impl core::fmt::Debug for primitives::date_picker::DateRangePicker
 impl core::fmt::Debug for primitives::dialog::Dialog
 impl core::fmt::Debug for primitives::dialog::DialogOptions
 impl core::fmt::Debug for primitives::dialog::Missing
+impl core::fmt::Debug for primitives::dialog::OpenAutoFocus
 impl core::fmt::Debug for primitives::direction::DirectionScope
 impl core::fmt::Debug for primitives::direction::DirectionScope
 impl core::fmt::Debug for primitives::direction::ReadDirection
@@ -1425,6 +1431,7 @@ impl core::marker::Copy for primitives::date_picker::DatePicker
 impl core::marker::Copy for primitives::date_picker::DateRangePicker
 impl core::marker::Copy for primitives::dialog::Dialog
 impl core::marker::Copy for primitives::dialog::Missing
+impl core::marker::Copy for primitives::dialog::OpenAutoFocus
 impl core::marker::Copy for primitives::direction::DirectionScope
 impl core::marker::Copy for primitives::direction::DirectionScope
 impl core::marker::Copy for primitives::direction::ReadDirection
@@ -1616,6 +1623,7 @@ impl core::marker::Freeze for primitives::date_picker::DateRangePicker
 impl core::marker::Freeze for primitives::dialog::Dialog
 impl core::marker::Freeze for primitives::dialog::DialogOptions
 impl core::marker::Freeze for primitives::dialog::Missing
+impl core::marker::Freeze for primitives::dialog::OpenAutoFocus
 impl core::marker::Freeze for primitives::direction::DirectionScope
 impl core::marker::Freeze for primitives::direction::DirectionScope
 impl core::marker::Freeze for primitives::direction::ReadDirection
@@ -1817,6 +1825,7 @@ impl core::marker::Send for primitives::date_field::Segment
 impl core::marker::Send for primitives::date_field::Steps
 impl core::marker::Send for primitives::date_field::Typed
 impl core::marker::Send for primitives::dialog::Missing
+impl core::marker::Send for primitives::dialog::OpenAutoFocus
 impl core::marker::Send for primitives::drawer::ChangeReason
 impl core::marker::Send for primitives::drawer::DrawerModal
 impl core::marker::Send for primitives::drawer::FinalFocus
@@ -1980,6 +1989,7 @@ impl core::marker::StructuralPartialEq for primitives::date_field::Steps
 impl core::marker::StructuralPartialEq for primitives::date_field::Typed
 impl core::marker::StructuralPartialEq for primitives::dialog::DialogOptions
 impl core::marker::StructuralPartialEq for primitives::dialog::Missing
+impl core::marker::StructuralPartialEq for primitives::dialog::OpenAutoFocus
 impl core::marker::StructuralPartialEq for primitives::direction::DirectionScope
 impl core::marker::StructuralPartialEq for primitives::direction::DirectionScope
 impl core::marker::StructuralPartialEq for primitives::direction::ReadDirection
@@ -2153,6 +2163,7 @@ impl core::marker::Sync for primitives::date_field::Segment
 impl core::marker::Sync for primitives::date_field::Steps
 impl core::marker::Sync for primitives::date_field::Typed
 impl core::marker::Sync for primitives::dialog::Missing
+impl core::marker::Sync for primitives::dialog::OpenAutoFocus
 impl core::marker::Sync for primitives::drawer::ChangeReason
 impl core::marker::Sync for primitives::drawer::DrawerModal
 impl core::marker::Sync for primitives::drawer::FinalFocus
@@ -2330,6 +2341,7 @@ impl core::marker::Unpin for primitives::date_picker::DateRangePicker
 impl core::marker::Unpin for primitives::dialog::Dialog
 impl core::marker::Unpin for primitives::dialog::DialogOptions
 impl core::marker::Unpin for primitives::dialog::Missing
+impl core::marker::Unpin for primitives::dialog::OpenAutoFocus
 impl core::marker::Unpin for primitives::direction::DirectionScope
 impl core::marker::Unpin for primitives::direction::DirectionScope
 impl core::marker::Unpin for primitives::direction::ReadDirection
@@ -2552,6 +2564,7 @@ impl core::marker::UnsafeUnpin for primitives::date_picker::DateRangePicker
 impl core::marker::UnsafeUnpin for primitives::dialog::Dialog
 impl core::marker::UnsafeUnpin for primitives::dialog::DialogOptions
 impl core::marker::UnsafeUnpin for primitives::dialog::Missing
+impl core::marker::UnsafeUnpin for primitives::dialog::OpenAutoFocus
 impl core::marker::UnsafeUnpin for primitives::direction::DirectionScope
 impl core::marker::UnsafeUnpin for primitives::direction::DirectionScope
 impl core::marker::UnsafeUnpin for primitives::direction::ReadDirection
@@ -2768,6 +2781,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for primitives::date_picker::DatePi
 impl core::panic::unwind_safe::RefUnwindSafe for primitives::date_picker::DateRangePicker
 impl core::panic::unwind_safe::RefUnwindSafe for primitives::dialog::Dialog
 impl core::panic::unwind_safe::RefUnwindSafe for primitives::dialog::Missing
+impl core::panic::unwind_safe::RefUnwindSafe for primitives::dialog::OpenAutoFocus
 impl core::panic::unwind_safe::RefUnwindSafe for primitives::direction::DirectionScope
 impl core::panic::unwind_safe::RefUnwindSafe for primitives::direction::DirectionScope
 impl core::panic::unwind_safe::RefUnwindSafe for primitives::direction::ReadDirection
@@ -2973,6 +2987,7 @@ impl core::panic::unwind_safe::UnwindSafe for primitives::date_picker::DatePicke
 impl core::panic::unwind_safe::UnwindSafe for primitives::date_picker::DateRangePicker
 impl core::panic::unwind_safe::UnwindSafe for primitives::dialog::Dialog
 impl core::panic::unwind_safe::UnwindSafe for primitives::dialog::Missing
+impl core::panic::unwind_safe::UnwindSafe for primitives::dialog::OpenAutoFocus
 impl core::panic::unwind_safe::UnwindSafe for primitives::direction::DirectionScope
 impl core::panic::unwind_safe::UnwindSafe for primitives::direction::DirectionScope
 impl core::panic::unwind_safe::UnwindSafe for primitives::direction::ReadDirection
@@ -3782,7 +3797,7 @@ pub const fn primitives::alert_dialog::AlertDialogOptions::close_auto_focus(self
 pub const fn primitives::alert_dialog::AlertDialogOptions::described(self, bool) -> Self
 pub const fn primitives::alert_dialog::AlertDialogOptions::in_place(self, bool) -> Self
 pub const fn primitives::alert_dialog::AlertDialogOptions::keep_mounted(self, bool) -> Self
-pub const fn primitives::alert_dialog::AlertDialogOptions::open_auto_focus(self, bool) -> Self
+pub const fn primitives::alert_dialog::AlertDialogOptions::open_auto_focus(self, primitives::dialog::OpenAutoFocus) -> Self
 pub const fn primitives::availability::Availability::actionable(self) -> bool
 pub const fn primitives::availability::Availability::actionable(self) -> bool
 pub const fn primitives::availability::Availability::dimmed(self) -> bool
@@ -3861,7 +3876,7 @@ pub const fn primitives::dialog::DialogOptions::described(self, bool) -> Self
 pub const fn primitives::dialog::DialogOptions::in_place(self, bool) -> Self
 pub const fn primitives::dialog::DialogOptions::keep_mounted(self, bool) -> Self
 pub const fn primitives::dialog::DialogOptions::modal(self, bool) -> Self
-pub const fn primitives::dialog::DialogOptions::open_auto_focus(self, bool) -> Self
+pub const fn primitives::dialog::DialogOptions::open_auto_focus(self, primitives::dialog::OpenAutoFocus) -> Self
 pub const fn primitives::dialog::Missing::none(self) -> bool
 pub const fn primitives::direction::ReadDirection::fixed(gui::style::Direction) -> Self
 pub const fn primitives::direction::ReadDirection::fixed(gui::style::Direction) -> Self
@@ -3930,7 +3945,7 @@ pub const fn primitives::pin_input::PinNames::slot(self, fn(usize, usize) -> all
 pub const fn primitives::popover::PopoverOptions::close_auto_focus(self, bool) -> Self
 pub const fn primitives::popover::PopoverOptions::keep_mounted(self, bool) -> Self
 pub const fn primitives::popover::PopoverOptions::modal(self, bool) -> Self
-pub const fn primitives::popover::PopoverOptions::open_auto_focus(self, bool) -> Self
+pub const fn primitives::popover::PopoverOptions::open_auto_focus(self, primitives::dialog::OpenAutoFocus) -> Self
 pub const fn primitives::popper::Popper::align(self, gui::element::SideAlign) -> Self
 pub const fn primitives::popper::Popper::arrow(self, core::option::Option<(f32, f32)>) -> Self
 pub const fn primitives::popper::Popper::arrow_padding(self, f32) -> Self
@@ -4141,6 +4156,7 @@ pub enum primitives::date::system::Era
 pub enum primitives::date_field::Piece
 pub enum primitives::date_field::Precision
 pub enum primitives::date_field::Segment
+pub enum primitives::dialog::OpenAutoFocus
 pub enum primitives::drawer::ChangeReason
 pub enum primitives::drawer::Release
 pub enum primitives::drawer::SnapPoint
@@ -5155,6 +5171,11 @@ pub fn primitives::dialog::Missing::clone(&self) -> primitives::dialog::Missing
 pub fn primitives::dialog::Missing::eq(&self, &primitives::dialog::Missing) -> bool
 pub fn primitives::dialog::Missing::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn primitives::dialog::Missing::hash<__H: core::hash::Hasher>(&self, &mut __H)
+pub fn primitives::dialog::OpenAutoFocus::assert_fields_are_eq(&self)
+pub fn primitives::dialog::OpenAutoFocus::clone(&self) -> primitives::dialog::OpenAutoFocus
+pub fn primitives::dialog::OpenAutoFocus::default() -> primitives::dialog::OpenAutoFocus
+pub fn primitives::dialog::OpenAutoFocus::eq(&self, &primitives::dialog::OpenAutoFocus) -> bool
+pub fn primitives::dialog::OpenAutoFocus::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn primitives::dialog::is_context_press(&gui::layer::DismissReason) -> bool
 pub fn primitives::direction::DirectionScope::clone(&self) -> primitives::direction::DirectionScope
 pub fn primitives::direction::DirectionScope::clone(&self) -> primitives::direction::DirectionScope
@@ -5233,7 +5254,7 @@ pub fn primitives::drawer::DrawerOptions::direction(self, primitives::drawer::Sw
 pub fn primitives::drawer::DrawerOptions::eq(&self, &primitives::drawer::DrawerOptions) -> bool
 pub fn primitives::drawer::DrawerOptions::final_focus(self, primitives::drawer::FinalFocus) -> Self
 pub fn primitives::drawer::DrawerOptions::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub fn primitives::drawer::DrawerOptions::initial_focus(self, gui::focus::AutoFocus) -> Self
+pub fn primitives::drawer::DrawerOptions::initial_focus(self, core::option::Option<gui::focus::AutoFocus>) -> Self
 pub fn primitives::drawer::DrawerOptions::modal(self, primitives::drawer::DrawerModal) -> Self
 pub fn primitives::drawer::DrawerOptions::on_settled(self, core::option::Option<gui::component::Callback<bool>>) -> Self
 pub fn primitives::drawer::DrawerOptions::snap_points(self, alloc::vec::Vec<primitives::drawer::SnapPoint>) -> Self
@@ -6939,7 +6960,7 @@ pub primitives::alert_dialog::AlertDialogOptions::close_auto_focus: bool
 pub primitives::alert_dialog::AlertDialogOptions::described: bool
 pub primitives::alert_dialog::AlertDialogOptions::in_place: bool
 pub primitives::alert_dialog::AlertDialogOptions::keep_mounted: bool
-pub primitives::alert_dialog::AlertDialogOptions::open_auto_focus: bool
+pub primitives::alert_dialog::AlertDialogOptions::open_auto_focus: primitives::dialog::OpenAutoFocus
 pub primitives::alert_dialog::AlertDialogOptions::veto: core::option::Option<primitives::dialog::Veto>
 pub primitives::availability::Availability::Disabled
 pub primitives::availability::Availability::Enabled
@@ -7217,10 +7238,13 @@ pub primitives::dialog::DialogOptions::described: bool
 pub primitives::dialog::DialogOptions::in_place: bool
 pub primitives::dialog::DialogOptions::keep_mounted: bool
 pub primitives::dialog::DialogOptions::modal: bool
-pub primitives::dialog::DialogOptions::open_auto_focus: bool
+pub primitives::dialog::DialogOptions::open_auto_focus: primitives::dialog::OpenAutoFocus
 pub primitives::dialog::DialogOptions::veto: core::option::Option<primitives::dialog::Veto>
 pub primitives::dialog::Missing::description: bool
 pub primitives::dialog::Missing::title: bool
+pub primitives::dialog::OpenAutoFocus::Auto
+pub primitives::dialog::OpenAutoFocus::First
+pub primitives::dialog::OpenAutoFocus::Keep
 pub primitives::drawer::ChangeReason::ClosePress
 pub primitives::drawer::ChangeReason::EscapeKey
 pub primitives::drawer::ChangeReason::FocusOutside
@@ -7232,7 +7256,7 @@ pub primitives::drawer::DrawerModal::On
 pub primitives::drawer::DrawerModal::TrapFocus
 pub primitives::drawer::DrawerOptions::direction: primitives::drawer::SwipeDirection
 pub primitives::drawer::DrawerOptions::final_focus: primitives::drawer::FinalFocus
-pub primitives::drawer::DrawerOptions::initial_focus: gui::focus::AutoFocus
+pub primitives::drawer::DrawerOptions::initial_focus: core::option::Option<gui::focus::AutoFocus>
 pub primitives::drawer::DrawerOptions::keep_mounted: bool
 pub primitives::drawer::DrawerOptions::modal: primitives::drawer::DrawerModal
 pub primitives::drawer::DrawerOptions::on_settled: core::option::Option<gui::component::Callback<bool>>
@@ -7404,7 +7428,7 @@ pub primitives::pin_input::PinNames::slot: fn(usize, usize) -> alloc::string::St
 pub primitives::popover::PopoverOptions::close_auto_focus: bool
 pub primitives::popover::PopoverOptions::keep_mounted: bool
 pub primitives::popover::PopoverOptions::modal: bool
-pub primitives::popover::PopoverOptions::open_auto_focus: bool
+pub primitives::popover::PopoverOptions::open_auto_focus: primitives::dialog::OpenAutoFocus
 pub primitives::popover::PopoverOptions::veto: core::option::Option<primitives::dialog::Veto>
 pub primitives::popper::ArrowPlace::edge: gui::element::Side
 pub primitives::popper::ArrowPlace::hidden: bool
@@ -7774,6 +7798,7 @@ shape enum primitives::date_field::HourCycle non_exhaustive
 shape enum primitives::date_field::Piece exhaustive
 shape enum primitives::date_field::Precision exhaustive
 shape enum primitives::date_field::Segment exhaustive
+shape enum primitives::dialog::OpenAutoFocus exhaustive
 shape enum primitives::drawer::ChangeReason exhaustive
 shape enum primitives::drawer::DrawerModal non_exhaustive
 shape enum primitives::drawer::FinalFocus non_exhaustive
@@ -8077,6 +8102,9 @@ shape variant primitives::date_field::Segment::Minute exhaustive plain
 shape variant primitives::date_field::Segment::Month exhaustive plain
 shape variant primitives::date_field::Segment::Second exhaustive plain
 shape variant primitives::date_field::Segment::Year exhaustive plain
+shape variant primitives::dialog::OpenAutoFocus::Auto exhaustive plain
+shape variant primitives::dialog::OpenAutoFocus::First exhaustive plain
+shape variant primitives::dialog::OpenAutoFocus::Keep exhaustive plain
 shape variant primitives::drawer::ChangeReason::ClosePress exhaustive plain
 shape variant primitives::drawer::ChangeReason::EscapeKey exhaustive plain
 shape variant primitives::drawer::ChangeReason::FocusOutside exhaustive plain

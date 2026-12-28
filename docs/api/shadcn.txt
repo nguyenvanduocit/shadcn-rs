@@ -9523,6 +9523,8 @@ pub fn shadcn::DialogProps::in_place(self, bool) -> Self
 pub fn shadcn::DialogProps::in_place(self, bool) -> Self
 pub fn shadcn::DialogProps::modal(self, gui::value::Value<bool>) -> Self
 pub fn shadcn::DialogProps::modal(self, gui::value::Value<bool>) -> Self
+pub fn shadcn::DialogProps::open_auto_focus(self, primitives::dialog::OpenAutoFocus) -> Self
+pub fn shadcn::DialogProps::open_auto_focus(self, primitives::dialog::OpenAutoFocus) -> Self
 pub fn shadcn::DialogProps::veto(self, core::option::Option<primitives::dialog::Veto>) -> Self
 pub fn shadcn::DialogProps::veto(self, core::option::Option<primitives::dialog::Veto>) -> Self
 pub fn shadcn::DrawerProps::clone(&self) -> shadcn::DrawerProps
@@ -10099,6 +10101,8 @@ pub fn shadcn::ModalRoot<shadcn::DialogProps>::modal<M>(self, impl gui::value::I
 pub fn shadcn::ModalRoot<shadcn::DialogProps>::modal<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
 pub fn shadcn::ModalRoot<shadcn::DialogProps>::on_dismiss(self, impl core::convert::Into<primitives::dialog::Veto>) -> Self
 pub fn shadcn::ModalRoot<shadcn::DialogProps>::on_dismiss(self, impl core::convert::Into<primitives::dialog::Veto>) -> Self
+pub fn shadcn::ModalRoot<shadcn::DialogProps>::open_auto_focus(self, primitives::dialog::OpenAutoFocus) -> Self
+pub fn shadcn::ModalRoot<shadcn::DialogProps>::open_auto_focus(self, primitives::dialog::OpenAutoFocus) -> Self
 pub fn shadcn::ModalRoot<shadcn::DrawerProps>::default_snap_point(self, core::option::Option<primitives::drawer::SnapPoint>) -> Self
 pub fn shadcn::ModalRoot<shadcn::DrawerProps>::default_snap_point(self, core::option::Option<primitives::drawer::SnapPoint>) -> Self
 pub fn shadcn::ModalRoot<shadcn::DrawerProps>::modal<M>(self, impl gui::value::IntoValue<primitives::drawer::DrawerModal, M>) -> Self
@@ -10305,8 +10309,8 @@ pub fn shadcn::PopoverPanel<'_>::close(self, impl core::convert::Into<gui::eleme
 pub fn shadcn::PopoverPanel<'_>::close(self, impl core::convert::Into<gui::element::Div>) -> Self
 pub fn shadcn::PopoverPanel<'_>::force_mount(self) -> Self
 pub fn shadcn::PopoverPanel<'_>::force_mount(self) -> Self
-pub fn shadcn::PopoverPanel<'_>::open_auto_focus(self, bool) -> Self
-pub fn shadcn::PopoverPanel<'_>::open_auto_focus(self, bool) -> Self
+pub fn shadcn::PopoverPanel<'_>::open_auto_focus(self, primitives::dialog::OpenAutoFocus) -> Self
+pub fn shadcn::PopoverPanel<'_>::open_auto_focus(self, primitives::dialog::OpenAutoFocus) -> Self
 pub fn shadcn::PopoverPanel<'_>::side(self, gui::element::Side) -> Self
 pub fn shadcn::PopoverPanel<'_>::side(self, gui::element::Side) -> Self
 pub fn shadcn::PopoverPanel<'_>::style_and_bindings(&mut self) -> (&mut gui::style::Style, core::option::Option<&mut gui::value::Bindings>)
@@ -12846,6 +12850,7 @@ pub shadcn::Design::spacing: shadcn::design::Spacing
 pub shadcn::Design::text: shadcn::design::TextRoles
 pub shadcn::DialogProps::in_place: bool
 pub shadcn::DialogProps::modal: gui::value::Value<bool>
+pub shadcn::DialogProps::open_auto_focus: primitives::dialog::OpenAutoFocus
 pub shadcn::DialogProps::veto: core::option::Option<primitives::dialog::Veto>
 pub shadcn::DrawerProps::direction: primitives::drawer::SwipeDirection
 pub shadcn::DrawerProps::modal: gui::value::Value<primitives::drawer::DrawerModal>
@@ -13613,6 +13618,7 @@ pub shadcn::design::Tracking::Wider
 pub shadcn::design::Tracking::Widest
 pub shadcn::dialog::DialogProps::in_place: bool
 pub shadcn::dialog::DialogProps::modal: gui::value::Value<bool>
+pub shadcn::dialog::DialogProps::open_auto_focus: primitives::dialog::OpenAutoFocus
 pub shadcn::dialog::DialogProps::veto: core::option::Option<primitives::dialog::Veto>
 pub shadcn::drawer::DrawerProps::direction: primitives::drawer::SwipeDirection
 pub shadcn::drawer::DrawerProps::modal: gui::value::Value<primitives::drawer::DrawerModal>
@@ -14431,6 +14437,7 @@ pub use shadcn::MonthWidth
 pub use shadcn::NumberFormat
 pub use shadcn::NumberStyle
 pub use shadcn::OnChange
+pub use shadcn::OpenAutoFocus
 pub use shadcn::OtpPattern
 pub use shadcn::PaginationOptions
 pub use shadcn::PanelConstraints
@@ -14470,6 +14477,7 @@ pub use shadcn::command::CommandItem
 pub use shadcn::command::CommandSection
 pub use shadcn::context_menu::ContextMenu
 pub use shadcn::dialog::Hidden
+pub use shadcn::dialog::OpenAutoFocus
 pub use shadcn::dialog::Veto
 pub use shadcn::dialog::visually_hidden
 pub use shadcn::drawer::DrawerDirection

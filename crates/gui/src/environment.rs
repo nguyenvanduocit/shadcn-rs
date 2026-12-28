@@ -16,15 +16,25 @@ use crate::engine::{Owned, Turn, commit, in_turn};
 crate::engine::engine_local! {
     [Shared("a handle made live; the value is the reactive arena's, which forks")] static REDUCED: Owned<bool> = Owned::labeled("reduced motion", false);
     [Shared("a handle made live; the value is the reactive arena's, which forks")] static DARK: Owned<bool> = Owned::labeled("dark mode", false);
+    [Shared("a handle made live; the value is the reactive arena's, which forks")] static TOUCH: Owned<bool> = Owned::labeled("touch primary", cfg!(any(target_os = "ios", target_os = "android")));
 }
 
 /// The device is pointed at with a finger first (a phone or a tablet), as
 /// CSS `pointer: coarse` and Android's `Configuration.touchscreen` tell.
 /// Focusing a text field there raises the on-screen keyboard over the
-/// window, so an app leaves fields unfocused until they are tapped.
+/// window, so an app leaves fields unfocused until they are tapped
+/// (tracked).
 #[must_use]
-pub const fn touch_primary() -> bool {
-    cfg!(any(target_os = "ios", target_os = "android"))
+pub fn touch_primary() -> bool {
+    TOUCH.with(|t| t.get())
+}
+
+/// The app runs as on a device pointed at with a finger first (or not), for
+/// a test or a preview of a phone on a desktop: part of the turn under way,
+/// or a turn of its own.
+pub fn set_touch_primary(touch: bool) {
+    let owned = TOUCH.with(|t| *t);
+    in_turn(|t| commit(t, |c| owned.put(touch, c)));
 }
 
 /// The current window's size in logical pixels, once the platform has

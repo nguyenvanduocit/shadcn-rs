@@ -1,5 +1,5 @@
 //! A floating panel opened by its trigger. The root owns the panel and its anchor.
-use crate::dialog::Veto;
+use crate::dialog::{OpenAutoFocus, Veto};
 use crate::motion::popper;
 use crate::part::Brand;
 use crate::theme::{ColorRole, use_theme};
@@ -12,7 +12,7 @@ use primitives::popper::Popper;
 pub struct PopoverPanel<'s> {
     root: Div,
     placement: Popper,
-    auto_focus: bool,
+    auto_focus: OpenAutoFocus,
     force_mount: bool,
     brand: Brand<'s>,
 }
@@ -49,8 +49,8 @@ impl PopoverPanel<'_> {
         self
     }
 
-    /// Controls whether opening the panel moves focus into it.
-    pub fn open_auto_focus(mut self, auto_focus: bool) -> Self {
+    /// Chooses where focus goes as the panel opens.
+    pub fn open_auto_focus(mut self, auto_focus: OpenAutoFocus) -> Self {
         self.auto_focus = auto_focus;
         self
     }
@@ -105,7 +105,7 @@ pub fn popover(
     let panel = build(PopoverPanel {
         root,
         placement: Popper::DEFAULT.side_offset(4.0),
-        auto_focus: true,
+        auto_focus: OpenAutoFocus::Auto,
         force_mount: false,
         brand: Default::default(),
     });

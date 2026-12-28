@@ -440,7 +440,11 @@ Tests: `crates/primitives/tests/overlays.rs` (behaviour and seven AT snapshots) 
    held it as the overlay opened, never taking back focus that something else took, and nowhere after a press
    outside. Popover and Drawer name their trigger (`FocusScope::return_to`, added to gui for this), as reka's do.
 3. **reka bugs fixed, by intent** (research §4 item 13, §7):
-   - AlertDialog: a prevented `open_auto_focus` (`AutoFocus::Keep`) is respected. reka focuses Cancel anyway.
+   - Opening a dialog, a sheet, a drawer or a popover on a device pointed at with a finger first focuses the panel,
+     not its first Tab stop, so a field in it does not raise the keyboard over it (`OpenAutoFocus::scope`, D565). Base UI
+     does so on touch (`popupStoreUtils.ts`, `createDefaultInitialFocus`), and for a drawer always; reka never does.
+     An alert dialog keeps its Cancel, or its first Tab stop.
+   - AlertDialog: a prevented `open_auto_focus` (`OpenAutoFocus::Keep`) is respected. reka focuses Cancel anyway.
      Otherwise Cancel is focused wherever it is in the content, through `register_cancel`. In a modal, focus left
      behind is pulled in by the trap, to the first Tab stop, unless the caller focused a node of its own.
    - Drawer: closing gives focus back to the trigger (`final_focus`, on by default). reka's vaul port loses it.

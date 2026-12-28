@@ -10147,7 +10147,6 @@ pub const fn gui::engine::IdKind::new(&'static str) -> Self
 pub const fn gui::engine::IdLeases::new(u64) -> Self
 pub const fn gui::engine::LogKey<core::cell::RefCell<L>>::logged(&'static str, fn() -> core::cell::RefCell<L>) -> Self
 pub const fn gui::engine::Site::held_as(self) -> gui::engine::HeldAs
-pub const fn gui::environment::touch_primary() -> bool
 pub const fn gui::events::DragPhase::is_last(self) -> bool
 pub const fn gui::events::DragPhase::is_last(self) -> bool
 pub const fn gui::events::Modifiers::alt(self, bool) -> Self
@@ -14323,8 +14322,10 @@ pub fn gui::environment::reduced_motion() -> bool
 pub fn gui::environment::safe_area() -> core::option::Option<gui::style::Edges<f32>>
 pub fn gui::environment::set_dark_mode(bool)
 pub fn gui::environment::set_reduced_motion(bool)
+pub fn gui::environment::set_touch_primary(bool)
 pub fn gui::environment::set_window_size((f32, f32))
 pub fn gui::environment::set_window_visible(bool)
+pub fn gui::environment::touch_primary() -> bool
 pub fn gui::environment::window_buttons() -> core::option::Option<gui::geometry::Bounds>
 pub fn gui::environment::window_size() -> core::option::Option<(f32, f32)>
 pub fn gui::environment::window_visible() -> bool

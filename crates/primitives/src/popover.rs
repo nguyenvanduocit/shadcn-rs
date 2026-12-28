@@ -34,9 +34,9 @@
 use std::rc::Rc;
 
 use gui::component::once::UseModel;
-use gui::{AutoFocus, Dismiss, DismissPolicy, DismissReason, Div, FocusHandle, FocusScope, Layer, Role, Signal};
+use gui::{Dismiss, DismissPolicy, DismissReason, Div, FocusHandle, FocusScope, Layer, Role, Signal};
 
-use crate::dialog::Veto;
+use crate::dialog::{OpenAutoFocus, Veto};
 use crate::presence::Presence;
 use crate::relation::{Linked, Points};
 
@@ -49,9 +49,8 @@ pub struct PopoverOptions {
     pub modal: bool,
     /// Kept mounted while closed (reka's `forceMount`).
     pub keep_mounted: bool,
-    /// Focus moves into the content as it opens (reka's `openAutoFocus`
-    /// not prevented).
-    pub open_auto_focus: bool,
+    /// Where focus goes as it opens (reka's `openAutoFocus`).
+    pub open_auto_focus: OpenAutoFocus,
     /// Focus goes to the trigger as it closes (reka's `closeAutoFocus`
     /// not prevented).
     pub close_auto_focus: bool,
@@ -63,7 +62,7 @@ impl PopoverOptions {
     setters!(const
         modal: bool,
         keep_mounted: bool,
-        open_auto_focus: bool,
+        open_auto_focus: OpenAutoFocus,
         close_auto_focus: bool,
     );
     setters!(
@@ -76,7 +75,7 @@ impl Default for PopoverOptions {
         Self {
             modal: false,
             keep_mounted: false,
-            open_auto_focus: true,
+            open_auto_focus: OpenAutoFocus::Auto,
             close_auto_focus: true,
             veto: None,
         }
@@ -239,14 +238,9 @@ impl Popover {
         } else {
             DismissPolicy::DEFAULT
         };
-        let auto_focus = if o.open_auto_focus {
-            AutoFocus::First
-        } else {
-            AutoFocus::Keep
-        };
         let scope = FocusScope::new()
             .trapped(o.modal)
-            .auto_focus(auto_focus)
+            .auto_focus(o.open_auto_focus.scope(o.modal))
             .restore(o.close_auto_focus)
             .return_to(self.trigger);
         Layer::new()

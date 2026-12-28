@@ -278,7 +278,7 @@ and its secondary button stands for the long press.
 
 - Overlays in `crates/shadcn` keep their look and lose their behaviour code:
   - dialog, alert dialog, sheet and drawer: modal, trapped, Escape, and the overlay when allowed;
-  - popover: a non-modal scope, with `open_auto_focus(false)` mapped to `Keep`;
+  - popover: a non-modal scope, with `OpenAutoFocus::Keep` mapped to `Keep`;
   - tooltip: Escape, pointer outside and scroll, never focus outside;
   - hover card;
   - combobox;
