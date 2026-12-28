@@ -468,6 +468,9 @@ pub(crate) enum Broken {
     EvictLastPass,
     /// D459: a row starting on the bottom edge spends V, as D457 1 had it.
     EdgeSpendsV,
+    /// A list that never finds itself placed: it wants another offset after
+    /// every layout.
+    NeverPlaced,
 }
 
 #[cfg(test)]
@@ -936,6 +939,39 @@ struct State {
     /// The measured model is ahead of the current frame's window.
     /// Keep its layout inputs until the next feedback step.
     rewindow: bool,
+    /// Where its last frames were cut, while each ended unsettled.
+    cut: Option<Cuts>,
+}
+
+/// The window laid out, the one wanted instead, and the rows' extent.
+type Cut = (Window, Window, u64);
+
+/// Tells a list that goes round from one that gets nearer with each frame,
+/// over any length of round (Brent's cycle detection): one past state is
+/// kept, replaced after 1, 2, 4, ... frames.
+#[derive(Clone, Copy, Default)]
+struct Cuts {
+    kept: Option<Cut>,
+    since: u32,
+    keep_for: u32,
+}
+
+impl Cuts {
+    /// A frame ended unsettled in `cut`: whether one did before.
+    fn stalled(&mut self, cut: Cut) -> bool {
+        if self.kept == Some(cut) {
+            return true;
+        }
+        if self.since == self.keep_for {
+            *self = Self {
+                kept: Some(cut),
+                since: 0,
+                keep_for: self.keep_for.saturating_mul(2).max(1),
+            };
+        }
+        self.since = self.since.saturating_add(1);
+        false
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -1227,6 +1263,7 @@ impl crate::engine::Parts for State {
             plans,
             planned_at,
             rewindow,
+            cut,
         } = self;
         waiting.parts(out);
         built.parts(out);
@@ -1281,6 +1318,7 @@ impl crate::engine::Parts for State {
             plans,
             planned_at,
             rewindow,
+            cut,
         );
     }
 }
@@ -1346,6 +1384,7 @@ impl crate::engine::ForkClone for State {
             plans,
             planned_at,
             rewindow,
+            cut,
         } = self;
         Self {
             version: *version,
@@ -1398,6 +1437,7 @@ impl crate::engine::ForkClone for State {
             plans: *plans,
             planned_at: *planned_at,
             rewindow: *rewindow,
+            cut: *cut,
         }
     }
 }
@@ -2645,19 +2685,22 @@ fn thumb_geometry(s: &State, local: f32, viewport: f32) -> Option<(f32, f32)> {
 /// Set `signal` to `value`; whether it changed (the frame is laid out
 /// again to show it).
 fn set_changed<T: Clone + PartialEq + 'static>(signal: Signal<T>, value: T) -> bool {
-    if signal.with_untracked(|v| *v == value) {
-        return false;
-    }
-    if crate::reactive::LayoutFeedback::can_relayout() {
-        signal.set(value);
-    } else {
-        crate::reactive::LayoutFeedback::defer(Box::new(move || {
+    use crate::reactive::LayoutFeedback;
+    let changed = signal.with_untracked(|v| *v != value);
+    if LayoutFeedback::can_relayout() {
+        if changed {
+            signal.set(value);
+        }
+    } else if changed || LayoutFeedback::holds() {
+        // An earlier round of the frame may hold another value: the last one
+        // held wins, also when it is the one shown now.
+        LayoutFeedback::defer(Box::new(move || {
             if signal.is_alive() {
                 signal.set(value);
             }
         }));
     }
-    true
+    changed
 }
 
 impl ListState {
@@ -2722,6 +2765,7 @@ impl ListState {
             plans: 0,
             planned_at: 0,
             rewindow: false,
+            cut: None,
         };
         let me = Self(crate::engine::allocate(&LISTS, state));
         scroll.set_owner(me);
@@ -4375,10 +4419,11 @@ impl ListState {
             .thumb
             .is_some_and(|(signal, geometry)| set_changed(signal, geometry));
         let fitted = settled.fit.is_some_and(|(signal, h, initial)| {
-            if signal.get_untracked().unwrap_or(initial) == h {
-                return false;
+            let changed = signal.get_untracked().unwrap_or(initial) != h;
+            if changed || crate::reactive::LayoutFeedback::holds() {
+                set_changed(signal, Some(h));
             }
-            set_changed(signal, Some(h))
+            changed
         });
         let (at_end, wants_end, next, regapped) = (settled.at_end, settled.wants_end, settled.next, settled.regapped);
         let placed = if wants_end {
@@ -4389,7 +4434,7 @@ impl ListState {
         // Broken::EvictNoCompensation: the rows the eviction moved are not
         // placed again.
         #[cfg(test)]
-        let placed = placed || UNPLACED.replace(false);
+        let placed = (placed || UNPLACED.replace(false)) && !broken(Broken::NeverPlaced);
 
         let windowed = self.peek(|s| s.windowed) == Some(true);
         let rewindow = next.first != w.first || next.last != w.last || regapped;
@@ -4401,7 +4446,9 @@ impl ListState {
             }) == Some(true);
         let rebuild = windowed && (rewindow || needs_origin || settled.space_changed);
         let retry = rebuild || rewindow || !placed;
-        if retry && publish {
+        if retry && crate::reactive::LayoutFeedback::ask_round() {
+            // The window held since a frame that was cut is chosen again.
+            self.poke(|s| s.rewindow = false);
             if !rebuild {
                 // A windowed rebuild places its own plan on the next pass.
                 if !windowed {
@@ -4423,6 +4470,15 @@ impl ListState {
             // The cap defers a different window, never measurement of
             // the rows in this one. Derive the anchor from the actual boxes.
             s.rewindow = retry;
+            // Cut in a state it was cut in before, it only goes round: it
+            // keeps this window until something changes.
+            let stalled = if retry {
+                let cut = (w, next, s.extents.extent());
+                s.cut.get_or_insert_default().stalled(cut)
+            } else {
+                s.cut = None;
+                false
+            };
             s.window = if retry { w } else { next };
             s.settled_end = (s.windowed || w.last >= s.extents.len()).then(|| SettledEnd {
                 pos: l.pos.1,
@@ -4485,21 +4541,26 @@ impl ListState {
                     })
                 })
                 .collect();
-            (s.outputs, outputs::Publication::capture(s, view, laid_out), respan)
+            (
+                s.outputs,
+                outputs::Publication::capture(s, view, laid_out),
+                respan,
+                stalled,
+            )
         }) else {
             return false;
         };
-        let (outputs, publication, respan) = outputs;
+        let (outputs, publication, respan, stalled) = outputs;
         let wheels = scroll.accepted_steps();
         if !publish {
             let list = *self;
             crate::reactive::LayoutFeedback::defer(Box::new(move || {
                 if list.is_alive() {
-                    if retry {
+                    if retry && !stalled {
                         list.poke(|s| s.rewindow = false);
                     }
                     outputs.publish(list, publication, wheels);
-                    if list.is_alive() && (retry || refocused || respan) {
+                    if list.is_alive() && (refocused || (!stalled && (retry || respan))) {
                         list.bump();
                     }
                 }

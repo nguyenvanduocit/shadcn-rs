@@ -13,9 +13,9 @@ mod collection;
 mod computed;
 mod effect;
 mod runtime;
-pub(crate) use runtime::LayoutFeedback;
 /// A node that owns what is made while it runs (a scope, effect or computed).
 pub(crate) use runtime::OwnerId;
+pub(crate) use runtime::{LayoutFeedback, Round};
 mod scope;
 mod selector;
 mod signal;

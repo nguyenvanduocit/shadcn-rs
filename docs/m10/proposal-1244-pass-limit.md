@@ -1,6 +1,7 @@
 # The message scroller at the four-round limit (#1244)
 
-28 December 2026. A proposal; no source was changed. Runs are on macOS, debug, at a7a3157f and 3d57b3bb.
+28 December 2026. The findings were made before any change, on macOS, debug, at a7a3157f and 3d57b3bb. "What was tried" says
+what came of the remedies.
 
 ## In short
 
@@ -9,7 +10,8 @@
 * **The report is the wrong way round.** In every frame it reported, the rows were drawn right. In every frame that drew
   the rows wrong, it said nothing.
 * The wrong picture is a real bug: for one frame a gap or a jump, mostly when long replies fold or the thread is swapped.
-* Advised: make the report tell the truth (A), and let a list that comes up short build twice as many rows each round (B).
+* Done: a list that still wants to move gets up to eight rounds (E, D558). Building more rows a round (B) was tried and failed.
+  Making the report tell the truth (A) comes on top.
 
 ## What the rounds do
 
@@ -64,7 +66,7 @@ came out right.
 
 ## To reproduce
 
-As `crates/shadcn/tests/pass_limit.rs`. Both fail today: `(304.0, 560.0)` against `(560.0, 560.0)`, and `4 rounds`. The second also
+`crates/shadcn/tests/pass_limit.rs` holds the folds. These two, as first written, both failed before the change: `(304.0, 560.0)` against `(560.0, 560.0)`, and `4 rounds`. The second also
 prints the two sites the field names.
 
 ```rust
@@ -186,19 +188,43 @@ So two of them report what is left over, where we report who took part. And the 
 | **B** | A list whose built rows do not fill the view builds twice as many more each round (1, 2, 4, 8), within the row budget it has. | Small to medium. `choose_at` and what it remembers between rounds. Engine lane: the list generator and the cold check. | The gap when replies fold or the thread changes. The price: some rows built for nothing, in such a frame only. |
 | **C** | Fill the view inside one measure, as Compose and GPUI do. | Large. Rows would be built during layout, against run-once and the one-pass layout (ADR-0026, ADR-0027). A new ADR. | No rounds for finding rows at all. |
 
-Raising the limit of four is not a remedy: it hides the report, and a longer fold gets there again.
-
 Taking the scrollbar's thumb out of layout would save the round that `:518` costs in every frame that follows the end. It is a
 performance change, so it belongs to PERF-1.
 
-**Advised: A and B, each its own commit, B first if only one.** B removes a bug people can see. A makes the field count that bug
-instead of harmless frames, and shows whether B was enough. C only if, after both, the field still shows frames left short.
+This proposal first advised A and B, and said that raising the limit of four is no remedy because it only hides the report.
+Both were wrong, as the next section shows.
+
+## What was tried (the same day)
+
+Three forms of B, each fixed before its run, on the same seeds. **S** builds 8 more rows in the plan of the fourth round only,
+the one place that is sure to leave the frames of fewer rounds alone. **D** builds 1, 2, 4 more with each short round. **F** fills
+the gap at the mean height of the rows built, after two short rounds. Then one run with the limit at 8 for everything, and **E**:
+up to 8 rounds, the ones after the fourth only for a list that still wants another window or offset.
+
+| Wrong frames | Before | S | D | F | Limit 8 | **E** |
+|---|---:|---:|---:|---:|---:|---:|
+| Scroller, following the end | 10 | 7 | 6 | 6 | 0 | **3** |
+| Bare list, following the end | 10 | 9 | 8 | 9 | 0 | **3** |
+| Scroller, reader scrolled up | 3 | 3 | 4 | 3 | 0 | **0** |
+| Bare list, reader scrolled up | 4 | 3 | 2 | 2 | 0 | **1** |
+| Frames of fewer than four rounds that built more rows | | 1 | 90 | 23 | 4 | 4 |
+
+* **B fails** because most of the wrong frames have rows that learn their height only after their content is measured. A row first
+  built in round four is drawn at a provisional height, however many are built, and S and F left some views empty that had
+  rows before.
+* **The frames were not stuck.** They needed a few more rounds; most were done after five or six.
+* **Limit 8 for everything was refused.** An effect that feeds on its own output would cost twice the layouts in every frame.
+* **E is what was built (D558).** No frame became wrong. 95 of the 3,954 frames of fewer than four rounds drew something else or
+  took another number of rounds, and each came after a frame of the same seed that went past round four.
+* **What E leaves (#1249):** 7 frames whose list was content with a provisional height, and 32 px for one frame when twelve
+  replies fold.
+
+C is reconsidered if the field still shows frames left short.
 
 ## Confidence
 
-* HIGH, by running: the two sites, the rounds, which frames were wrong, both tests.
-* MEDIUM: the cause of the short window. It is read in the code and fits the test with and without known heights; no fix was tried.
-* LOW: how well B works. It has not been built.
+* HIGH, by running: the two sites, the rounds, which frames were wrong, the tables, the tests.
+* MEDIUM: the cause of the short window, by reading; E fixing the folds fits it.
 * Not known: how often Cove's users see the gap. The field cannot count it before A. That Cove's rows lay out in two steps is an
   assumption; plain rows reached the limit seldom while growing or appending, and mostly on folds and swaps.
 * The walks compared each frame with the ones after it. They do not show that where the thread came to rest was right.

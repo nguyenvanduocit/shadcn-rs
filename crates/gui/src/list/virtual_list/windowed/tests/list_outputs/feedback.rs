@@ -251,7 +251,7 @@ fn class2_poc_list_fourth() {
         .find(|n| n.name == Some("data-row"))
         .unwrap()
         .bounds(OUTSIDE);
-    assert_eq!((row.y, row.height), (-60.0, 40.0));
+    assert_eq!(row.height, 40.0);
     let boxes = s
         .last()
         .walk()
@@ -259,6 +259,9 @@ fn class2_poc_list_fourth() {
         .map(|n| crate::testing::window_bounds(s.last(), n));
     let first_y =
         crate::testing::window_bounds(s.last(), s.last().walk().find(|n| n.name == Some("data-row")).unwrap()).y;
+    // The rows grew in the fourth round; the list placed the row asked for
+    // in the next, though what it published waits for the next frame.
+    assert_eq!(first_y, -120.0);
     let (index, visible) = boxes.enumerate().find(|(_, b)| b.y <= 0.0 && b.bottom() > 0.0).unwrap();
     let key = u64::try_from(index).unwrap();
     let anchor = Anchor {
@@ -277,6 +280,62 @@ fn class2_poc_list_fourth() {
     let (top, height, published, first) = seen.borrow().first().copied().unwrap();
     assert_eq!((top, height, published), (f64::from(-first_y), row.height, anchor));
     assert_eq!((first.unwrap().height, first.unwrap().top), (row.height, first_y));
+    owner.dispose();
+}
+
+/// The fourth round places the row by its old height and holds the thumb it
+/// makes for the next frame; the fifth is back where the thumb was. What the
+/// fifth found wins.
+#[test]
+fn class2_a_thumb_held_in_one_round_gives_way_to_the_next_round() {
+    let l = ListState::new(20.0);
+    let grown = Signal::new(false);
+    let mut s = hundred(move || {
+        virtual_each(
+            &l,
+            || 2,
+            |i| i,
+            move |i| {
+                div().height(move || match (i.index(), grown.get()) {
+                    (0, false) => 140.0,
+                    (0, true) => 180.0,
+                    (_, false) => 160.0,
+                    (_, true) => 120.0,
+                })
+            },
+        )
+        .height(100.0)
+        .into_element()
+    });
+    let to = move |offset| {
+        l.scroll_to(Anchor {
+            row: 0,
+            key: None,
+            offset,
+        });
+    };
+    s.act("where it ends up", || to(80.0));
+    s.settle().unwrap();
+    let thumb = l.peek(|s| s.thumb.get_untracked()).unwrap();
+    s.act("away", || to(0.0));
+    s.settle().unwrap();
+    let owner = watch(
+        move || l.view().top,
+        move |top, _| match *top {
+            10.0 => to(20.0),
+            20.0 => to(80.0),
+            80.0 if !grown.get_untracked() => {
+                l.scroll_to_row_bottom(0, 0.0);
+                grown.set(true);
+            }
+            _ => {}
+        },
+    );
+    s.act("start", || to(10.0));
+    s.frame("five rounds").unwrap();
+    s.settle().unwrap();
+    assert_eq!(l.view().top, 80.0);
+    assert_eq!(l.peek(|s| s.thumb.get_untracked()).unwrap(), thumb);
     owner.dispose();
 }
 

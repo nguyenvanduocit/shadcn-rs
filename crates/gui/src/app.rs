@@ -1221,7 +1221,7 @@ impl Pipeline {
         if !self.deferred_scroll.is_empty() {
             let deferred = std::mem::take(&mut self.deferred_scroll);
             self.tree.frame_for_callbacks().with_current(|| {
-                let feedback = reactive::LayoutFeedback::begin(true);
+                let feedback = reactive::LayoutFeedback::begin(reactive::Round::Open, false);
                 crate::batch(|| {
                     for publish in deferred {
                         publish();
@@ -1236,7 +1236,14 @@ impl Pipeline {
         // What a scroll handle's hook changes after layout (an offset, a spacer
         // below the content), a node that starts leaving and a height that
         // was measured show in this frame, not the next.
-        for pass in 1..=LAYOUT_PASSES {
+        for pass in 1..=LIST_PASSES {
+            let round = if pass < LAYOUT_PASSES {
+                reactive::Round::Open
+            } else if pass < LIST_PASSES {
+                reactive::Round::Lists
+            } else {
+                reactive::Round::Last
+            };
             #[cfg(test)]
             if self.tree.rebuild_over {
                 // The deferred-widening variant leaves the partial frame
@@ -1258,17 +1265,19 @@ impl Pipeline {
             let frame = self.tree.frame_for_callbacks();
             #[cfg(feature = "testing")]
             crate::testing::phase::mark("hook_scroll");
-            let (hooks, requested) = frame.with_current(|| {
-                let feedback = reactive::LayoutFeedback::begin(pass < LAYOUT_PASSES);
+            let (hooks, requested, over) = frame.with_current(|| {
+                let feedback = reactive::LayoutFeedback::begin(round, !self.deferred_scroll.is_empty());
                 let scrolled = after_layout(frame);
                 let requested = feedback.has_request();
-                if pass == LAYOUT_PASSES {
-                    self.deferred_scroll = feedback.take_deferred();
+                let over = round != reactive::Round::Open && !feedback.list_round();
+                if round != reactive::Round::Open {
+                    // In the order laid out: a later round's outputs win.
+                    self.deferred_scroll.extend(feedback.take_deferred());
                 }
                 writers.extend(feedback.finish());
                 // A passive watcher can write before the one changing
                 // layout. Report all participants, including earlier passes.
-                if !writers.is_empty() && pass == LAYOUT_PASSES {
+                if !writers.is_empty() && over {
                     writers.sort_unstable();
                     writers.dedup();
                     for &site in &writers {
@@ -1280,8 +1289,10 @@ impl Pipeline {
                         self.feedback_faults.push(site);
                     }
                 }
-                if pass == LAYOUT_PASSES {
-                    return (true, requested);
+                if round != reactive::Round::Open {
+                    // What else is due waits for the next frame, whether
+                    // or not a list goes on.
+                    return (true, requested, over);
                 }
                 // Ordinary writes count through the layout and structure
                 // marks they actually produced, never the writer log.
@@ -1297,6 +1308,7 @@ impl Pipeline {
                 (
                     scrolled | posted | settled | crate::component::end_hidden_exits(),
                     requested,
+                    over,
                 )
             });
             #[cfg(feature = "testing")]
@@ -1315,7 +1327,7 @@ impl Pipeline {
             if lost {
                 self.input_state.sync_focus(&self.tree);
             }
-            if pass == LAYOUT_PASSES {
+            if over {
                 // A request such as revealing a child can survive the cap
                 // with no geometry change and hence no deferred publication.
                 if requested || !self.deferred_scroll.is_empty() {
@@ -1399,7 +1411,8 @@ impl Pipeline {
         );
         // A pass after which another may run takes writes to what it read
         // (a scroll handle's layout, a measured box) as Chrome's
-        // ResizeObserver loop does; the last one may not.
+        // ResizeObserver loop does; the last one may not, nor one that only
+        // a list may follow.
         let settles = pass.saturating_add(1) < LAYOUT_PASSES;
         let layout = self.trackers.layout;
         crate::profile::wire::settle_binding();
@@ -2280,6 +2293,13 @@ pub fn cold_check_asked() -> bool {
 /// hooks (scroll handles', `on_mounted`), renders they dirty or
 /// what moves keep changing it.
 const LAYOUT_PASSES: usize = 4;
+
+/// A frame goes past [`LAYOUT_PASSES`], up to this many, only while a list
+/// still wants another window or offset, which the list's layout step alone
+/// says ([`reactive::LayoutFeedback::ask_round`]). From `LAYOUT_PASSES` on,
+/// what a list or a scroll handle publishes is held for the next frame, so
+/// an effect that writes never earns a round there.
+const LIST_PASSES: usize = 8;
 
 /// How many animations ending one after another [`Scenario::rest`] waits for.
 const REST_STEPS: usize = 8;

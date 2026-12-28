@@ -533,7 +533,8 @@ Today the virtual list chooses its window when it renders (`list/virtual_list.rs
 5. Hooks after layout. New marks go back to step 2 under the same cap.
 6. Paint. 7. Accessibility.
 
-**At the cap** the frame paints what it has. The stranded work is an error report in debug builds and schedules the
+**At the cap** the frame paints what it has. (A list that still wants another window or offset has more passes of its
+own, ADR-0054 "At the pass cap".) The stranded work is an error report in debug builds and schedules the
 next frame at once. The cold check counts a stranded frame as a difference.
 
 **Invariants** (review §18.5 row 6). One is a type property; the others are runtime checks, each a debug assert plus

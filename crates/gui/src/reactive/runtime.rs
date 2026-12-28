@@ -3475,7 +3475,22 @@ struct FeedbackPass {
     writers: LayoutWriters,
     requested: bool,
     deferred: Vec<Box<dyn FnOnce()>>,
-    can_relayout: bool,
+    round: Round,
+    /// An earlier round of the frame holds outputs for the next one.
+    held: bool,
+    /// A list took one of the rounds kept for lists.
+    list_round: bool,
+}
+
+/// What may still lay out again after a round of the frame's layout loop.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Round {
+    /// Whatever changed.
+    Open,
+    /// A list that wants another window or offset, nothing else.
+    Lists,
+    /// Nothing: the frame is drawn as it is.
+    Last,
 }
 
 /// Observe only the synchronous flush. Restore an outer frame's
@@ -3538,17 +3553,51 @@ impl LayoutFeedback {
 
     /// Only publish while there is budget to lay out a dependent node.
     pub(crate) fn can_relayout() -> bool {
-        with(|rt| rt.feedback.as_ref().is_none_or(|pass| pass.can_relayout))
+        with(|rt| {
+            rt.feedback
+                .as_ref()
+                .is_none_or(|pass| matches!(pass.round, Round::Open))
+        })
     }
 
-    pub(crate) fn begin(can_relayout: bool) -> Self {
+    /// A list wants another window or offset than it was laid out with:
+    /// whether it gets a round for it. The one place that lets a frame go
+    /// past the rounds everything shares; only a list's layout step asks.
+    pub(crate) fn ask_round() -> bool {
+        with(|rt| match &mut rt.feedback {
+            Some(pass) => {
+                let granted = pass.round != Round::Last;
+                pass.list_round |= granted;
+                granted
+            }
+            None => true,
+        })
+    }
+
+    pub(crate) fn list_round(&self) -> bool {
+        with(|rt| rt.feedback.as_ref().is_some_and(|p| p.list_round))
+    }
+
+    /// Whether this frame holds outputs for the next one.
+    pub(crate) fn holds() -> bool {
+        with(|rt| {
+            rt.feedback
+                .as_ref()
+                .is_some_and(|pass| pass.held || !pass.deferred.is_empty())
+        })
+    }
+
+    /// `held`: an earlier round of the frame holds outputs already.
+    pub(crate) fn begin(round: Round, held: bool) -> Self {
         Self(with(|rt| {
             rt.feedback.replace(FeedbackPass {
                 window: crate::focus::window_id(),
                 writers: LayoutWriters::new(),
                 requested: false,
                 deferred: Vec::new(),
-                can_relayout,
+                round,
+                held,
+                list_round: false,
             })
         }))
     }

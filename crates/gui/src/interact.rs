@@ -8656,7 +8656,7 @@ mod tests {
 
     // These input fixtures lay out directly, without the pipeline's feedback walk.
     fn publish_wheel_steps(handle: ScrollHandle) {
-        let feedback = crate::reactive::LayoutFeedback::begin(true);
+        let feedback = crate::reactive::LayoutFeedback::begin(crate::reactive::Round::Open, false);
         assert!(!handle.after_layout(None));
         assert!(feedback.finish().is_empty());
     }

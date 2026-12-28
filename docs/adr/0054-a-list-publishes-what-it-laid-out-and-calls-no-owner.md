@@ -14,6 +14,7 @@ Decisions:
 - D429: the gesture output and `reveal_child`, through task SCROLL-OUTPUTS (#1113, #1114).
 - D431: getters and commands read different things (class 60).
 - D432: one snapshot at the pass cap, position kept apart from layout, one request slot per handle.
+- D558: a list that wants another window or offset has up to eight passes, everything else four (#1249).
 - D435: one follow tolerance, owned by the engine (FOLLOW-WITHIN, #1122).
 - D436: enabling follow only arms; setters are judged against the last settled placement; one tolerance per scroller
   (class 61).
@@ -169,7 +170,7 @@ The cause was that §2.1 listed only `ListState`'s outputs. It also assumed that
 tracked, it had the hook's timing. It did not. The hook's whole surface is stated here once.
 
 **Timing (D428).** The hook ran inside `reactive::LayoutFeedback`, after every layout pass of the frame (up to
-`LAYOUT_PASSES`), before paint, and after the list's own step. Returning `true` asked for one more pass in the same
+`LAYOUT_PASSES`; past it see "At the pass cap"), before paint, and after the list's own step. Returning `true` asked for one more pass in the same
 frame. The rules that replace it:
 - Every output below is published only in that step, on every pass, with an equality check.
 - `ScrollHandle::laid_out` records the layout and marks the handle. It no longer bumps a tracked version during
@@ -238,13 +239,25 @@ Peers make the same split:
   `Snapshot.withoutReadObservation`, and `layoutInfo` is the observable snapshot.
 - Flutter: `jumpTo` acts on the live `pixels`, and listeners hear separate notifications.
 
-**At the pass cap (D432).**
+**At the pass cap (D432, amended by D558).**
+
+There are two caps. Everything shares `LAYOUT_PASSES` (4). A frame goes on past it, up to `LIST_PASSES` (8), only while
+a list wants another window or offset. The list's layout step says so through `LayoutFeedback::ask_round`, the one
+place that decides. "The last permitted pass" below is the fourth and each one after it, except in rule 2.
+
+0. From the fourth pass on nothing is published, so no effect on a list's or a scroller's outputs runs there, and a
+   writer cannot earn a pass. A list that settles in passes 5 to 8 is drawn where it belongs, and its readers hear of
+   it in the next frame. Mounted hooks, focus rules and ended exits wait for the next frame too.
+   A list still unsettled at the eighth pass is drawn as it is, and the next frame goes on. When it is cut in a state
+   it was cut in before (its window, the window it wants, the rows' extent), it goes round: it keeps its window and
+   asks for no frame until something changes (`Cuts`, Brent's cycle detection over the frames that were cut).
 1. The last permitted pass publishes nothing to tracked readers. Its outputs are held as pending and published at the
    first feedback step of the next frame, which is scheduled at once (ADR-0026, "At the cap"). The presented frame,
    its bindings and the cold rebuild therefore all read the snapshot published before that pass. The cold check judges
    the frame normally against that snapshot.
 2. Engine state never lags the frame. The last pass takes in its measurements and derives its anchor from its own
-   placement (D413). A re-window it wants waits for the next frame; the pass never restores the old state.
+   placement (D413). A re-window it still wants at the eighth pass waits for the next frame; the pass never restores
+   the old state.
 3. Position is state; layout is a cache. The applied offset, the pending request and its generation live apart from
    the laid-out geometry, so `reset` clears the geometry and keeps them.
 4. A `ScrollHandle` has one request slot, `Pending::{Offset, Reveal { key, align }, End}`, with a generation. A newer

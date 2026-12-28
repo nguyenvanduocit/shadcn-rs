@@ -26,6 +26,31 @@ fn class2_feedback_loop_names_the_effect_at_the_pass_limit() {
     assert!(scene.feedback_faults().is_empty());
 }
 
+/// A list that never agrees with itself ends its frame at the last round
+/// kept for lists, and rests: it lays out again for an edit, not for the
+/// frames after.
+#[test]
+fn class2_a_list_that_never_settles_stops_at_eight_rounds_and_rests() {
+    use crate::app::FEEDBACK_PASSES;
+    use crate::list::virtual_list::{BROKEN, Broken};
+    let list = ListState::new(20.0);
+    let mut scene = simple(list);
+    let rounds = |scene: &mut Scenario| {
+        let before = FEEDBACK_PASSES.with(Cell::get);
+        scene.frame("a frame").unwrap();
+        FEEDBACK_PASSES.with(Cell::get) - before
+    };
+    BROKEN.set(Some(Broken::NeverPlaced));
+    for row in [1, 2] {
+        scene.act("edit", || list.scroll_to_row(row));
+        let frames: Vec<_> = (0..6).map(|_| rounds(&mut scene)).collect();
+        assert_eq!(frames[0], 8, "{frames:?}");
+        assert!(frames[3..].iter().all(|&n| n <= 1), "at rest: {frames:?}");
+        assert_eq!(frame_anchor(&scene, 100, |_| 20.0).row, row);
+    }
+    BROKEN.set(None);
+}
+
 #[test]
 fn class37_row_follows_its_key_and_releases_on_input() {
     let list = ListState::new(20.0);
