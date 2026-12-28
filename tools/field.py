@@ -213,7 +213,7 @@ def selftest():
     first = "gui-field-01796000000000000000-1-0"
     latest = "gui-field-01796000010000000000-1-0"
     logs = [
-        (first, f'build "alpha" "1" "a"\n0 incident panic {panic} frame 1\n0 incident hang {hang} frame 1'),
+        (first, f'build "alpha" "1" "a"\n0 incident panic {panic} frame 1\n0 incident hang {hang} frame 1\nbackground\nforeground'),
         (latest, f'build "beta" "1" "b"\n0 incident panic {panic} frame 1\n0 incident duplicate-key {bridge} frame 1 site Waiting phase layout location -'),
     ]
     test = dict.fromkeys(TEST_MARKER.findall(f"// field: {panic}\n"), ["test.rs"])

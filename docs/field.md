@@ -14,6 +14,11 @@ For a developer run, set `GUI_FIELD=field-reports` to enable recording through t
 
 Close the window normally to seal the report. An unexplained missing trailer can be recovered as an abort on the next open, so close the window before ending an app with `process::exit`.
 
+iOS ends an app it has suspended without telling it. The report therefore gets a `background` line when the app leaves
+the screen and a `foreground` line when it returns. A report with no clean end whose last such line is `background`
+ended without a verdict: it is neither clean nor an abort, and its other incidents are kept. A crash while the app runs in the
+background, during a call or with audio playing, is not reported.
+
 In a release build the engine revision comes from the Git checkout of `gui`. For a debug build or a source archive,
 set `GUI_COMMIT` at build time.
 The revision identifies the base commit. Local edits are not included. A build with neither source of revision

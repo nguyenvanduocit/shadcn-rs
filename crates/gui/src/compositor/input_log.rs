@@ -641,6 +641,8 @@ impl InputLog {
                 {
                     facts.cut = true
                 }
+                // How the app left the screen: for the recorder's recovery, nothing a replay feeds.
+                "background" | "foreground" if rest.is_empty() && field.is_some() => {}
                 _ => return Err(fail("neither a header line nor an event")),
             }
         }

@@ -2839,6 +2839,13 @@ impl Platform {
                     s.visible = !hidden;
                 }
                 self.tell(Said::Visible(!hidden));
+                // On iOS this is the app entering or leaving the background. It may be suspended as soon as this
+                // returns, and killed with no more word (D555).
+                if cfg!(target_os = "ios")
+                    && let Some((session, _)) = self.state.as_ref().and_then(|s| s.threads.field.as_ref())
+                {
+                    session.background(hidden, Duration::from_millis(100));
+                }
             }
             WindowEvent::Resized(size) => {
                 // A configure: maximized or fullscreen may have changed with the size.

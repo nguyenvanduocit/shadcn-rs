@@ -16,7 +16,7 @@ use std::sync::atomic::{
     Ordering::{Acquire, Relaxed, Release},
 };
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -135,6 +135,8 @@ const QUEUE: usize = 2048;
 const FLUSH: Duration = Duration::from_millis(250);
 const CAP: usize = 32_000_000;
 const ENV_PENDING: &str = "# env pending       \n";
+const BACKGROUND: &str = "background\n";
+const FOREGROUND: &str = "foreground\n";
 const INCIDENT_RESERVE: usize = 64_000;
 const TRAILER_RESERVE: usize = 128;
 const KEEP: usize = 32;
@@ -239,6 +241,17 @@ struct SessionState {
     pending: AtomicBool,
     thread_failed: AtomicBool,
     journal: Mutex<IncidentJournal>,
+    background: Mutex<Background>,
+    background_written: Condvar,
+}
+
+/// Whether the app is in the background, as the platform last said.
+#[derive(Clone, Copy, Default)]
+struct Background {
+    now: bool,
+    /// How many times the platform said so, and how many of these are in the file with all that was queued then.
+    told: u64,
+    written: u64,
 }
 
 #[derive(Clone)]
@@ -329,6 +342,25 @@ impl Session {
             sender: Sender { tx, state, wall },
             worker,
         })
+    }
+
+    /// The app entered the background, or left it: the report says so ([`Ended::Suspended`]). The writer thread
+    /// writes the line at once, then the lines still queued. Entering waits for both, at most `limit`, as the process
+    /// may be suspended right after.
+    pub(crate) fn background(&self, entered: bool, limit: Duration) {
+        let state = &self.sender.state;
+        let mut background = state.background.lock().unwrap_or_else(PoisonError::into_inner);
+        background.now = entered;
+        background.told = background.told.saturating_add(1);
+        // A full queue wakes the writer too: it looks here before each line.
+        self.sender.tx.try_send((Instant::now(), Line::Wake)).ok();
+        if entered && !self.worker.is_finished() {
+            drop(
+                state
+                    .background_written
+                    .wait_timeout_while(background, limit, |b| b.written < b.told),
+            );
+        }
     }
 
     /// Called by the platform after the producers have stopped. Only
@@ -492,6 +524,8 @@ fn write_records(
     let mut deadline: Option<Instant> = None;
     let mut priority = std::collections::VecDeque::new();
     let mut pending_env = true;
+    // The last of the platform's words on the background that has its line.
+    let mut lifecycle = 0;
     loop {
         if pending_env {
             match env.try_recv() {
@@ -511,6 +545,14 @@ fn write_records(
             marked_lossy = true;
             out.flush()?;
         }
+        let background = *state.background.lock().unwrap_or_else(PoisonError::into_inner);
+        if background.told != lifecycle {
+            lifecycle = background.told;
+            let line = if background.now { BACKGROUND } else { FOREGROUND };
+            out.write_all(line.as_bytes())?;
+            bytes = bytes.saturating_add(line.len());
+            out.flush()?;
+        }
         if priority.is_empty() && state.pending.swap(false, Acquire) {
             let mut journal = state.journal.lock().unwrap_or_else(PoisonError::into_inner);
             std::mem::swap(&mut priority, &mut journal.pending);
@@ -519,6 +561,20 @@ fn write_records(
             message
         } else if state.closing.load(Acquire) != 0 {
             rx.try_recv().unwrap_or((Instant::now(), Line::Finish))
+        } else if background.written != lifecycle {
+            match rx.try_recv() {
+                Ok(message) => message,
+                // An incident that found the queue full.
+                Err(mpsc::TryRecvError::Empty) if state.pending.load(Acquire) => continue,
+                Err(mpsc::TryRecvError::Empty) => {
+                    out.flush()?;
+                    deadline = None;
+                    state.background.lock().unwrap_or_else(PoisonError::into_inner).written = lifecycle;
+                    state.background_written.notify_all();
+                    continue;
+                }
+                Err(mpsc::TryRecvError::Disconnected) => break,
+            }
         } else if let Some(at) = deadline {
             if Instant::now() >= at {
                 out.flush()?;
@@ -721,10 +777,21 @@ impl Index {
     }
 }
 
-fn inspect_session(file: &File) -> io::Result<(bool, bool, BTreeMap<String, u64>, u64)> {
+/// How a report that no process writes any more ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ended {
+    Clean,
+    /// No clean end, and its last lifecycle line is `background`: it ended without a verdict, neither clean nor an
+    /// abort, as iOS kills the apps it suspended without telling them.
+    Suspended,
+    Aborted,
+}
+
+fn inspect_session(file: &File) -> io::Result<(Ended, bool, BTreeMap<String, u64>, u64)> {
     let mut hits = BTreeMap::<String, u64>::new();
     let mut clean = false;
     let mut cut = false;
+    let mut suspended = false;
     let mut frame = 0;
     let mut offset = 0_u64;
     let mut bytes = Vec::new();
@@ -745,6 +812,7 @@ fn inspect_session(file: &File) -> io::Result<(bool, bool, BTreeMap<String, u64>
         };
         clean = line == "end clean\n";
         cut |= line == "cut\n";
+        suspended = line == BACKGROUND || (suspended && line != FOREGROUND);
         let mut words = line.split_whitespace();
         if !words
             .next()
@@ -768,7 +836,12 @@ fn inspect_session(file: &File) -> io::Result<(bool, bool, BTreeMap<String, u64>
             _ => {}
         }
     }
-    Ok((clean, cut, hits, frame))
+    let ended = match (clean, suspended) {
+        (true, _) => Ended::Clean,
+        (false, true) => Ended::Suspended,
+        (false, false) => Ended::Aborted,
+    };
+    Ok((ended, cut, hits, frame))
 }
 
 /// The directory lock serializes processes. A live writer holds its
@@ -798,8 +871,8 @@ fn reconcile(dir: &Path) -> io::Result<()> {
             Err(std::fs::TryLockError::WouldBlock) => continue,
             Err(std::fs::TryLockError::Error(e)) => return Err(e),
         }
-        let (clean, cut, mut hits, frame) = inspect_session(&file)?;
-        if !clean {
+        let (ended, cut, mut hits, frame) = inspect_session(&file)?;
+        if ended == Ended::Aborted {
             let abort = Incident::new("abort", "session", "-", None, [None; 3], frame);
             let signature = format!("{:016x}", abort.signature());
             if let std::collections::btree_map::Entry::Vacant(hit) = hits.entry(signature) {
@@ -809,7 +882,7 @@ fn reconcile(dir: &Path) -> io::Result<()> {
                 hit.insert(1);
             }
         }
-        if clean && !cut && hits.is_empty() {
+        if ended != Ended::Aborted && !cut && hits.is_empty() {
             drop(file);
             fs::remove_file(path)?;
             continue;
@@ -2288,6 +2361,88 @@ mod tests {
             .filter(|p| p.extension().is_some_and(|s| s == "log"))
             .map(|p| fs::read_to_string(p).expect("session"))
             .collect()
+    }
+
+    /// What the next open makes of a run that was killed after `live`: the writer stops with no trailer.
+    fn killed_after(name: &str, live: impl FnOnce(&Session, &Path)) -> Vec<String> {
+        let (config, header) = fixture(name);
+        let session = Session::start(config.clone(), &header).expect("session");
+        live(&session, &config.directory);
+        let Session { sender, worker } = session;
+        drop(sender);
+        worker.join().expect("writer").expect("recovery");
+        let reports = logs(&config.directory);
+        fs::remove_dir_all(config.directory).expect("remove fixture");
+        reports
+    }
+
+    const LIMIT: Duration = Duration::from_secs(5);
+
+    /// What is in the file of the run under way: all a kill now would leave.
+    fn live_report(dir: &Path) -> String {
+        let active = fs::read_dir(dir)
+            .expect("directory")
+            .map(|e| e.expect("entry").path())
+            .find(|p| p.extension().is_some_and(|s| s == "active"))
+            .expect("the live report");
+        fs::read_to_string(active).expect("report")
+    }
+
+    /// D555: iOS suspends the app as soon as it is told of the background, so the line is in the file by then.
+    #[test]
+    fn a_run_killed_in_the_background_is_no_abort() {
+        let reports = killed_after("background-killed", |session, dir| {
+            session.background(true, LIMIT);
+            for i in 0..1000 {
+                let text = live_report(dir);
+                let last = text.lines().rfind(|l| matches!(*l, "background" | "foreground"));
+                assert_eq!(last, Some("background"), "on return {i}");
+                session.background(false, LIMIT);
+                // Back again while the writer is anywhere in writing the line before.
+                for _ in 0..i * 20 {
+                    std::hint::spin_loop();
+                }
+                session.background(true, LIMIT);
+            }
+        });
+        assert!(reports.is_empty(), "nothing to report: {reports:?}");
+    }
+
+    #[test]
+    fn a_run_killed_after_it_came_back_is_an_abort() {
+        let reports = killed_after("foreground-killed", |session, _| {
+            session.background(true, LIMIT);
+            session.background(false, LIMIT);
+        });
+        assert_eq!(reports.len(), 1);
+        assert!(reports[0].contains(" incident abort "), "{reports:?}");
+    }
+
+    #[test]
+    fn a_run_killed_in_the_background_keeps_its_hang() {
+        let reports = killed_after("background-hang", |session, dir| {
+            for i in 0..50 {
+                let place = Some((format!("src/hang{i}.rs"), 1));
+                let hang = Incident {
+                    duration: Some(Duration::from_millis(300)),
+                    ..Incident::new("hang", "frame", "layout", place, [None; 3], 7)
+                };
+                session.background(false, LIMIT);
+                for _ in 0..QUEUE / 2 {
+                    session.sender.send(Instant::now(), Line::Observed(Observation::Turn));
+                }
+                session.sender.incident(Instant::now(), hang, std::iter::empty());
+                session.background(true, LIMIT);
+                assert!(
+                    live_report(dir).contains(&format!("src/hang{i}.rs:1")),
+                    "hang {i} written on return"
+                );
+            }
+        });
+        assert_eq!(reports.len(), 1);
+        assert!(reports[0].contains(" incident hang "), "{reports:?}");
+        assert!(!reports[0].contains(" incident abort "), "{reports:?}");
+        InputLog::parse(&reports[0]).expect("a replay reads it");
     }
 
     #[test]
