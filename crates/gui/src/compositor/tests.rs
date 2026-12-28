@@ -1162,6 +1162,130 @@ fn a_fading_scrollbar_is_composed_each_frame_until_it_is_gone() {
     assert_eq!(rest, c.committed().properties, "then as committed");
 }
 
+/// How opaque the one scrollbar on screen is `after` seconds from now.
+fn scrollbar_opacity(s: &mut Scenario, after: f32) -> f32 {
+    let at = clock::current_seconds() + after;
+    let (_, headless) = s.parts();
+    let c = &mut headless.compositor;
+    let thumb = c.committed().compositing.scrollers.iter().find_map(|sc| sc.thumb);
+    let effect = usize::try_from(thumb.expect("a scrollbar").effect).unwrap_or(usize::MAX);
+    c.compose(at)
+        .properties
+        .effects
+        .get(effect)
+        .map_or(f32::NAN, |e| e.opacity)
+}
+
+/// A 100 by 100 box over content 5,000 tall, in a node `outer` makes.
+fn a_plain_scroller(outer: fn(crate::Div) -> crate::Div) -> Scenario {
+    let mut s = Scenario::measuring(
+        move || {
+            let list = div()
+                .width(100.0)
+                .height(100.0)
+                .overflow_y(Overflow::Scroll)
+                .child(div().height(5_000.0));
+            outer(div()).child(list).into_element()
+        },
+        100,
+        100,
+        1.0,
+    )
+    .expect("a scenario");
+    s.settle().expect("a frame");
+    s
+}
+
+/// A finger scrolls through the UI, which tells the compositor so: the
+/// scrollbar shows as it does for a wheel the compositor takes, while the
+/// finger moves the container and while it glides on, and fades in the
+/// compositor's own frames once it rests.
+#[test]
+fn a_scrollbar_shows_while_a_finger_scrolls_and_glides_and_then_fades() {
+    use crate::events::{TouchEvent, TouchPhase};
+    use crate::layer::PointerKind;
+    let mut s = a_plain_scroller(|d| d);
+    let finger = |s: &mut Scenario, phase, y| {
+        let touch = TouchEvent::for_test(1, PointerKind::Touch, phase, 50.0, y);
+        s.send(crate::window::Input::Touch(touch));
+        s.settle().expect("settled");
+    };
+    finger(&mut s, TouchPhase::Started, 90.0);
+    assert_eq!(scrollbar_opacity(&mut s, 0.0), 0.0, "at rest under a still finger");
+    for k in 1..=8_u8 {
+        s.wait(Duration::from_millis(10));
+        finger(&mut s, TouchPhase::Moved, 90.0 - 10.0 * f32::from(k));
+    }
+    assert_eq!(scrollbar_opacity(&mut s, 0.0), 1.0, "the finger moves it");
+    finger(&mut s, TouchPhase::Ended, 10.0);
+    // Longer than a scrollbar stays after one scroll: the glide shows it.
+    for _ in 0..50 {
+        s.wait(Duration::from_millis(16));
+        s.settle().expect("gliding");
+    }
+    assert_eq!(scrollbar_opacity(&mut s, 0.0), 1.0, "it glides on");
+    let place = |s: &mut Scenario| {
+        let (_, headless) = s.parts();
+        let scrollers = &headless.compositor.committed().compositing.scrollers;
+        scrollers.first().map(|n| n.pos).expect("a scroller")
+    };
+    loop {
+        let was = place(&mut s);
+        s.wait(Duration::from_millis(16));
+        s.settle().expect("gliding");
+        if place(&mut s) == was {
+            break;
+        }
+    }
+    // Composed alone from here on: the UI runs no frame for the fade.
+    let shown = super::scroll::THUMB_SHOWN;
+    let fade = super::scroll::THUMB_FADE;
+    let half = scrollbar_opacity(&mut s, shown + fade * 0.5);
+    assert!(half > 0.0 && half < 1.0, "it fades: {half}");
+    assert_eq!(scrollbar_opacity(&mut s, shown + 2.0 * fade), 0.0, "gone");
+}
+
+/// A wheel the UI scrolls by, asked first for a handler above, shows the
+/// scrollbar too, moving or held against its edge; a program's jump and
+/// what brings a field into view show none.
+#[test]
+fn a_scrollbar_shows_for_the_uis_own_wheel_and_not_for_a_jump() {
+    let handle = Rc::new(Cell::new(None));
+    let give = Rc::clone(&handle);
+    let mut jumped = Scenario::measuring(
+        move || {
+            let give = Rc::clone(&give);
+            crate::component::once::component(move || {
+                let h = crate::ScrollHandle::new();
+                give.set(Some(h));
+                div()
+                    .size(100.0)
+                    .overflow_y(Overflow::Scroll)
+                    .track_scroll(&h)
+                    .child(div().height(5_000.0))
+            })
+            .into_element()
+        },
+        100,
+        100,
+        1.0,
+    )
+    .expect("a scenario");
+    jumped.settle().expect("a frame");
+    let h = handle.get().expect("made");
+    jumped.act("jump", move || h.scroll_to((0.0, 500.0)));
+    jumped.settle().expect("jumped");
+    assert_eq!(scrollbar_opacity(&mut jumped, 0.0), 0.0, "a program's jump shows none");
+
+    for dy in [30.0, -30.0] {
+        let mut s = a_plain_scroller(|d| d.on_wheel(|_| false));
+        s.hover(50.0, 50.0);
+        s.wheel(dy);
+        s.settle().expect("scrolled");
+        assert_eq!(scrollbar_opacity(&mut s, 0.0), 1.0, "a wheel of {dy}");
+    }
+}
+
 /// A trackpad's wheel event of `dy` (positive scrolls down) at `phase`.
 fn pad_event(dy: f32, phase: WheelPhase) -> super::input_log::Event {
     super::input_log::Event::Wheel {

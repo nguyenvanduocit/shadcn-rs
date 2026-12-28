@@ -1464,6 +1464,9 @@ pub struct InputState {
     scrollers: ScrollIndex,
     /// The containers the last compositor deltas moved, kept as room.
     scrolled: Vec<usize>,
+    /// The containers the reader scrolled through the UI since the last
+    /// commit, moved or held against an edge ([`Self::take_reader_scrolled`]).
+    reader_scrolled: Vec<NodeId>,
     /// What placing text fields last said of their scroll, swapped with
     /// the layout's own list each settle ([`LayoutTree::swap_fields`]).
     fields: Vec<crate::layout::FieldSettled>,
@@ -2318,7 +2321,27 @@ impl InputState {
         if let (Some(holder), Some(s)) = (Holder::of(frame, i), frame.node(i).and_then(laid_scroll)) {
             let site = frame.node(i).map_or_default(|node| node.charged.site);
             holder.add(&mut self.state, s, delta, user, site);
+            if user {
+                self.shows_scrollbar(frame, i);
+            }
         }
+    }
+
+    /// The reader scrolled the container at `i` through the UI: the
+    /// compositor, which shows its overlay scrollbar, hears of it with the
+    /// next commit. What the compositor scrolls itself it knows already.
+    fn shows_scrollbar(&mut self, frame: &Frame, i: usize) {
+        if let Some(id) = frame.node(i).map(|n| n.id)
+            && !self.reader_scrolled.contains(&id)
+        {
+            self.reader_scrolled.push(id);
+        }
+    }
+
+    /// The containers the reader scrolled through the UI since the last
+    /// call, for the commit of this frame.
+    pub(crate) fn take_reader_scrolled(&mut self) -> std::vec::Drain<'_, NodeId> {
+        self.reader_scrolled.drain(..)
     }
 
     /// The device pixels per logical pixel the next frame is drawn at.
@@ -4028,13 +4051,14 @@ impl InputState {
             // all the same, so a handle's overlay scrollbar shows, but
             // nothing moves, so nothing is dismissed; along one it does not
             // scroll (a latched list's sideways step) it took nothing.
-            return match Holder::of(frame, i) {
-                Some(Holder::Handle(h)) if takes(i, &all) => {
-                    h.wheel((0, 0));
-                    Outcome::redraw()
-                }
-                _ => Outcome::default(),
-            };
+            if !takes(i, &all) {
+                return Outcome::default();
+            }
+            if let Some(Holder::Handle(h)) = Holder::of(frame, i) {
+                h.wheel((0, 0));
+            }
+            self.shows_scrollbar(frame, i);
+            return Outcome::redraw();
         }
         // Its own scroll: a displacement on where the UI holds it.
         self.scroll_by(frame, i, motion::sub2(next, scroll.pos), true);

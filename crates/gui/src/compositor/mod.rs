@@ -981,6 +981,11 @@ pub struct Commit {
     /// ([`MainFrame::taken`]), emptied and given back alike.
     pub(crate) pulled: Vec<ScrollDelta>,
     pub(crate) glides: Vec<GlideRequest>,
+    /// The containers ([`ScrollNode::instance`]) the reader scrolled
+    /// through the UI since the last commit, a finger or a wheel the UI
+    /// was asked of first: their overlay scrollbars show, as for what the
+    /// compositor scrolls (Chromium's `RequestShowScrollbars`).
+    pub(crate) reader_scrolled: Vec<u64>,
     pub(crate) reduced_motion: bool,
 }
 
@@ -1018,6 +1023,7 @@ impl Commit {
         self.reach.clear();
         self.pulled.clear();
         self.glides.clear();
+        self.reader_scrolled.clear();
         self.reduced_motion = false;
     }
 
@@ -1079,6 +1085,7 @@ impl Commit {
             && self.texts.is_none()
             && self.drawings.is_none()
             && self.glyphs.is_empty()
+            && self.reader_scrolled.is_empty()
             && self.size == last.size
             && self.scale == last.scale
             && self.background == last.background
@@ -2308,6 +2315,9 @@ impl Compositor {
         // Its bases hold what the UI took; the rest goes on top of them
         // (ADR-0032, I4).
         self.scrolls.committed(&scene.compositing, commit.taken, commit.at);
+        // From when it can first show, however late the commit came.
+        self.scrolls
+            .reader_scrolled(&scene.compositing, &commit.reader_scrolled, commit.at.max(at));
         self.scrolls
             .commit_glides(&scene.compositing, glides, commit.reduced_motion);
         self.commit = commit.sequence;

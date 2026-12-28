@@ -1742,6 +1742,13 @@ impl Pipeline {
                 true
             });
         });
+        commit
+            .reader_scrolled
+            .extend(self.input_state.take_reader_scrolled().filter_map(|id| {
+                let i = frame.index_of(id)?;
+                let key = crate::compositor::NodeKey::of(id);
+                self.painter.scroll_instance(key, crate::interact::owner_of(frame, i))
+            }));
         commit.glyphs = self.text.glyph_update(full);
         let overlay = self.overlays(size, scale);
         let tc = profiling.then(Stamp::now);

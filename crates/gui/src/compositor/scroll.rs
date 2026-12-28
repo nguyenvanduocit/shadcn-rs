@@ -599,8 +599,9 @@ pub(super) struct Scrolls {
     /// platform sends no momentum of its own.
     flings: bool,
     /// When the user last scrolled each container, on the frame clock: its
-    /// overlay scrollbar shows from then, and fades. A program's scroll
-    /// shows none.
+    /// overlay scrollbar shows from then, and fades. What the reader
+    /// scrolls through the UI comes with its commit
+    /// ([`Self::reader_scrolled`]). A program's scroll shows none.
     touched: Map<ScrollerId, u64>,
     /// Kept between commits, empty: a commit's bookkeeping allocates
     /// nothing once warm (each container it visits, once).
@@ -888,6 +889,16 @@ impl Scrolls {
                 (1.0 - idle / THUMB_FADE).max(0.0)
             }
         })
+    }
+
+    /// The reader scrolled `containers` through the UI, as a commit that
+    /// shows from `at` says: their scrollbars show from then, unless the
+    /// compositor scrolled them later. After [`Self::committed`], which
+    /// drops what the commit's `tables` do not hold.
+    pub(super) fn reader_scrolled(&mut self, tables: &Compositing, containers: &[u64], at: u64) {
+        for &id in containers.iter().filter(|&&id| tables.scroller(id).is_some()) {
+            self.touched.entry(id).and_modify(|t| *t = at.max(*t)).or_insert(at);
+        }
     }
 
     /// Whether an overlay scrollbar is still shown or fading at `at`.
