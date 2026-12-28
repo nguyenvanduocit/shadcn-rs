@@ -1,0 +1,24 @@
+<!-- A field in the rows and boxes an app puts it in (CSS Sizing 3 §5.2.2 as Chrome has it, D573; field_compressible has the plain cases). In order: a shadcn input (width 100%, min-width 0, its padding and border) in a row in a row; the same where only 20px are left, so its padding and border hold it; the same in a box that hugs it, narrow (its padding and border are in the 64px) and wide (its own width and its insets: max-content is as it was); a calc() that adds pixels, which stay in the min-content width; one that adds more than the field's own width, in a box that hugs it with room and without: its max-content width does not follow. Cove's settings row: words, an input that gets as narrow as 80px, words, in a row beside a button. An image and a field of width 100% in the same row in a row: the image keeps its own width, the field does not. -->
+<div style="width: 320px">
+  <div style="display: flex; width: 300px"><div style="display: flex; column-gap: 8px"><div style="flex: none; width: 80px; height: 10px"></div><input style="font-size: 14px; line-height: 20px; width: 100%; min-width: 0; height: 36px; padding: 4px 10px; border-width: 1px"/><div style="flex: none; width: 40px; height: 10px"></div></div><div style="flex: none; width: 100px; height: 10px"></div></div>
+  <div style="display: flex; width: 256px"><div style="display: flex; column-gap: 8px"><div style="flex: none; width: 80px; height: 10px"></div><input style="font-size: 14px; line-height: 20px; width: 100%; min-width: 0; height: 36px; padding: 4px 10px; border-width: 1px"/><div style="flex: none; width: 40px; height: 10px"></div></div><div style="flex: none; width: 100px; height: 10px"></div></div>
+  <div style="width: 64px"><div style="width: fit-content"><input style="display: block; font-size: 14px; line-height: 20px; width: 100%; min-width: 0; height: 36px; padding: 4px 10px; border-width: 1px"/></div></div>
+  <div style="width: 300px"><div style="width: fit-content"><input style="display: block; font-size: 14px; line-height: 20px; width: 100%; min-width: 0; height: 36px; padding: 4px 10px; border-width: 1px"/></div></div>
+  <div style="width: 20px"><div style="width: fit-content"><input style="display: block; font-size: 14px; line-height: 20px; width: calc(100% + 40px); padding: 4px 12px"/></div></div>
+  <div style="width: 300px"><div style="width: fit-content"><input style="display: block; font-size: 14px; line-height: 20px; width: calc(100% + 240px)"/></div></div>
+  <div style="width: 64px"><div style="width: fit-content"><input style="display: block; font-size: 14px; line-height: 20px; width: calc(100% + 240px)"/></div></div>
+
+  <div style="display: flex; align-items: center; justify-content: space-between; column-gap: 16px; width: 320px">
+    <div style="display: flex; flex-direction: column; flex: 0 1 auto; max-width: 100%">
+      <div style="display: flex; align-items: center; column-gap: 8px">
+        <p style="font-size: 14px; line-height: 20px; white-space: nowrap; flex: 0 1 auto">Ask me</p>
+        <div style="display: flex; flex-direction: column; flex: 1 1 80px; min-width: 80px; max-width: 100%"><input style="font-size: 14px; line-height: 20px; width: 100%; min-width: 0; height: 36px; padding: 4px 10px; border-width: 1px"/></div>
+        <p style="font-size: 14px; line-height: 20px; white-space: nowrap; flex: 0 1 auto">GB</p>
+      </div>
+    </div>
+    <div style="flex: none; width: 90px; height: 36px"></div>
+  </div>
+
+  <div style="display: flex; width: 300px"><div style="display: flex; align-items: flex-start; column-gap: 8px"><div style="flex: none; width: 80px; height: 10px"></div><img data-natural="166x20" style="width: 100%"/><div style="flex: none; width: 40px; height: 10px"></div></div><div style="flex: none; width: 100px; height: 10px"></div></div>
+  <div style="display: flex; width: 300px"><div style="display: flex; align-items: flex-start; column-gap: 8px"><div style="flex: none; width: 80px; height: 10px"></div><input style="font-size: 14px; line-height: 20px; width: 100%"/><div style="flex: none; width: 40px; height: 10px"></div></div><div style="flex: none; width: 100px; height: 10px"></div></div>
+</div>

@@ -275,6 +275,12 @@ impl Measure for Leaf {
         matches!(self, Self::Image(_))
     }
 
+    /// Not a multi-line field: it is sized by its text, and Chrome does not
+    /// compress a `field-sizing: content` textarea.
+    fn percent_width_compresses(&self) -> bool {
+        matches!(self, Self::Input { multiline: false, .. })
+    }
+
     fn reads_known_width(&self) -> bool {
         matches!(
             self,

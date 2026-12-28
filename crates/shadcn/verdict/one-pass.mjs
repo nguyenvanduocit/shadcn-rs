@@ -21,7 +21,10 @@
 // A fixture may hold `<img data-natural="WxH"/>`: a replaced element whose
 // image has that natural size (the page gives it one before it measures).
 //
-// One line of the page is not in `layout.mjs`: `overflow-wrap: break-word`.
+// Or a text field, `<input/>` or `<textarea>text</textarea>`: in the font around
+// it, and a textarea sized by its text, as gui's multi-line field is.
+//
+// Two lines of the page are not in `layout.mjs`: those fields', and `overflow-wrap: break-word`.
 // gui sets all text that way (`text/mod.rs`, `properties`), and these
 // fixtures squeeze a paragraph below its widest word (`min-width: 0` on a
 // fill), which no fixture of `chrome_layout/` does.
@@ -74,6 +77,8 @@ const page = markup => `<!doctype html>
     position: relative; scrollbar-width: none;
   }
   html, body { position: static; }
+  input, textarea { font: inherit; field-sizing: fixed; resize: none; }
+  textarea { field-sizing: content; }
   #window {
     width: ${WIDTH}px; height: ${HEIGHT}px; overflow: hidden;
     font: 16px/24px "Inter"; font-synthesis: none; color: #000;

@@ -1,0 +1,34 @@
+<!-- CSS Sizing 3 §5.2.2 for a one-line field, as Chrome has it: a field whose width holds a percentage counts as nothing in a min-content width, also as an item of a container with a width, where an image keeps its own (field_in_rows). A percentage max-width does not make it so, though the specification asks for that too (csswg-drafts #6348, open; D573): those rows keep the field's own width, on purpose. Four places, 64 px left for the field in each: a row in a row; a flex item; a box that hugs it (fit-content); a grid's auto column. In each, in this order: width 100%; calc(100% - 20px); 100% with a min-width of 90px; max-width 100%; max-width calc(100% - 20px); width 720px under max-width 100%; no width. At 14px a field is 166px wide by itself here and in gui. -->
+<div style="width: 300px">
+  <div style="display: flex; width: 300px"><div style="display: flex; column-gap: 8px"><div style="flex: none; width: 80px; height: 10px"></div><input style="font-size: 14px; line-height: 20px; width: 100%"/><div style="flex: none; width: 40px; height: 10px"></div></div><div style="flex: none; width: 100px; height: 10px"></div></div>
+  <div style="display: flex; width: 300px"><div style="display: flex; column-gap: 8px"><div style="flex: none; width: 80px; height: 10px"></div><input style="font-size: 14px; line-height: 20px; width: calc(100% - 20px)"/><div style="flex: none; width: 40px; height: 10px"></div></div><div style="flex: none; width: 100px; height: 10px"></div></div>
+  <div style="display: flex; width: 300px"><div style="display: flex; column-gap: 8px"><div style="flex: none; width: 80px; height: 10px"></div><input style="font-size: 14px; line-height: 20px; width: 100%; min-width: 90px"/><div style="flex: none; width: 40px; height: 10px"></div></div><div style="flex: none; width: 100px; height: 10px"></div></div>
+  <div style="display: flex; width: 300px"><div style="display: flex; column-gap: 8px"><div style="flex: none; width: 80px; height: 10px"></div><input style="font-size: 14px; line-height: 20px; max-width: 100%"/><div style="flex: none; width: 40px; height: 10px"></div></div><div style="flex: none; width: 100px; height: 10px"></div></div>
+  <div style="display: flex; width: 300px"><div style="display: flex; column-gap: 8px"><div style="flex: none; width: 80px; height: 10px"></div><input style="font-size: 14px; line-height: 20px; max-width: calc(100% - 20px)"/><div style="flex: none; width: 40px; height: 10px"></div></div><div style="flex: none; width: 100px; height: 10px"></div></div>
+  <div style="display: flex; width: 300px"><div style="display: flex; column-gap: 8px"><div style="flex: none; width: 80px; height: 10px"></div><input style="font-size: 14px; line-height: 20px; width: 720px; max-width: 100%"/><div style="flex: none; width: 40px; height: 10px"></div></div><div style="flex: none; width: 100px; height: 10px"></div></div>
+  <div style="display: flex; width: 300px"><div style="display: flex; column-gap: 8px"><div style="flex: none; width: 80px; height: 10px"></div><input style="font-size: 14px; line-height: 20px"/><div style="flex: none; width: 40px; height: 10px"></div></div><div style="flex: none; width: 100px; height: 10px"></div></div>
+
+  <div style="display: flex; width: 164px"><input style="font-size: 14px; line-height: 20px; width: 100%"/><div style="flex: none; width: 100px; height: 10px"></div></div>
+  <div style="display: flex; width: 164px"><input style="font-size: 14px; line-height: 20px; width: calc(100% - 20px)"/><div style="flex: none; width: 100px; height: 10px"></div></div>
+  <div style="display: flex; width: 164px"><input style="font-size: 14px; line-height: 20px; width: 100%; min-width: 90px"/><div style="flex: none; width: 100px; height: 10px"></div></div>
+  <div style="display: flex; width: 164px"><input style="font-size: 14px; line-height: 20px; max-width: 100%"/><div style="flex: none; width: 100px; height: 10px"></div></div>
+  <div style="display: flex; width: 164px"><input style="font-size: 14px; line-height: 20px; max-width: calc(100% - 20px)"/><div style="flex: none; width: 100px; height: 10px"></div></div>
+  <div style="display: flex; width: 164px"><input style="font-size: 14px; line-height: 20px; width: 720px; max-width: 100%"/><div style="flex: none; width: 100px; height: 10px"></div></div>
+  <div style="display: flex; width: 164px"><input style="font-size: 14px; line-height: 20px"/><div style="flex: none; width: 100px; height: 10px"></div></div>
+
+  <div style="width: 64px"><div style="width: fit-content"><input style="display: block; font-size: 14px; line-height: 20px; width: 100%"/></div></div>
+  <div style="width: 64px"><div style="width: fit-content"><input style="display: block; font-size: 14px; line-height: 20px; width: calc(100% - 20px)"/></div></div>
+  <div style="width: 64px"><div style="width: fit-content"><input style="display: block; font-size: 14px; line-height: 20px; width: 100%; min-width: 90px"/></div></div>
+  <div style="width: 64px"><div style="width: fit-content"><input style="display: block; font-size: 14px; line-height: 20px; max-width: 100%"/></div></div>
+  <div style="width: 64px"><div style="width: fit-content"><input style="display: block; font-size: 14px; line-height: 20px; max-width: calc(100% - 20px)"/></div></div>
+  <div style="width: 64px"><div style="width: fit-content"><input style="display: block; font-size: 14px; line-height: 20px; width: 720px; max-width: 100%"/></div></div>
+  <div style="width: 64px"><div style="width: fit-content"><input style="display: block; font-size: 14px; line-height: 20px"/></div></div>
+
+  <div style="display: grid; grid-template-columns: auto 100px; width: 164px"><div><input style="display: block; font-size: 14px; line-height: 20px; width: 100%"/></div></div>
+  <div style="display: grid; grid-template-columns: auto 100px; width: 164px"><div><input style="display: block; font-size: 14px; line-height: 20px; width: calc(100% - 20px)"/></div></div>
+  <div style="display: grid; grid-template-columns: auto 100px; width: 164px"><div><input style="display: block; font-size: 14px; line-height: 20px; width: 100%; min-width: 90px"/></div></div>
+  <div style="display: grid; grid-template-columns: auto 100px; width: 164px"><div><input style="display: block; font-size: 14px; line-height: 20px; max-width: 100%"/></div></div>
+  <div style="display: grid; grid-template-columns: auto 100px; width: 164px"><div><input style="display: block; font-size: 14px; line-height: 20px; max-width: calc(100% - 20px)"/></div></div>
+  <div style="display: grid; grid-template-columns: auto 100px; width: 164px"><div><input style="display: block; font-size: 14px; line-height: 20px; width: 720px; max-width: 100%"/></div></div>
+  <div style="display: grid; grid-template-columns: auto 100px; width: 164px"><div><input style="display: block; font-size: 14px; line-height: 20px"/></div></div>
+</div>

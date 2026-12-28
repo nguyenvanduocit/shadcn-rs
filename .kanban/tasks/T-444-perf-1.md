@@ -8,6 +8,13 @@
 - [ ] Performance work, taken only when 1.0.0 is cut (D475).
 
 ```gherkin
+Scenario: Issue #1274
+  Given a subtree of 1,000 nodes that was hidden and shown before
+  When it is shown again
+  Then the layout allocates no more than resolving its root does, and `hiding_and_revealing_allocate_no_more_than_a_resolve` passes
+```
+
+```gherkin
 Scenario: Issue #1209
   Given a warm page of rows with labels, spans or chunks
   When the pointer hovers a row, or a click recipient's width changes
@@ -71,6 +78,7 @@ Scenario: Issue #1257
 - note: None of this blocks a task before then.
 
 ### Open issues
+- #1274 (open, minor) · 2026-12-29 · agent · from Cove T-251 · owner PERF-1: `hiding_and_revealing_allocate_no_more_than_a_resolve` (crates/gui/src/layout/tests/peer.rs) fails on master, plain and cold: showing the subtree again allocates 12 times, resolving it 11. The same with D573's rule turned off, so not from it; which commit brought it was not looked for.
 
 - #1257 (open, long-term) · 2026-12-28 · agent · from #1255 · owner PERF-1: a layer is made at the group's own size, however small it is drawn. By arithmetic, a group of 16,360 px a side at 1/20 takes 16,360² × 4 bytes, about 1 GiB, to show 818 px; `LAYER_BUDGET` (64 MiB) bounds only the layers kept. Drawing such a group straight (D563) or at a smaller raster scale (#1256) well below the texture limit would end it. Beside it: an image first drawn straight gets its mip levels on the CPU in that frame, and its first level is uploaded a second time; not timed. | 2026-12-28 agent: D566 reads such a layer by up to 16x16 taps a pixel, 11 to 15 ms of GPU a frame at .06 on a board of 10,400 px (docs/m10/shrunk-layer-read-2026-12-28.md). Mips of the layer would make that a tap or two and hold below .05, where 16 taps are too few. A hit test reads the same texels, and shrunk layers one in another multiply them: two at 1/16 are 65,536 texels for one point.
 - #1232 (open, long-term) · 2026-12-26 · agent · from FIELD-FOLLOWUP · owner PERF-1: In separate Cove samples of 40 logs, 28 input-latency events carry compositor jank and 22 over-budget events carry GPU jank. Split gestures, scheduling and app work when checking presentation at 1.0.0. See docs/m10/field-followup-2026-12-26.md. | 2026-12-28 agent: in one decoded Mac half hour, 81% of the frames with under 8 ms of work in each stage reached the screen 33 to 50 ms after they began, so the 50 ms threshold sits on the normal path; look there first. Part of the count is false (#1246). See docs/m10/field-followup-2026-12-28.md.

@@ -1,0 +1,1 @@
+5-6  # issue 1273: a multi-line field's min-content width is measured by wrapping its text at 0, not by its longest word

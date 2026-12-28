@@ -462,6 +462,19 @@ pub trait Measure: Send {
         false
     }
 
+    /// A percentage width counts as nothing in its min-content width: a
+    /// one-line field. CSS Sizing 3 §5.2.2 counts such a field with the
+    /// replaced elements, but Chrome compresses the two differently, so this
+    /// is not [`Measure::replaced`]. An image's percentage is zero only
+    /// while its containing block has no width: in a container that has one,
+    /// its automatic minimum is still its own width. A field's min-content
+    /// width is zero there too, so it shrinks. And a field's percentage
+    /// maximum does not compress it, though the specification asks for that
+    /// (csswg-drafts #6348, D573).
+    fn percent_width_compresses(&self) -> bool {
+        false
+    }
+
     /// Whether a known width and the same available width can measure differently.
     fn reads_known_width(&self) -> bool {
         false

@@ -42,7 +42,7 @@ use gui::style::{
     ResolvedText, Style, Track,
 };
 use gui::text::TextSystem;
-use gui::{Element, ImageSource, IntoElement, Motion, Styled, div, image, text};
+use gui::{Element, ImageSource, IntoElement, Motion, Styled, TextField, div, image, text, text_input};
 
 /// The window both lay a fixture out in (`layout.mjs` uses the same).
 const WIDTH: f32 = 800.0;
@@ -371,8 +371,9 @@ fn styled<T: Styled>(mut node: T, style: Option<&str>) -> T {
 }
 
 /// A fixture element as gui's: `<div>` a box, `<p>` a paragraph of the
-/// text in it, white space collapsed as CSS collapses it, `<img>` an image
-/// (the fixtures of `chrome_one_pass/`, ADR-0027; none here has one yet).
+/// text in it, white space collapsed as CSS collapses it, `<img>` an image,
+/// `<input>` and `<textarea>` a field (the fixtures of `chrome_one_pass/`,
+/// ADR-0027; none here has one yet).
 fn build(e: roxmltree::Node<'_, '_>) -> Element {
     let style = e.attribute("style");
     match e.tag_name().name() {
@@ -403,6 +404,12 @@ fn build(e: roxmltree::Node<'_, '_>) -> Element {
             let pixels = vec![0_u8; (w * h * 4) as usize];
             let source = ImageSource::from_rgba(w, h, &pixels).expect("an image of that size");
             styled(image(source), style).into_element()
+        }
+        "input" => styled(text_input(&TextField::new("")), style).into_element(),
+        // Sized by its text, as `one-pass.mjs` has it.
+        "textarea" => {
+            let field = TextField::new(e.text().unwrap_or(""));
+            styled(text_input(&field).multiline(), style).into_element()
         }
         other => panic!("no element <{other}>"),
     }
@@ -460,6 +467,8 @@ fn ours(nodes: &[FrameNode]) -> Vec<Placed> {
         let tag = match n.content {
             gui::layout::Content::Text { .. } => "p",
             gui::layout::Content::Image { .. } => "img",
+            gui::layout::Content::Input { multiline: true, .. } => "textarea",
+            gui::layout::Content::Input { .. } => "input",
             _ => "div",
         };
         out.push(Placed {

@@ -119,6 +119,11 @@ Scenario: Issue #1272
   When it is laid out
   Then the box is 100 px wide, as in Chrome
 
+Scenario: Issue #1273
+  Given a multi-line field with `width: 100%` holding "one extraordinarily two" in a fit-content box 64 px wide
+  When it is laid out
+  Then the box is as wide as "extraordinarily", as in Chrome, and crates/gui/tests/chrome_one_pass/textarea_min_content.bugs is deleted
+
 Scenario: Issue #1259
   Given master
   When `cargo test -p gui --test shown_reads` runs
@@ -145,6 +150,7 @@ Scenario: Issue #1259
 - #1270 (fixed, minor) · 2026-12-29 · agent · from cove · owner NATIVE-GAPS: with a typed footer the corner X stays put, so rows of a dialog's or a sheet's body scrolled through it. | 2026-12-29 agent: the body starts below the X while it does not fit (`clears_close`, crates/shadcn/src/dialog.rs), crates/shadcn/tests/modal_footer.rs
 - #1271 (open, minor) · 2026-12-29 · agent · from #1269 · owner NATIVE-GAPS: a layout that moves the focused field in the fourth and last pass of a frame leaves it out of view, because `settle` (crates/gui/src/app.rs) runs after the first three only and D570 ends the reason with the frame. Found by Codex by reading; not run.
 - #1272 (open, minor) · 2026-12-29 · agent · from Cove T-251 · owner NATIVE-GAPS: `max_width(Length::FitContent)` is silently read as no maximum, because `Len::auto_or_length` (crates/gui/src/layout/boxstyle.rs) turns `FitContent` into `auto` for a minimum and a maximum, while CSS gives `max-width: fit-content` a meaning. Found by reading; not run.
+- #1273 (open, minor) · 2026-12-29 · agent · from Cove T-251 · owner NATIVE-GAPS: a multi-line field's min-content width is zero, because `width_constraint` (crates/gui/src/layout/leaf.rs) wraps its text at 0, so a box that hugs it can break its words; Chrome keeps the longest word of a `field-sizing: content` textarea, as a paragraph does. Measured: 64 px against Chrome's 95 (crates/gui/tests/chrome_one_pass/textarea_min_content). Fixing it widens rows that hold a textarea in little room.
 - #1259 (open, minor) · 2026-12-28 · agent · from #1258 · owner NATIVE-GAPS: `input_reads_geometry_only_through_what_was_shown` (crates/gui/tests/shown_reads.rs) fails on master: `now`, `keeps_latch` and `scrolls_on` of crates/gui/src/interact.rs read the laid-out scroll and are not in its `ALLOWED` list. Each needs a look at whether it may, then a line there or a read through `Shown`.
 - #1252 (open, minor) · 2026-12-28 · agent · from #1244 · owner NATIVE-GAPS: two lists of kept closures are out of date, so their tests fail on master: `every_closure_kept_is_stored_or_said_why` (crates/gui/tests/kept_closures.rs) misses `CHECKS` and `Answer` of crates/gui/src/speech.rs, and `every_kept_closure_is_reviewed` (crates/gui/tests/process_state.rs) misses `Answer` and `MessageScrollerViewport.before` of crates/shadcn/src/message_scroller.rs. Each needs a look at how the closure is called, then its line.
 - #1243 (open, long-term) · 2026-12-27 · agent · from STALE-PICTURE · owner NATIVE-GAPS: a present that is lost on a real device would stay on screen, because `present_to` (crates/gui/src/gpu/mod.rs) clears `stale` as it submits, and the frames after it have no damage and present nothing. Seen only in the iOS Simulator (10 of 102 quick drags; avoided there by D552), never looked for on a device. macOS is told of a drawable that was never shown (gui-display/src/presented.rs) and uses it for telemetry only; iOS is not wired. Numbers: docs/research-2026-12-27-lost-present.md. | 2026-12-28 agent: field data cannot show it: all 208,690 presents of 12 iPhone sessions carry a shown time, taken from the next drawable or a prediction, never from the display.

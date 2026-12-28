@@ -1,0 +1,51 @@
+# Chrome's boxes for field_in_rows.html, written by crates/shadcn/verdict/one-pass.mjs: border boxes
+# (x y width height, logical px) in document order, indented by depth; Chrome 145,
+# a 800x600 window at 1x, gui's Inter.
+div 0 0 320 288
+  div 0 0 300 36
+    div 0 0 200 36
+      div 0 0 80 10
+      input 88 0 64 36
+      div 160 0 40 10
+    div 200 0 100 10
+  div 0 36 256 36
+    div 0 36 158 36
+      div 0 36 80 10
+      input 88 36 22 36
+      div 118 36 40 10
+    div 158 36 100 10
+  div 0 72 64 36
+    div 0 72 64 36
+      input 0 72 64 36
+  div 0 108 300 36
+    div 0 108 188 36
+      input 0 108 188 36
+  div 0 144 20 28
+    div 0 144 40 28
+      input 0 144 80 28
+  div 0 172 300 20
+    div 0 172 166 20
+      input 0 172 406 20
+  div 0 192 64 20
+    div 0 192 166 20
+      input 0 192 406 20
+  div 0 212 320 36
+    div 0 212 214 36
+      div 0 212 214 36
+        p 0 220 49.109375 20
+        div 57.109375 212 129.28125 36
+          input 57.109375 212 129.28125 36
+        p 194.390625 220 19.609375 20
+    div 230 212 90 36
+  div 0 248 300 20
+    div 0 248 200 20
+      div 0 248 80 10
+      img 88 248 166 20
+      div 262 248 40 10
+    div 200 248 100 10
+  div 0 268 300 20
+    div 0 268 200 20
+      div 0 268 80 10
+      input 88 268 64 20
+      div 160 268 40 10
+    div 200 268 100 10

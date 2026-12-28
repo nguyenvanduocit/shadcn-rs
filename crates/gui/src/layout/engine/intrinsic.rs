@@ -500,6 +500,9 @@ struct BoxWidths {
     max: Option<f32>,
     inset: f32,
     block: Option<f32>,
+    /// The min-content width of a leaf its percentage width compresses
+    /// ([`Measure::percent_width_compresses`]), in place of its content's.
+    compressed: Option<f32>,
 }
 
 impl BoxWidths {
@@ -565,6 +568,13 @@ impl BoxWidths {
                 0.0
             }
         };
+        // The percentage is of nothing, whatever width the containing block
+        // has: a container that has one asks the same content width as the
+        // field's automatic minimum. The pixels of a calc() stay.
+        let width = style.size().width;
+        let compressed = (width.into_raw().uses_percentage()
+            && node.leaf.as_ref().is_some_and(Measure::percent_width_compresses))
+        .then(|| width.maybe_resolve(Some(0.0), S::calc).unwrap_or(0.0) + adjust.width);
         // The block size the pair is asked at: a question derived from the
         // style, admitted as the input above is (D462 `Asked`).
         let block = height.map(|h| {
@@ -581,6 +591,7 @@ impl BoxWidths {
             max: max.width,
             inset: pb.width + scrollbar(style.overflow().y),
             block,
+            compressed,
         }
     }
 
@@ -590,10 +601,15 @@ impl BoxWidths {
         if let Some(t) = &self.transfer {
             return Widths::fixed(t.settle(widths.min + self.inset));
         }
-        let outer = |w: f32| (w + self.inset).maybe_clamp(self.min, self.max).max(self.floor);
+        let within = |w: f32| w.maybe_clamp(self.min, self.max).max(self.floor);
+        // A calc() that adds more than the field's own width does not make
+        // it wider than its content, so its max-content width is as it was.
+        let min = self
+            .compressed
+            .map_or(widths.min + self.inset, |w| w.min(widths.max + self.inset));
         Widths {
-            min: outer(widths.min),
-            max: outer(widths.max),
+            min: within(min),
+            max: within(widths.max + self.inset),
         }
     }
 }

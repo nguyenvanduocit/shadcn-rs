@@ -55,6 +55,10 @@ Option 3.
 - `layout.rs` measures a text leaf at `MinContent` by `min_content`; an image (`ImageMeasure`) by its natural size, a set
   side keeping the natural ratio. Its percentage width or max-width counts as zero in a `MinContent` question whose
   containing block has no width yet, also when its width is a length (`engine/leaf.rs`, D493).
+- A one-line field's min-content width is zero when its width holds a percentage (the pixels of a `calc()` stay, and its
+  padding, border and min-width hold), whatever width its containing block has; its max-content width is its own. A
+  percentage max-width does not compress it, nor does a percentage width a multi-line field, which is sized by its text:
+  as Chrome has it (`Measure::percent_width_compresses`, `BoxWidths` in `engine/intrinsic.rs`, D573).
 - Baselines: the primary font is the style's own (`primary_metrics`), its ascent and descent rounded to whole pixels and
   the half-leading floored as before; the sum goes to the nearest device pixel, a half rounding up as Skia does
   (`baseline`, at draw, where the line's window place is known).

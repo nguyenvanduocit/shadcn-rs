@@ -94,6 +94,9 @@ enum Leaf {
     /// App code that answers this, whatever it is asked (the hostile
     /// magnitudes of `depth::membrane`, ADR-0055 §7).
     Answer(Measured),
+    /// A one-line field, 140 x 20, which a percentage width compresses
+    /// (D573).
+    Field,
 }
 
 /// [`Leaf::Tall`]'s size.
@@ -163,6 +166,9 @@ impl Measure for Leaf {
             _ => MeasureReads::TEXT,
         }
     }
+    fn percent_width_compresses(&self) -> bool {
+        matches!(self, Self::Field)
+    }
     /// A text's max-content and min-content answers from one measure, as
     /// gui's text leaf shares them (`layout/leaf.rs` `measure_pair`): the
     /// intrinsic pair asks both together since b622107f, and a leaf measure
@@ -228,6 +234,11 @@ impl Measure for Leaf {
             }
             .into(),
             Self::Answer(m) => *m,
+            Self::Field => Size {
+                width: 140.0,
+                height: 20.0,
+            }
+            .into(),
             Self::Lined(last) => Measured {
                 size: Size {
                     width: 8.0,
@@ -2481,6 +2492,10 @@ struct Desc {
     /// Its height as a fraction of its parent's (`height: 50%`), which a
     /// row's baseline pass reads ([`ratio_wraps`]).
     percent_height: Option<f32>,
+    /// Its text shows in a one-line field ([`Leaf::Field`], [`field_rows`]).
+    field: bool,
+    /// Its width as a fraction of its parent's, over its `size`.
+    percent_width: Option<f32>,
     children: Vec<Desc>,
 }
 
@@ -2712,6 +2727,8 @@ fn leaf(r: &mut Rng, item: Item) -> Desc {
         tall: false,
         baseline: false,
         percent_height: None,
+        field: false,
+        percent_width: None,
         children: Vec::new(),
     }
 }
@@ -2829,6 +2846,10 @@ fn style_of(d: &Desc) -> Style {
     Style {
         overflow: d.overflow,
         size: match d.size {
+            _ if d.percent_width.is_some() => Size {
+                width: d.percent_width.map_or(auto(), percent),
+                height: auto(),
+            },
             Some((w, _)) if d.percent_height.is_some() => Size {
                 width: length(w),
                 height: d.percent_height.map_or(auto(), percent),
@@ -2926,11 +2947,14 @@ fn style_of(d: &Desc) -> Style {
     }
 }
 
-/// `d`'s measure: its text, set as [`Leaf::Tall`] where `tall`.
+/// `d`'s measure: its text, set as [`Leaf::Tall`] where `tall`, in a
+/// [`Leaf::Field`] where `field`.
 fn leaf_of(d: &Desc) -> Option<Leaf> {
-    d.text
-        .clone()
-        .map(|t| if d.tall { Leaf::Tall(t) } else { Leaf::Text(t) })
+    d.text.clone().map(|t| match d {
+        _ if d.field => Leaf::Field,
+        _ if d.tall => Leaf::Tall(t),
+        _ => Leaf::Text(t),
+    })
 }
 
 fn build(d: &Desc) -> N {
@@ -3990,6 +4014,11 @@ const BATCH_NODES: usize = 128;
 /// edits; `extended`: with D091's kinds ([`exotic`], [`css_wide`]).
 fn seeded_with(seed: u64, extended: bool) -> (Rng, Desc, Size<AvailableSpace>) {
     let mut r = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+    if seed >= FIELD_EDITS {
+        let desc = field_rows(&mut r);
+        let space = space(&mut r);
+        return (r, desc, space);
+    }
     if seed >= RATIO_EDITS {
         let mut make = |size| Desc {
             size: Some(size),
@@ -4122,6 +4151,53 @@ const BLOCK_SEEDS: u64 = 1_000_000;
 /// Context, ratio and limit edits for D433, separate from the original seeds.
 const RATIO_EDITS: u64 = 5_000_000;
 
+/// One-line fields and what their percentage width compresses (D573), of
+/// their own as [`RATIO_EDITS`]' trees are.
+const FIELD_EDITS: u64 = 6_000_000;
+
+/// Words, a field and words in a box beside a fixed one, in a box: what an
+/// app's settings row is. [`run_traced`] edits the field and both boxes.
+fn field_rows(r: &mut Rng) -> Desc {
+    let mut make = |text: Option<&str>, size: Option<(f32, f32)>| Desc {
+        text: text.map(str::to_owned),
+        size,
+        minw: None,
+        maxw: None,
+        ..leaf(r, Item::of(Slot::Hug))
+    };
+    let mut field = make(Some("field"), None);
+    field.field = true;
+    field.percent_width = Some(1.0);
+    let words = [make(Some("ask me"), None), make(Some("gb"), None)];
+    let (fixed, bare) = (make(None, Some((60.0, 10.0))), make(None, None));
+    let row = |children| Desc {
+        kind: Some(Kind::Row),
+        css: true,
+        css_kind: Css::FlexRow,
+        gap: 8.0,
+        children,
+        ..bare.clone()
+    };
+    let [before, after] = words;
+    row(vec![row(vec![before, field, after]), fixed])
+}
+
+#[test]
+fn field_edits_match_a_cold_rebuild() {
+    let mut compressed = 0;
+    for seed in FIELD_EDITS..FIELD_EDITS + 8 {
+        if let Some(fault) = four_schedules(seed, 64, Judge::All) {
+            panic!("{fault}");
+        }
+        let (desc, space) = seeded(seed);
+        let mut n = build(&desc);
+        n.recount();
+        n.compute_root(space, &mut Count::default(), SEQUENTIAL);
+        compressed += usize::from(n.children[0].children[1].layout().size.width < 140.0);
+    }
+    assert!(compressed > 0, "a field gets narrower than its own 140 px");
+}
+
 #[test]
 fn class58_generator_ratio_edits() {
     for seed in RATIO_EDITS..RATIO_EDITS + 8 {
@@ -4146,6 +4222,7 @@ fn generator_seeds(n: u64) -> impl Iterator<Item = u64> + Clone {
         .chain(BASELINE_SEEDS..BASELINE_SEEDS.saturating_add(n / 4))
         .chain(SCROLL_SEEDS..SCROLL_SEEDS.saturating_add(n / 8))
         .chain(RATIO_EDITS..RATIO_EDITS.saturating_add(n / 8))
+        .chain(FIELD_EDITS..FIELD_EDITS.saturating_add(n / 8))
 }
 
 /// The first seed of [`baseline_rows`]' range (issue 1031), above the
@@ -4451,6 +4528,33 @@ fn run_traced(
         .collect();
     for step in 0..steps {
         let what = match r.below(if extended { 12 } else { 8 }) {
+            _ if seed >= FIELD_EDITS => {
+                use Css::{Block, FlexColumn, FlexRow, Grid, RowWrap};
+                let edit = r.below(4);
+                match edit {
+                    0 => space = self::space(&mut r),
+                    1 => {
+                        desc.css_kind = r.pick(&[Block, FlexColumn, FlexRow, RowWrap, Grid]);
+                        change(&mut ours, &[], &desc, true);
+                    }
+                    2 => {
+                        let inner = &mut desc.children[0];
+                        inner.css = r.below(4) != 0;
+                        inner.css_kind = r.pick(&[Block, FlexColumn, FlexRow, RowWrap, Grid]);
+                        change(&mut ours, &[0], &desc, true);
+                    }
+                    _ => {
+                        let field = &mut desc.children[0].children[1];
+                        field.field = r.below(4) != 0;
+                        field.percent_width = r.pick(&[None, Some(0.5), Some(1.0), Some(1.0)]);
+                        field.minw = r.pick(&[None, Some(0.0), Some(90.0)]);
+                        field.maxw = r.pick(&[None, None, Some(60.0)]);
+                        field.padding = r.pick(&[0.0, 12.0]);
+                        change(&mut ours, &[0, 1], &desc, true);
+                    }
+                }
+                format!("step {step} (field, edit {edit})")
+            }
             _ if seed >= RATIO_EDITS => {
                 desc.css_kind = r.pick(&[Css::Block, Css::FlexColumn, Css::FlexRow, Css::RowWrap, Css::Grid]);
                 let item = &mut desc.children[0];
