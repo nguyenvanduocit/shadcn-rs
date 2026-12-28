@@ -11,6 +11,7 @@ use gui::prelude::*;
 use gui::{Bind, Div, Element, Model, div};
 use primitives::{Availability, toggle as part};
 
+use crate::checkbox::Class;
 use crate::focus::StateLook;
 use crate::form::Prop;
 use crate::theme::use_theme;
@@ -71,6 +72,7 @@ pub fn toggle<V, S>(variant: impl IntoValue<ToggleVariant, V>, size: impl IntoVa
         shown: None,
         disabled: Prop::fixed(false),
         children: Vec::new(),
+        class: None,
     }
 }
 
@@ -83,6 +85,7 @@ pub struct Toggle {
     shown: Option<Prop<bool>>,
     disabled: Prop<bool>,
     children: Vec<Element>,
+    class: Option<Class>,
 }
 
 impl Toggle {
@@ -130,13 +133,20 @@ impl Toggle {
         self.children.push(child.into_element());
         self
     }
+
+    /// Transforms the styled toggle node before mounting.
+    #[must_use]
+    pub fn class(mut self, f: impl Fn(Div) -> Div + 'static) -> Self {
+        self.class = Some(std::rc::Rc::new(f));
+        self
+    }
 }
 
 impl IntoElement for Toggle {
     fn into_element(self) -> Element {
         gui::component::once::component(move || {
             let (on, change) = crate::form::control_model(self.pressed, self.shown, |v| v.unwrap_or_default());
-            part::root_live(
+            let root = part::root_live(
                 toggle_variants(self.variant, self.size, move || on.get()),
                 move || on.get(),
                 move || Availability::from_disabled(self.disabled.get()),
@@ -144,7 +154,11 @@ impl IntoElement for Toggle {
                     change.call(v);
                 },
             )
-            .children(self.children)
+            .children(self.children);
+            match self.class {
+                Some(class) => class(root),
+                None => root,
+            }
         })
         .named("toggle")
         .into_element()
