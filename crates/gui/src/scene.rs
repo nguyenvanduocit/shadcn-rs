@@ -626,8 +626,8 @@ gui_api! {
     /// opacity over what overlaps, what it cannot draw through a scale or
     /// turn): its texels are the whole physical pixels of the space of its
     /// effect's transform, and its composite samples them into the target of
-    /// the layer it lies in (`outer`; 0, the canvas) through `map`, bilinearly
-    /// (`KIND_LAYER` in `gpu/shaders.wgsl`), under its output clip `clip`.
+    /// the layer it lies in (`outer`; 0, the canvas) through `map`, the
+    /// mean of bilinear taps (`KIND_LAYER` in `gpu/shaders.wgsl`), under its output clip `clip`.
     /// Hit testing reads a frame's stages to follow a pixel back through each
     /// one that resamples (`crate::clip::hit_in`).
     #[derive(Clone, Copy, Debug, PartialEq)]

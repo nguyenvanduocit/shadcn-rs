@@ -400,7 +400,6 @@ pub(crate) struct Layer<'a> {
     pub region: [f32; 4],
     pub inverse: [f32; 6],
     pub colors: &'a [crate::style::Filter],
-    pub filtered_texture: bool,
     pub mask: Option<([f32; 4], Stops)>,
 }
 
@@ -410,9 +409,7 @@ impl Layer<'_> {
             .mask
             .as_ref()
             .map_or(0, |m| u32::try_from(m.1.len().min(255)).unwrap_or(0));
-        let flags = self.mask.as_ref().map_or(0, |_| F_RADII)
-            | if self.filtered_texture { F_INNER } else { 0 }
-            | (n << ARG_HIGH_SHIFT);
+        let flags = self.mask.as_ref().map_or(0, |_| F_RADII) | (n << ARG_HIGH_SHIFT);
         let [c0, c1] = color([0.0, 0.0, 0.0, self.opacity.clamp(0.0, 1.0)]);
         out.extend([KIND_LAYER | flags, self.slot, c0, c1]);
         out.extend(f(self.quad));

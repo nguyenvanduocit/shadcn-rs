@@ -228,6 +228,8 @@ Not met in M5a: storage data is not split into 128 MiB pages (see below).
   an image at the mip level whose texels are a part's size; the levels are averaged on the CPU the first time an image
   is drawn so. The other kinds, and groups that need a layer for an overlapping opacity, a filter or a mask, are still
   cut to the window's size in their own pixels (#1256).
+- **A layer drawn small (D566).** Its composite takes the mean of a tap a texel along each axis of the pixel, 16 at
+  most, so what is thin in it stays. At its own size or larger it is one bilinear tap.
 - **Devtools.** `FrameReport` carries `paint` (chunks recorded, why, moved), `laid_out` (layout placements) and
   `drawn` (submitted, chunks encoded, bytes uploaded, damage pixels and rectangles, layers drawn, kept, folded);
   `inspect`'s report prints them, and `held` adds the chunks and the canvas.
@@ -321,7 +323,7 @@ wrote every property table: about 1.5 ms of a steady `grid` frame, with nothing 
 
 ### The layers a frame was drawn with are published for input (2026-11-24)
 
-- A layer's texels are its own pixels: its composite resamples them (bilinear), so what a pixel shows near a clip
+- A layer's texels are its own pixels: its composite resamples them (bilinear taps, one or the mean of several, D566), so what a pixel shows near a clip
   edge in a scaled layer is not what the clip covers on the canvas. Input must read what the screen showed.
 - The renderer publishes, per layer it planned, a `scene::LayerStage`: its effect, its outer layer, its map into
   that layer's target (physical pixels; the identity when the composite copies texels one to one, so a layer that

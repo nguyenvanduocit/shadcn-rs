@@ -1714,9 +1714,9 @@ struct Levelled<'v, 'a, 'b> {
     s: f32,
     /// What each texel of an inner level shows, once measured, by level
     /// and centre: the composites about a point read overlapping texels
-    /// (four a sample, a level's samples sharing them), so each is
-    /// measured once and the cost is the texels each level holds under
-    /// the point, not four to the power of the depth.
+    /// (four a tap, a level's taps sharing them), so each is measured
+    /// once and the cost is the texels each level holds under the point,
+    /// not four to the power of the depth.
     /// Made for one query, in the world that asks it.
     memo: Option<crate::engine::WorldRefCell<Measured>>,
     /// How many points were measured (the cost tests).
@@ -1799,14 +1799,60 @@ impl Levelled<'_, '_, '_> {
             }
             st = self.view.stage(st.outer)?;
         }
-        let (q, _) = undone(Some(m), g, s)?;
-        Some(kept * resampled((q.0 * s, q.1 * s), |t| self.shown(inner, t))?)
+        let taps = Taps::of(crate::gpu::path::invert(m)?);
+        Some(kept * taps.mean(g, |t| resampled(t, |t| self.shown(inner, t)))?)
     }
 }
 
-/// What the composite of a layer shows at point `g` of the layer's space
-/// (physical; its texels' centres at whole pixels and a half, its region
-/// whole pixels): the four texels about it, each keeping `kept(centre)`,
+/// Where the composite of a layer reads it for a pixel of its target: one
+/// tap, or where the layer is shrunk the mean of several over what the pixel
+/// spans of it, as `KIND_LAYER` in `gpu/shaders.wgsl` places them.
+struct Taps {
+    /// From the target's pixels into the layer's.
+    inverse: [f32; 6],
+    /// The taps along each axis of a pixel, and the vector they lie over.
+    axes: [(f32, [f32; 2]); 2],
+}
+
+impl Taps {
+    fn of(inverse: [f32; 6]) -> Self {
+        let [a, b, c, d, ..] = inverse;
+        let axis = |x: f32, y: f32| {
+            let span = x.hypot(y).max(1.0);
+            let over = 1.0_f32.min(3.0 * (span - 1.0) / span);
+            ((span - 0.001).ceil().clamp(1.0, 16.0), [x * over, y * over])
+        };
+        Self {
+            inverse,
+            axes: [axis(a, b), axis(c, d)],
+        }
+    }
+
+    /// The mean of `read` at each tap of the pixel centred on `g`.
+    fn mean(&self, g: (f32, f32), mut read: impl FnMut((f32, f32)) -> Option<f32>) -> Option<f32> {
+        let [x, y] = apply(self.inverse, [g.0, g.1]);
+        let [(n, across), (m, down)] = self.axes;
+        let mut sum = 0.0_f32;
+        let mut j = 0.5_f32;
+        while j < m {
+            let mut i = 0.5_f32;
+            while i < n {
+                let (u, v) = (i / n - 0.5, j / m - 0.5);
+                sum += read((
+                    down[0].mul_add(v, across[0].mul_add(u, x)),
+                    down[1].mul_add(v, across[1].mul_add(u, y)),
+                ))?;
+                i += 1.0;
+            }
+            j += 1.0;
+        }
+        Some(sum / (n * m))
+    }
+}
+
+/// What one tap of the composite of a layer shows at point `g` of the
+/// layer's space (physical; its texels' centres at whole pixels and a half,
+/// its region whole pixels): the four texels about it, each keeping `kept(centre)`,
 /// weighed as the composite's bilinear filter weighs them (`KIND_LAYER`
 /// in `gpu/shaders.wgsl` samples with the linear sampler).
 fn resampled(g: (f32, f32), mut kept: impl FnMut((f32, f32)) -> Option<f32>) -> Option<f32> {
@@ -2211,6 +2257,18 @@ mod tests {
         Sweep::new((9.825, 19.825), 1.0, (8.0, 30.0))
             .layers(1)
             .run(layer, |_| {});
+    }
+
+    /// The cards in a filtered group shrunk, turned or not: its composite
+    /// takes the mean of taps over what a pixel spans of the layer, and
+    /// input reads the same taps.
+    #[test]
+    fn coincident_cards_in_a_shrunk_layer_hit_where_the_gpu_shows_half() {
+        for (k, turn) in [(0.7, 0.0), (0.3, 0.0), (0.15, 0.0), (0.3, 20.0)] {
+            Sweep::new((9.825, 19.825), 1.0, (7.0, 18.0))
+                .layers(1)
+                .run(move |cards| filtered(scaled(k, cards).rotate(turn)), |_| {});
+        }
     }
 
     /// The cards in a group scaled three times that shows at 0.6 what
@@ -2984,98 +3042,107 @@ mod tests {
     /// sample measured anew shows.
     #[test]
     fn twelve_resampling_layers_measure_each_texel_once() {
-        const N: usize = 12;
-        let maps: Vec<f32> = (0..N).map(|k| if k % 2 == 0 { 2.0 } else { 0.5 }).collect();
-        // Each level's pixels to the canvas's: the canvas 1, a level inside
-        // a composite of `m` has 1 / m of the next's.
-        let mut factor = [1.0_f32; N + 1];
-        for k in (0..N).rev() {
-            factor[k] = factor[k + 1] / maps[k];
-        }
-        use crate::geometry::Bounds;
-        // Edges on whole pixels of each level's own (paint snaps them),
-        // a pixel of the canvas past them: the composites spread them.
-        let bounds = |f: f32| Bounds {
-            x: (10.0 * f).floor(),
-            y: (20.0 * f).floor(),
-            width: 1000.0,
-            height: 1000.0,
-        };
-        let mut props = crate::scene::Properties::default();
-        for (k, f) in factor.iter().enumerate() {
-            let next = if k < N { u32::try_from(k + 2).unwrap_or(0) } else { 0 };
-            props.clips.push(crate::scene::ClipNode {
-                clip: crate::scene::Clip {
-                    bounds: bounds(*f),
-                    ..crate::scene::Clip::default()
-                },
-                transform: 0,
-                parent: next,
-            });
-        }
-        for k in 0..N {
-            props.effects.push(crate::scene::EffectNode {
-                parent: u32::try_from(k + 2).unwrap_or(0) * u32::from(k + 1 < N),
-                ..crate::scene::EffectNode::default()
-            });
-        }
-        let stages: Vec<crate::scene::LayerStage> = (0..N)
-            .map(|k| {
-                let id = |v: usize| u32::try_from(v).unwrap_or(0);
-                crate::scene::LayerStage {
-                    effect: id(k + 1),
-                    outer: if k + 1 < N { id(k + 2) } else { 0 },
+        /// What a pixel shows through `n` layers one in another, doubled and
+        /// halved by turns, and how many points were measured for it, each once
+        /// when `memo`.
+        fn nested_levels(n: usize, memo: bool) -> (Option<f32>, usize) {
+            let maps: Vec<f32> = (0..n).map(|k| if k % 2 == 0 { 2.0 } else { 0.5 }).collect();
+            // Each level's pixels to the canvas's: the canvas 1, a level inside
+            // a composite of `m` has 1 / m of the next's.
+            let mut factor = vec![1.0_f32; n + 1];
+            for k in (0..n).rev() {
+                factor[k] = factor[k + 1] / maps[k];
+            }
+            use crate::geometry::Bounds;
+            // Edges on whole pixels of each level's own (paint snaps them),
+            // a pixel of the canvas past them: the composites spread them.
+            let bounds = |f: f32| Bounds {
+                x: (10.0 * f).floor(),
+                y: (20.0 * f).floor(),
+                width: 1000.0,
+                height: 1000.0,
+            };
+            let mut props = crate::scene::Properties::default();
+            for (k, f) in factor.iter().enumerate() {
+                let next = if k < n { u32::try_from(k + 2).unwrap_or(0) } else { 0 };
+                props.clips.push(crate::scene::ClipNode {
+                    clip: crate::scene::Clip {
+                        bounds: bounds(*f),
+                        ..crate::scene::Clip::default()
+                    },
                     transform: 0,
-                    map: [maps[k], 0.0, 0.0, maps[k], 0.0, 0.0],
-                    clip: id(k + 2),
-                }
-            })
-            .collect();
-        let hit = crate::compositor::Hit {
-            rect: Bounds {
-                x: 0.0,
-                y: 0.0,
-                width: 100.0,
-                height: 100.0,
-            },
-            shape: crate::shape::Shape::default(),
-            slop: crate::style::Edges::all(0.0),
-            transform: 0,
-            clip: 1,
-            effect: 1,
-            scroller: None,
-            wheel: false,
-            target: crate::compositor::HitTarget {
-                key: crate::compositor::NodeKey::new(1),
-                slot: None,
-                owner: None,
-            },
-            cursor: None,
-            drawing: false,
-            below_modal: false,
-            window: crate::compositor::WindowPart::App,
-        };
-        let view = super::HitView {
-            hits: std::slice::from_ref(&hit),
-            texts: &[],
-            index: std::sync::Arc::new(super::HitIndex::build(std::slice::from_ref(&hit))),
-            props: &props,
-            stages: &stages,
-            scale: 1.0,
-            walks: None,
-            frame: super::FrameKey::props(&props, 1.0),
-            viewport: (0.0, 0.0),
-        };
-        let (memo, visits) = view.keeps_with(&hit, (10.5, 20.5), true);
-        let (anew, every) = view.keeps_with(&hit, (10.5, 20.5), false);
+                    parent: next,
+                });
+            }
+            for k in 0..n {
+                props.effects.push(crate::scene::EffectNode {
+                    parent: u32::try_from(k + 2).unwrap_or(0) * u32::from(k + 1 < n),
+                    ..crate::scene::EffectNode::default()
+                });
+            }
+            let stages: Vec<crate::scene::LayerStage> = (0..n)
+                .map(|k| {
+                    let id = |v: usize| u32::try_from(v).unwrap_or(0);
+                    crate::scene::LayerStage {
+                        effect: id(k + 1),
+                        outer: if k + 1 < n { id(k + 2) } else { 0 },
+                        transform: 0,
+                        map: [maps[k], 0.0, 0.0, maps[k], 0.0, 0.0],
+                        clip: id(k + 2),
+                    }
+                })
+                .collect();
+            let hit = crate::compositor::Hit {
+                rect: Bounds {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 100.0,
+                    height: 100.0,
+                },
+                shape: crate::shape::Shape::default(),
+                slop: crate::style::Edges::all(0.0),
+                transform: 0,
+                clip: 1,
+                effect: 1,
+                scroller: None,
+                wheel: false,
+                target: crate::compositor::HitTarget {
+                    key: crate::compositor::NodeKey::new(1),
+                    slot: None,
+                    owner: None,
+                },
+                cursor: None,
+                drawing: false,
+                below_modal: false,
+                window: crate::compositor::WindowPart::App,
+            };
+            let view = super::HitView {
+                hits: std::slice::from_ref(&hit),
+                texts: &[],
+                index: std::sync::Arc::new(super::HitIndex::build(std::slice::from_ref(&hit))),
+                props: &props,
+                stages: &stages,
+                scale: 1.0,
+                walks: None,
+                frame: super::FrameKey::props(&props, 1.0),
+                viewport: (0.0, 0.0),
+            };
+            view.keeps_with(&hit, (10.5, 20.5), memo)
+        }
+
+        // Halved, a level is read by four taps: anew, twelve levels would not end.
+        let (memo, visits) = nested_levels(6, true);
+        let (anew, every) = nested_levels(6, false);
         let shown = memo.expect("measured");
         assert!(shown > 0.0 && shown < 1.0, "the edges cut it: {shown}");
         assert_eq!(memo, anew, "as each sample measured anew");
-        assert!(visits <= 600, "{visits} points measured (each sample anew: {every})");
         assert!(
-            every > 100 * visits,
+            every > 10 * visits,
             "the samples share texels: {every} against {visits}"
         );
+        let (shown, visits) = nested_levels(12, true);
+        assert!(shown.is_some_and(|v| v > 0.0 && v < 1.0), "the edges cut it: {shown:?}");
+        assert!(visits <= 600, "{visits} points measured");
     }
 
     /// What a hit costs at `at` in `presented`, the index made and the

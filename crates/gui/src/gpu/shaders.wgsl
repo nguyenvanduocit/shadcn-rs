@@ -562,17 +562,35 @@ fn shade(input: Varying) -> Shaded {
             let m = w4(at + 12u);
             let t = vec2<f32>(wf(at + 16u), wf(at + 17u));
             let q = vec2<f32>(m.x * window.x + m.z * window.y + t.x, m.y * window.x + m.w * window.y + t.y);
-            let inside = rrect_cov(q, a, vec4<f32>(0.0));
             let size = vec2<f32>(textureDimensions(extra));
-            var texel = q - a.xy;
-            if ((head & F_INNER) != 0u) {
-                texel = clamp(texel, vec2<f32>(0.5), a.zw - 0.5);
-            }
-            var px = textureSampleLevel(extra, linear_sampler, texel / size, 0.0) * inside;
             let stops = (head >> ARG_HIGH_SHIFT) & ARG_MASK;
-            if ((head & F_RADII) != 0u) {
-                px = px * record_gradient(at + 23u, stops, q, w4(at + 19u)).a;
+            // The texels a pixel spans along each of its axes. Where that is
+            // more than one, the mean of a tap a texel, 16 at most, spread
+            // over the span, so that the taps of all pixels are as far apart
+            // and none of what lies between two pixels is missed. The spread
+            // grows from none at a span of one, where a single tap reads the
+            // middle, to all of it at one and a half. Hit testing reads the
+            // same taps (`clip::Taps`).
+            let span = max(vec2<f32>(length(m.xy), length(m.zw)), vec2<f32>(1.0));
+            let n = clamp(ceil(span - 0.001), vec2<f32>(1.0), vec2<f32>(16.0));
+            let over = min(3.0 * (span - 1.0) / span, vec2<f32>(1.0));
+            let across = m.xy * over.x;
+            let down = m.zw * over.y;
+            var px = vec4<f32>(0.0);
+            for (var j = 0.5; j < n.y; j += 1.0) {
+                for (var i = 0.5; i < n.x; i += 1.0) {
+                    let tap = q + across * (i / n.x - 0.5) + down * (j / n.y - 0.5);
+                    // The texture may be larger than the layer: only its own texels.
+                    let texel = clamp(tap - a.xy, vec2<f32>(0.5), a.zw - 0.5);
+                    var read = textureSampleLevel(extra, linear_sampler, texel / size, 0.0)
+                        * rrect_cov(tap, a, vec4<f32>(0.0));
+                    if ((head & F_RADII) != 0u) {
+                        read *= record_gradient(at + 23u, stops, tap, w4(at + 19u)).a;
+                    }
+                    px += read;
+                }
             }
+            px /= n.x * n.y;
             let colors = records[at + 18u];
             let first_color = at + 23u + 3u * stops;
             for (var i = 0u; i < colors; i += 1u) {

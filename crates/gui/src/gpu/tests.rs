@@ -6068,3 +6068,106 @@ fn an_image_through_a_scale_is_clipped_and_faded() {
     assert_eq!(at(&shot, 40, 32), [255; 4], "past the clip above the scale");
     assert_eq!(at(&shot, 2, 2), [255; 4], "past the round corner under it");
 }
+
+/// The board of 960 a side in a window as large, under `matrix` with its
+/// middle kept at the window's, all of it in a layer.
+fn layered(items: Vec<Item>, size: u32, scale: (f32, f32), rotate: f32, device: f32) -> Scene {
+    let middle = crate::convert::u32_to_f32(size) / 2.0;
+    let mut scene = Scene::new((size, size), device, Some(Color::WHITE));
+    let transform = scene.add_transform(
+        (0.0, 0.0),
+        Some(GroupTransform {
+            origin: (middle, middle),
+            scale,
+            rotate,
+        }),
+    );
+    let effect = scene.add_effect(EffectNode {
+        transform,
+        transformed: true,
+        filters: crate::style::Filters::repeat(1, crate::style::Filter::Brightness(1.0)),
+        region: Some(PixelRect {
+            x: 0,
+            y: 0,
+            width: size,
+            height: size,
+        }),
+        ..EffectNode::default()
+    });
+    scene.push_under(
+        State {
+            transform,
+            clip: 0,
+            effect,
+        },
+        items,
+    );
+    scene
+}
+
+/// Black lines a pixel wide, 61 apart, down a board of 960.
+fn thin_lines(across: bool) -> Vec<Item> {
+    (0..15_u8)
+        .map(|i| {
+            let at = f32::from(i).mul_add(61.0, 7.0);
+            let bounds = if across {
+                rect(0.0, at, 960.0, 1.0)
+            } else {
+                rect(at, 0.0, 1.0, 960.0)
+            };
+            Item::Rect {
+                bounds,
+                color: Color::BLACK,
+            }
+        })
+        .collect()
+}
+
+/// Shrunk in a layer, a line of a pixel is as dark as its share of the
+/// pixels it falls in, wherever it falls: a single tap a pixel misses it in
+/// some and shows it whole in others, so lines come and go.
+#[test]
+fn thin_lines_in_a_shrunk_layer_all_show() {
+    let mut gpu = gpu();
+    let mut text = Glyphs::for_os();
+    // Along each axis the scale, over the other's.
+    for (scale, other) in [(0.7_f32, 0.7), (0.5, 0.5), (0.3, 0.3), (0.06, 0.06), (0.06, 1.0)] {
+        for across in [false, true] {
+            let scales = if across { (other, scale) } else { (scale, other) };
+            let shot = gpu
+                .capture(&layered(thin_lines(across), 960, scales, 0.0, 1.0), None, &mut text)
+                .expect("read back");
+            for i in 0..15_u8 {
+                let at_own = f32::from(i).mul_add(61.0, 7.5);
+                let middle = (at_own - 480.0).mul_add(scale, 480.0).floor();
+                let first = crate::convert::f32_to_u32(middle).saturating_sub(1);
+                let ink: f32 = (first..first + 3)
+                    .map(|p| if across { at(&shot, 480, p) } else { at(&shot, p, 480) })
+                    .map(|[r, ..]| 255.0 - f32::from(r))
+                    .sum();
+                let share = ink / 255.0 / scale;
+                assert!(
+                    (0.8..1.2).contains(&share),
+                    "line {i} at {scale} by {other}, across: {across}: {share} of its ink"
+                );
+            }
+        }
+    }
+}
+
+/// A layer that is not shrunk is copied: its group is, to the bit, what it
+/// is drawn straight onto the canvas.
+#[test]
+fn a_layer_at_its_own_size_is_what_it_holds() {
+    let mut gpu = gpu();
+    let mut text = Glyphs::for_os();
+    let layer = layered(pictures(), 640, (1.0, 1.0), 0.0, 1.0);
+    gpu.render(&layer, &Changed::all(), &mut text);
+    assert_eq!(gpu.drawn().layers, 1, "{}", gpu.drawn());
+    gpu.end_frame();
+    let own = gpu.read_canvas().expect("a canvas");
+    let mut straight = Scene::new((640, 640), 1.0, Some(Color::WHITE));
+    straight.push(pictures());
+    let straight = gpu.capture(&straight, None, &mut text).expect("read back");
+    assert!(own.data() == straight.data(), "the same pixels");
+}

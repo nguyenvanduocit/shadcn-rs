@@ -3192,7 +3192,6 @@ impl GpuRenderer {
             region,
             inverse,
             colors,
-            filtered_texture: read.is_some(),
             mask: node.mask.as_ref().map(|g| line_and_stops(g, s)),
         }
         .push(&mut words);
