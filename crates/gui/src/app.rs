@@ -1184,6 +1184,7 @@ impl Pipeline {
     /// next turn's refresh (the root poisoned keeps the frame stale). Should
     /// that pass panic too, the frame stays as the arbiter found it, stale.
     fn lay_out(&mut self) -> Timings {
+        self.input_state.begin_layout();
         let timings = self.lay_out_or_down();
         self.losses.settle();
         timings

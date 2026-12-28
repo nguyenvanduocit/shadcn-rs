@@ -8,8 +8,8 @@ use std::rc::Rc;
 use gui::prelude::*;
 use gui::window::Input;
 use gui::{
-    Key, KeyEvent, Modifiers, NamedKey, PointerKind, Scenario, ScrollHandle, TextField, TouchEvent, TouchPhase, div,
-    text_input,
+    Computed, Key, KeyEvent, Modifiers, NamedKey, PointerKind, Scenario, ScrollHandle, ScrollLayout, Signal, TextField,
+    TouchEvent, TouchPhase, div, text_input,
 };
 
 #[derive(Clone, Copy)]
@@ -144,6 +144,147 @@ fn tab_scrolls_to_what_it_reaches_and_never_in_a_box_that_only_clips() {
     press(&mut s, NamedKey::Tab);
     assert_eq!(top(&mut s, made.clip), 0.0);
     assert_eq!(s.read(|| made.low.text()), "low");
+}
+
+/// A page 300×600: `above` px, a box that takes 100 px once `grows` holds for
+/// the page as laid out (so a pass later), a field or a button 40 high, and
+/// 1000 px.
+fn page_that_settles_late(above: f32, grows: fn(&ScrollLayout) -> bool, field: bool) -> (Scenario, ScrollHandle) {
+    let got: Rc<Cell<Option<ScrollHandle>>> = Rc::default();
+    let give = Rc::clone(&got);
+    let mut s = Scenario::measuring(
+        move || {
+            let give = Rc::clone(&give);
+            gui::component::once::component(move || {
+                let page = ScrollHandle::new();
+                give.set(Some(page));
+                let grown = Computed::new(move || page.layout().is_some_and(|l| grows(&l)));
+                let target = if field {
+                    text_input(&TextField::new("")).width(300.0).height(40.0).into_element()
+                } else {
+                    div()
+                        .named("target")
+                        .height(40.0)
+                        .focusable()
+                        .on_click(|_| {})
+                        .into_element()
+                };
+                div()
+                    .size(pct(100.0))
+                    .overflow_y(Overflow::Scroll)
+                    .track_scroll(&page)
+                    .child(div().height(above))
+                    .child(div().height(move || if grown.get() { 100.0 } else { 0.0 }))
+                    .child(target)
+                    .child(div().height(1000.0))
+            })
+            .into_element()
+        },
+        300,
+        600,
+        1.0,
+    )
+    .expect("a scenario");
+    s.check_cold(true);
+    s.settle().expect("a first frame");
+    (s, got.get().expect("made"))
+}
+
+const SHORTER: fn(&ScrollLayout) -> bool = |l| l.bounds.height < 600.0;
+
+#[test]
+fn a_field_scrolled_to_stays_in_view_when_a_later_pass_moves_it() {
+    let (mut s, page) = page_that_settles_late(500.0, SHORTER, true);
+    tap(&mut s, (50.0, 520.0));
+    keyboard(&mut s, 300);
+    // It ends at 640 once the box above it has grown, its ring at 644.
+    assert_eq!(top(&mut s, page), 344.0);
+}
+
+#[test]
+fn a_field_in_view_stays_there_when_a_later_pass_pushes_it_out() {
+    let (mut s, page) = page_that_settles_late(220.0, SHORTER, true);
+    tap(&mut s, (50.0, 240.0));
+    keyboard(&mut s, 300);
+    assert_eq!(top(&mut s, page), 64.0);
+}
+
+#[test]
+fn a_button_tab_reaches_stays_in_view_when_a_later_pass_moves_it() {
+    let (mut s, _) = page_that_settles_late(1000.0, |l| l.offset.1 > 0.0, false);
+    press(&mut s, NamedKey::Tab);
+    s.settle().expect("settled");
+    // Read off the frame: the last pass scrolls, and a handle's offset is published a frame after that.
+    let frame = s.last();
+    let button = frame.walk().find(|n| n.name == Some("target")).expect("the button");
+    let shown = gui::testing::window_bounds(frame, button);
+    // With its ring, at the page's end.
+    assert_eq!((shown.y, shown.bottom()), (556.0, 596.0));
+}
+
+/// What brought the field into view ends with its frame: scrolled away
+/// after it, the field stays away, though the layout still changes.
+#[test]
+fn a_field_the_reader_scrolled_away_stays_away() {
+    let (mut s, page) = page_that_settles_late(500.0, |l| l.bounds.height < 600.0 && l.offset.1 >= 1.0, true);
+    tap(&mut s, (50.0, 520.0));
+    keyboard(&mut s, 300);
+    assert!(top(&mut s, page) > 200.0, "the field shows");
+    s.hover(50.0, 100.0);
+    s.wheel(-1000.0);
+    // At the start the box above gives its 100 px back, in a later pass.
+    assert_eq!(top(&mut s, page), 0.0);
+}
+
+/// A frame that runs out of passes, its layout changed by each, leaves
+/// nothing for the frames after it.
+#[test]
+fn a_frame_out_of_passes_keeps_no_reason_to_scroll() {
+    type Page = (ScrollHandle, Signal<bool>);
+    let made: Rc<Cell<Option<Page>>> = Rc::default();
+    let give = Rc::clone(&made);
+    let mut s = Scenario::measuring(
+        move || {
+            let give = Rc::clone(&give);
+            gui::component::once::component(move || {
+                let (page, restless, grown) = (ScrollHandle::new(), Signal::new(false), Signal::new(0.0_f32));
+                give.set(Some((page, restless)));
+                gui::watch(
+                    move || (page.layout(), restless.get()),
+                    move |(_, on), _| {
+                        if *on {
+                            grown.update(|g| *g += 20.0);
+                        }
+                    },
+                );
+                div()
+                    .size(pct(100.0))
+                    .overflow_y(Overflow::Scroll)
+                    .track_scroll(&page)
+                    .child(div().height(500.0))
+                    .child(div().height(move || grown.get()))
+                    .child(text_input(&TextField::new("")).width(300.0).height(40.0))
+                    .child(div().height(1000.0))
+            })
+            .into_element()
+        },
+        300,
+        600,
+        1.0,
+    )
+    .expect("a scenario");
+    s.settle().expect("a first frame");
+    let (page, restless) = made.get().expect("made");
+    tap(&mut s, (50.0, 520.0));
+    s.act("each layout changes the next", || restless.set(true));
+    s.insets(None, 300.0);
+    s.resize(300, 300).expect("resized");
+    s.frame("one frame, out of passes").expect("a frame");
+    s.act("it rests, and the reader is elsewhere", || {
+        restless.set(false);
+        page.scroll_to((0.0, 0.0));
+    });
+    assert_eq!(top(&mut s, page), 0.0);
 }
 
 #[test]

@@ -98,6 +98,16 @@ Scenario: Issue #1267
   When it is open
   Then its footer is in view, or the drawer says why it is not
 
+Scenario: Issue #1269
+  Given a focused field, and a layout that moves it in a later pass of the frame
+  When the keyboard rises over it
+  Then the field is in view in that frame, and stays away once the reader scrolls it away
+
+Scenario: Issue #1271
+  Given a layout that moves the focused field in the last pass a frame may have
+  When the field comes to have the focus
+  Then it is in view once the page rests
+
 Scenario: Issue #1259
   Given master
   When `cargo test -p gui --test shown_reads` runs
@@ -120,6 +130,8 @@ Scenario: Issue #1259
 - #1265 (open, minor) · 2026-12-28 · agent · from #1264 · owner NATIVE-GAPS: sheets and drawers do not read the safe area, so with the keyboard down their edge can lie under the status bar or the home indicator. `modal_layer` (crates/shadcn/src/dialog.rs) clears it for centred panels only, and the drawer's `modal_layer_with` never. Found by reading; not seen on a device. Clearing it changes their look.
 - #1266 (fixed, systemic) · 2026-12-28 · agent · from cove · owner NATIVE-GAPS: a plain scroll container showed no scrollbar while a finger scrolled it, nor for a wheel the UI is asked of first: only what the compositor scrolled itself counted (`Scrolls::touched`, crates/gui/src/compositor/scroll.rs). | 2026-12-28 agent: D568, the two `a_scrollbar_shows_*` tests of crates/gui/src/compositor/tests.rs
 - #1267 (open, minor) · 2026-12-28 · agent · from #1264 · owner NATIVE-GAPS: a drawer resting at a partial snap point has its footer below the screen, because `placed` (crates/shadcn/src/drawer.rs) moves the whole drawer down by `snap_offset`. Older than D567. Found by Codex by reading; not run.
+- #1269 (fixed, systemic) · 2026-12-29 · agent · from #1264 · owner NATIVE-GAPS: what has the focus was brought into view in the frame's first pass only, so a layout that settles in a later pass could push it out again (`keep_focus_in_view`, crates/gui/src/interact/in_view.rs). | 2026-12-29 agent: D570, crates/gui/tests/focus_in_view.rs
+- #1271 (open, minor) · 2026-12-29 · agent · from #1269 · owner NATIVE-GAPS: a layout that moves the focused field in the fourth and last pass of a frame leaves it out of view, because `settle` (crates/gui/src/app.rs) runs after the first three only and D570 ends the reason with the frame. Found by Codex by reading; not run.
 - #1259 (open, minor) · 2026-12-28 · agent · from #1258 · owner NATIVE-GAPS: `input_reads_geometry_only_through_what_was_shown` (crates/gui/tests/shown_reads.rs) fails on master: `now`, `keeps_latch` and `scrolls_on` of crates/gui/src/interact.rs read the laid-out scroll and are not in its `ALLOWED` list. Each needs a look at whether it may, then a line there or a read through `Shown`.
 - #1252 (open, minor) · 2026-12-28 · agent · from #1244 · owner NATIVE-GAPS: two lists of kept closures are out of date, so their tests fail on master: `every_closure_kept_is_stored_or_said_why` (crates/gui/tests/kept_closures.rs) misses `CHECKS` and `Answer` of crates/gui/src/speech.rs, and `every_kept_closure_is_reviewed` (crates/gui/tests/process_state.rs) misses `Answer` and `MessageScrollerViewport.before` of crates/shadcn/src/message_scroller.rs. Each needs a look at how the closure is called, then its line.
 - #1243 (open, long-term) · 2026-12-27 · agent · from STALE-PICTURE · owner NATIVE-GAPS: a present that is lost on a real device would stay on screen, because `present_to` (crates/gui/src/gpu/mod.rs) clears `stale` as it submits, and the frames after it have no damage and present nothing. Seen only in the iOS Simulator (10 of 102 quick drags; avoided there by D552), never looked for on a device. macOS is told of a drawable that was never shown (gui-display/src/presented.rs) and uses it for telemetry only; iOS is not wired. Numbers: docs/research-2026-12-27-lost-present.md. | 2026-12-28 agent: field data cannot show it: all 208,690 presents of 12 iPhone sessions carry a shown time, taken from the next drawable or a prediction, never from the display.
