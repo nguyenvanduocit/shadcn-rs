@@ -10279,6 +10279,8 @@ pub fn shadcn::PanelEvents::on_expand(self, core::option::Option<gui::component:
 pub fn shadcn::PanelEvents::on_expand(self, core::option::Option<gui::component::Callback<()>>) -> Self
 pub fn shadcn::PanelEvents::on_resize(self, core::option::Option<gui::component::Callback<(f64, core::option::Option<f64>)>>) -> Self
 pub fn shadcn::PanelEvents::on_resize(self, core::option::Option<gui::component::Callback<(f64, core::option::Option<f64>)>>) -> Self
+pub fn shadcn::PanelEvents::visible<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
+pub fn shadcn::PanelEvents::visible<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
 pub fn shadcn::PinInputRoot::child(self, impl core::convert::Into<shadcn::CodePart<primitives::pin_input::PinInput>>) -> Self
 pub fn shadcn::PinInputRoot::child(self, impl core::convert::Into<shadcn::CodePart<primitives::pin_input::PinInput>>) -> Self
 pub fn shadcn::PinInputRoot::clone(&self) -> shadcn::PinInputRoot
@@ -12958,6 +12960,7 @@ pub shadcn::PanelEvents::id: core::option::Option<alloc::rc::Rc<str>>
 pub shadcn::PanelEvents::on_collapse: core::option::Option<gui::component::Callback<()>>
 pub shadcn::PanelEvents::on_expand: core::option::Option<gui::component::Callback<()>>
 pub shadcn::PanelEvents::on_resize: core::option::Option<gui::component::Callback<(f64, core::option::Option<f64>)>>
+pub shadcn::PanelEvents::visible: core::option::Option<alloc::rc::Rc<dyn core::ops::function::Fn() -> bool>>
 pub shadcn::QuestionnaireAnswer::name: alloc::string::String
 pub shadcn::QuestionnaireAnswer::values: alloc::vec::Vec<alloc::string::String>
 pub shadcn::QuestionnaireItem::checked: alloc::vec::Vec<alloc::string::String>
@@ -13749,6 +13752,7 @@ pub shadcn::resizable::PanelEvents::id: core::option::Option<alloc::rc::Rc<str>>
 pub shadcn::resizable::PanelEvents::on_collapse: core::option::Option<gui::component::Callback<()>>
 pub shadcn::resizable::PanelEvents::on_expand: core::option::Option<gui::component::Callback<()>>
 pub shadcn::resizable::PanelEvents::on_resize: core::option::Option<gui::component::Callback<(f64, core::option::Option<f64>)>>
+pub shadcn::resizable::PanelEvents::visible: core::option::Option<alloc::rc::Rc<dyn core::ops::function::Fn() -> bool>>
 pub shadcn::select::SelectPosition::ItemAligned
 pub shadcn::select::SelectPosition::Popper
 pub shadcn::select::SelectSize::Default

@@ -1,6 +1,8 @@
 use gui::prelude::*;
 use gui::{ScenarioError, Signal, div, text};
-use shadcn::{PanelConstraints, ResizableOptions, resizable_panel_group};
+use shadcn::{
+    ButtonSize, ButtonVariant, PanelConstraints, PanelEvents, ResizableOptions, button, resizable_panel_group,
+};
 
 use crate::{Render, Shot, page, section_heading};
 
@@ -66,6 +68,30 @@ pub fn render() -> Render {
             ],
         )
     });
+    // The switch hides the sidebar, and the handle with it; shown again, it has the size it had.
+    let sidebar = Signal::labeled("resizable sidebar", true);
+    let hidden = resizable_panel_group(gui::Bind::default_value(vec![30.0, 70.0]), horizontal, move |cx| {
+        let shows = PanelEvents::default().visible(sidebar);
+        cx.group(
+            |d| frame(d).height(120.0).width(400.0),
+            [
+                cx.panel_with(0, PanelConstraints::default().min(20.0), shows, label("Sidebar")),
+                cx.handle(0, true, false),
+                cx.panel(1, PanelConstraints::default(), label("Content")),
+            ],
+        )
+    });
+    let hidden = div()
+        .display(Display::Flex)
+        .flex_direction(FlexDirection::Column)
+        .align_items(Align::Start)
+        .gap(12.0)
+        .child(
+            button(ButtonVariant::Outline, ButtonSize::Sm)
+                .on_click(move |_| sidebar.update(|on| *on = !*on))
+                .child("Toggle sidebar"),
+        )
+        .child(hidden);
     let sizes = |s: &Signal<Vec<f64>>| {
         s.get()
             .iter()
@@ -91,7 +117,8 @@ pub fn render() -> Render {
                     .child(section_heading(
                         gui::text_bound(move || format!("Handle ({})", sizes(&grip))),
                         handle,
-                    )),
+                    ))
+                    .child(section_heading(text("Hidden panel"), hidden)),
             )
             .child(section_heading(
                 gui::text_bound(move || format!("Vertical ({})", sizes(&grip_v))),

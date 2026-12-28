@@ -389,6 +389,72 @@ fn styled_node<'a>(scene: &'a Scenario, name: &str) -> Result<&'a gui::layout::F
 }
 
 #[test]
+fn a_hidden_resizable_panel_takes_its_handle_and_that_handles_menu_with_it() -> Result<(), gui::ScenarioError> {
+    let full = Signal::new(false);
+    let layout = Signal::new(vec![70.0, 30.0]);
+    let mut scene = Scenario::measuring(
+        move || {
+            once::component(move || {
+                shadcn::install(shadcn::Theme::default(), shadcn::VEGA);
+                shadcn::resizable_panel_group(layout, shadcn::ResizableOptions::default(), move |cx| {
+                    let main = shadcn::PanelEvents::default().visible(move || !full.get());
+                    let limits = shadcn::PanelConstraints::default().min(20.0);
+                    let menu = shadcn::context_menu_content()
+                        .child(shadcn::context_menu_item("half", shadcn::MenuItem::default()).child("Half"));
+                    cx.group(
+                        |d| d.width(401.0).height(80.0),
+                        [
+                            cx.panel_with(0, limits, main, "Main"),
+                            cx.handle_menu(0, true, false, shadcn::HandleEvents::default(), menu),
+                            cx.panel(1, limits.max(Some(60.0)), "Side"),
+                        ],
+                    )
+                })
+            })
+            .into_element()
+        },
+        401,
+        300,
+        1.0,
+    )?;
+    scene.settle()?;
+    let widths = |scene: &Scenario, name: &str| -> Vec<f32> {
+        scene
+            .last()
+            .walk()
+            .filter(|n| n.name == Some(name))
+            .map(|n| n.bounds(gui::inspect::OUTSIDE).width.round())
+            .collect()
+    };
+    assert_eq!(widths(&scene, "resizable-panel"), [280.0, 120.0]);
+    scene.secondary_click(280.5, 40.0);
+    scene.settle()?;
+    assert!(scene.locate("Half").is_ok(), "the handle's menu is open");
+    scene.act("the side panel takes the group", || full.set(true));
+    scene.at(1.0);
+    scene.settle()?;
+    assert_eq!(
+        widths(&scene, "resizable-panel"),
+        [401.0],
+        "past its max: nothing else shows"
+    );
+    assert_eq!(widths(&scene, "resizable-handle"), [0.0; 0], "no line beside it");
+    assert!(scene.locate("Half").is_err(), "its menu went with it");
+    scene.act("both show", || full.set(false));
+    scene.at(2.0);
+    scene.settle()?;
+    assert_eq!(
+        widths(&scene, "resizable-panel"),
+        [280.0, 120.0],
+        "the split from before"
+    );
+    assert_eq!(widths(&scene, "resizable-handle"), [1.0]);
+    assert!(scene.locate("Half").is_err(), "and the menu stays closed");
+    assert_eq!(layout.get_untracked(), [70.0, 30.0]);
+    Ok(())
+}
+
+#[test]
 fn style_defaults_resizable_fills_both_axes_and_respects_caller_size() -> Result<(), gui::ScenarioError> {
     for axis in [gui::Axis::Vertical, gui::Axis::Horizontal] {
         for custom in [false, true] {

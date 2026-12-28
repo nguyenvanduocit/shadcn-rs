@@ -3326,6 +3326,489 @@ fn splitter_saves_its_layout_100_ms_after_the_last_change_and_starts_from_it() {
     assert_eq!(sp.layout(), after, "it starts from what it saved");
 }
 
+/// Three panels whose visibility the test sets, in a group `width` wide with
+/// 2 px handles between them.
+#[derive(Clone)]
+struct Hiding {
+    width: Signal<f32>,
+    shown: [Signal<bool>; 3],
+    layout: Signal<Vec<f64>>,
+    constraints: [Constraints; 3],
+    storage: Option<Rc<dyn primitives::splitter::Storage>>,
+    heard: SplitHeard,
+    /// How many panel bodies were set up.
+    setups: Rc<Cell<usize>>,
+    held: SplitHeld,
+    inside: Held<FocusHandle>,
+}
+
+impl Hiding {
+    fn new(layout: [f64; 3], constraints: [Constraints; 3]) -> Self {
+        Self {
+            width: Signal::new(1004.0),
+            shown: std::array::from_fn(|_| Signal::new(true)),
+            layout: Signal::new(layout.to_vec()),
+            constraints,
+            storage: None,
+            heard: SplitHeard::default(),
+            setups: Rc::default(),
+            held: Rc::default(),
+            inside: Rc::default(),
+        }
+    }
+
+    fn mount(&self) -> Scenario {
+        let me = self.clone();
+        scenario(move || me.view())
+    }
+
+    fn view(&self) -> Element {
+        use primitives::splitter::Panel;
+        let me = self.clone();
+        once::component(move || {
+            let layouts = Rc::clone(&me.heard.layouts);
+            let mut sp = Splitter::new(
+                once::use_model(me.layout.into()),
+                SplitterOptions::default,
+                Direction::Ltr,
+            )
+            .on_layout(move |l: Vec<f64>| layouts.borrow_mut().push(l));
+            if let Some(storage) = me.storage.clone() {
+                sp = sp.persist("hiding", storage);
+            }
+            for (i, (shown, constraints)) in me.shown.into_iter().zip(me.constraints).enumerate() {
+                let resized = Rc::clone(&me.heard.resized);
+                let collapsed = Rc::clone(&me.heard.collapsed);
+                sp.register(
+                    i,
+                    Panel::default()
+                        .constraints(constraints)
+                        .visible(Some(Rc::new(move || shown.get())))
+                        .on_resize(Some(gui::Callback::new(move |(now, was)| {
+                            resized.borrow_mut().push((i, now, was))
+                        })))
+                        .on_collapse(Some(gui::Callback::new(move |()| collapsed.set(collapsed.get() + 1)))),
+                );
+            }
+            let focus = [FocusHandle::new(), FocusHandle::new()];
+            me.held.set(Some((sp, focus)));
+            let body = |name: &'static str, take: bool| {
+                let (setups, inside) = (Rc::clone(&me.setups), Rc::clone(&me.inside));
+                once::component(move || {
+                    setups.set(setups.get() + 1);
+                    let focus = FocusHandle::new();
+                    if take {
+                        inside.set(Some(focus));
+                    }
+                    label("body", name).track_focus(focus)
+                })
+            };
+            let handle = |i: usize| {
+                sp.handle(
+                    div().named("handle").width(2.0).focusable(),
+                    i,
+                    Availability::Enabled,
+                    focus[i],
+                )
+            };
+            let width = me.width;
+            sp.group(
+                div()
+                    .named("group")
+                    .display(Display::Flex)
+                    .width(move || Length::Px(width.get()))
+                    .height(100.0),
+            )
+            .child(sp.panel(div().named("p0").min_width(0.0).child(body("One", false)), 0))
+            .child(handle(0))
+            .child(sp.panel(div().named("p1").min_width(0.0).child(body("Two", true)), 1))
+            .child(handle(1))
+            .child(sp.panel(div().named("p2").min_width(0.0).child(body("Three", false)), 2))
+            .into_element()
+        })
+        .into_element()
+    }
+
+    fn show(&self, s: &mut Scenario, shown: [bool; 3]) {
+        s.act("show and hide", || {
+            for (signal, on) in self.shown.iter().zip(shown) {
+                signal.set(on);
+            }
+        });
+        s.settle().expect("settled");
+    }
+
+    fn resize(&self, s: &mut Scenario, width: f32) {
+        s.act("resize", || self.width.set(width));
+        s.settle().expect("settled");
+    }
+}
+
+/// The widths of the panels in the last frame, none for one not laid out.
+fn panel_widths(s: &Scenario) -> [Option<f32>; 3] {
+    ["p0", "p1", "p2"].map(|p| bounds(s, p).map(|b| b.width))
+}
+
+fn close(got: [Option<f32>; 3], want: [Option<f32>; 3]) -> bool {
+    got.iter().zip(want).all(|(g, w)| match (g, w) {
+        (Some(g), Some(w)) => (g - w).abs() < 0.01,
+        (g, w) => g.is_none() && w.is_none(),
+    })
+}
+
+#[test]
+fn splitter_hidden_panels_leave_one_handle_between_those_that_show() {
+    // Each max is under what the panel gets once another hides.
+    let c = Constraints::default().min(10.0).max(Some(50.0));
+    let h = Hiding::new([40.0, 20.0, 40.0], [c, c, c]);
+    let mut s = h.mount();
+    let whole = [Some(400.0), Some(200.0), Some(400.0)];
+    assert!(close(panel_widths(&s), whole), "{:?}", panel_widths(&s));
+    for (shown, widths) in [
+        ([true, false, true], [Some(501.0), None, Some(501.0)]),
+        // [40, 20] is [66.7, 33.3] of the room: the first stops at its max.
+        ([true, true, false], [Some(501.0), Some(501.0), None]),
+        ([false, true, true], [None, Some(501.0), Some(501.0)]),
+        // Alone, past its max: nothing else could take the room.
+        ([false, true, false], [None, Some(1004.0), None]),
+        ([false, false, false], [None, None, None]),
+        ([true, true, true], whole),
+    ] {
+        h.show(&mut s, shown);
+        assert!(close(panel_widths(&s), widths), "{shown:?}: {:?}", panel_widths(&s));
+        let handles = s.last().walk().filter(|n| n.name == Some("handle")).count();
+        let on = shown.iter().filter(|on| **on).count();
+        assert_eq!(
+            handles,
+            on.saturating_sub(1),
+            "{shown:?}: a handle between two that show"
+        );
+        let tree = a11y(&mut s);
+        assert_eq!(tree.matches("Splitter").count(), handles, "{tree}");
+        for (name, on) in ["One", "Two", "Three"].into_iter().zip(shown) {
+            assert_eq!(tree.contains(name), on, "{shown:?} {name}: {tree}");
+        }
+    }
+    assert_eq!(
+        h.layout.get_untracked(),
+        [40.0, 20.0, 40.0],
+        "the split is never written"
+    );
+    assert_eq!(h.setups.get(), 3, "every panel stays mounted");
+}
+
+#[test]
+fn splitter_the_one_handle_left_moves_the_panels_that_show_by_drag_and_key() {
+    let c = Constraints::default();
+    let h = Hiding::new([20.0, 60.0, 20.0], [c.min(5.0), c, c.min(5.0)]);
+    let mut s = h.mount();
+    let (sp, f) = h.held.get().expect("made");
+    h.show(&mut s, [true, false, true]);
+    focus(&mut s, f[0]);
+    plain(&mut s, NamedKey::ArrowRight);
+    assert_eq!(sp.layout(), [60.0, 0.0, 40.0], "10 % of the room that shows");
+    plain(&mut s, NamedKey::F6);
+    assert!(focused(&mut s, f[0]), "F6 has no other handle to go to");
+    let b = bounds(&s, "handle").expect("one handle");
+    let (x, y) = (b.x + 1.0, b.y + 80.0);
+    s.drag((x, y), (x - 300.6, y));
+    s.settle().expect("settled");
+    // The pointer's travel is in f32.
+    let near = |want: [f64; 3]| {
+        sp.layout()
+            .iter()
+            .zip(want)
+            .all(|(got, want)| (got - want).abs() < 1e-4)
+    };
+    assert!(near([30.0, 0.0, 70.0]), "300.6 px of 1002: {:?}", sp.layout());
+    h.show(&mut s, [true, true, true]);
+    assert!(
+        near([12.0, 60.0, 28.0]),
+        "the hidden panel has its size back, the others share the rest as they were left: {:?}",
+        sp.layout()
+    );
+}
+
+#[test]
+fn splitter_what_was_under_way_in_a_hidden_panel_ends() {
+    use gui::window::Input;
+    let c = Constraints::default();
+    let h = Hiding::new([40.0, 20.0, 40.0], [c, c, c]);
+    let mut s = h.mount();
+    let (sp, f) = h.held.get().expect("made");
+    let inside = h.inside.get().expect("the second panel's body");
+    focus(&mut s, inside);
+    assert!(focused(&mut s, inside));
+    h.show(&mut s, [true, false, true]);
+    assert_eq!(s.read(gui::focus::focused), None, "focus in it is let go");
+    plain(&mut s, NamedKey::Tab);
+    plain(&mut s, NamedKey::Tab);
+    plain(&mut s, NamedKey::Tab);
+    assert!(!focused(&mut s, inside) && !focused(&mut s, f[1]), "nor a Tab stop");
+    h.show(&mut s, [true, true, true]);
+
+    let b = bounds(&s, "handle").expect("laid out");
+    let (x, y) = (b.x + 1.0, b.y + 80.0);
+    pointer(&mut s, Input::PointerMoved { x, y });
+    pointer(&mut s, Input::MouseDown { x, y });
+    pointer(&mut s, Input::PointerMoved { x: x + 100.0, y });
+    assert_eq!(sp.layout(), [50.0, 10.0, 40.0]);
+    h.show(&mut s, [true, false, true]);
+    assert_eq!(sp.dragging(), None, "the drag ends as the panels change");
+    let after = sp.layout();
+    pointer(&mut s, Input::PointerMoved { x: x + 200.0, y });
+    assert_eq!(sp.layout(), after, "the pointer, still down, moves nothing");
+    pointer(&mut s, Input::MouseUp { x: x + 200.0, y });
+    h.show(&mut s, [true, true, true]);
+    assert_eq!(sp.layout(), [50.0, 10.0, 40.0], "the split the drag had got to");
+}
+
+/// A group in a panel that is hidden keeps its place in the family and the
+/// boxes it was last laid out with: the pointer reaches none of its handles.
+#[test]
+fn splitter_handles_of_a_group_in_a_hidden_panel_are_out_of_reach() {
+    use primitives::splitter::Panel;
+    let shown = Signal::new(true);
+    let held: Held<Splitter> = Rc::default();
+    let h = Rc::clone(&held);
+    let mut s = scenario(move || {
+        let h = Rc::clone(&h);
+        once::component(move || {
+            let outer = Splitter::new(
+                once::use_model(Bind::default_value(vec![50.0, 50.0])),
+                SplitterOptions::default,
+                Direction::Ltr,
+            );
+            outer.register(0, Constraints::default());
+            outer.register(1, Panel::default().visible(Some(Rc::new(move || shown.get()))));
+            let h = Rc::clone(&h);
+            let inner = once::component(move || {
+                let inner = Splitter::new(
+                    once::use_model(Bind::default_value(vec![50.0, 50.0])),
+                    || SplitterOptions::default().orientation(Axis::Vertical),
+                    Direction::Ltr,
+                );
+                inner.register(0, Constraints::default());
+                inner.register(1, Constraints::default());
+                h.set(Some(inner));
+                let column = div()
+                    .display(Display::Flex)
+                    .flex_direction(FlexDirection::Column)
+                    .size(pct(100.0));
+                let handle = div().named("inner-handle").height(2.0);
+                inner
+                    .group(column)
+                    .child(inner.panel(div(), 0))
+                    .child(inner.handle(handle, 0, Availability::Enabled, FocusHandle::new()))
+                    .child(inner.panel(div(), 1))
+            });
+            outer
+                .group(div().display(Display::Flex).width(602.0).height(202.0))
+                .child(outer.panel(div(), 0))
+                .child(outer.handle(div().width(2.0), 0, Availability::Enabled, FocusHandle::new()))
+                .child(outer.panel(div().child(inner), 1))
+        })
+        .into_element()
+    });
+    let inner = held.get().expect("made");
+    let b = bounds(&s, "inner-handle").expect("laid out");
+    // On it, and just outside its group, where the group around it reaches it.
+    for x in [b.x + 100.0, b.x - 3.0] {
+        s.act("hide", || shown.set(false));
+        s.settle().expect("settled");
+        let y = b.y + 1.0;
+        s.drag((x, y), (x, y + 40.0));
+        s.settle().expect("settled");
+        assert_eq!(inner.layout(), [50.0, 50.0], "at {x}: hidden, nothing drags it");
+        s.act("show", || shown.set(true));
+        s.settle().expect("settled");
+    }
+    s.drag((b.x + 100.0, b.y + 1.0), (b.x + 100.0, b.y + 41.0));
+    s.settle().expect("settled");
+    assert_eq!(inner.layout(), [70.0, 30.0], "shown again, it drags");
+}
+
+#[test]
+fn splitter_a_hidden_pixel_panel_keeps_its_pixels_through_resizes_and_drags() {
+    use primitives::splitter::Unit;
+    let c = Constraints::default();
+    let px = c.unit(Unit::Pixels).min(300.0);
+    let h = Hiding::new([30.0, 30.0, 40.0], [c.min(5.0), c.min(5.0), px]);
+    let mut s = h.mount();
+    let (sp, _) = h.held.get().expect("made");
+    let whole = [Some(300.0), Some(300.0), Some(400.0)];
+    assert!(close(panel_widths(&s), whole), "{:?}", panel_widths(&s));
+    let told = h.heard.layouts.borrow().len();
+    h.show(&mut s, [true, true, false]);
+    // Narrower than the hidden panel, and than its min.
+    h.resize(&mut s, 202.0);
+    assert!(
+        close(panel_widths(&s), [Some(100.0), Some(100.0), None]),
+        "a hidden panel's min holds nothing open: {:?}",
+        panel_widths(&s)
+    );
+    h.resize(&mut s, 1004.0);
+    h.show(&mut s, [true, true, true]);
+    assert!(close(panel_widths(&s), whole), "{:?}", panel_widths(&s));
+    assert_eq!(h.layout.get_untracked(), [30.0, 30.0, 40.0], "nothing was written");
+    assert_eq!(h.heard.layouts.borrow().len(), told, "nor told");
+
+    // Dragged while the group has less room than the hidden panel's pixels.
+    h.show(&mut s, [true, true, false]);
+    h.resize(&mut s, 202.0);
+    s.act("move", || sp.move_handle(0, 25.0, primitives::splitter::Trigger::Code));
+    s.settle().expect("settled");
+    assert_eq!(sp.layout(), [75.0, 25.0, 0.0]);
+    h.resize(&mut s, 1004.0);
+    h.show(&mut s, [true, true, true]);
+    assert!(
+        close(panel_widths(&s), [Some(450.0), Some(150.0), Some(400.0)]),
+        "{:?}",
+        panel_widths(&s)
+    );
+
+    // What the app writes meanwhile is the split shown next: 50 % of the
+    // 802 px there are with one handle.
+    h.show(&mut s, [true, true, false]);
+    h.resize(&mut s, 804.0);
+    s.act("the app writes", || h.layout.set(vec![25.0, 25.0, 50.0]));
+    s.settle().expect("settled");
+    h.show(&mut s, [true, true, true]);
+    assert!(
+        close(panel_widths(&s), [Some(199.5), Some(199.5), Some(401.0)]),
+        "{:?}",
+        panel_widths(&s)
+    );
+}
+
+/// Alone in filling the room, the first panel is past its max; moved, both
+/// have a size their maxes allow, and that is what they are told.
+#[test]
+fn splitter_panels_moved_from_past_a_max_are_told_the_sizes_shown() {
+    let c = Constraints::default();
+    let snaps = c.min(50.0).max(Some(60.0)).collapsible(true);
+    let h = Hiding::new([60.0, 0.0, 40.0], [c.max(Some(80.0)), snaps, c]);
+    let mut s = h.mount();
+    let (sp, _) = h.held.get().expect("made");
+    h.show(&mut s, [true, true, false]);
+    assert_eq!(sp.layout(), [100.0, 0.0, 0.0]);
+    s.act("move", || {
+        sp.move_handle(0, -80.0, primitives::splitter::Trigger::Pointer)
+    });
+    s.settle().expect("settled");
+    let shown = sp.layout();
+    for (i, size) in shown.iter().enumerate().take(2) {
+        let heard = h.heard.resized.borrow();
+        let last = heard.iter().rev().find(|(at, _, _)| *at == i).map(|(_, now, _)| *now);
+        assert_eq!(last, Some(*size), "panel {i} of {shown:?}: {heard:?}");
+    }
+}
+
+#[test]
+fn splitter_a_split_saved_with_a_pixel_panel_hidden_brings_its_pixels_back() {
+    use primitives::splitter::{MemoryStorage, Trigger, Unit};
+    let c = Constraints::default();
+    let mut h = Hiding::new([30.0, 30.0, 40.0], [c, c, c.unit(Unit::Pixels)]);
+    h.storage = Some(Rc::new(MemoryStorage::default()));
+    let mut s = h.mount();
+    let (sp, _) = h.held.get().expect("made");
+    h.show(&mut s, [true, true, false]);
+    h.resize(&mut s, 502.0);
+    s.at(1.0);
+    s.act("move", || sp.move_handle(0, 25.0, Trigger::Code));
+    s.settle().expect("settled");
+    s.at(2.0);
+    s.settle().expect("settled");
+    drop(s);
+    // Mounted again as narrow, the panel still hidden.
+    let mut s = h.mount();
+    h.show(&mut s, [true, true, true]);
+    let third = panel_widths(&s)[2].expect("shown");
+    assert!((third - 400.0).abs() < 0.01, "{third}");
+}
+
+#[test]
+fn splitter_what_the_app_writes_while_a_panel_is_hidden_is_of_the_room_there_is() {
+    use primitives::splitter::Unit;
+    let c = Constraints::default();
+    let h = Hiding::new([30.0, 30.0, 40.0], [c.unit(Unit::Pixels), c, c]);
+    let mut s = h.mount();
+    h.show(&mut s, [true, true, false]);
+    h.resize(&mut s, 502.0);
+    assert!(close(panel_widths(&s), [Some(300.0), Some(200.0), None]));
+    // Another split, then the one from before: written now, it is of 500 px.
+    for (split, first) in [([20.0, 40.0, 40.0], 100.0), ([30.0, 30.0, 40.0], 150.0)] {
+        s.act("the app writes", || h.layout.set(split.to_vec()));
+        s.settle().expect("settled");
+        let widths = panel_widths(&s);
+        assert!(
+            close(widths, [Some(first), Some(500.0 - first), None]),
+            "{split:?}: {widths:?}"
+        );
+    }
+}
+
+#[test]
+fn splitter_hidden_from_the_first_frame_is_saved_and_told_as_the_split_it_has() {
+    use primitives::splitter::{MemoryStorage, Storage};
+    let c = Constraints::default();
+    let storage = MemoryStorage::default();
+    let mut h = Hiding::new([50.0, 25.0, 25.0], [c, c.min(5.0).collapsible(true), c]);
+    h.storage = Some(Rc::new(storage.clone()));
+    h.shown[1].set(false);
+    let me = h.clone();
+    let wrapped = move || {
+        div()
+            .align_items(Align::Start)
+            .child(div().child(me.view()))
+            .into_element()
+    };
+    let mut s = Scenario::measuring(wrapped, 1100, 600, 1.0).expect("a scenario");
+    s.frame("first").expect("a frame");
+    let first = panel_widths(&s);
+    assert!(first[1].is_none() && s.last().walk().filter(|n| n.name == Some("handle")).count() == 1);
+    s.settle().expect("settled");
+    assert!(close(panel_widths(&s), first), "nothing moves after the first frame");
+    let (sp, _) = h.held.get().expect("made");
+    let third = 100.0 / 3.0;
+    let layout = sp.layout();
+    assert!((layout[0] - 2.0 * third).abs() < 1e-9 && layout[1] == 0.0 && (layout[2] - third).abs() < 1e-9);
+    assert!(!sp.is_collapsed(1), "hidden is not collapsed");
+    assert_eq!(h.heard.collapsed.get(), 0, "nor told so");
+    assert_eq!(
+        *h.heard.layouts.borrow(),
+        [vec![50.0, 25.0, 25.0]],
+        "the split is told whole"
+    );
+    assert!(
+        h.heard.resized.borrow().iter().all(|(i, _, _)| *i != 1),
+        "a hidden panel has no size to hear of"
+    );
+
+    // Dragged and saved while it is hidden.
+    s.at(1.0);
+    s.act("move", || {
+        sp.move_handle(0, -100.0 / 3.0, primitives::splitter::Trigger::Code)
+    });
+    s.settle().expect("settled");
+    s.at(2.0);
+    s.settle().expect("settled");
+    let saved = storage.load(&find_key(&storage)).expect("saved").layout;
+    for (got, want) in saved.iter().zip([25.0, 25.0, 50.0]) {
+        assert!((got - want).abs() < 1e-9, "the hidden panel's size is saved: {saved:?}");
+    }
+
+    let told = h.heard.layouts.borrow().len();
+    h.heard.resized.borrow_mut().clear();
+    h.show(&mut s, [true, true, true]);
+    assert_eq!(h.heard.layouts.borrow().len(), told, "the split did not change");
+    let heard = h.heard.resized.borrow();
+    assert_eq!(heard.len(), 3, "each hears the size it has on screen: {heard:?}");
+    for ((i, now, _), (at, want)) in heard.iter().zip([(0, 25.0), (1, 25.0), (2, 50.0)]) {
+        assert!(*i == at && (now - want).abs() < 1e-9, "{heard:?}");
+    }
+}
+
 /// The one key a [`primitives::splitter::MemoryStorage`] holds.
 fn find_key(s: &primitives::splitter::MemoryStorage) -> String {
     format!("{s:?}")

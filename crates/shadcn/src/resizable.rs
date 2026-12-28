@@ -7,7 +7,8 @@
 //! the group's box less its handles and taken within 5 px of a handle (15
 //! for a finger), the keys (arrows, Home, End, Enter to collapse or expand,
 //! F6 between handles), the cursors, the panels' callbacks, the layout
-//! saved between runs and the semantics. This file draws the line, its
+//! saved between runs, the hidden panels ([`PanelEvents::visible`]) and the
+//! semantics. This file draws the line, its
 //! grab area and its grip.
 
 use std::rc::Rc;
@@ -41,13 +42,16 @@ pub struct ResizableCx<'s> {
     brand: Brand<'s>,
 }
 
-/// Attaches an identity and resize or collapse callbacks to one panel.
+/// Attaches an identity, whether it shows, and resize or collapse callbacks to one panel.
 #[derive(Clone, Default)]
 #[non_exhaustive]
 pub struct PanelEvents {
     /// Identifies this panel to the group.
     pub id: Option<Rc<str>>,
-    /// Reports the new panel size and its previous size when available.
+    /// Whether the panel shows; always without one. Set it with [`Self::visible`].
+    pub visible: Option<Rc<dyn Fn() -> bool>>,
+    /// Reports the new panel size and its previous size when available: its size on screen, so it runs when the
+    /// panel takes or gives the room of one hidden or shown.
     pub on_resize: Option<Callback<(f64, Option<f64>)>>,
     /// Runs when the panel enters its collapsed state.
     pub on_collapse: Option<Callback<()>>,
@@ -62,6 +66,19 @@ impl PanelEvents {
         on_collapse: Option<Callback<()>>,
         on_expand: Option<Callback<()>>,
     );
+
+    /// Show the panel while `visible` holds, a value or a bound read. Hidden, the panel and the handle beside it take
+    /// no room and draw nothing, and the other panels fill the group. The panel stays mounted with its state, and the
+    /// layout model keeps its size: shown again, the split is the one from before. Its own callbacks do not run for
+    /// it; hidden is not collapsed.
+    #[must_use]
+    pub fn visible<M>(mut self, visible: impl IntoValue<bool, M>) -> Self {
+        self.visible = Some(match visible.into_value() {
+            Value::Fixed(visible) => Rc::new(move || visible),
+            Value::Bound(read) => read,
+        });
+        self
+    }
 }
 
 /// What a handle's user does with it besides dragging and its keys.
@@ -99,7 +116,8 @@ impl<'s> ResizableCx<'s> {
     pub fn save_layout(&mut self, id: impl Into<String>, storage: Rc<dyn Storage>) {
         self.splitter = self.splitter.persist(id, storage);
     }
-    /// Reports the panel sizes after a layout change.
+    /// Reports the panel sizes after a layout change: the split of all the panels, a hidden one's size in it, so not
+    /// as one is hidden or shown.
     pub fn on_layout(&mut self, f: impl Into<Callback<Vec<f64>>>) {
         self.splitter = self.splitter.on_layout(f);
     }
@@ -148,6 +166,7 @@ impl<'s> ResizableCx<'s> {
             Panel::default()
                 .constraints(gui::untracked(|| constraints.get()))
                 .id(events.id)
+                .visible(events.visible)
                 .on_resize(events.on_resize)
                 .on_collapse(events.on_collapse)
                 .on_expand(events.on_expand),
@@ -196,8 +215,17 @@ impl<'s> ResizableCx<'s> {
         menu: MenuPanel<ContextMenu>,
     ) -> ResizablePart<'s> {
         let context = ContextMenu::new(Signal::labeled("resizable handle menu", false), MenuOptions::DEFAULT);
-        self.splitter
-            .on_secondary_click(index, Callback::new(move |(x, y)| context.open_at(x, y)));
+        let splitter = self.splitter;
+        splitter.on_secondary_click(index, Callback::new(move |(x, y)| context.open_at(x, y)));
+        // The menu goes with its handle, and stays closed when that shows again.
+        gui::watch(
+            move || splitter.handle_shown(index),
+            move |shown, _| {
+                if !shown {
+                    context.menu().close();
+                }
+            },
+        );
         let control = self.control(index, grip, disabled, events);
         ScopedPart::new(context.keys(control).child(menu.build(context)))
     }

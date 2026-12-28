@@ -6334,12 +6334,14 @@ pub fn primitives::splitter::Panel::id(self, core::option::Option<alloc::rc::Rc<
 pub fn primitives::splitter::Panel::on_collapse(self, core::option::Option<gui::component::Callback<()>>) -> Self
 pub fn primitives::splitter::Panel::on_expand(self, core::option::Option<gui::component::Callback<()>>) -> Self
 pub fn primitives::splitter::Panel::on_resize(self, core::option::Option<gui::component::Callback<(f64, core::option::Option<f64>)>>) -> Self
+pub fn primitives::splitter::Panel::visible(self, core::option::Option<alloc::rc::Rc<dyn core::ops::function::Fn() -> bool>>) -> Self
 pub fn primitives::splitter::SavedLayout::clone(&self) -> primitives::splitter::SavedLayout
 pub fn primitives::splitter::SavedLayout::default() -> primitives::splitter::SavedLayout
 pub fn primitives::splitter::SavedLayout::eq(&self, &primitives::splitter::SavedLayout) -> bool
 pub fn primitives::splitter::SavedLayout::expand_to(self, alloc::vec::Vec<(usize, f64)>) -> Self
 pub fn primitives::splitter::SavedLayout::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn primitives::splitter::SavedLayout::layout(self, alloc::vec::Vec<f64>) -> Self
+pub fn primitives::splitter::SavedLayout::room(self, core::option::Option<f32>) -> Self
 pub fn primitives::splitter::Splitter::active(self, usize, gui::focus::FocusHandle) -> core::option::Option<primitives::splitter::Trigger>
 pub fn primitives::splitter::Splitter::clone(&self) -> Self
 pub fn primitives::splitter::Splitter::collapse(self, usize)
@@ -6351,6 +6353,7 @@ pub fn primitives::splitter::Splitter::expand(self, usize)
 pub fn primitives::splitter::Splitter::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn primitives::splitter::Splitter::group(self, gui::element::Div) -> gui::element::Div
 pub fn primitives::splitter::Splitter::handle<M>(self, gui::element::Div, usize, impl gui::value::IntoValue<primitives::availability::Availability, M>, gui::focus::FocusHandle) -> gui::element::Div
+pub fn primitives::splitter::Splitter::handle_shown(self, usize) -> bool
 pub fn primitives::splitter::Splitter::handle_state(self, usize) -> primitives::splitter::HandleState
 pub fn primitives::splitter::Splitter::is_collapsed(self, usize) -> bool
 pub fn primitives::splitter::Splitter::layout(self) -> alloc::vec::Vec<f64>
@@ -6362,6 +6365,7 @@ pub fn primitives::splitter::Splitter::on_layout(self, impl core::convert::Into<
 pub fn primitives::splitter::Splitter::on_secondary_click(self, usize, gui::component::Callback<(f32, f32)>)
 pub fn primitives::splitter::Splitter::options(self) -> primitives::splitter::SplitterOptions
 pub fn primitives::splitter::Splitter::panel(self, gui::element::Div, usize) -> gui::element::Div
+pub fn primitives::splitter::Splitter::panel_shown(self, usize) -> bool
 pub fn primitives::splitter::Splitter::persist(self, impl core::convert::Into<alloc::string::String>, alloc::rc::Rc<dyn primitives::splitter::Storage>) -> Self
 pub fn primitives::splitter::Splitter::register(self, usize, impl core::convert::Into<primitives::splitter::Panel>) -> gui::access::NodeRef
 pub fn primitives::splitter::Splitter::resize_panel(self, usize, f64)
@@ -7517,8 +7521,10 @@ pub primitives::splitter::Panel::id: core::option::Option<alloc::rc::Rc<str>>
 pub primitives::splitter::Panel::on_collapse: core::option::Option<gui::component::Callback<()>>
 pub primitives::splitter::Panel::on_expand: core::option::Option<gui::component::Callback<()>>
 pub primitives::splitter::Panel::on_resize: core::option::Option<gui::component::Callback<(f64, core::option::Option<f64>)>>
+pub primitives::splitter::Panel::visible: core::option::Option<alloc::rc::Rc<dyn core::ops::function::Fn() -> bool>>
 pub primitives::splitter::SavedLayout::expand_to: alloc::vec::Vec<(usize, f64)>
 pub primitives::splitter::SavedLayout::layout: alloc::vec::Vec<f64>
+pub primitives::splitter::SavedLayout::room: core::option::Option<f32>
 pub primitives::splitter::SplitterOptions::orientation: gui::style::Axis
 pub primitives::splitter::SplitterOptions::step: f64
 pub primitives::splitter::Trigger::Code

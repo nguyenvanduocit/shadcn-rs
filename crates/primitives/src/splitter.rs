@@ -30,6 +30,34 @@
 //! past ten times that was measured before its parent laid it out (a
 //! nested group): its layout is worked out afresh instead (`:420-424`).
 //!
+//! **A hidden panel** ([`Panel::visible`]) and the handle beside it take no
+//! room and draw nothing; the panel stays mounted, with its state. The model
+//! stays the split of all the panels, the hidden one's share in it: hiding
+//! and showing write nothing, and [`Splitter::layout`] is what shows of it,
+//! 0 for a hidden panel. So a panel shown again has the size it had, and
+//! what the caller writes meanwhile is the split shown next.
+//!
+//! - What shows fills the group: pixel panels keep their pixels, percent
+//!   panels share the rest in their proportions, then each is held to its
+//!   constraints, but for the maxes when they leave room no panel takes. A
+//!   hidden panel's constraints hold nothing.
+//! - Between two panels that show, hidden ones between them or not, there is
+//!   one handle: the one after the first of the two
+//!   ([`Splitter::handle_shown`]).
+//! - A drag or a key moves the panels that show; a hidden one keeps its
+//!   share, or its pixels, in the split. [`Splitter::resize_panel`],
+//!   [`Splitter::collapse`] and [`Splitter::expand`] do nothing to it.
+//! - `on_layout` tells the split, so not of hiding. `on_resize`, `on_collapse`
+//!   and `on_expand` tell what a panel is on screen: the panels that take or
+//!   give the room hear of it. A hidden panel hears nothing: hidden is
+//!   neither collapsed nor a size, and shown at the size it last heard, it
+//!   hears nothing then either.
+//! - A drag ends when a panel of its group is hidden or shown.
+//!
+//! VS Code's split view keeps a hidden view's size too
+//! (`splitview.ts`, `ViewItem.setVisible`); reka works the layout out afresh
+//! when its panels change, which forgets the split.
+//!
 //! **Moving a handle** by d percent (d > 0 towards the end;
 //! [`adjust`], `Splitter/utils/layout.ts:20-271`):
 //!
@@ -313,6 +341,16 @@ fn share(percent: f64) -> f32 {
     percent as f32
 }
 
+/// A length worked out in f64, as the lengths of a group are.
+#[expect(
+    clippy::as_conversions,
+    clippy::cast_possible_truncation,
+    reason = "a finite length in pixels; `as` rounds to nearest"
+)]
+fn length(pixels: f64) -> f32 {
+    pixels as f32
+}
+
 fn round(v: f64) -> f64 {
     let k = 10_f64.powi(PRECISION);
     (v * k).round() / k
@@ -465,18 +503,207 @@ pub fn adjust(delta: f64, layout: &[f64], constraints: &[Constraints], pivot: us
     }
 }
 
+/// `layout` in its proportions, summing to 100; one of nothing stays.
+fn scaled(mut layout: Vec<f64>) -> Vec<f64> {
+    let total: f64 = layout.iter().sum();
+    if !same(total, 100.0) && total > 0.0 {
+        for size in &mut layout {
+            *size *= 100.0 / total;
+        }
+    }
+    layout
+}
+
+/// The `items` of the panels that show.
+fn of_shown<T: Copy>(items: &[T], shown: &[bool]) -> Vec<T> {
+    items
+        .iter()
+        .zip(shown)
+        .filter(|(_, on)| **on)
+        .map(|(item, _)| *item)
+        .collect()
+}
+
+/// The panels a group shows, without its hidden ones: what a layout pass
+/// and a move are worked out among.
+struct Shown {
+    /// Which panels show, by index.
+    on: Vec<bool>,
+    /// The sizes and constraints of those that do, in percent of the room.
+    sizes: Vec<f64>,
+    constraints: Vec<Constraints>,
+}
+
+impl Shown {
+    /// What shows of `split`, percentages of a room `of` pixels long, in a
+    /// group whose panels share `room` pixels, with each panel's constraints
+    /// in its own unit.
+    fn new(split: &[f64], of: Option<f32>, native: &[Constraints], on: Vec<bool>, room: Option<f32>) -> Self {
+        let hides = on.contains(&false);
+        let native = of_shown(native, &on);
+        let mut sizes = of_shown(split, &on);
+        let mut constraints: Vec<Constraints> = native.iter().map(|c| c.in_percent(room).unwrap_or_default()).collect();
+        if hides {
+            // Those that take up room must have a part of it to take.
+            let takes = takes_up(&native);
+            if sizes.iter().zip(&takes).all(|(s, takes)| !takes || *s <= 0.0) {
+                for (size, _) in sizes.iter_mut().zip(&takes).filter(|(_, takes)| **takes) {
+                    *size = 1.0;
+                }
+            }
+        }
+        if (hides || of != room)
+            && let (Some(of), Some(room)) = (of, room)
+            && let Some(kept) = relayout_for_pixels(&sizes, &native, of, room)
+        {
+            sizes = kept;
+        }
+        let mut valid = validate(&sizes, &constraints);
+        if hides && compare(valid.iter().sum(), 100.0).is_lt() {
+            // Room no panel takes: the maxes give way.
+            for c in &mut constraints {
+                c.max = None;
+            }
+            valid = validate(&sizes, &constraints);
+        }
+        Self {
+            sizes: valid,
+            constraints,
+            on,
+        }
+    }
+
+    /// Where panel `index` is among those that show.
+    fn at(&self, index: usize) -> Option<usize> {
+        self.on
+            .get(index)?
+            .then(|| self.on.iter().take(index).filter(|on| **on).count())
+    }
+
+    /// `sizes`, of the panels that show, by index: 0 for a hidden one.
+    fn by_index(&self, sizes: &[f64]) -> Vec<f64> {
+        let mut sizes = sizes.iter().copied();
+        self.on
+            .iter()
+            .map(|on| if *on { sizes.next().unwrap_or(0.0) } else { 0.0 })
+            .collect()
+    }
+
+    /// The layout by index after the handle after panel `pivot` moves by
+    /// `delta`, from `sizes`.
+    fn moved(&self, sizes: &[f64], pivot: usize, delta: f64, trigger: Trigger) -> Vec<f64> {
+        match self.at(pivot) {
+            Some(at) => self.by_index(&adjust(delta, sizes, &self.constraints, at, trigger)),
+            None => self.by_index(sizes),
+        }
+    }
+
+    /// The layout by index after panel `index` grows by `change`, against
+    /// the panel after it, or before it for the last.
+    fn grown(&self, index: usize, change: f64) -> Vec<f64> {
+        let Some(at) = self.at(index) else {
+            return self.by_index(&self.sizes);
+        };
+        let (pivot, delta) = if at.saturating_add(1) == self.sizes.len() {
+            (at.saturating_sub(1), -change)
+        } else {
+            (at, change)
+        };
+        self.by_index(&adjust(delta, &self.sizes, &self.constraints, pivot, Trigger::Code))
+    }
+}
+
+/// Which of the panels with these constraints take up the room the others
+/// leave: the percent ones, or all where every one keeps its pixels.
+fn takes_up(native: &[Constraints]) -> Vec<bool> {
+    let percent = native.iter().any(|c| c.unit == Unit::Percent);
+    native.iter().map(|c| !percent || c.unit == Unit::Percent).collect()
+}
+
+/// The least share of a split, in percent, that what takes up room has in
+/// it beside hidden panels: their proportions are kept in it. Too small for
+/// a hidden panel that had all but none of the room to show the difference.
+const LEAST_SHARE: f64 = 1e-3;
+
+/// The split of all the panels once those that show (`on`) are laid out as
+/// `next`, by index, in `room` pixels, and the room it is of: `split`, of
+/// `of` pixels, was the one before. Each hidden panel keeps its share, or
+/// its pixels, and [`Shown::new`] makes `next` of the result again. For that
+/// the room it is of grows where the pixels kept would not fit.
+fn split_around(
+    next: &[f64],
+    room: f32,
+    split: &[f64],
+    of: f32,
+    native: &[Constraints],
+    on: &[bool],
+) -> (Vec<f64>, f32) {
+    let takes = {
+        let mut takes = takes_up(&of_shown(native, on)).into_iter();
+        on.iter()
+            .map(|on| *on && takes.next().unwrap_or(false))
+            .collect::<Vec<_>>()
+    };
+    let (now, before) = (f64::from(room), f64::from(of));
+    // What stands as it is: the pixels of those that keep them, and the
+    // shares of the hidden percent panels.
+    let mut pixels = vec![None; split.len()];
+    let mut shares = vec![0.0; split.len()];
+    for (i, ((pixels, share), (on, c))) in pixels
+        .iter_mut()
+        .zip(&mut shares)
+        .zip(on.iter().zip(native))
+        .enumerate()
+    {
+        let at = |sizes: &[f64]| sizes.get(i).copied().unwrap_or(0.0);
+        if takes.get(i) == Some(&true) {
+            continue;
+        }
+        match (on, c.unit) {
+            (true, _) => *pixels = Some(at(next) / 100.0 * now),
+            (false, Unit::Pixels) => *pixels = Some(at(split) / 100.0 * before),
+            (false, Unit::Percent) => *share = at(split),
+        }
+    }
+    let total: f64 = pixels.iter().flatten().sum();
+    // Room for the pixels beside them, if there are any.
+    let most = 100.0 - LEAST_SHARE - if total > 0.0 { LEAST_SHARE } else { 0.0 };
+    let hidden: f64 = shares.iter().sum();
+    if hidden > most {
+        for share in &mut shares {
+            *share *= most / hidden;
+        }
+    }
+    let hidden = hidden.min(most);
+    let of = length(before.max(total * 100.0 / (100.0 - LEAST_SHARE - hidden)));
+    let rest = 100.0 - hidden - total / f64::from(of) * 100.0;
+    let weight: f64 = next
+        .iter()
+        .zip(&takes)
+        .filter(|(_, takes)| **takes)
+        .map(|(s, _)| *s)
+        .sum();
+    let count: f64 = takes.iter().filter(|takes| **takes).map(|_| 1.0).sum();
+    let out = pixels
+        .iter()
+        .zip(shares)
+        .zip(next.iter().zip(&takes))
+        .map(|((pixels, share), (next, takes))| match pixels {
+            Some(pixels) => pixels / f64::from(of) * 100.0,
+            None if *takes && weight > 0.0 => rest * next / weight,
+            None if *takes => rest / count,
+            None => share,
+        })
+        .collect();
+    (out, of)
+}
+
 /// `layout` made valid for `constraints`: scaled to 100, each panel
 /// clamped, the rest given to the first panel that takes it (reka's
 /// `validatePanelGroupLayout`).
 #[must_use]
 pub fn validate(layout: &[f64], constraints: &[Constraints]) -> Vec<f64> {
-    let mut next = layout.to_vec();
-    let total: f64 = next.iter().sum();
-    if !same(total, 100.0) && total > 0.0 {
-        for size in &mut next {
-            *size *= 100.0 / total;
-        }
-    }
+    let mut next = scaled(layout.to_vec());
     let mut remaining = 0.0;
     for (i, size) in next.iter_mut().enumerate() {
         let safe = resize(constraints, i, *size);
@@ -564,12 +791,17 @@ pub struct SavedLayout {
     pub layout: Vec<f64>,
     /// Panel indices and sizes to restore when those panels expand again.
     pub expand_to: Vec<(usize, f64)>,
+    /// The room, in pixels, the sizes are percentages of when a panel was
+    /// hidden as they were saved: a pixel panel has its pixels back from it.
+    /// Without one they are of the room the group has when they are loaded.
+    pub room: Option<f32>,
 }
 
 impl SavedLayout {
     setters!(
         layout: Vec<f64>,
         expand_to: Vec<(usize, f64)>,
+        room: Option<f32>,
     );
 }
 
@@ -622,6 +854,10 @@ pub struct Panel {
     /// The caller's id: a saved layout is keyed by it, else by the panel's
     /// order and constraints.
     pub id: Option<Rc<str>>,
+    /// Whether it shows (tracked through what this reads); always without
+    /// one. Hidden, it stays mounted and takes no room, nor does the handle
+    /// beside it.
+    pub visible: Option<Rc<dyn Fn() -> bool>>,
     /// Its new size and the one it was last told, in its unit (`@resize`).
     pub on_resize: Option<SizeCallback>,
     /// It collapsed (`@collapse`).
@@ -634,6 +870,7 @@ impl Panel {
     setters!(
         constraints: Constraints,
         id: Option<Rc<str>>,
+        visible: Option<Rc<dyn Fn() -> bool>>,
         on_resize: Option<SizeCallback>,
         on_collapse: Option<Notify>,
         on_expand: Option<Notify>,
@@ -888,6 +1125,9 @@ pub struct Splitter {
     roster: Signal<u64>,
     /// The group's length along its axis, as last laid out.
     size: Signal<Option<f32>>,
+    /// What the model's percentages are of where that is not `size`: while a
+    /// panel is hidden the group resizes without writing the model.
+    basis: Signal<Option<Basis>>,
     drag: Signal<Option<Drag>>,
     /// The handle the pointer is within reach of.
     hovered: Signal<Option<usize>>,
@@ -898,10 +1138,21 @@ pub struct Splitter {
     state: Signal<State>,
 }
 
+/// The room, in pixels, `split` is percentages of. Another split in the
+/// model, one the caller wrote, is of the group's room now. Writing another
+/// and this one again in one batch is no write, as for any signal.
+#[derive(Clone, Debug, PartialEq)]
+struct Basis {
+    split: Vec<f64>,
+    room: f32,
+}
+
 /// A registered panel: what compares (its constraints and id) and what it is told.
 #[derive(Clone)]
 struct PanelEntry {
     panel: Panel,
+    /// Whether it shows; always without one.
+    visible: Option<gui::Computed<bool>>,
     /// Its node, made by the panel itself: what its handle's
     /// `aria-controls` names.
     node: NodeRef,
@@ -978,6 +1229,7 @@ impl Splitter {
             panels: Signal::new(Vec::new()),
             roster: Signal::labeled("splitter roster", 0),
             size: Signal::labeled("splitter size", None),
+            basis: Signal::labeled("splitter basis", None),
             drag: Signal::labeled("splitter drag", None),
             hovered: Signal::labeled("splitter hovered", None),
             limit: Signal::labeled("splitter limit", None),
@@ -1032,6 +1284,45 @@ impl Splitter {
                     && me.state.is_alive()
                 {
                     me.resized(prev, next);
+                }
+            },
+        );
+        // Another split in the model is the caller's, of the room there is
+        // now, and so is the one from before written after it.
+        gui::watch(
+            move || me.layout.get(),
+            move |held, _| {
+                if me.basis.is_alive()
+                    && me
+                        .basis
+                        .with_untracked(|b| b.as_ref().is_some_and(|b| b.split != *held))
+                {
+                    me.basis.set(None);
+                }
+            },
+        );
+        // Panels hidden or shown (one that joins showing changes nothing):
+        // the handle a drag holds may be gone, and where it was the pointer
+        // reaches none until it moves again.
+        gui::watch(
+            move || {
+                let shown = me.shown();
+                (0..shown.len())
+                    .filter(|i| shown.get(*i) == Some(&false))
+                    .collect::<Vec<_>>()
+            },
+            move |_, _| {
+                if !me.state.is_alive() {
+                    return;
+                }
+                me.end_drag();
+                if me.hovered.get_untracked().is_some() {
+                    me.hovered.set(None);
+                }
+                // Before the first layout, or one worked out afresh, which
+                // tells them itself, there is nothing to tell yet.
+                if me.size.get_untracked().is_some() && !me.state.with_untracked(|s| s.stale.get()) {
+                    me.tell_panels(&gui::untracked(|| me.layout()));
                 }
             },
         );
@@ -1091,6 +1382,7 @@ impl Splitter {
         let panel = panel.into();
         // The panel's own node, made with it.
         let node = NodeRef::new();
+        let visible = panel.visible.clone().map(|read| gui::Computed::new(move || read()));
         // From its mount to its unmount (a setup, as a render, writes only
         // what it made); its unmounting takes back the slot only if this
         // registration still holds it.
@@ -1101,7 +1393,12 @@ impl Splitter {
                     panels.resize(index.saturating_add(1), None);
                 }
                 if let Some(slot) = panels.get_mut(index) {
-                    *slot = Some(PanelEntry { panel, node, owner });
+                    *slot = Some(PanelEntry {
+                        panel,
+                        visible,
+                        node,
+                        owner,
+                    });
                 }
             });
             self.roster.update(|r| *r = r.wrapping_add(1));
@@ -1182,17 +1479,64 @@ impl Splitter {
             .collect()
     }
 
-    /// The layout as shown (tracked): the model's when it has one size per
-    /// panel, made valid; else the default one.
+    /// Whether each panel shows, by index (tracked).
+    fn shown(self) -> Vec<bool> {
+        let visible: Vec<Option<gui::Computed<bool>>> = self
+            .panels
+            .with(|p| p.iter().map(|e| e.as_ref().and_then(|e| e.visible)).collect());
+        visible
+            .into_iter()
+            .map(|v| v.filter(gui::Computed::is_alive).is_none_or(|v| v.get()))
+            .collect()
+    }
+
+    /// Whether panel `index` shows (tracked): one that is not registered is
+    /// not hidden.
     #[must_use]
-    pub fn layout(self) -> Vec<f64> {
+    pub fn panel_shown(self, index: usize) -> bool {
+        self.shown().get(index).copied().unwrap_or(true)
+    }
+
+    /// Whether the handle after panel `index` shows (tracked): always while
+    /// no panel is hidden, else between two panels that show, where it is
+    /// the one after the first of them.
+    #[must_use]
+    pub fn handle_shown(self, index: usize) -> bool {
+        let mut shown = self.shown().into_iter();
+        if shown.as_slice().iter().all(|on| *on) {
+            return true;
+        }
+        shown.nth(index) == Some(true) && shown.any(|on| on)
+    }
+
+    /// The model's split of all the panels, hidden ones too, when it has one
+    /// size per panel, else the default one; and the room it is of (tracked).
+    fn split(self) -> (Vec<f64>, Option<f32>) {
         let constraints = self.constraints();
         let held = self.layout.get();
-        if held.len() == constraints.len() {
-            validate(&held, &constraints)
-        } else {
-            default_layout(&constraints)
+        let size = self.size.get();
+        if held.len() != constraints.len() {
+            return (default_layout(&constraints), size);
         }
+        let of = self
+            .basis
+            .with(|b| b.as_ref().filter(|b| b.split == held).map(|b| b.room));
+        (scaled(held), of.or(size))
+    }
+
+    /// The panels that show, laid out (tracked).
+    fn view(self) -> Shown {
+        let (split, of) = self.split();
+        Shown::new(&split, of, &self.native_constraints(), self.shown(), self.size.get())
+    }
+
+    /// The layout as shown (tracked): the model's when it has one size per
+    /// panel, made valid; else the default one. A hidden panel's size is 0,
+    /// where the model keeps the one it had.
+    #[must_use]
+    pub fn layout(self) -> Vec<f64> {
+        let view = self.view();
+        view.by_index(&view.sizes)
     }
 
     /// Panel `index`'s size, in percent (tracked).
@@ -1201,11 +1545,22 @@ impl Splitter {
         self.layout().get(index).copied().unwrap_or(0.0)
     }
 
-    /// Whether panel `index` is collapsed (tracked): its look reads it.
+    /// Whether panel `index` is collapsed (tracked): its look reads it. A
+    /// hidden panel is if it will be with every panel shown.
     #[must_use]
     pub fn is_collapsed(self, index: usize) -> bool {
         let c = self.constraints().get(index).copied().unwrap_or_default();
-        c.collapsible && compare(self.size(index), c.collapsed).is_le()
+        if !c.collapsible {
+            return false;
+        }
+        let mut on = self.shown();
+        if on.get(index) == Some(&false) {
+            on.fill(true);
+        }
+        let (split, of) = self.split();
+        let view = Shown::new(&split, of, &self.native_constraints(), on, self.size.get());
+        let size = view.by_index(&view.sizes).get(index).copied().unwrap_or(0.0);
+        compare(size, c.collapsed).is_le()
     }
 
     /// The handle being dragged, if any (tracked): its look reads it.
@@ -1266,15 +1621,27 @@ impl Splitter {
         Some(self.cursor(at))
     }
 
-    /// Commit `next`: the model, the caller's `on_layout`, the panels'
-    /// callbacks, the saved layout.
+    /// Commit `next`, the layout as shown: the model, the caller's
+    /// `on_layout`, the panels' callbacks, the saved layout.
     fn commit(self, next: Vec<f64>) {
-        let now = gui::untracked(|| self.layout());
-        let constraints = gui::untracked(|| self.constraints());
+        let (now, constraints, native, on, size, (split, of)) = gui::untracked(|| {
+            (
+                self.layout(),
+                self.constraints(),
+                self.native_constraints(),
+                self.shown(),
+                self.size.get(),
+                self.split(),
+            )
+        });
         self.state.with_untracked(|s| {
             // Remember a panel's size as it collapses: expanding restores it.
             s.before_collapse.with_mut(|memory| {
-                for (i, c) in constraints.iter().enumerate() {
+                for (i, c) in constraints
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| on.get(*i) == Some(&true))
+                {
                     let (Some(&was), Some(&is)) = (now.get(i), next.get(i)) else {
                         continue;
                     };
@@ -1284,34 +1651,63 @@ impl Splitter {
                 }
             });
         });
-        let held = gui::untracked(|| self.layout.get());
-        if held != next {
-            self.layout.set(next.clone());
+        if on.contains(&false) {
+            // Unmeasured, every length is a share alike.
+            let room = size.filter(|s| *s > 0.0).unwrap_or(1.0);
+            let of = of.filter(|s| *s > 0.0).unwrap_or(room);
+            let (split, of) = split_around(&next, room, &split, of, &native, &on);
+            let of = size.map(|_| of);
+            // What shows of it: `next` may be of maxes that gave way before.
+            let view = Shown::new(&split, of, &native, on, size);
+            self.hold(split, of, &view.by_index(&view.sizes));
+        } else {
+            self.hold(next.clone(), size, &next);
         }
-        self.told(&next);
     }
 
-    /// Tell the caller and the panels `layout`, and save it.
-    fn told(self, layout: &[f64]) {
-        let (native, size) = gui::untracked(|| (self.native_constraints(), self.size.get()));
-        let sizes: Vec<f64> = layout
+    /// Hold `split`, percentages of a room `of` pixels long, laid out as
+    /// `shown`: the model written, the caller and the panels told, the split
+    /// saved.
+    fn hold(self, split: Vec<f64>, of: Option<f32>, shown: &[f64]) {
+        let basis = of.filter(|_| of != self.size.get_untracked()).map(|room| Basis {
+            split: split.clone(),
+            room,
+        });
+        if self.basis.with_untracked(|b| *b != basis) {
+            self.basis.set(basis);
+        }
+        let held = gui::untracked(|| self.layout.get());
+        if held != split {
+            self.layout.set(split.clone());
+        }
+        if let Some(f) = self.state.with_untracked(|s| s.on_layout.get_untracked()) {
+            f.call(self.in_units(&split, of));
+        }
+        self.tell_panels(shown);
+        let hides = gui::untracked(|| self.shown()).contains(&false);
+        self.save(&split, of.filter(|_| hides));
+    }
+
+    /// `layout`, percentages of `room`, in each panel's own unit.
+    fn in_units(self, layout: &[f64], room: Option<f32>) -> Vec<f64> {
+        let native = gui::untracked(|| self.native_constraints());
+        layout
             .iter()
             .zip(native.iter().copied().chain(std::iter::repeat(Constraints::default())))
-            .map(|(p, c)| c.native(*p, size))
-            .collect();
-        let (on_layout, panels) = self.state.with_untracked(|s| {
-            (
-                s.on_layout.get_untracked(),
-                self.panels.with_untracked(|p| {
-                    p.iter()
-                        .map(|e| e.as_ref().map(|e| e.panel.clone()))
-                        .collect::<Vec<_>>()
-                }),
-            )
+            .map(|(p, c)| c.native(*p, room))
+            .collect()
+    }
+
+    /// Tell each panel that shows its size in `layout`, the one shown.
+    fn tell_panels(self, layout: &[f64]) {
+        let sizes = self.in_units(layout, self.size.get_untracked());
+        let on = gui::untracked(|| self.shown());
+        let panels: Vec<Option<Panel>> = self.panels.with_untracked(|p| {
+            p.iter()
+                .zip(on)
+                .map(|(e, on)| e.as_ref().filter(|_| on).map(|e| e.panel.clone()))
+                .collect()
         });
-        if let Some(f) = on_layout {
-            f.call(sizes.clone());
-        }
         // reka's `callPanelCallbacks`: each panel whose size differs from
         // what it was last told, the first telling included.
         for (i, (&shown, panel)) in sizes.iter().zip(&panels).enumerate() {
@@ -1342,7 +1738,6 @@ impl Splitter {
                 }
             }
         }
-        self.save(layout);
     }
 
     /// The key a saved layout of these panels has: their ids, or their
@@ -1366,7 +1761,7 @@ impl Splitter {
         format!("{id}/{}", keys.join(","))
     }
 
-    fn save(self, layout: &[f64]) {
+    fn save(self, layout: &[f64], room: Option<f32>) {
         let Some((id, storage, save)) = self.state.with_untracked(|s| {
             s.persist
                 .with_untracked(|p| p.map(|p| (p.id.clone(), Rc::clone(&p.storage), p.save)))
@@ -1385,6 +1780,7 @@ impl Splitter {
                 e.sort_by_key(|(i, _)| *i);
                 e
             }),
+            room,
         };
         save.after(SAVE_DELAY, move || storage.save(&key, saved.clone()));
     }
@@ -1405,20 +1801,34 @@ impl Splitter {
         });
         let saved = saved.and_then(|(id, storage)| storage.load(&self.storage_key(&id)));
         let held = gui::untracked(|| self.layout.get());
+        let mut of = size;
         let unsafe_layout = match saved {
             Some(saved) if saved.layout.len() == constraints.len() => {
                 self.state.with_untracked(|s| {
                     s.before_collapse.replace(saved.expand_to.iter().copied().collect());
                 });
+                of = saved.room.filter(|room| *room > 0.0).or(size);
                 saved.layout
             }
             // The caller's own layout, given for these panels.
-            _ if held.len() == constraints.len() => held,
+            _ if held.len() == constraints.len() => {
+                let split;
+                (split, of) = gui::untracked(|| self.split());
+                split
+            }
             _ => default_layout(&constraints),
         };
-        let next = validate(&unsafe_layout, &constraints);
         self.state.with_untracked(|s| s.init_size.set(size));
-        self.commit(next);
+        let on = gui::untracked(|| self.shown());
+        if on.contains(&false) {
+            // As given: what a hidden panel's constraints would make of it
+            // here, where they hold nothing, is not the split to go back to.
+            let split = scaled(unsafe_layout);
+            let view = Shown::new(&split, of, &native, on, size);
+            self.hold(split, of, &view.by_index(&view.sizes));
+        } else {
+            self.commit(Shown::new(&unsafe_layout, of, &native, on, size).sizes);
+        }
     }
 
     fn resized(self, prev: f32, next: f32) {
@@ -1439,7 +1849,23 @@ impl Splitter {
             self.init();
             return;
         }
-        let Some(re) = relayout_for_pixels(&layout, &native, prev, next) else {
+        let of = self
+            .basis
+            .with_untracked(|b| b.as_ref().filter(|b| b.split == layout).map(|b| b.room))
+            .unwrap_or(prev);
+        // While a panel is hidden the split stands, of the room it was made
+        // in: what it would be here, a hidden panel taking room it does not
+        // take, could squeeze the others to nothing.
+        let hides = gui::untracked(|| self.shown()).contains(&false);
+        if hides || of == next {
+            self.basis.set(hides.then_some(Basis {
+                split: layout,
+                room: of,
+            }));
+            self.tell_panels(&gui::untracked(|| self.layout()));
+            return;
+        }
+        let Some(re) = relayout_for_pixels(&layout, &native, of, next) else {
             return;
         };
         let Some(constraints) = percent_constraints(&native, Some(next)) else {
@@ -1450,21 +1876,16 @@ impl Splitter {
 
     /// Move the handle after panel `pivot` by `delta` percent.
     pub fn move_handle(self, pivot: usize, delta: f64, trigger: Trigger) {
-        let (layout, constraints) = gui::untracked(|| (self.layout(), self.constraints()));
-        self.commit(adjust(delta, &layout, &constraints, pivot, trigger));
+        let view = gui::untracked(|| self.view());
+        if view.at(pivot).is_some() {
+            self.commit(view.moved(&view.sizes, pivot, delta, trigger));
+        }
     }
 
     /// Set panel `index` to `size` in its own unit (reka's `resize`).
     pub fn resize_panel(self, index: usize, size: f64) {
-        let (layout, constraints, native, group) = gui::untracked(|| {
-            (
-                self.layout(),
-                self.constraints(),
-                self.native_constraints(),
-                self.size.get(),
-            )
-        });
-        let (Some(&now), Some(c)) = (layout.get(index), native.get(index)) else {
+        let (view, native, group) = gui::untracked(|| (self.view(), self.native_constraints(), self.size.get()));
+        let Some((&now, c)) = view.at(index).and_then(|at| view.sizes.get(at)).zip(native.get(index)) else {
             return;
         };
         let to = match c.unit {
@@ -1474,38 +1895,32 @@ impl Splitter {
                 _ => return,
             },
         };
-        let last = index.saturating_add(1) == layout.len();
-        let (pivot, delta) = if last {
-            (index.saturating_sub(1), now - to)
-        } else {
-            (index, to - now)
-        };
-        self.commit(adjust(delta, &layout, &constraints, pivot, Trigger::Code));
+        self.commit(view.grown(index, to - now));
     }
 
     /// Collapse panel `index`, if it is collapsible.
     pub fn collapse(self, index: usize) {
-        let (layout, constraints) = gui::untracked(|| (self.layout(), self.constraints()));
-        let (Some(&size), Some(c)) = (layout.get(index), constraints.get(index)) else {
+        let view = gui::untracked(|| self.view());
+        let Some((&size, c)) = view
+            .at(index)
+            .and_then(|at| view.sizes.get(at).zip(view.constraints.get(at)))
+        else {
             return;
         };
         if !c.collapsible || same(size, c.collapsed) {
             return;
         }
-        let last = index.saturating_add(1) == layout.len();
-        let (pivot, delta) = if last {
-            (index.saturating_sub(1), size - c.collapsed)
-        } else {
-            (index, c.collapsed - size)
-        };
-        self.commit(adjust(delta, &layout, &constraints, pivot, Trigger::Code));
+        self.commit(view.grown(index, c.collapsed - size));
     }
 
     /// Expand panel `index`, if it is collapsed: to its size before it
     /// collapsed, or its min when that was smaller.
     pub fn expand(self, index: usize) {
-        let (layout, constraints) = gui::untracked(|| (self.layout(), self.constraints()));
-        let (Some(&size), Some(c)) = (layout.get(index), constraints.get(index)) else {
+        let view = gui::untracked(|| self.view());
+        let Some((&size, c)) = view
+            .at(index)
+            .and_then(|at| view.sizes.get(at).zip(view.constraints.get(at)))
+        else {
             return;
         };
         if !c.collapsible || compare(size, c.collapsed).is_gt() {
@@ -1515,13 +1930,7 @@ impl Splitter {
             .state
             .with_untracked(|s| s.before_collapse.with(|m| m.get(&index).copied()));
         let to = before.filter(|b| *b >= c.min).unwrap_or(c.min);
-        let last = index.saturating_add(1) == layout.len();
-        let (pivot, delta) = if last {
-            (index.saturating_sub(1), size - to)
-        } else {
-            (index, to - size)
-        };
-        self.commit(adjust(delta, &layout, &constraints, pivot, Trigger::Code));
+        self.commit(view.grown(index, to - size));
     }
 
     fn along(self, x: f32, y: f32) -> f32 {
@@ -1794,8 +2203,12 @@ impl Splitter {
                 if same(delta, 0.0) {
                     return;
                 }
-                let (constraints, prev) = gui::untracked(|| (self.constraints(), self.layout()));
-                let next = adjust(delta, &drag.start, &constraints, drag.handle, Trigger::Pointer);
+                // The panels shown are those the drag started among: it ends
+                // as one is hidden or shown.
+                let view = gui::untracked(|| self.view());
+                let prev = view.by_index(&view.sizes);
+                let start = of_shown(&drag.start, &view.on);
+                let next = view.moved(&start, drag.handle, delta, Trigger::Pointer);
                 // Pushed past a limit: the cursor shows the way still open,
                 // the way the pointer went (not the flipped delta).
                 let last = self.state.with_untracked(|s| s.last.replace(delta));
@@ -1829,21 +2242,30 @@ impl Splitter {
     /// is its size (bound to the node: a drag's moves lay it out and render
     /// nothing), the whole group when it is alone; it and all it holds take
     /// no pointer while a drag runs (a drag's start and end render it); it
-    /// is named for its handle's `aria-controls`.
+    /// is named for its handle's `aria-controls`. Sets `display`: none while
+    /// it is hidden ([`Panel::visible`]), else what `d` has, not bound.
     #[must_use]
-    pub fn panel(self, d: Div, index: usize) -> Div {
+    pub fn panel(self, mut d: Div, index: usize) -> Div {
+        let display = d.style_mut().display;
         // reka's panel style: no basis, so the shares alone size it.
-        d.node_ref(move || self.panel_node(index))
-            .flex_basis(Length::Px(0.0))
-            .flex_shrink(1.0)
-            .flex_grow(move || {
-                if self.panels.with(|p| p.iter().filter(|e| e.is_some()).count()) == 1 {
-                    1.0
-                } else {
-                    share(self.size(index))
-                }
-            })
-            .pass_through_all(move || self.drag.with(Option::is_some))
+        d.display(move || {
+            if self.panel_shown(index) {
+                display
+            } else {
+                Display::None
+            }
+        })
+        .node_ref(move || self.panel_node(index))
+        .flex_basis(Length::Px(0.0))
+        .flex_shrink(1.0)
+        .flex_grow(move || {
+            if self.panels.with(|p| p.iter().filter(|e| e.is_some()).count()) == 1 {
+                1.0
+            } else {
+                share(self.size(index))
+            }
+        })
+        .pass_through_all(move || self.drag.with(Option::is_some))
     }
 
     /// The node of the panel registered at `index` (tracked): none while
@@ -1870,11 +2292,13 @@ impl Splitter {
     /// `d`, the look's handle, as the handle after panel `index`, usable as
     /// `availability` says (an unavailable one keeps focus and moves
     /// nothing), focused through `focus` (its own, made in its setup), and
-    /// named for that panel. Sets `on_key_down`, `on_measured` and `cursor`.
+    /// named for that panel. Sets `on_key_down`, `on_measured`, `cursor` and
+    /// `display`: none while no panel shows on one side of it
+    /// ([`Self::handle_shown`]), else what `d` has, not bound.
     #[must_use]
     pub fn handle<M>(
         self,
-        d: Div,
+        mut d: Div,
         index: usize,
         availability: impl gui::value::IntoValue<Availability, M>,
         focus: FocusHandle,
@@ -1892,7 +2316,15 @@ impl Splitter {
             }
         });
         let name = self.state.with_untracked(|s| s.name);
+        let display = d.style_mut().display;
         let d = d
+            .display(move || {
+                if self.handle_shown(index) {
+                    display
+                } else {
+                    Display::None
+                }
+            })
             .role(gui::Role::Splitter)
             .aria_label(move || (name.get())(index.saturating_add(1)))
             .aria_orientation(move || match self.options().orientation {
@@ -1900,7 +2332,10 @@ impl Splitter {
                 Axis::Vertical => Axis::Horizontal,
             })
             .aria_value_range(move || {
-                let (now, min, max) = aria_values(&self.layout(), &self.constraints(), index);
+                let view = self.view();
+                // Out of the tree, or its panel not registered: of nothing.
+                let at = view.at(index).unwrap_or(view.sizes.len());
+                let (now, min, max) = aria_values(&view.sizes, &view.constraints, at);
                 gui::ValueRange::default()
                     .now(Some(now.round()))
                     .min(min.round())
@@ -2071,7 +2506,9 @@ impl Member for Splitter {
 
 #[cfg(test)]
 mod tests {
-    use super::{Constraints, Trigger, adjust, aria_values, default_layout, resize, validate};
+    use super::{
+        Constraints, Shown, Trigger, Unit, adjust, aria_values, default_layout, resize, split_around, validate,
+    };
 
     fn c(min: f64, max: f64) -> Constraints {
         Constraints {
@@ -2133,6 +2570,70 @@ mod tests {
             [20.0, 80.0],
             "a drag of 10 stays above the midpoint: its min"
         );
+    }
+
+    /// Any split, hidden panels, units and rooms: what shows fills the room,
+    /// the split made around a layout sums to 100 and shows that layout
+    /// again, and a hidden panel keeps its pixels in it.
+    #[test]
+    fn a_split_made_around_what_shows_shows_it_again() {
+        let mut seed = 0x9e37_79b9_u32;
+        let mut next = |n: u32| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed.checked_rem(n).unwrap_or(0)
+        };
+        for round in 0..20_000 {
+            let n = next(4).saturating_add(2);
+            let native: Vec<Constraints> = (0..n)
+                .map(|_| {
+                    let unit = if next(2) == 0 { Unit::Pixels } else { Unit::Percent };
+                    Constraints::default().unit(unit)
+                })
+                .collect();
+            // Zeros, and a panel that has everything, often enough.
+            let given: Vec<f64> = (0..n).map(|_| f64::from(next(5)) * f64::from(next(100))).collect();
+            let split = validate(&given, &native);
+            let on: Vec<bool> = (0..n).map(|_| next(2) == 0).collect();
+            if !on.contains(&false) || !on.contains(&true) || split.iter().sum::<f64>() < 1.0 {
+                continue;
+            }
+            let mut length = || if next(2) == 0 { 200.0_f32 } else { 1000.0 };
+            let (of, room) = (length(), length());
+            let at = format!("round {round}: {split:?} of {of} in {room}, {on:?}, {native:?}");
+            let whole = |sizes: &[f64]| (sizes.iter().sum::<f64>() - 100.0).abs() < 1e-6;
+            let view = Shown::new(&split, Some(of), &native, on.clone(), Some(room));
+            assert!(whole(&view.sizes), "{at}: {:?}", view.sizes);
+            let (handle, delta) = (next(n), f64::from(next(200)) - 100.0);
+            let handle = usize::try_from(handle).unwrap_or(0);
+            let moved = view.moved(&view.sizes, handle, delta, Trigger::Pointer);
+            let (split_after, of_after) = split_around(&moved, room, &split, of, &native, &on);
+            assert!(whole(&split_after), "{at}: {split_after:?}");
+            assert!(split_after.iter().all(|s| *s >= 0.0), "{at}: {split_after:?}");
+            let again = Shown::new(&split_after, Some(of_after), &native, on.clone(), Some(room));
+            let again = again.by_index(&again.sizes);
+            for (want, got) in moved.iter().zip(&again) {
+                assert!((want - got).abs() < 1e-6, "{at}: {moved:?} came back as {again:?}");
+            }
+            let kept = split.iter().zip(&split_after).zip(native.iter().zip(&on));
+            for ((was, is), (c, _)) in kept.filter(|(_, (_, on))| !**on) {
+                let (was, is) = match c.unit {
+                    Unit::Pixels => (was * f64::from(of), is * f64::from(of_after)),
+                    Unit::Percent => (*was, *is),
+                };
+                assert!((was - is).abs() < 0.01, "{at}: {was} kept as {is}");
+            }
+        }
+    }
+
+    /// The first stops at its max and the second snaps closed: neither takes
+    /// the room left, so the max gives way.
+    #[test]
+    fn what_shows_beside_a_collapsed_panel_fills_the_room_past_its_max() {
+        let cs = [c(0.0, 80.0), collapsible(50.0, 0.0), c(0.0, 100.0)];
+        let view = Shown::new(&[60.0, 0.0, 40.0], None, &cs, vec![true, true, false], None);
+        assert_eq!(view.sizes, [100.0, 0.0]);
     }
 
     #[test]
