@@ -26,8 +26,8 @@ telemetry's.
 That save, and dropping `Telemetry`, wait at most 1 s for the writes and never for the network. They return as soon as
 the writes are done; what is not in the spool after 1 s (a stalled disk) is lost if the process ends.
 
-`Config::for_app` keeps the field reports and the spool in the app's per-user data folder; `Config::new` takes another
-folder.
+`Config::for_app` keeps the field reports and the spool in the app's per-user data folder (`Library/Application Support`
+on macOS and iOS); `Config::new` takes another folder.
 
 To opt out, pass `Config::enabled(false)` (with `shadcn::run_with`), or `Config::record_input(false)` to keep the rest
 and drop input. `GUI_TELEMETRY=off` switches it off whatever the app asks. A replay (`GUI_REPLAY`) never sends.
@@ -46,7 +46,8 @@ Every log carries: `ddsource` (`gui`), `service` (app name), `version`, `commit`
   from, as the clocks stood at the start: a system sleep moves it, see RUM below), `os`, `arch`, `cpus`, `displays` (empty until FIELD-PRESENT reports them), `telemetry_version` (the wire
   version, 4), `gui` (`<version> <commit>`: `GUI_COMMIT` when set at build time, else the engine
   checkout's commit in a release build, else `-`), `telemetry` (this crate's
-  version) and `build` (`debug` or `release`).
+  version), `build` (`debug` or `release`) and `report_folder`: `ok` when the config's folder is there, else the kind of
+  error that kept it from being made (`PermissionDenied`), and then no field report is written there.
 - `window`, one per 10 s window of session time in which frames ran (windows are aligned to the session start and sent
   while frames flow, never while idle):
   - `rules_version`: the version of the rules that judged its frames (detectors, jank classes, long tasks, perf

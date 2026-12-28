@@ -168,8 +168,8 @@ impl Config {
     }
 
     /// [`Config::new`] with its reports in the per-user data folder of `app`: `<data>/<app name>/telemetry`, where
-    /// `<data>` is `~/Library/Application Support` on macOS, `%LOCALAPPDATA%` on Windows and `$XDG_DATA_HOME` (or
-    /// `~/.local/share`) elsewhere; the system's temporary folder when none of those is set.
+    /// `<data>` is `~/Library/Application Support` on macOS and iOS, `%LOCALAPPDATA%` on Windows and `$XDG_DATA_HOME`
+    /// (or `~/.local/share`) elsewhere; the system's temporary folder when none of those is set.
     #[must_use]
     pub fn for_app(app: gui::field::App) -> Self {
         Self::new(app, data_directory(app.name))
@@ -607,7 +607,8 @@ fn data_directory(name: &str) -> PathBuf {
             .filter(|home| !home.is_empty())
             .map(PathBuf::from)
     };
-    let base = if cfg!(target_os = "macos") {
+    // An app on an iPhone cannot write at the top of its home, where `.local` would go (issue 1245).
+    let base = if cfg!(any(target_os = "macos", target_os = "ios")) {
         home().map(|home| home.join("Library").join("Application Support"))
     } else if cfg!(windows) {
         std::env::var_os("LOCALAPPDATA")

@@ -466,7 +466,7 @@ gui-telemetry's decoration: `ddsource`, `service`, `version`, `commit`, `session
 
 | kind | content | target size |
 |---|---|---|
-| `session` | `mono0_epoch_ms`, `os`, `arch`, `cpus`, `displays` (currently empty), `telemetry_version` (2), `gui`, `telemetry` (crate version), `build` (`debug\|release`) | once per run |
+| `session` | `mono0_epoch_ms`, `os`, `arch`, `cpus`, `displays` (currently empty), `telemetry_version` (2), `gui`, `telemetry` (crate version), `build` (`debug\|release`), `report_folder` (`ok` or the kind of error, D554) | once per run |
 | `window` | `window_index`, `t0_ns`, `dur_ns`, `frames`, `frames_dropped`, `frames_sent`, `frames_unsent`, `presents_sent`, `presents_unsent`, `presents_dropped`, `gpu_times_lost`, `incidents_unsent`, `profile_folded`, `names`, optional `names_cut`, `pages`, `profile`, `resident_bytes`, `cpu_us`, `dropped.*` | profile ≤ 10 KiB before deflate |
 | `frames` | `window_index`, `frames`, optional `presents` count, `blob`. A names spill has zero frames, an empty v2 blob, a `names` delta and optional `names_cut`. | about 48 KiB |
 | `incident` | §5 fields. A gesture uses `window`, `input_seq` (its first), and `present_seq` when a present carried its end. A standalone gesture omits `frame` and `present_seq`. | perf capture ≤ 32 KiB, deduplicated |

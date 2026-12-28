@@ -146,5 +146,6 @@ fault; their 59 aborts fit a script that ends each run.
 
 ## Next time
 
-Look for the first recorder record from a real iPhone once #1245 is fixed. Until then no iOS count of hangs, aborts or
+Look for `report_folder` in the `session` records of iPhones: `ok` from a build that has the fix of #1245, else the kind
+of error; without it the build is older. Then look for the first recorder record from a real iPhone. Until then no iOS count of hangs, aborts or
 layout faults means anything. Compare latency only after #1246, and only with builds that have D488.

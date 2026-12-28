@@ -143,6 +143,31 @@ fn for_app_keeps_reports_in_the_apps_data_folder() {
     assert!(directory.is_absolute(), "{}", directory.display());
 }
 
+/// Issue 1245: iPhones ran for weeks without a field report, and nothing they sent said so.
+#[test]
+fn the_session_log_says_whether_its_report_folder_could_be_made() {
+    let (url, got) = intake();
+    let file = folder("no-folder").join("a-file");
+    std::fs::write(&file, b"where the folder would go").unwrap();
+    let blocked = Config::new(APP, file.join("telemetry"))
+        .client_token("pubtest")
+        .endpoint(&url);
+    for (config, wanted) in [(blocked, "NotADirectory"), (config(&url, "a-folder"), "ok")] {
+        let telemetry = Telemetry::start(config);
+        let wanted = format!("\"report_folder\":\"{wanted}\"");
+        let until = Instant::now().checked_add(Duration::from_secs(20)).unwrap();
+        loop {
+            let all = got.lock().unwrap_or_else(PoisonError::into_inner).clone();
+            if all.contains(&wanted) {
+                break;
+            }
+            assert!(Instant::now() < until, "no {wanted}: {all}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        drop(telemetry);
+    }
+}
+
 #[test]
 fn off_when_the_app_switches_it_off() {
     let telemetry = Telemetry::start(config("http://127.0.0.1:1", "off").enabled(false));

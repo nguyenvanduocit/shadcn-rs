@@ -640,6 +640,14 @@ impl Worker {
             "build".to_owned(),
             if cfg!(debug_assertions) { "debug" } else { "release" }.into(),
         );
+        // Without its folder the recorder writes no report, and on a phone nobody sees the error it prints
+        // (issue 1245). The kind of error only: a path can name the user.
+        log.insert(
+            "report_folder".to_owned(),
+            std::fs::create_dir_all(&worker.config.directory)
+                .map_or_else(|e| format!("{:?}", e.kind()), |()| "ok".to_owned())
+                .into(),
+        );
         // Spooled before anything is sent: a run that ends at once is still counted, by the next one if need be.
         worker.spool_logs(Kind::Session, vec![log]);
         worker
