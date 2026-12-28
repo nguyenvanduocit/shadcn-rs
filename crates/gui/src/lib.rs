@@ -142,8 +142,8 @@ pub mod text {
 
     #[cfg(not(any(test, feature = "testing")))]
     pub use crate::text_engine::{
-        ColorRun, Coverage, GlyphContent, GlyphKey, GlyphUpdate, Glyphs, LineBox, LineColors, OBJECT, RangeRect, Step,
-        TextRef, TextSystem, logical, physical, physical_pos, readable, settings,
+        ColorRun, Coverage, FontError, GlyphContent, GlyphKey, GlyphUpdate, Glyphs, LineBox, LineColors, OBJECT,
+        RangeRect, Step, TextRef, TextSystem, logical, physical, physical_pos, readable, register_font, settings,
     };
 
     #[cfg(not(any(test, feature = "testing")))]

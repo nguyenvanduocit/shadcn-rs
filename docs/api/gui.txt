@@ -4,6 +4,7 @@
 #[non_exhaustive] pub enum gui::profile::SignalName
 #[non_exhaustive] pub enum gui::scene::Item
 #[non_exhaustive] pub enum gui::speech::Phase
+#[non_exhaustive] pub enum gui::text::FontError
 #[non_exhaustive] pub struct gui::Animation
 #[non_exhaustive] pub struct gui::Announce
 #[non_exhaustive] pub struct gui::Backdrop
@@ -1065,6 +1066,7 @@ impl core::clone::Clone for gui::style::WrapStyle
 impl core::clone::Clone for gui::style::WrapStyle
 impl core::clone::Clone for gui::style::WrapStyle
 impl core::clone::Clone for gui::text::Coverage
+impl core::clone::Clone for gui::text::FontError
 impl core::clone::Clone for gui::text::GlyphContent
 impl core::clone::Clone for gui::text::GlyphKey
 impl core::clone::Clone for gui::text::GlyphUpdate
@@ -1465,6 +1467,7 @@ impl core::clone::TrivialClone for gui::style::WrapStyle
 impl core::clone::TrivialClone for gui::style::WrapStyle
 impl core::clone::TrivialClone for gui::style::WrapStyle
 impl core::clone::TrivialClone for gui::text::Coverage
+impl core::clone::TrivialClone for gui::text::FontError
 impl core::clone::TrivialClone for gui::text::GlyphContent
 impl core::clone::TrivialClone for gui::text::GlyphKey
 impl core::clone::TrivialClone for gui::text::Step
@@ -1765,6 +1768,7 @@ impl core::cmp::Eq for gui::style::WrapStyle
 impl core::cmp::Eq for gui::style::WrapStyle
 impl core::cmp::Eq for gui::style::WrapStyle
 impl core::cmp::Eq for gui::text::Coverage
+impl core::cmp::Eq for gui::text::FontError
 impl core::cmp::Eq for gui::text::GlyphContent
 impl core::cmp::Eq for gui::text::GlyphKey
 impl core::cmp::Eq for gui::text::Step
@@ -2296,6 +2300,7 @@ impl core::cmp::PartialEq for gui::style::WrapStyle
 impl core::cmp::PartialEq for gui::style::WrapStyle
 impl core::cmp::PartialEq for gui::style::WrapStyle
 impl core::cmp::PartialEq for gui::text::Coverage
+impl core::cmp::PartialEq for gui::text::FontError
 impl core::cmp::PartialEq for gui::text::GlyphContent
 impl core::cmp::PartialEq for gui::text::GlyphKey
 impl core::cmp::PartialEq for gui::text::Step
@@ -2622,6 +2627,7 @@ impl core::error::Error for gui::image::PixelsError
 impl core::error::Error for gui::image::PixelsError
 impl core::error::Error for gui::mailbox::Closed
 impl core::error::Error for gui::mailbox::Closed
+impl core::error::Error for gui::text::FontError
 impl core::fmt::Debug for gui::ColorRun
 impl core::fmt::Debug for gui::ColorRun
 impl core::fmt::Debug for gui::Effect
@@ -3168,6 +3174,7 @@ impl core::fmt::Debug for gui::style::WrapStyle
 impl core::fmt::Debug for gui::style::WrapStyle
 impl core::fmt::Debug for gui::style::WrapStyle
 impl core::fmt::Debug for gui::text::Coverage
+impl core::fmt::Debug for gui::text::FontError
 impl core::fmt::Debug for gui::text::GlyphContent
 impl core::fmt::Debug for gui::text::GlyphKey
 impl core::fmt::Debug for gui::text::GlyphUpdate
@@ -3224,6 +3231,7 @@ impl core::fmt::Display for gui::reactive::LateWrite
 impl core::fmt::Display for gui::reactive::Phase
 impl core::fmt::Display for gui::reactive::SignalRef
 impl core::fmt::Display for gui::scene::Drawn
+impl core::fmt::Display for gui::text::FontError
 impl core::hash::BuildHasher for gui::hash::Fixed
 impl core::hash::Hash for gui::TextRange
 impl core::hash::Hash for gui::TextRange
@@ -3697,6 +3705,7 @@ impl core::marker::Copy for gui::style::WrapStyle
 impl core::marker::Copy for gui::style::WrapStyle
 impl core::marker::Copy for gui::style::WrapStyle
 impl core::marker::Copy for gui::text::Coverage
+impl core::marker::Copy for gui::text::FontError
 impl core::marker::Copy for gui::text::GlyphContent
 impl core::marker::Copy for gui::text::GlyphKey
 impl core::marker::Copy for gui::text::Step
@@ -4303,6 +4312,7 @@ impl core::marker::Freeze for gui::style::WrapStyle
 impl core::marker::Freeze for gui::style::WrapStyle
 impl core::marker::Freeze for gui::style::WrapStyle
 impl core::marker::Freeze for gui::text::Coverage
+impl core::marker::Freeze for gui::text::FontError
 impl core::marker::Freeze for gui::text::GlyphContent
 impl core::marker::Freeze for gui::text::GlyphKey
 impl core::marker::Freeze for gui::text::GlyphUpdate
@@ -4855,6 +4865,7 @@ impl core::marker::Send for gui::style::WrapStyle
 impl core::marker::Send for gui::style::WrapStyle
 impl core::marker::Send for gui::style::WrapStyle
 impl core::marker::Send for gui::text::Coverage
+impl core::marker::Send for gui::text::FontError
 impl core::marker::Send for gui::text::GlyphContent
 impl core::marker::Send for gui::text::GlyphKey
 impl core::marker::Send for gui::text::GlyphUpdate
@@ -5357,6 +5368,7 @@ impl core::marker::StructuralPartialEq for gui::style::WrapStyle
 impl core::marker::StructuralPartialEq for gui::style::WrapStyle
 impl core::marker::StructuralPartialEq for gui::style::WrapStyle
 impl core::marker::StructuralPartialEq for gui::text::Coverage
+impl core::marker::StructuralPartialEq for gui::text::FontError
 impl core::marker::StructuralPartialEq for gui::text::GlyphContent
 impl core::marker::StructuralPartialEq for gui::text::GlyphKey
 impl core::marker::StructuralPartialEq for gui::text::Step
@@ -5897,6 +5909,7 @@ impl core::marker::Sync for gui::style::WrapStyle
 impl core::marker::Sync for gui::style::WrapStyle
 impl core::marker::Sync for gui::style::WrapStyle
 impl core::marker::Sync for gui::text::Coverage
+impl core::marker::Sync for gui::text::FontError
 impl core::marker::Sync for gui::text::GlyphContent
 impl core::marker::Sync for gui::text::GlyphKey
 impl core::marker::Sync for gui::text::GlyphUpdate
@@ -6525,6 +6538,7 @@ impl core::marker::Unpin for gui::style::WrapStyle
 impl core::marker::Unpin for gui::style::WrapStyle
 impl core::marker::Unpin for gui::style::WrapStyle
 impl core::marker::Unpin for gui::text::Coverage
+impl core::marker::Unpin for gui::text::FontError
 impl core::marker::Unpin for gui::text::GlyphContent
 impl core::marker::Unpin for gui::text::GlyphKey
 impl core::marker::Unpin for gui::text::GlyphUpdate
@@ -7160,6 +7174,7 @@ impl core::marker::UnsafeUnpin for gui::style::WrapStyle
 impl core::marker::UnsafeUnpin for gui::style::WrapStyle
 impl core::marker::UnsafeUnpin for gui::style::WrapStyle
 impl core::marker::UnsafeUnpin for gui::text::Coverage
+impl core::marker::UnsafeUnpin for gui::text::FontError
 impl core::marker::UnsafeUnpin for gui::text::GlyphContent
 impl core::marker::UnsafeUnpin for gui::text::GlyphKey
 impl core::marker::UnsafeUnpin for gui::text::GlyphUpdate
@@ -7744,6 +7759,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for gui::style::WrapStyle
 impl core::panic::unwind_safe::RefUnwindSafe for gui::style::WrapStyle
 impl core::panic::unwind_safe::RefUnwindSafe for gui::style::WrapStyle
 impl core::panic::unwind_safe::RefUnwindSafe for gui::text::Coverage
+impl core::panic::unwind_safe::RefUnwindSafe for gui::text::FontError
 impl core::panic::unwind_safe::RefUnwindSafe for gui::text::GlyphContent
 impl core::panic::unwind_safe::RefUnwindSafe for gui::text::GlyphKey
 impl core::panic::unwind_safe::RefUnwindSafe for gui::text::Step
@@ -8315,6 +8331,7 @@ impl core::panic::unwind_safe::UnwindSafe for gui::style::WrapStyle
 impl core::panic::unwind_safe::UnwindSafe for gui::style::WrapStyle
 impl core::panic::unwind_safe::UnwindSafe for gui::style::WrapStyle
 impl core::panic::unwind_safe::UnwindSafe for gui::text::Coverage
+impl core::panic::unwind_safe::UnwindSafe for gui::text::FontError
 impl core::panic::unwind_safe::UnwindSafe for gui::text::GlyphContent
 impl core::panic::unwind_safe::UnwindSafe for gui::text::GlyphKey
 impl core::panic::unwind_safe::UnwindSafe for gui::text::Step
@@ -18252,6 +18269,11 @@ pub fn gui::text::Coverage::clone(&self) -> gui::text::Coverage
 pub fn gui::text::Coverage::eq(&self, &gui::text::Coverage) -> bool
 pub fn gui::text::Coverage::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn gui::text::Coverage::hash<__H: core::hash::Hasher>(&self, &mut __H)
+pub fn gui::text::FontError::assert_fields_are_eq(&self)
+pub fn gui::text::FontError::clone(&self) -> gui::text::FontError
+pub fn gui::text::FontError::eq(&self, &gui::text::FontError) -> bool
+pub fn gui::text::FontError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::text::FontError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn gui::text::GlyphContent::assert_fields_are_eq(&self)
 pub fn gui::text::GlyphContent::clone(&self) -> gui::text::GlyphContent
 pub fn gui::text::GlyphContent::eq(&self, &gui::text::GlyphContent) -> bool
@@ -18309,6 +18331,7 @@ pub fn gui::text::logical(i32, f32) -> f32
 pub fn gui::text::physical(f32, f32) -> u32
 pub fn gui::text::physical_pos(f32, f32) -> i32
 pub fn gui::text::readable(&str) -> alloc::borrow::Cow<'_, str>
+pub fn gui::text::register_font(alloc::vec::Vec<u8>) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, gui::text::FontError>
 pub fn gui::text::settings::Subpixel::assert_fields_are_eq(&self)
 pub fn gui::text::settings::Subpixel::clone(&self) -> gui::text::settings::Subpixel
 pub fn gui::text::settings::Subpixel::eq(&self, &gui::text::settings::Subpixel) -> bool
@@ -21191,6 +21214,8 @@ pub gui::text::ColorRun::color: gui::color::Color
 pub gui::text::ColorRun::end: u32
 pub gui::text::Coverage::Gray
 pub gui::text::Coverage::Lcd(gui::text::settings::Subpixel)
+pub gui::text::FontError::NoFace
+pub gui::text::FontError::TextStarted
 pub gui::text::GlyphContent::Color
 pub gui::text::GlyphContent::Lcd
 pub gui::text::GlyphContent::Mask
@@ -22112,6 +22137,7 @@ shape enum gui::style::TextCase exhaustive
 shape enum gui::style::Track exhaustive
 shape enum gui::style::WrapStyle exhaustive
 shape enum gui::text::Coverage exhaustive
+shape enum gui::text::FontError non_exhaustive
 shape enum gui::text::GlyphContent exhaustive
 shape enum gui::text::Step exhaustive
 shape enum gui::text::settings::Subpixel exhaustive
@@ -23069,6 +23095,8 @@ shape variant gui::style::WrapStyle::Balance exhaustive plain
 shape variant gui::style::WrapStyle::Pretty exhaustive plain
 shape variant gui::text::Coverage::Gray exhaustive plain
 shape variant gui::text::Coverage::Lcd exhaustive tuple 0:public
+shape variant gui::text::FontError::NoFace exhaustive plain
+shape variant gui::text::FontError::TextStarted exhaustive plain
 shape variant gui::text::GlyphContent::Color exhaustive plain
 shape variant gui::text::GlyphContent::Lcd exhaustive plain
 shape variant gui::text::GlyphContent::Mask exhaustive plain

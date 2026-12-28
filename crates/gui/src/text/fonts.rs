@@ -248,8 +248,18 @@ fn fall_back_to_symbols(collection: &mut Collection) {
 /// thread's text system (the layout pool's included): the system's fonts
 /// are listed once, and a file is read once however many threads shape
 /// with it.
-fn shared_fonts() -> (Collection, SourceCache) {
-    static SHARED: std::sync::OnceLock<std::sync::Mutex<(Collection, SourceCache)>> = std::sync::OnceLock::new();
+struct SharedFonts {
+    collection: Collection,
+    source_cache: SourceCache,
+    /// The files the app registered, each with its family names.
+    registered: Vec<(Blob<u8>, Vec<String>)>,
+    /// Whether a text system was made: the fonts are settled from then on.
+    started: bool,
+}
+
+/// The fonts, locked: listed by the first call.
+fn shared_fonts() -> std::sync::MutexGuard<'static, SharedFonts> {
+    static SHARED: std::sync::OnceLock<std::sync::Mutex<SharedFonts>> = std::sync::OnceLock::new();
     let shared = SHARED.get_or_init(|| {
         let mut collection = Collection::new(CollectionOptions {
             shared: true,
@@ -265,15 +275,97 @@ fn shared_fonts() -> (Collection, SourceCache) {
             );
         }
         fall_back_to_symbols(&mut collection);
-        std::sync::Mutex::new((collection, SourceCache::new_shared()))
+        std::sync::Mutex::new(SharedFonts {
+            collection,
+            source_cache: SourceCache::new_shared(),
+            registered: Vec::new(),
+            started: false,
+        })
     });
-    let guard = shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    (guard.0.clone(), guard.1.clone())
+    shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Why [`register_font`] took no font.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum FontError {
+    /// The bytes hold no font face with a family name and a character map.
+    NoFace,
+    /// The process already has a text system, whose fonts are settled.
+    TextStarted,
+}
+
+impl std::fmt::Display for FontError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::NoFace => "the bytes hold no usable font face",
+            Self::TextStarted => "a font must be registered before any text is measured or drawn",
+        })
+    }
+}
+
+impl std::error::Error for FontError {}
+
+/// Register the font file `data` (TrueType or OpenType, or a collection of
+/// them) for the whole process, and return its family names, sorted. Text
+/// draws with it by naming the family:
+/// `FontFamily::new(&["Fontin"], GenericFamily::Serif)`. Windows,
+/// [`crate::offscreen`], [`crate::Scenario`] and [`crate::snapshot`] all see it.
+///
+/// Call it on the first lines of `main`, before [`crate::run`], or first
+/// thing in the `setup` given to it. Once the process has a text system, a
+/// new font is refused ([`FontError::TextStarted`]), so text laid out before
+/// is never left in a fallback font. The first window, scenario or snapshot
+/// makes one, and so do [`TextSystem::new`](super::TextSystem::new),
+/// [`crate::grid::cell_size`] and building a [`crate::grid::grid`].
+///
+/// Call it once for each file. Files with the same family name make one
+/// family, and text takes the file of its weight and slant, whatever the order
+/// of the calls; of two files alike in weight, width and slant, the first
+/// registered is asked first. A style that a family of static files lacks is
+/// synthesized: thickened when the weight asked for is more than 200 above the
+/// file's, slanted for italic.
+///
+/// Text that names a family gets the registered one, never one of that name
+/// installed on the machine, not even for a style the registered one lacks. A
+/// [`GenericFamily`](crate::GenericFamily) stays the system's. The bundled fonts have names of their own (`gui Inter`, `gui Geist Mono`),
+/// so an app's `Inter` leaves [`FontFamily::INTER`](crate::FontFamily::INTER)
+/// as it is. Registering the same bytes again changes nothing and returns the
+/// same names, at any time.
+///
+/// # Errors
+///
+/// [`FontError::NoFace`] when `data` holds no usable face, and
+/// [`FontError::TextStarted`] when the call comes too late.
+pub fn register_font(data: Vec<u8>) -> Result<Vec<String>, FontError> {
+    let mut shared = shared_fonts();
+    if let Some((_, names)) = shared.registered.iter().find(|(file, _)| file.data() == data) {
+        return Ok(names.clone());
+    }
+    if shared.started {
+        return Err(FontError::TextStarted);
+    }
+    let file = Blob::from(data);
+    let families = shared.collection.register_fonts(file.clone(), None);
+    let mut names: Vec<String> = families
+        .iter()
+        .filter_map(|(id, _)| shared.collection.family_name(*id).map(str::to_owned))
+        .collect();
+    if names.is_empty() {
+        return Err(FontError::NoFace);
+    }
+    names.sort_unstable();
+    shared.registered.push((file, names.clone()));
+    Ok(names)
 }
 
 impl Fonts {
     pub(crate) fn new() -> Self {
-        let (collection, source_cache) = shared_fonts();
+        let (collection, source_cache) = {
+            let mut shared = shared_fonts();
+            shared.started = true;
+            (shared.collection.clone(), shared.source_cache.clone())
+        };
         Self {
             fcx: FontContext {
                 collection,

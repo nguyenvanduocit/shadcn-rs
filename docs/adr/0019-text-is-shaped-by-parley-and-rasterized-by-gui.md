@@ -163,6 +163,8 @@ glyph and shape caches), `plist` (macOS), `winreg` (Windows), `x11rb` and `zbus`
   `"gui Geist Mono", Menlo, monospace` on macOS (Chrome's default fixed font is Menlo; fontique's `monospace` is
   Courier, which lacks ✓ and ✗ and left them as `.notdef` boxes in the code blocks). Then fontique's per-script
   fallback, then a list of symbol fonts (`fonts::SYMBOLS`, D540): a symbol has no script of its own to fall back by.
+- **An app's own fonts** are registered from their bytes with `gui::text::register_font`, before the process's first
+  text system (D560). The font set is fixed from then on, so nothing shaped or measured can go stale.
 - **A run's line height is its own** (a smaller inline code run inside 1.625-leading prose keeps its own box),
   as CSS computes it; using the paragraph's made lines a pixel taller.
 - **macOS is not hinted.** Chrome on macOS draws through CoreText, which ignores hinting; hinted 1× text measured
