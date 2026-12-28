@@ -42,6 +42,11 @@ Scenario: Issue #1212
   Given a computed whose dep's getter fails and succeeds in turn
   When it is read
   Then the read returns or panics within a bounded number of runs
+
+Scenario: Issue #1247
+  Given an effect that reads a and, when it is 1, sets it to 2
+  When a is set to 1
+  Then the profile holds one op for each run of the effect, and the test expects the runs that D526 allows
 ```
 
 The tests of #1202 and #1205 are in `reactive/tests.rs`.
@@ -83,6 +88,7 @@ fn a_reader_of_a_computed_disposed_after_a_write_reached_it_computes_again() {
 
 ### Open issues
 
+- #1247 (open, minor) · 2026-12-28 · agent · from TELEMETRY-NITS · owner REACTIVE-NITS: profile::wire::tests::class2_an_effect_that_writes_what_it_reads_settles_with_one_cause fails on every run: `it ran once more, after its flush`, left 0, right 1. By reading, the test is stale, not the engine: it expects an effect's own write to leave a run pending, and since D526 (fcebc16f) an effect does not run again for its own write (doc of Effect, crates/gui/src/reactive/effect.rs). Not bisected.
 - #1210 (fixed, minor) · 2026-12-26 · engineer · from #187 · owner REACTIVE-NITS: interaction.rs a_render_makes_no_signal_for_its_handles fails: with 20 dynamic_view rows the graph holds 216 signals after one change of data and 236 after a later one, one more per row. Whether it goes on growing with each render (a leak) or settles is not known; the commit that brought it is not known. | 2026-12-26 agent: it settles: de8a2ab0 gave each tracked handle one waiter signal, and sweep_waiters drops the unread ones once those held are twice those read, so a row has two at most; the test asserts that bound over ten renders (renders_leave_no_signals_of_their_handles_behind), which a leak of one a row goes over at the third
 - #528 (open, minor) · 2026-12-05 · orchestrator · from CHATCN-B17 · owner REACTIVE-NITS: Uptime strip exposes a stale keyed each on a mounted signal update. Reproduced in uptime_strip_keeps_the_active_day_by_date_when_a_day_arrives using the retained 19-test observability executable. Changing day count from 10 to 12 updates the summary to 99.62 percent but keeps 10 rows. GUI_COLD_CHECK=1 reports two missing rows and ten stale row widths on frame 5. Re-run cargo test -p chatcn --test observability uptime_strip_keeps_the_active_day_by_date_when_a_day_arrives plain and cold. | 2026-12-26 triage: re-homed POST-RELEASE->EFFECT-LOST-WRITES; kept open, needs a run or a closer read to confirm | 2026-12-26 engineer: re-homed EFFECT-LOST-WRITES->REACTIVE-NITS: its test is in the chatcn crate, which is not in this repo (no crates/chatcn), so it cannot be run here
 - #1211 (open, systemic) · 2026-12-26 · engineer · from REACTIVE-NITS · owner REACTIVE-NITS: A computed disposed after a write reached it and before any check leaves a reader that is pending through it alone with its old value, for good: the reader is pending with no deps, and the check answers "no change". During a check the same reader is made dirty (#1205). Left out of #1205: waking the readers of every disposed pending node changes the contract that a disposal wakes no reader. Read in the code, not run; test in Criteria.

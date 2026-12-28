@@ -25,6 +25,8 @@ use crate::{div, once, text};
 const MS: u64 = 1_000_000;
 /// The over-budget bit (ADR-0051 §3.7).
 const OVER_BUDGET: u32 = 8;
+/// The input-latency bit.
+const INPUT_LATENCY: u32 = 16;
 
 crate::engine::engine_local! {
     /// The spans' clock in these tests, in native ticks.
@@ -253,6 +255,92 @@ fn timer_span_class1_a_panicking_long_timer_still_ends_its_record() {
     assert!(failed.is_err(), "the turn raises the timer's panic");
     assert_eq!(depth(), 0, "no span left open");
     assert_one_long_turn(&blocks(&mut feed), Op::TimerRun, CauseKind::Timer, "Failing");
+}
+
+/// Per drawn frame, whether it is judged late for the inputs it names, had
+/// each come 557 ms before it was shown.
+fn late_frames(feed: &mut crate::profile::Feed) -> Vec<bool> {
+    use crate::observe::{InputKind, PresentInput};
+    use crate::profile::record::{PRESENT_RECORD_BYTES, PresentRecord};
+    let mut late = Vec::new();
+    feed.drain(|block, handled| {
+        let commit = record(block).commit;
+        if commit == 0 {
+            return;
+        }
+        let mut present = [0; PRESENT_RECORD_BYTES];
+        PresentRecord {
+            commit,
+            shown_ns: 558 * MS,
+            target_ns: 558 * MS,
+            ..Default::default()
+        }
+        .encode(&mut present);
+        let came: Vec<PresentInput> = handled
+            .seqs
+            .iter()
+            .map(|&input_seq| PresentInput {
+                input_seq,
+                arrival_ns: MS,
+                kind: InputKind::Key,
+            })
+            .collect();
+        let shows = crate::profile::Shows::new(&came, 16 * MS, None);
+        let bits = Joiner::default().join(&mut block.to_vec(), &present, &shows, handled);
+        late.push(bits.expect("shown") & INPUT_LATENCY != 0);
+    });
+    late
+}
+
+/// Issue 1246: a key that draws nothing, then a caret's blink half a second
+/// later. The blink's frame does not answer the key.
+#[test]
+fn an_input_that_draws_nothing_is_not_the_next_frames() {
+    let (sink, mut feed) = crate::profile::pool();
+    sink.attach();
+    let caret = Signal::labeled("caret", false);
+    let mut s = scenario(move || crate::text_bound(move || caret.get().to_string()));
+    s.act("arm", || {
+        crate::clock::after(Duration::from_millis(500), move || caret.set(true));
+    });
+    blocks(&mut feed);
+    s.send(crate::window::Input::Key(crate::KeyEvent::for_test(
+        crate::Key::Character("x".into()),
+        None,
+        crate::Modifiers::default(),
+    )));
+    s.wait(Duration::from_millis(500));
+    s.frame("blink").unwrap();
+    assert_eq!(late_frames(&mut feed), [false]);
+}
+
+/// The other side of issue 1246: a click whose frame comes late is late,
+/// though a key that drew nothing and an idle timer ran in between.
+#[test]
+fn an_input_whose_frame_is_delayed_is_still_that_frames() {
+    let (sink, mut feed) = crate::profile::pool();
+    sink.attach();
+    let open = Signal::labeled("open", false);
+    let mut s = scenario(move || {
+        div()
+            .size(px(100.0))
+            .on_click(move |_| open.set(true))
+            .child(crate::text_bound(move || open.get().to_string()))
+    });
+    s.act("arm", || {
+        crate::clock::after(Duration::from_millis(100), || {});
+    });
+    blocks(&mut feed);
+    s.send(crate::window::Input::MouseDown { x: 5.0, y: 5.0 });
+    s.send(crate::window::Input::MouseUp { x: 5.0, y: 5.0 });
+    s.send(crate::window::Input::Key(crate::KeyEvent::for_test(
+        crate::Key::Character("x".into()),
+        None,
+        crate::Modifiers::default(),
+    )));
+    s.wait(Duration::from_millis(500));
+    s.frame("opened").unwrap();
+    assert_eq!(late_frames(&mut feed), [true]);
 }
 
 /// Class 2: a timer that runs the timers due inside itself is one

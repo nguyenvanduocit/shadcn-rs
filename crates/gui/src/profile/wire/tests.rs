@@ -622,6 +622,7 @@ fn field_detect_r2_sparse_inputs_use_exact_ids() {
             let _r = crate::observe::routing(seq, 0);
             let _event = input(InputKind::Key);
         }
+        super::frame_requested();
     });
     let r = s.frame("UI 1 and 3").unwrap().record;
     assert_eq!((r.record.first_input_seq, r.record.inputs), (1, 2));
@@ -684,6 +685,7 @@ fn field_detect_r2_unretained_inputs_are_counted_without_guessing() {
             let _r = crate::observe::routing(seq, 0);
             let _event = input(InputKind::Key);
         }
+        super::frame_requested();
     });
     let frame = s.frame("overflow").unwrap().record.record;
     let mut header = [0; PRESENT_RECORD_BYTES];

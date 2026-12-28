@@ -86,6 +86,8 @@ struct Acc {
     /// The categories opened in the turn under way (bit [`Cat::index`]):
     /// what its handlers were, however short they ran.
     turn_cats: u8,
+    /// How many of `inputs`, the last ones, the turn under way routed.
+    turn_inputs: u32,
     /// What its time is charged to now.
     cat: Cat,
     /// A frame is due and not drawn yet (D1): set where what the window
@@ -116,6 +118,7 @@ impl Default for Acc {
             timers_mail_ns: 0,
             turn_ns: [0; 3],
             turn_cats: 0,
+            turn_inputs: 0,
             cat: Cat::Other,
             pending: false,
             drew: false,
@@ -1298,6 +1301,7 @@ pub(crate) fn input(kind: InputKind) -> Routing {
                 *slot = seq;
             }
             acc.inputs = acc.inputs.saturating_add(1);
+            acc.turn_inputs = acc.turn_inputs.saturating_add(1);
         }
         (f.input.replace(Some(Cause::input(kind, seq))), f.window.get(), opened)
     });
@@ -1504,9 +1508,12 @@ pub(crate) fn frame_requested() {
 ///   delivered nothing, else to its timers and mail, and then: with a frame
 ///   pending, that frame's record carries it all; with none, a turn of
 ///   [`LONG_FRAME_NS`] or more ends a record of its own, commit 0, which
-///   the worker finishes unshown; a shorter one's time is let go, its ops
-///   still counted, so idle work never adds up toward a later frame's
-///   budget (class 20, GPUI zed#65057).
+///   the worker finishes unshown; a shorter one's time and inputs are let
+///   go, its ops still counted, so idle work never adds up toward a later
+///   frame's budget (class 20, GPUI zed#65057) and an input that drew
+///   nothing is not late for a frame it did not cause. A frame that shows
+///   the answer of work the input started elsewhere (a job, a timer) is
+///   that work's, not the input's.
 ///
 /// [`LONG_FRAME_NS`]: super::detect::LONG_FRAME_NS
 fn resolve(f: &Field, due: bool) {
@@ -1514,6 +1521,7 @@ fn resolve(f: &Field, due: bool) {
     let Ok(mut acc) = f.acc.try_borrow_mut() else { return };
     let [rest, input, mail] = std::mem::take(&mut acc.turn_ns);
     let cats = std::mem::take(&mut acc.turn_cats);
+    let inputs = std::mem::take(&mut acc.turn_inputs);
     let drew = std::mem::take(&mut acc.drew);
     acc.pending |= due;
     // A turn that routed nothing and delivered nothing (a window made or
@@ -1532,6 +1540,11 @@ fn resolve(f: &Field, due: bool) {
         }
         acc.input_ns = acc.input_ns.saturating_sub(input);
         acc.timers_mail_ns = acc.timers_mail_ns.saturating_sub(mail);
+        // Nor does the next frame answer inputs that drew nothing (issue 1246).
+        acc.inputs = acc.inputs.saturating_sub(inputs);
+        if acc.inputs == 0 {
+            acc.first_input_seq = 0;
+        }
         return;
     }
     if routed && !delivered {
