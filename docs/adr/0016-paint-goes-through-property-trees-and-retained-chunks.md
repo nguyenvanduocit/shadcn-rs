@@ -194,8 +194,8 @@ Not met in M5a: storage data is not split into 128 MiB pages (see below).
   `StyleDifference` split): a node whose box size changed was laid out again (`NeedsLayout`); one whose paint
   changed is recorded again (`NeedsPaint`); one whose offset, opacity, transform or clip alone changed writes its
   property entries and records nothing (`NeedsProperty`). A chunk records what lies within 4000 px of its clip
-  (Chromium's cull rect) and again only when its clip leaves that. `PaintStats` counts chunks recorded (and why) and
-  moved.
+  (Chromium's cull rect) and again only when its clip leaves that; only a clip under the same scales and turns as the
+  node counts (D561). `PaintStats` counts chunks recorded (and why) and moved.
 - **Retained chunks on the GPU (P2).** A chunk is encoded once into typed records of `u32` words (`record.rs`: a
   glyph, icon or rectangle is 32 bytes, a rounded rectangle 48, a band 80, a shadow 84, an image 64; the 256-byte
   primitive is gone) in a `Words` arena kept across frames (a free list; a chunk recorded again to the same length

@@ -1484,8 +1484,11 @@ impl Frame {
             .reduce(|a, b| a.intersect(&b))
     }
 
-    pub(crate) fn interest_of(&self, node: &FrameNode) -> Option<Bounds> {
-        let scroller = self.slots.get(node.scroller?)?.as_ref()?;
+    /// What the scrollers around `node` may bring into view, in the content
+    /// space of the nearest. Only those `same_space` takes count, from the
+    /// nearest out: past a scale or turn a band measures another space.
+    pub(crate) fn interest_of(&self, node: &FrameNode, same_space: impl Fn(Slot) -> bool) -> Option<Bounds> {
+        let scroller = self.slots.get(node.scroller.filter(|&s| same_space(s))?)?.as_ref()?;
         let scroll = scroller.scroll?;
         let mut band = scroll.interest;
         let (mut x, mut y) = scroll.applied;
@@ -1497,7 +1500,11 @@ impl Frame {
         };
         let mut reach = travel(scroller, scroll);
         let mut ancestor = scroller.scroller;
-        while let Some(parent) = ancestor.and_then(|slot| self.slots.get(slot)).and_then(Option::as_ref) {
+        while let Some(parent) = ancestor
+            .filter(|&slot| same_space(slot))
+            .and_then(|slot| self.slots.get(slot))
+            .and_then(Option::as_ref)
+        {
             if let Some(scroll) = parent.scroll {
                 // A committed offset may be at either edge of its band.
                 // Reserve the whole travel between both edges for each inner scroll.

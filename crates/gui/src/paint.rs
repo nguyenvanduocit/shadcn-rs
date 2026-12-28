@@ -14,7 +14,10 @@
 //! property tree entry (`NeedsProperty`) and records nothing. Scrolling and
 //! opacity or transform animation therefore record nothing again. A chunk
 //! records what lies within 4000 pixels of its clip (Chromium's cull rect,
-//! `kPixelDistanceToRecord`), and again only when its clip leaves that.
+//! `kPixelDistanceToRecord`), and again only when its clip leaves that. The
+//! clips and scroll bands that count lie under the same scales and turns as
+//! the node: one above a scale measures another space, so what only such a
+//! one bounds is recorded whole, once, at whatever scale it shows (D561).
 //! Box edges snap on the recording grid. A transform motion moves that grid
 //! with the chunk, including at its deadline. What the chunks become in pixels is the
 //! renderer's ([`crate::gpu`]).
@@ -927,6 +930,14 @@ struct Placed {
     content: u32,
     effect: u32,
     clip: u32,
+    /// The transform of the nearest scale or turn it paints under, its own
+    /// included (0 for none): boxes compare only within one.
+    space: u32,
+    /// Under a scale or turn, the clip its children record by: its own box
+    /// if it clips them (none for a scroller, which has a band), else the
+    /// one it records by itself. Every level holds it, so its change visits
+    /// all it clips.
+    port: Option<Bounds>,
     /// Its recording space has a pixel grid for snapping box edges.
     snap: bool,
     /// A text input's own clip, its padding box (0 for none): what its
@@ -1876,7 +1887,7 @@ impl Painter {
                 thumbs.push(i);
             }
             let chunk = if dirty {
-                let display = self.chunk(frame, node, Role::Chunk, p.snap, scale, generation, text);
+                let display = self.chunk(frame, node, Role::Chunk, p.snap, p.space, scale, generation, text);
                 (!display.items.is_empty()).then_some(Chunk {
                     id: ChunkId::new(key(node.id, Role::Chunk)),
                     state: p.state(),
@@ -2265,14 +2276,14 @@ impl Painter {
                 let chunk = Chunk {
                     id: ChunkId::new(key(node.id, Role::Overlay)),
                     state: p.over_state(),
-                    display: self.chunk(frame, node, Role::Overlay, p.snap, scale, generation, text),
+                    display: self.chunk(frame, node, Role::Overlay, p.snap, p.space, scale, generation, text),
                 };
                 let kept = self.scene.chunks.get(c);
                 if kept.is_none_or(|k| k.state != chunk.state || !Arc::ptr_eq(&k.display, &chunk.display)) {
                     chunks.push((c, chunk));
                 }
             }
-            let display = self.chunk(frame, node, Role::Chunk, p.snap, scale, generation, text);
+            let display = self.chunk(frame, node, Role::Chunk, p.snap, p.space, scale, generation, text);
             match (self.chunk_of.get(i).copied().flatten(), display.items.is_empty()) {
                 (Some(c), false) => {
                     let chunk = Chunk {
@@ -3117,6 +3128,7 @@ impl Painter {
                             &dest,
                             Role::Endpoint { overlay, stage },
                             snap,
+                            self.placed.get(i).map_or(0, |p| p.space),
                             scale,
                             generation,
                             text,
@@ -3452,6 +3464,12 @@ impl Painter {
         // around it, which stays with that container ([`ClipNode::parent`]):
         // as what is between them scrolls or moves, what comes into the
         // container shows.
+        // Layout gives every direct child the same inherited clipper.
+        // The next frame node is the first child if its parent is this one.
+        let clips = frame
+            .next_of(i)
+            .and_then(|next| frame.node(next))
+            .is_some_and(|child| child.parent == Some(i) && child.clipper == Some(i));
         let field = if matches!(node.content, Content::Input { .. }) {
             let b = node.bounds(SIGHT);
             let radius = node.look.shape.used(b.width, b.height);
@@ -3473,23 +3491,23 @@ impl Painter {
         } else {
             // A viewport can resize while its clipped nodes keep their chunks.
             // Refresh the clip's padding box when placing the viewport itself.
-            // Layout gives every direct child the same inherited clipper.
-            // The next frame node is the first child if its parent is this one.
-            if frame
-                .next_of(i)
-                .and_then(|next| frame.node(next))
-                .is_some_and(|child| child.parent == Some(i) && child.clipper == Some(i))
-                && let Some(&(id, _)) = self.clips.by_key.get(&key(node.id, Role::Clip))
-            {
+            if clips && let Some(&(id, _)) = self.clips.by_key.get(&key(node.id, Role::Clip)) {
                 w.clip_bounds(id, node);
             }
             0
         };
+        let space = if matrix.is_some() { transform } else { up.space };
         Placed {
             transform,
             content,
             effect,
             clip,
+            space,
+            port: if clips {
+                (space != 0 && node.scroll(SIGHT).is_none()).then(|| crate::clip::clip_box(node))
+            } else {
+                up.port.filter(|_| up.space == space)
+            },
             field,
             mixed_grid: up.mixed_grid || GridChange::of(node, scale).is_some(),
             snap: up.snap && recording_snaps(node),
@@ -3505,6 +3523,7 @@ impl Painter {
         node: &FrameNode,
         role: Role,
         snap: bool,
+        space: u32,
         scale: f32,
         generation: u64,
         text: &mut TextSystem,
@@ -3519,7 +3538,16 @@ impl Painter {
             (true, Content::Input { .. }, Some(s)) => s.applied,
             _ => (0.0, 0.0),
         };
-        let mut clip = node.clip(SIGHT);
+        let same_space = |i: usize| self.placed.get(i).is_some_and(|p| p.space == space);
+        let mut clip = if space == 0 {
+            node.clip(SIGHT)
+        } else {
+            // Layout intersects the clips of every space into `node.clip`.
+            // Under a scale the nearest clipper's own box stands for them.
+            node.parent
+                .filter(|&p| same_space(p))
+                .and_then(|p| self.placed.get(p)?.port)
+        };
         if overlay && matches!(node.content, Content::Input { .. }) {
             // An input clips its own content even when no ancestor clips it:
             // a long text records the lines its box shows, not all of them.
@@ -3530,7 +3558,7 @@ impl Painter {
             clip.map(|c| c.translated(-node.offset(SIGHT).0 - scrolled.0, -node.offset(SIGHT).1 - scrolled.1));
         let margin = visible.map(|v| v.outset(CULL_MARGIN));
         let interest = frame
-            .interest_of(node)
+            .interest_of(node, |scroller| same_space(scroller.index()))
             .map(|band| band.translated(-node.offset(SIGHT).0 - scrolled.0, -node.offset(SIGHT).1 - scrolled.1));
         let band = if frame.below_sticky(node.id) {
             // A pinned box can remain visible long after its recording
@@ -3764,7 +3792,7 @@ impl Painter {
             over.pop();
             let Some(node) = frame.node(j) else { continue };
             let chunk = if dirty {
-                let display = self.chunk(frame, node, Role::Overlay, p.snap, scale, generation, text);
+                let display = self.chunk(frame, node, Role::Overlay, p.snap, p.space, scale, generation, text);
                 Some(Chunk {
                     id: ChunkId::new(key(node.id, Role::Overlay)),
                     state: p.over_state(),

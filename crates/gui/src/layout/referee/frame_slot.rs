@@ -918,7 +918,7 @@ fn scroll_space_measure() -> Result<(), ScenarioError> {
         let mut inside = [content].into_iter().collect::<crate::hash::Set<_>>();
         inside.extend(shown.hits.iter().filter_map(|hit| {
             let node = frame.node(frame.at_address(hit.target.slot?)?)?;
-            let band = frame.interest_of(node)?;
+            let band = frame.interest_of(node, |_| true)?;
             (!band.intersect(&node.bounds(sight)).is_empty()).then_some(hit.transform)
         }));
         assert!(sample.resolve_visits <= u64::try_from(inside.len()).expect("interest entries"));
