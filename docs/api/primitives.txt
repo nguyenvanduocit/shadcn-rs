@@ -4801,8 +4801,10 @@ pub fn primitives::context_menu::ContextMenu::area(self, gui::element::Div, prim
 pub fn primitives::context_menu::ContextMenu::clone(&self) -> primitives::context_menu::ContextMenu
 pub fn primitives::context_menu::ContextMenu::eq(&self, &primitives::context_menu::ContextMenu) -> bool
 pub fn primitives::context_menu::ContextMenu::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn primitives::context_menu::ContextMenu::keys(self, gui::element::Div) -> gui::element::Div
 pub fn primitives::context_menu::ContextMenu::menu(self) -> primitives::menu::Menu
 pub fn primitives::context_menu::ContextMenu::new(impl primitives::menu::OpenModel + 'static, primitives::menu::MenuOptions) -> Self
+pub fn primitives::context_menu::ContextMenu::open_at(self, f32, f32)
 pub fn primitives::context_menu::ContextMenu::positioning(self) -> gui::element::Positioning
 pub fn primitives::context_menu::ContextMenu::press_open_delay(self, core::time::Duration) -> Self
 pub fn primitives::date::CalendarDate::add_days(self, i64) -> Self
@@ -6336,6 +6338,7 @@ pub fn primitives::splitter::Splitter::native_constraints(self) -> alloc::vec::V
 pub fn primitives::splitter::Splitter::new(impl primitives::listbox::Held<alloc::vec::Vec<f64>>, impl core::ops::function::Fn() -> primitives::splitter::SplitterOptions + 'static, impl core::convert::Into<primitives::direction::ReadDirection>) -> Self
 pub fn primitives::splitter::Splitter::on_double_click(self, usize, gui::component::Callback<()>)
 pub fn primitives::splitter::Splitter::on_layout(self, impl core::convert::Into<gui::component::Callback<alloc::vec::Vec<f64>>>) -> Self
+pub fn primitives::splitter::Splitter::on_secondary_click(self, usize, gui::component::Callback<(f32, f32)>)
 pub fn primitives::splitter::Splitter::options(self) -> primitives::splitter::SplitterOptions
 pub fn primitives::splitter::Splitter::panel(self, gui::element::Div, usize) -> gui::element::Div
 pub fn primitives::splitter::Splitter::persist(self, impl core::convert::Into<alloc::string::String>, alloc::rc::Rc<dyn primitives::splitter::Storage>) -> Self

@@ -119,8 +119,11 @@ impl ContextMenu {
         false
     }
 
-    /// Open at `(x, y)`, or move there when open.
-    fn open_at(self, x: f32, y: f32) {
+    /// Open at the window point `(x, y)`, or move there when open: for a
+    /// menu whose place takes the secondary press itself (a splitter's
+    /// handle, [`crate::splitter::Splitter::on_secondary_click`]), without
+    /// an [`Self::area`].
+    pub fn open_at(self, x: f32, y: f32) {
         self.at.set(Some((x, y)));
         if !self.menu.is_open_untracked() {
             self.state.with_untracked(|s| s.by_pointer.set(true));
@@ -158,6 +161,12 @@ impl ContextMenu {
         }
         self.menu.open(OpenFocus::First);
         true
+    }
+
+    /// `d` opening the menu by the keys an area takes, with focus in it.
+    #[must_use]
+    pub fn keys(self, d: Div) -> Div {
+        d.on_key_down(move |ev| self.key(ev))
     }
 
     /// `d` as the area that opens the menu, usable as `availability` says.

@@ -15,13 +15,16 @@ use std::rc::Rc;
 use gui::component::once;
 use gui::prelude::*;
 use gui::value::{IntoValue, Value};
-use gui::{Bind, Callback, Div, FocusHandle, Icon, Shadow, div, icon};
+use gui::{Bind, Callback, Div, FocusHandle, Icon, Shadow, Signal, div, icon};
+use primitives::context_menu::ContextMenu;
+use primitives::menu::MenuOptions;
 pub use primitives::splitter::{
     Constraints as PanelConstraints, SplitterOptions as ResizableOptions, Unit as PanelUnit,
 };
 use primitives::splitter::{Panel, Splitter, Storage};
 use primitives::{Availability, use_direction};
 
+use crate::dropdown_menu::MenuPanel;
 use crate::form::Prop;
 use crate::part::{Brand, ScopedPart};
 use crate::theme::{ColorRole, use_theme};
@@ -179,6 +182,33 @@ impl<'s> ResizableCx<'s> {
         disabled: impl IntoValue<bool, D>,
         events: HandleEvents,
     ) -> ResizablePart<'s> {
+        ScopedPart::new(self.control(index, grip, disabled, events))
+    }
+    /// Creates an indexed handle as [`Self::handle_with`] does, with `menu` opened at the pointer by a right click
+    /// anywhere the pointer reaches the handle to drag it, before the menus of the panels beside it. The
+    /// context-menu key and Shift+F10 open it with focus on the handle.
+    pub fn handle_menu<G, D>(
+        &self,
+        index: usize,
+        grip: impl IntoValue<bool, G>,
+        disabled: impl IntoValue<bool, D>,
+        events: HandleEvents,
+        menu: MenuPanel<ContextMenu>,
+    ) -> ResizablePart<'s> {
+        let context = ContextMenu::new(Signal::labeled("resizable handle menu", false), MenuOptions::DEFAULT);
+        self.splitter
+            .on_secondary_click(index, Callback::new(move |(x, y)| context.open_at(x, y)));
+        let control = self.control(index, grip, disabled, events);
+        ScopedPart::new(context.keys(control).child(menu.build(context)))
+    }
+
+    fn control<G, D>(
+        &self,
+        index: usize,
+        grip: impl IntoValue<bool, G>,
+        disabled: impl IntoValue<bool, D>,
+        events: HandleEvents,
+    ) -> Div {
         let splitter = self.splitter;
         if let Some(f) = events.on_double_click {
             splitter.on_double_click(index, f);
@@ -253,6 +283,6 @@ impl<'s> ResizableCx<'s> {
                         .child(icon(Icon::GripVertical).size(10.0))
                 },
             ));
-        ScopedPart::new(splitter.handle(control, index, availability, FocusHandle::new()))
+        splitter.handle(control, index, availability, FocusHandle::new())
     }
 }

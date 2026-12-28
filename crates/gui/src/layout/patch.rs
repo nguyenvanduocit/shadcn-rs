@@ -1191,6 +1191,7 @@ impl LayoutTree {
             attrs.window_drag,
         );
         let passes_secondary = attrs.passes_secondary;
+        let secondary_first = attrs.secondary_first;
         let unselectable = attrs.unselectable;
         let disabled = inherit.disabled || own_disabled;
         let now = (disabled, attrs.semantics.announce.has_popup.is_some());
@@ -1826,6 +1827,7 @@ impl LayoutTree {
             || ex.behaviour.pass_through != pass_through
             || ex.behaviour.window_drag != window_drag
             || ex.behaviour.passes_secondary != passes_secondary
+            || ex.behaviour.secondary_first != secondary_first
             || ex.behaviour.selects != selects
             || ex.behaviour.columns != columns
         {
@@ -1840,6 +1842,7 @@ impl LayoutTree {
                 pass_through,
                 window_drag,
                 passes_secondary,
+                secondary_first,
                 cursor: style.cursor,
                 field,
                 spans,

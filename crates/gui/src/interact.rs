@@ -3432,8 +3432,16 @@ impl InputState {
     }
 
     /// A secondary press on node `h` at `at` on screen: the menu of the text
-    /// input or the area there, else the nearest `on_secondary_click`.
+    /// input or the area there, else the nearest `on_secondary_click`; before
+    /// them all, the nearest node around it that takes one first
+    /// ([`crate::Div::takes_secondary_first`]).
     fn secondary_press(&mut self, frame: &Frame, text: &mut TextSystem, h: Option<usize>, at: (f32, f32)) -> Outcome {
+        let first = h.and_then(|h| {
+            Reach::Gesture.target(frame, h, |b| b.secondary_first && b.handlers.secondary_click.is_some())
+        });
+        if first.is_some() {
+            return self.secondary_at(frame, first, at.0, at.1);
+        }
         h.and_then(|h| {
             self.press_text_menu(frame, text, h, at)
                 .or_else(|| self.press_area_menu(frame, text, h, at))

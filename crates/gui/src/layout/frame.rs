@@ -1015,6 +1015,9 @@ pub struct Behaviour {
     /// Its own mark ([`crate::Div::passes_secondary`]): a secondary click
     /// passes its handler by.
     pub(crate) passes_secondary: bool,
+    /// Its own mark ([`crate::Div::takes_secondary_first`]): its handler
+    /// runs before those of the nodes in it.
+    pub(crate) secondary_first: bool,
     pub(crate) cursor: Option<Cursor>,
     pub(crate) field: Option<TextField>,
     /// The spans of a paragraph that act on the pointer (links).

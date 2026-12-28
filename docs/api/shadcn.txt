@@ -10587,6 +10587,8 @@ pub fn shadcn::ResizableCx<'s>::group(&self, impl core::ops::function::FnOnce(gu
 pub fn shadcn::ResizableCx<'s>::group(&self, impl core::ops::function::FnOnce(gui::element::Div) -> gui::element::Div, impl core::iter::traits::collect::IntoIterator<Item = shadcn::ResizablePart<'s>>) -> gui::element::Div
 pub fn shadcn::ResizableCx<'s>::handle<G, D>(&self, usize, impl gui::value::IntoValue<bool, G>, impl gui::value::IntoValue<bool, D>) -> shadcn::ResizablePart<'s>
 pub fn shadcn::ResizableCx<'s>::handle<G, D>(&self, usize, impl gui::value::IntoValue<bool, G>, impl gui::value::IntoValue<bool, D>) -> shadcn::ResizablePart<'s>
+pub fn shadcn::ResizableCx<'s>::handle_menu<G, D>(&self, usize, impl gui::value::IntoValue<bool, G>, impl gui::value::IntoValue<bool, D>, shadcn::HandleEvents, shadcn::MenuPanel<primitives::context_menu::ContextMenu>) -> shadcn::ResizablePart<'s>
+pub fn shadcn::ResizableCx<'s>::handle_menu<G, D>(&self, usize, impl gui::value::IntoValue<bool, G>, impl gui::value::IntoValue<bool, D>, shadcn::HandleEvents, shadcn::MenuPanel<primitives::context_menu::ContextMenu>) -> shadcn::ResizablePart<'s>
 pub fn shadcn::ResizableCx<'s>::handle_with<G, D>(&self, usize, impl gui::value::IntoValue<bool, G>, impl gui::value::IntoValue<bool, D>, shadcn::HandleEvents) -> shadcn::ResizablePart<'s>
 pub fn shadcn::ResizableCx<'s>::handle_with<G, D>(&self, usize, impl gui::value::IntoValue<bool, G>, impl gui::value::IntoValue<bool, D>, shadcn::HandleEvents) -> shadcn::ResizablePart<'s>
 pub fn shadcn::ResizableCx<'s>::on_layout(&mut self, impl core::convert::Into<gui::component::Callback<alloc::vec::Vec<f64>>>)
@@ -14408,6 +14410,7 @@ pub use shadcn::CheckedState
 pub use shadcn::Checks
 pub use shadcn::CommandItem
 pub use shadcn::CommandSection
+pub use shadcn::ContextMenu
 pub use shadcn::DatePart
 pub use shadcn::DateRange
 pub use shadcn::DateStrings
@@ -14463,6 +14466,7 @@ pub use shadcn::calendar::WeekdayFormat
 pub use shadcn::checkbox::CheckedState
 pub use shadcn::command::CommandItem
 pub use shadcn::command::CommandSection
+pub use shadcn::context_menu::ContextMenu
 pub use shadcn::dialog::Hidden
 pub use shadcn::dialog::Veto
 pub use shadcn::dialog::visually_hidden

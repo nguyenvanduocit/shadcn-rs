@@ -107,7 +107,10 @@
 //! reached through the group the pointer is over, or, just outside a
 //! group, through the group around it, not through a node laid over it
 //! (reka compares stacking order for that). A double click runs what each
-//! handle it reaches has for one ([`Splitter::on_double_click`]).
+//! handle it reaches has for one ([`Splitter::on_double_click`]). A
+//! secondary click that ends no drag runs what the first handle it reaches
+//! has for one ([`Splitter::on_secondary_click`]), before the menus of the
+//! panels there.
 //!
 //! **To assistive technology.** A handle is a separator, its orientation
 //! across the group's (a horizontal group's handles are vertical), its
@@ -707,6 +710,8 @@ trait Member {
     fn start(&self, e: &DragEvent, handle: usize);
     fn drag(&self, e: &DragEvent);
     fn stop(&self);
+    /// What a secondary click on `handle` runs, if anything.
+    fn secondary(&self, handle: usize) -> Option<gui::Callback<(f32, f32)>>;
 }
 
 #[derive(Clone)]
@@ -832,6 +837,9 @@ struct State {
     /// What a double click on each handle runs, by the panel it follows:
     /// taken where the pointer reaches the handle, as a drag is.
     double_clicks: WorldRefCell<Map<usize, gui::Callback<()>>>,
+    /// What a secondary click on each handle runs with its window point,
+    /// taken where a drag is.
+    secondary_clicks: WorldRefCell<Map<usize, gui::Callback<(f32, f32)>>>,
     /// Each collapsed panel's size before it collapsed.
     before_collapse: WorldRefCell<Map<usize, f64>>,
     /// What each panel was last told of its size, in its unit.
@@ -980,6 +988,7 @@ impl Splitter {
                 handle_boxes: WorldRefCell::new("a splitter's handle boxes", Map::default()),
                 handles: Collection::new(),
                 double_clicks: WorldRefCell::new("a splitter's handle double clicks", Map::default()),
+                secondary_clicks: WorldRefCell::new("a splitter's handle secondary clicks", Map::default()),
                 before_collapse: WorldRefCell::new("a splitter's sizes before a collapse", Map::default()),
                 told: WorldRefCell::new("a splitter's sizes told", Map::default()),
                 init_size: WorldCell::new("a splitter's length when laid out afresh", None),
@@ -1059,6 +1068,14 @@ impl Splitter {
     pub fn on_double_click(self, index: usize, f: gui::Callback<()>) {
         self.state
             .with_untracked(|s| s.double_clicks.with_mut(|m| m.insert(index, f)));
+    }
+
+    /// Run `f` on a secondary click of handle `index`, with its window
+    /// point, anywhere the pointer reaches it to drag: there it goes before
+    /// what the panels beside it do with one, as the cursor says.
+    pub fn on_secondary_click(self, index: usize, f: gui::Callback<(f32, f32)>) {
+        self.state
+            .with_untracked(|s| s.secondary_clicks.with_mut(|m| m.insert(index, f)));
     }
 
     /// The caller's options now (tracked through what its closure reads).
@@ -1601,8 +1618,8 @@ impl Splitter {
                     }
                 }
             })
-            // The context menu ends a drag (`registry.ts:334`).
-            .on_secondary_click(move |_| self.end_drag())
+            .on_secondary_click(move |e| self.secondary_click(e.window_position))
+            .takes_secondary_first(move || self.hovered.get().is_some_and(|h| self.secondary(h).is_some()))
             .on_touch(move |t| {
                 let coarse = matches!(t.kind, PointerKind::Touch | PointerKind::Pen);
                 if self.coarse.get_untracked() != coarse {
@@ -1660,6 +1677,20 @@ impl Splitter {
         }
         if self.state.with_untracked(|s| s.stale.take()) || first {
             self.init();
+        }
+    }
+
+    /// A secondary press over the group: the context menu ends a drag
+    /// (`registry.ts:334`); with none, the first handle in reach that has
+    /// something for it runs that.
+    fn secondary_click(self, at: (f32, f32)) {
+        if self.drag.get_untracked().is_some() {
+            self.end_drag();
+            return;
+        }
+        let reached = self.family().reached(self.id(), at);
+        if let Some(f) = reached.iter().find_map(|(m, handle)| m.secondary(*handle)) {
+            f.call(at);
         }
     }
 
@@ -2030,6 +2061,11 @@ impl Member for Splitter {
         if self.limit.get_untracked().is_some() {
             self.limit.set(None);
         }
+    }
+
+    fn secondary(&self, handle: usize) -> Option<gui::Callback<(f32, f32)>> {
+        self.state
+            .with_untracked(|s| s.secondary_clicks.with(|m| m.get(&handle).cloned()))
     }
 }
 

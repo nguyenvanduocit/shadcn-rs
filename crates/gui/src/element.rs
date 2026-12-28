@@ -399,6 +399,9 @@ pub(crate) struct Attrs {
     /// A secondary click passes it by to the nearest node around it that
     /// takes one ([`Div::passes_secondary`]).
     pub(crate) passes_secondary: bool,
+    /// It takes a secondary click before the nodes in it do
+    /// ([`Div::takes_secondary_first`]).
+    pub(crate) secondary_first: bool,
     /// Tab visits its children last first ([`Div::tab_children_reversed`]).
     pub(crate) tab_reversed: bool,
     /// Its text joins no selection ([`Div::selectable`]).
@@ -2850,6 +2853,16 @@ impl<K> Node<K> {
     /// ([`crate::grid::Grid::secondary_clicks`]).
     pub(crate) fn passes_secondary<M>(self, on: impl crate::value::IntoValue<bool, M>) -> Self {
         self.attr("passes_secondary", on, |a, v| a.passes_secondary = v)
+    }
+
+    /// While `on`, a secondary click on anything in this node runs its own
+    /// [`Self::on_secondary_click`] before those of the nodes in it and the
+    /// menus of the text there, as a web `contextmenu` listener of the
+    /// capture phase does. A floating layer declared in it is not in it. A
+    /// splitter while the pointer is within reach of a handle.
+    #[must_use]
+    pub fn takes_secondary_first<M>(self, on: impl crate::value::IntoValue<bool, M>) -> Self {
+        self.attr("takes_secondary_first", on, |a, v| a.secondary_first = v)
     }
 
     /// `f` as a handler of this node: run inside the component instance

@@ -12,7 +12,8 @@ use gui::prelude::*;
 use gui::{Bind, Div, Icon, Text, div, icon};
 
 use primitives::Availability;
-use primitives::context_menu::ContextMenu;
+/// The family of a context menu's parts, as [`MenuPanel`] and [`MenuEntry`] name it.
+pub use primitives::context_menu::ContextMenu;
 
 use crate::dropdown_menu::{
     MenuChoices, MenuEntry, MenuGroup, MenuItem, MenuPlace, SubScope, Submenu, menu_box, menu_checkbox_item, menu_item,
