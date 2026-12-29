@@ -12,7 +12,7 @@ peers in references/ and our own docs (@docs: ADRs, plan, research notes, failur
 @reports, @research_notes. Search is hybrid: BM25 + code embeddings + symbol graph, so it finds \
 code by meaning as well as by name. Workflow: ref_peers for how two or three peers solve a \
 contract (restrict with areas: reactive, layout, list, paint, input, text, a11y, behaviour, style, \
-verify); ref_failure_class N for peer tests and bug-linked code for a class of \
+verify, metal, simd, presentation, render_graph, provenance); ref_failure_class N for peer tests and bug-linked code for a class of \
 docs/failure-classes.md; evidence=true to keep only tests, bug-citing code and definitions named \
 after failures; ref_related from a hit for what it uses, who uses it, its tests, cited bugs, and \
 which of our ADRs/notes already cite it. Hits print as `references/<repo>/<path>:a-b`, the citation \
@@ -67,6 +67,9 @@ globs = [
 [areas.paint]
 about = "Paint, GPU, compositor, property trees, retained chunks, paths, clips, charts"
 globs = [
+  "filament/*", "granite/*", "directx/*", "fidelityfx/*", "swiftshader/*", "servo/components/paint/*",
+  "flutter/*/impeller/*", "flutter/*/display_list/*", "blink/core/paint/*", "chromium/components/viz/*",
+  "webkit/*/graphics/*", "bevy/crates/bevy_core_pipeline/*",
   "vello/*", "wgpu/*", "dawn/*", "skia/*", "rust-skia/*", "webrender/*", "pathfinder/*", "slug/*",
   "grafo/*", "forma/*", "tileink/*", "mesa/*", "kwin/*", "rive-runtime/*", "rerun/*", "bevy/crates/bevy_render/*",
   "bevy/crates/bevy_ui_render/*", "chromium/cc/*", "chromium/third_party/blink/renderer/core/paint/*",
@@ -83,6 +86,7 @@ globs = [
 [areas.input]
 about = "Input, threads, clocks and presentation: event dispatch, scroll, vsync, frame pacing"
 globs = [
+  "blink/platform/widget/input/*", "webkit/*/scrolling/*", "gpui/crates/gpui_scheduler/*",
   "winit/*", "alacritty/*", "wayland-protocols/*", "android-frameworks-native/*", "android-frameworks-base/*",
   "chromium/ui/events/*", "chromium/cc/input/*", "chromium/cc/scheduler/*", "flutter/*/gestures/*",
   "flutter/*/scheduler/*", "zed/crates/gpui/src/input.rs", "zed/crates/gpui/src/key_dispatch.rs",
@@ -143,6 +147,26 @@ globs = [
   "mygo/internal/wait/*", "mygo/ui/tester*",
 ]
 
+[areas.metal]
+about = "Apple GPU pipelines and shader lowering"
+globs = ["*metal*","*.msl","dawn/src/tint/lang/msl/*","gpui/*platform_apple/*","skia/src/gpu/graphite/mtl/*"]
+
+[areas.simd]
+about = "Vector lanes, prefix scans and indirect draws"
+globs = ["swiftshader/*","vello/*","fidelityfx/*","directx/*","*simd*","*subgroup*","*indirect*","*neon*","*scan*","*.wgsl","*.metal"]
+
+[areas.presentation]
+about = "Damage, layer reuse and input deadlines"
+globs = ["chromium/cc/*","chromium/ui/accelerated_widget_mac/*","chromium/components/viz/*","blink/platform/widget/input/*","webkit/*","gpui/*platform_macos/*","flutter/*/flow/*"]
+
+[areas.render_graph]
+about = "Pass dependencies and resource lifetime"
+globs = ["filament/*","granite/*","bevy/*","skia/src/gpu/graphite/*","flutter/*/impeller/*","dawn/src/dawn/native/*"]
+
+[areas.provenance]
+about = "Pixel history, draw commands and invalidation"
+globs = ["skia/tools/debugger/*","skia/tools/skp/*","skia/tests/*","blink/core/paint/*","chromium/cc/*","flutter/*/display_list/*","gpui/*scene*","vello/vello_tests/*"]
+
 [areas.ours]
 about = "This project's ADRs, plans, research notes and reports"
 globs = ["@docs/*", "@reports/*", "@research_notes/*"]
@@ -151,6 +175,18 @@ globs = ["@docs/*", "@reports/*", "@research_notes/*"]
 # matches any entry of a group also searches the group's other entries (BM25 only, at reduced
 # weight). Identifiers are matched whole (`markneedslayout`), phrases word by word.
 # `refx index` also learns links from the citations in docs/ (`refx concepts <word>` shows both).
+
+[concepts.pixel_history]
+terms = ["pixel history","pixel provenance","DrawCommand","DebugCanvas","display list","PaintController","replay"]
+
+[concepts.gpu_visibility]
+terms = ["gpu culling","indirect draw","ExecuteIndirect","draw_indirect","compaction","prefix sum","subgroup"]
+
+[concepts.surface_damage]
+terms = ["partial present","IOSurface","CALayer","damage rect","DamageTracker","swap damage","buffer age"]
+
+[concepts.pass_graph]
+terms = ["render graph","FrameGraph","render pass","resource lifetime","resource barrier","transient attachment"]
 
 [concepts.invalidation]
 terms = ["invalidate", "invalidation", "dirty", "mark dirty", "markNeedsLayout", "markNeedsPaint",

@@ -1835,9 +1835,8 @@ pub(crate) fn site_codes(site: Site) -> Vec<u64> {
     .unwrap_or_default()
 }
 
-#[cfg(test)]
 pub(crate) fn name_of(cause: Cause) -> Option<Name> {
-    on!(|f| f.names.borrow().get(NameId::from_raw(cause.id()))).flatten()
+    on!(|f| f.names.try_borrow().ok()?.get(NameId::from_raw(cause.id()))).flatten()
 }
 
 #[cfg(test)]

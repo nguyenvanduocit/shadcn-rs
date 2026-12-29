@@ -1,0 +1,4 @@
+interface:
+  display_name: "Peer research"
+  short_description: "Check engine designs against pinned upstream code"
+  default_prompt: "Use $peer-research to trace an engine contract through its upstream implementations and regression tests."

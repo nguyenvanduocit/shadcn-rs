@@ -122,6 +122,27 @@ Measurement
 
 ## How we decide and build
 
+### Standing on the shoulders of giants
+
+For engine decisions, use the [peer-research skill](.agents/skills/peer-research/SKILL.md)
+and the [pinned source inventory](tools/peers.lock). Start with the closest two or
+three implementations, including a test or failure report. Trace their solution
+to the assumption that makes it correct. Record the exact revision and lines,
+the assumption that holds here, and the counterexample or budget that would
+justify a different design. Keep upstream sources outside this repository.
+Use `python3 tools/peers.py research AREA "QUESTION"` to find code and evidence.
+The local trees are sparse. Follow missing paths upstream before concluding
+that a peer lacks a mechanism. See [setup and coverage](docs/peer-research.md).
+
+### Explain the path in both directions
+
+Make it possible to follow a write to its readers and rendered consequences,
+and a visible pixel back to the recorded operations and bindings that can affect it.
+Keep observed writes, subscriptions, paint records, and measured pixel changes
+distinct. A shared frame number alone establishes no causal link. When adding a
+binding or paint role, check its visibility to [devtools](docs/frame-evidence.md).
+Say which links remain unknown. Preserve app state while investigating.
+
 - State the user-visible goal, the invariant and its owner, the target workload,
   and what evidence would change the decision. For architectural work, read the
   relevant implementations in `references/` and their failure reports.

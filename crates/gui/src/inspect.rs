@@ -982,10 +982,18 @@ pub fn hit_work() -> HitWork {
     }
 }
 
+pub(crate) struct BindingRead {
+    pub phase: &'static str,
+    pub via: Option<u64>,
+    pub signal: crate::reactive::SignalRef,
+}
+
 /// One region a frame's paint touched.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Repaint {
+    /// Retained chunk that changed, for joining the report to the display list.
+    pub chunk: u64,
     /// Window rectangle touched by the paint change.
     pub bounds: Bounds,
     /// Recorded again (`NeedsLayout`, `NeedsPaint`, or new), else only its

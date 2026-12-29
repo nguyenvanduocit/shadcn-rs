@@ -2193,7 +2193,6 @@ impl Compositor {
         &self.scene
     }
 
-    #[cfg(all(debug_assertions, any(test, feature = "testing")))]
     pub(crate) fn projected_scene(&self) -> &Scene {
         &self.shown
     }

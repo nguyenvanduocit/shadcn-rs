@@ -749,6 +749,10 @@ enum Role {
     Sticky,
 }
 
+pub(crate) fn paint_keys(id: NodeId) -> [u64; 3] {
+    [Role::Chunk, Role::Overlay, Role::Thumb].map(|role| key(id, role))
+}
+
 fn key(id: NodeId, role: Role) -> u64 {
     // The node's published id (one word, ADR-0026), with the role: a fixed
     // seed, so a chunk's id is the same in every frame.
@@ -3626,6 +3630,7 @@ impl Painter {
                 if r.properties != moved {
                     self.stats.moved = self.stats.moved.saturating_add(1);
                     self.painted.push(Repaint {
+                        chunk: id.get(),
                         bounds: node.bounds(SIGHT),
                         recorded: false,
                     });
@@ -3649,6 +3654,7 @@ impl Painter {
             node.row_stamp,
         );
         self.painted.push(Repaint {
+            chunk: id.get(),
             bounds: node.bounds(SIGHT),
             recorded: true,
         });
@@ -3927,6 +3933,7 @@ impl Painter {
                     crate::layout::engine::attr::pass(),
                 );
                 self.painted.push(Repaint {
+                    chunk: id.get(),
                     bounds: Bounds {
                         x: node.bounds(SIGHT).right() - 8.0,
                         width: 8.0,

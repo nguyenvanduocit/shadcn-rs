@@ -300,6 +300,29 @@ impl crate::engine::Ending for Closing {
 }
 
 impl Pipeline {
+    pub(crate) fn binding_reads(&self, index: usize) -> Vec<crate::inspect::BindingRead> {
+        let path = self.frame().path_of(index);
+        if self
+            .frame()
+            .node(index)
+            .is_none_or(|n| self.tree.id_at(&path) != Some(n.id))
+        {
+            return Vec::new();
+        }
+        self.tree.binding_reads(&path)
+    }
+
+    pub(crate) fn whole_reads(&self) -> Vec<crate::inspect::BindingRead> {
+        [("layout", self.trackers.layout), ("paint", self.trackers.paint)]
+            .into_iter()
+            .flat_map(|(phase, t)| {
+                t.inspect_reads()
+                    .into_iter()
+                    .map(move |(via, signal)| crate::inspect::BindingRead { phase, via, signal })
+            })
+            .collect()
+    }
+
     /// A pipeline for `component`, the app's root render. With `trace`, the
     /// reactive runtime records what each frame wrote and read.
     pub fn new<E: IntoElement>(component: impl FnOnce() -> E + Clone + 'static, trace: bool) -> Self {
@@ -3878,6 +3901,18 @@ impl Scenario {
             self.pipeline.tree.faults.over = fault;
             self.pipeline.tree.invalidate_all();
         }
+    }
+
+    pub(crate) fn projected(&self) -> &crate::scene::Scene {
+        self.headless.compositor.projected_scene()
+    }
+
+    pub(crate) fn retained_pixels(&self) -> Option<Pixels> {
+        self.headless.gpu.read_canvas()
+    }
+
+    pub(crate) fn replay_glyphs(&mut self) -> crate::text::Glyphs {
+        self.headless.compositor.glyphs().for_replay()
     }
 
     /// The last frame read back from the GPU, the overlay over it when `overlay`.

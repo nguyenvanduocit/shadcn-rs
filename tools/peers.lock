@@ -1,0 +1,15 @@
+chromium chromium/chromium 893d5efdf713b19765f7a1da719b0bf2498f08d3 cc ui/accelerated_widget_mac components/viz/service/display components/viz/service/display_embedder third_party/blink/renderer/platform/widget/input third_party/blink/renderer/core/paint
+webkit WebKit/WebKit 442a3f70eacf5ca178a5671c9fbde7c3605f598a Source/WebCore/platform/graphics/ca Source/WebCore/platform/graphics/cocoa Source/WebCore/page/scrolling Source/WebKit/Shared/RemoteLayerTree Source/WebKit/WebProcess/WebPage/RemoteLayerTree Source/WebKit/UIProcess/RemoteLayerTree Tools/TestWebKitAPI/Tests/WebCore
+skia google/skia 59a5120903ebacde7b2a53a97a48d4e3919c3a4d src/gpu src/core src/effects include/core include/gpu tools/debugger tools/skp tests gm docs
+filament google/filament e617d5e7de692885c60b940c521f4a9c4eb25e39 filament/src filament/test filament/backend/src filament/backend/test libs/filabridge libs/utils
+flutter flutter/flutter ad4bea0614b9616c0949e604e400f166f4576310 engine/src/flutter/impeller engine/src/flutter/flow engine/src/flutter/shell/platform/darwin engine/src/flutter/display_list packages/flutter/lib/src/rendering packages/flutter/lib/src/gestures
+dawn google/dawn 9bfca93a4ab03b8963b9279d1605dcdfa95fcf34 src/dawn/native/metal src/dawn/tests/unittests src/dawn/tests/end2end src/tint/lang/msl docs
+directx microsoft/DirectX-Graphics-Samples 6cbc15a09be3cfda26a02791e9f9321ba5e62b4e MiniEngine/Core Samples/Desktop/D3D12ExecuteIndirect/src Samples/Desktop/D3D12MeshShaders/src
+fidelityfx GPUOpen-LibrariesAndSDKs/FidelityFX-SDK 7539ae8b6568ad29ed78a753404351daf3b5cca7 Kits/FidelityFX/api Kits/FidelityFX/denoisers Kits/FidelityFX/framegeneration Kits/FidelityFX/upscalers
+granite Themaister/Granite efc0d336c24ddeb344cf916e663d174a79d8e38c renderer vulkan tests application
+vello linebender/vello b14c41d4efb5aa1127c8509366185559cbd08720 vello_gpu vello_common vello_gpu_shaders vello_cpu vello_tests
+zed zed-industries/zed a83ce67129ca2ba66addf5f5707cd2aa775f9f5b crates/gpui_tokio crates/editor/src
+bevy bevyengine/bevy c4e74bd1c8328b3ab7bd433d2d1143c99465ef01 crates/bevy_render crates/bevy_core_pipeline crates/bevy_ui_render crates/bevy_pbr/src/render crates/bevy_camera
+swiftshader google/swiftshader 8c473a111d30c193683b93600b6f571940800d08 src/Device src/Pipeline src/Reactor tests
+servo servo/servo 88b8d0545cc6d646f2f8d90f30875479a6632179 components/layout components/paint components/fonts tests/unit
+gpui zed-industries/gpui 65540dc32469966a7504550f8c730b05b355ec56 crates/gpui crates/gpui_platform_macos crates/gpui_platform_apple crates/gpui_renderer_metal crates/gpui_renderer_wgpu crates/gpui_scheduler crates/gpui_visual_tests crates/sum_tree

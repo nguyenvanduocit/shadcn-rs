@@ -2377,6 +2377,24 @@ impl GpuRenderer {
         std::sync::Arc::clone(&self.shown_stages)
     }
 
+    /// Encoding observed on the inspection renderer, before any omission.
+    pub(crate) fn describe_encoding(&self, id: ChunkId, generation: u64) -> String {
+        let Some(k) = self.kept.get(&id).filter(|k| k.generation == generation) else {
+            return "encoding unavailable".into();
+        };
+        let mut out = format!(
+            "encoding epoch={} slot={} segments={} local bounds={:?}",
+            k.epoch,
+            k.slot,
+            k.segs.len(),
+            k.bounds
+        );
+        for seg in k.segs.iter().take(12) {
+            out.push_str(&format!(" {seg:?}"));
+        }
+        out
+    }
+
     /// The canvas as drawn, read back (tests: what damage left there).
     pub fn read_canvas(&self) -> Option<Pixels> {
         let c = self.canvas.as_ref()?;

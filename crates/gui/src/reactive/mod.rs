@@ -277,6 +277,10 @@ impl RenderNode {
         runtime::deps_of(self.0.index)
     }
 
+    pub(crate) fn inspect_reads(self) -> Vec<(Option<u64>, SignalRef)> {
+        runtime::inspect_reads(self.0)
+    }
+
     /// Mark it the source tracker of the control node whose scope is
     /// `scope` (D037): its notification means that node's structure commit
     /// is pending (K4d r1, A).

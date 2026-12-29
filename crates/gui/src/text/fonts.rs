@@ -520,6 +520,15 @@ pub struct Glyphs {
 }
 
 impl Glyphs {
+    /// Retain the immutable face and axis IDs of one scene, with independent
+    /// mutable hinting caches for a diagnostic redraw.
+    pub(crate) fn for_replay(&self) -> Self {
+        let mut copy = Self::new(self.settings, self.gamma, Arc::clone(&self.table), self.generation);
+        copy.faces.clone_from(&self.faces);
+        copy.axes.clone_from(&self.axes);
+        copy
+    }
+
     pub(crate) fn new(
         settings: TextSettings,
         gamma: super::gamma::GammaParams,

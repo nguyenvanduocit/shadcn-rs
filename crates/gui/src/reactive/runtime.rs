@@ -4689,3 +4689,31 @@ pub(crate) fn deps_of(i: usize) -> Vec<SignalRef> {
         out
     })
 }
+
+/// Direct reads and the inputs of their computed values, without evaluating
+/// anything. Each computed expands once, even if several paths share it.
+pub(crate) fn inspect_reads(root: NodeId) -> Vec<(Option<u64>, SignalRef)> {
+    with(|rt| {
+        let mut pending = vec![(None, root)];
+        let mut visited = std::collections::BTreeSet::new();
+        let mut out = Vec::new();
+        while let Some((via, id)) = pending.pop() {
+            if !visited.insert(id.as_u64()) {
+                continue;
+            }
+            let mut link = rt.live(id).map_or(NONE, |n| n.deps);
+            while link != NONE {
+                let edge = rt.l(link);
+                if let Some(dep) = rt.id_of(edge.dep) {
+                    let signal = rt.signal_ref(edge.dep);
+                    out.push((via, signal));
+                    if rt.live(dep).is_some_and(|n| matches!(n.kind, Kind::Computed)) {
+                        pending.push((Some(signal.id), dep));
+                    }
+                }
+                link = edge.next_dep;
+            }
+        }
+        out
+    })
+}

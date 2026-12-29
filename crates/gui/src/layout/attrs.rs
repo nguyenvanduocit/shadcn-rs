@@ -90,6 +90,7 @@ pub(crate) trait AttrRun {
     /// What it last gave, untyped; nothing before it ever gave. What a
     /// bound member joins its list with ([`crate::members::bound_join`]).
     fn value_any(&self) -> Option<&dyn Any>;
+    fn tracker(&self) -> &super::binding::Node;
 }
 
 struct Run<T> {
@@ -98,6 +99,10 @@ struct Run<T> {
 }
 
 impl<T: Clone + PartialEq + 'static> AttrRun for Run<T> {
+    fn tracker(&self) -> &super::binding::Node {
+        &self.tracked.node
+    }
+
     fn rebind(&mut self, def: &Rc<dyn AttrBound>) -> bool {
         if std::ptr::addr_eq(Rc::as_ptr(def), Rc::as_ptr(&self.def)) {
             return true;
@@ -161,6 +166,10 @@ pub(super) struct AttrBinding {
 }
 
 impl AttrBinding {
+    pub(super) fn trackers(&self) -> impl Iterator<Item = (&'static str, &super::binding::Node)> {
+        self.runs.iter().map(|(name, run)| (*name, run.tracker()))
+    }
+
     pub(super) fn new(marks: &Marks, u: u32) -> Self {
         Self {
             mark: resolve_mark(marks, u),

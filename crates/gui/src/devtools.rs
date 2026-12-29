@@ -15,6 +15,7 @@
 //! nodes named by their path (`@0/1/k3`) so the next command can reuse it.
 
 mod comment;
+mod explain;
 mod strip;
 
 use std::collections::VecDeque;
@@ -128,6 +129,16 @@ Act (each draws the next frame and prints its report)
 Frames and time
   frame                      draw a frame and print its report
   screenshot PATH [--overlay]  write the next frame as PNG (with the debug overlay)
+  explain node SEL           current tracked bindings, chunk identities and last repaint
+  explain signal NAME|#ID    current readers and logged writes with their frame numbers
+  explain frame [N]          causes, writes, paint regions and GPU work for a logged frame
+  explain latency|allocation|redraw [N]   inspect one frame's recorded evidence
+  explain pixel X Y [START [COUNT]]  (headless) omit draws on the GPU, front first, physical pixels
+  explain impact NAME|#ID    (headless) compare with tracked readers' chunks removed
+  checkpoint                 (headless) retain the current scene and canvas in memory
+  explain change             (headless) pixel and chunk changes since checkpoint
+  replay                     (headless) redraw checkpoint and compare with its saved pixels
+  verify determinism|incrementality   (headless) compare two redraws or retained vs full
   strip PATH [SEL] [--frames=N] [--every=MS]
                              (headless) a motion as one PNG: the page now and on the frames
                              after, MS apart (default 8 frames, 50 ms; at most 24), each labelled
@@ -313,6 +324,7 @@ impl FrameLog {
 
 /// What the commands read and drive: a pipeline, live or headless.
 pub(crate) trait Target {
+    fn inspection(&self) -> &Pipeline;
     fn frame(&self) -> &Frame;
     /// The frame the screen shows: where a point is picked as a click
     /// lands ([`interact::hit_presented`]), and what input sent is routed
@@ -361,6 +373,9 @@ impl<'a> Showing<'a> {
 }
 
 impl Target for Showing<'_> {
+    fn inspection(&self) -> &Pipeline {
+        self.pipeline
+    }
     fn frame(&self) -> &Frame {
         self.pipeline.frame()
     }
@@ -522,6 +537,9 @@ fn execute_one(target: &mut dyn Target, log: &FrameLog, words: &[String]) -> Res
             text(node_detail(target.frame(), i))
         }
         "find" => text(find(target.frame(), &args.join(" "))),
+        "explain" if !matches!(args.first().map(String::as_str), Some("pixel" | "impact" | "change")) => {
+            text(explain::report(target, log, args)?)
+        }
         "at" => {
             let x = num(arg(0, "X Y")?)?;
             let y = num(arg(1, "X Y")?)?;
@@ -778,9 +796,8 @@ fn execute_one(target: &mut dyn Target, log: &FrameLog, words: &[String]) -> Res
                 after: flag_num(&flags, "after")?.unwrap_or(0),
             })
         }
-        "wait" | "rest" | "size" | "insets" | "bench" | "monkey" | "motion" | "strip" => {
-            Ok(Done::Headless(words.to_vec()))
-        }
+        "explain" | "checkpoint" | "replay" | "verify" | "wait" | "rest" | "size" | "insets" | "bench" | "monkey"
+        | "motion" | "strip" => Ok(Done::Headless(words.to_vec())),
         other => Err(format!("unknown command {other:?}; `help` lists them")),
     }
 }
@@ -2272,6 +2289,7 @@ fn diff(d: &LayoutDiff, frame: &Frame) -> String {
 pub struct Session {
     scenario: Scenario,
     log: FrameLog,
+    checkpoint: Option<explain::Checkpoint>,
 }
 
 impl Session {
@@ -2282,7 +2300,11 @@ impl Session {
         for r in scenario.take_reports() {
             log.push(r);
         }
-        Ok(Self { scenario, log })
+        Ok(Self {
+            scenario,
+            log,
+            checkpoint: None,
+        })
     }
 
     /// The frames this session drew, the last [`LOG_FRAMES`].
@@ -2314,6 +2336,7 @@ impl Session {
     /// diff and every signal its frame wrote).
     pub fn forget_log(&mut self) {
         self.log.frames.clear();
+        self.checkpoint = None;
     }
 
     /// Bring the page to rest (due timers run, motion ends) and draw it.
@@ -2418,6 +2441,7 @@ impl Session {
                 .ok_or(format!("{verb}: needs an argument"))
         };
         match verb.as_str() {
+            "explain" | "verify" | "checkpoint" | "replay" => explain::investigate(self, verb, args),
             "wait" => {
                 let ms_ = num(arg(0)?)?;
                 self.scenario.wait(Duration::from_secs_f32(ms_.max(0.0) / 1000.0));
@@ -3546,6 +3570,46 @@ mod tests {
         )
         .expect("a scenario");
         Session::new(scenario).expect("a session")
+    }
+
+    #[test]
+    fn explain_traces_a_binding_in_both_directions_without_changing_the_frame() {
+        let mut s = swatch();
+        assert!(s.run("replay").is_err());
+        s.run("checkpoint").expect("keep first frame");
+        s.run("set on true").expect("change one binding");
+        let n = s.log().reports().len();
+        let readers = s.run("explain signal on").expect("readers");
+        let changes = s.run("explain change").expect("changes");
+        let pixel = s.run("explain pixel 40 40").expect("pixel history");
+        let impact = s.run("explain impact on").expect("counterfactual");
+        println!("{readers}\n{changes}\n{pixel}\n{impact}");
+        assert!(
+            readers.contains("style reads on") && readers.contains("wrote on"),
+            "{readers}"
+        );
+        assert!(changes.contains("1200 changed pixels"), "{changes}");
+        assert!(
+            pixel.contains("style reads on") && pixel.contains("without="),
+            "{pixel}"
+        );
+        assert!(impact.contains("1200 changed pixels"), "{impact}");
+        assert!(s.run("explain pixel 200 0").is_err());
+        assert!(s.run("explain pixel 0 0 0 257").is_err());
+        for cmd in [
+            "explain node #swatch",
+            "explain frame 2",
+            "explain latency",
+            "explain allocation",
+            "explain redraw",
+            "replay",
+            "verify incrementality",
+            "verify determinism",
+        ] {
+            println!("{cmd} {}", s.run(cmd).expect("inspect frame"));
+        }
+        assert_eq!(s.log().reports().len(), n);
+        assert!(s.run("signal on").expect("still on").contains("true"));
     }
 
     #[test]

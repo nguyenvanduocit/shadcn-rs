@@ -7,6 +7,13 @@ description: Develop and diagnose shadcn-rs GPU work on macOS, including WGSL su
 
 Read [the renderer workflow](../../../docs/metal-simd.md) from the checkout. Run commands at its root.
 
+Use the [pinned peer inventory](../../../docs/peer-research.md) for GPU contracts.
+Start with `python3 tools/peers.py research metal "texture storage"`, choosing
+`simd`, `presentation`, `render_graph` or `provenance` for the relevant stage.
+Use [frame evidence](../../../docs/frame-evidence.md) to isolate a real draw
+before capturing. Check the replay baseline and the number of omitted items.
+Report unsupported callbacks, missing owners and unexamined items explicitly.
+
 Before changing a contract, read the closest production implementations, their
 regressions and the local caller. Record the source lines, the failure and the
 rule we adopt. Start with [the renderer research](../../../docs/research-2026-12-29-render.md).

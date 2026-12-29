@@ -12,7 +12,7 @@ use super::{Marks, need};
 /// change dirties its node alone.
 pub(super) struct Tracked<K: ?Sized, T, E = ()> {
     /// Disposed in the world that made it as the binding ends (ADR-0035).
-    node: Node,
+    pub(super) node: Node,
     /// The closure and input of its last run, whether that run gave or
     /// panicked: it runs again only when what that run read changes or
     /// these are others. Kept apart from what it gave, so a run that
@@ -233,6 +233,78 @@ pub(super) type Node = crate::engine::Ends<crate::reactive::RenderNode>;
 /// the phase and keeps nothing.
 #[derive(Default)]
 pub(super) struct Tracker(pub(super) Option<Node>);
+
+// Inspect the last tracked runs without evaluating closures, touching values
+// or subscribing the inspector itself. A source mount can have no tracker.
+impl super::LayoutTree {
+    pub(crate) fn binding_reads(&self, path: &crate::geometry::NodePath) -> Vec<crate::inspect::BindingRead> {
+        let mut reads = Vec::new();
+        let Some(e) = self.by_path.get(path).and_then(|&u| self.extra(u)) else {
+            return reads;
+        };
+        let mut add = |phase, tracker: &Node| {
+            reads.extend(
+                tracker
+                    .inspect_reads()
+                    .into_iter()
+                    .map(|(via, signal)| crate::inspect::BindingRead { phase, via, signal }),
+            );
+        };
+        for (phase, tracker) in [
+            ("resolve", e.resolve.0.as_ref()),
+            ("place", e.place.0.as_ref()),
+            ("text", e.text_binding.as_ref().map(|b| &b.node)),
+            ("drawing", e.draw_binding.as_ref().map(|b| &b.node)),
+            ("layer", e.layer_binding.as_ref().and_then(|b| b.tracker.0.as_ref())),
+            ("tab", e.tab_binding.as_ref().and_then(|b| b.tracker.0.as_ref())),
+        ] {
+            if let Some(t) = tracker {
+                add(phase, t);
+            }
+        }
+        if let Some(attrs) = &e.attr_binding {
+            for (attribute, node) in attrs.trackers() {
+                add(attribute, node);
+            }
+        }
+        for layer in &e.layers {
+            if let Some(t) = layer.binding.as_ref().and_then(|b| b.tracker.0.as_ref()) {
+                add("position", t);
+            }
+        }
+        if let Some(b) = &e.input_bindings {
+            for t in [
+                b.readonly.as_ref().map(|x| &x.tracker),
+                b.kind.as_ref().map(|x| &x.tracker),
+                b.placeholder.as_ref().map(|x| &x.tracker),
+                b.multiline.as_ref().map(|x| &x.tracker),
+                b.line_colors.as_ref().map(|x| &x.tracker),
+            ]
+            .into_iter()
+            .flatten()
+            .filter_map(|t| t.0.as_ref())
+            {
+                add("input", t);
+            }
+        }
+        for b in e
+            .style_binding
+            .as_deref()
+            .into_iter()
+            .chain(e.span_bindings.iter().flatten())
+        {
+            for run in &b.runs {
+                if let Some(t) = run.as_ref().and_then(|r| r.node.as_ref()) {
+                    add("style", t);
+                }
+            }
+            if let Some(t) = &b.replay {
+                add("restyle", t);
+            }
+        }
+        reads
+    }
+}
 
 /// A layer declaration's placement or policy, tracked in its own phase.
 pub(super) struct PhaseBinding<T> {
