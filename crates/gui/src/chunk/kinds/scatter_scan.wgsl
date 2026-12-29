@@ -13,9 +13,17 @@ fn count(e: u32) -> u32 {
 
 fn scan_out(e: u32, v: u32) {
     starts[e] = v;
+    if (pp.draws > 1u && e < pp.blocks) {
+        let a = (pp.slot + e) * 4u;
+        args[a] = 4u;
+        args[a + 1u] = count(e);
+        args[a + 2u] = 0u;
+        args[a + 3u] = v;
+    }
 }
 
 fn scan_done(total: u32) {
+    if (pp.draws > 1u) { return; }
     let a = pp.slot * 4u;
     args[a] = 4u;
     args[a + 1u] = total;

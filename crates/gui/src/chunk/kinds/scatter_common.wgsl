@@ -18,7 +18,7 @@ struct View {
 }
 
 struct PageP {
-    len: u32,
+    draws: u32,
     cap: u32,
     y: u32,
     // y's low parts, or NONE.

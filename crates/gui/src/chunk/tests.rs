@@ -217,6 +217,11 @@ fn m4_column_963_keeps_its_phase_when_the_texture_starts_at_minus_four() {
         shoot(&mut gpu, &scene);
         let (device, queue, runtime) = gpu.chunk_probe();
         let state = runtime.state_of::<LinesState>(7).expect("line state");
+        let draws = runtime.read_back(device, queue, state.m4.args.expect("indirect draws"));
+        assert_eq!(
+            &bytemuck::cast_slice::<u8, u32>(&draws)[..8],
+            &[4, 3, 0, 0, 4, 48, 0, 0]
+        );
         let bytes = runtime.read_back(device, queue, state.m4.columns.expect("column buffer"));
         let words: &[u32] = bytemuck::cast_slice(&bytes);
         assert_eq!(words[col * 20], count, "M4 points ending before {boundary}");

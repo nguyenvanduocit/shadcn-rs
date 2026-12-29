@@ -9,7 +9,8 @@
 //! upload is written (the new points and the pyramid nodes over them); a
 //! page that outgrows its buffer moves, on the GPU, into one twice as
 //! large.
-//! Writes go through one staging belt into an upload encoder submitted
+//! On Apple silicon a fresh page can be filled in its mapped buffer.
+//! Other writes go through one staging belt into an upload encoder submitted
 //! just before the frame's, in the order they were made (a page's move to
 //! a larger buffer is a copy in the same encoder), so a frame's many small
 //! writes make no buffer of their own. Past [`FLUSH`] bytes the uploads so
@@ -502,6 +503,10 @@ impl Store {
         precise: bool,
     ) -> PageLayout {
         let frame = self.frame;
+        // Only a new page is exclusively ours. Never wait for a live page
+        // to map, or map a growth destination that needs a GPU copy.
+        let direct =
+            !self.pages.contains_key(&page.seq) && device.features().contains(wgpu::Features::MAPPABLE_PRIMARY_BUFFERS);
         let fits = self
             .pages
             .get(&page.seq)
@@ -509,15 +514,21 @@ impl Store {
         if !fits {
             let cap = n.next_power_of_two().clamp(MIN_PAGE, MAX_PAGE);
             let layout = PageLayout::new(cap, precise);
+            let mut usage = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC;
+            if direct {
+                usage |= wgpu::BufferUsages::MAP_WRITE;
+            }
             let buffer = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("gui series page"),
                 size: u64::from(layout.words).saturating_mul(4),
-                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
-                mapped_at_creation: false,
+                usage,
+                mapped_at_creation: direct,
             });
             // What the old buffer holds moves over on the GPU: only new
             // points are ever uploaded.
-            self.encoders(device);
+            if !direct {
+                self.encoders(device);
+            }
             let kept = match (self.pages.get(&page.seq), self.uploads.as_mut()) {
                 (Some(old), Some(enc)) => grow(enc, old, &buffer, layout, precise),
                 _ => 0,
@@ -545,16 +556,28 @@ impl Store {
         }
         g.len = n;
         let buffer = g.buffer.clone();
+        let mut mapping = direct.then(|| buffer.get_mapped_range_mut(..).ok()).flatten();
+        if direct && mapping.is_none() {
+            buffer.unmap();
+        }
         let page = Arc::clone(page);
         let d = page.read();
         let mut put = |word: u32, data: &[u32]| {
-            self.stage(
-                device,
-                queue,
-                &buffer,
-                u64::from(word).saturating_mul(4),
-                bytemuck::cast_slice(data),
-            );
+            let offset = u64::from(word).saturating_mul(4);
+            let bytes: &[u8] = bytemuck::cast_slice(data);
+            if let Some(view) = mapping.as_mut()
+                && let Ok(start) = usize::try_from(offset)
+                && let Some(end) = start.checked_add(bytes.len())
+                && end <= view.len()
+            {
+                view.slice(start..end).copy_from_slice(bytes);
+                self.count(queue, u64::try_from(bytes.len()).unwrap_or(u64::MAX));
+            } else {
+                if mapping.take().is_some() {
+                    buffer.unmap();
+                }
+                self.stage(device, queue, &buffer, offset, bytes);
+            }
         };
         let w = |i: usize| u32::try_from(i).unwrap_or(u32::MAX);
         // In slices of a million points, so the words made stay small.
@@ -595,6 +618,9 @@ impl Store {
             );
         }
         drop(d);
+        if mapping.take().is_some() {
+            buffer.unmap();
+        }
         layout
     }
 

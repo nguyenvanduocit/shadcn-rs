@@ -1,0 +1,4 @@
+interface:
+  display_name: "Metal and SIMD"
+  short_description: "Build, validate and inspect shadcn-rs GPU passes"
+  default_prompt: "Use $metal-simd to trace a shadcn-rs GPU pass and verify its output on macOS."

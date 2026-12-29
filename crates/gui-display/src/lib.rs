@@ -38,6 +38,8 @@ mod listener;
 mod loupe;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "macos")]
+pub mod metal;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod open;
 #[cfg(any(target_os = "macos", target_os = "ios"))]

@@ -1,7 +1,7 @@
 //! What a frame must redraw (ADR-0016): the rectangles that changed,
 //! merged while the area a merge wastes stays small, as iced groups its
-//! damage (`graphics/src/damage.rs`, 20 000 px²), and into one rectangle
-//! past eight.
+//! damage (`graphics/src/damage.rs`, 20 000 px²). At capacity merge the
+//! pair adding the fewest pixels.
 
 /// A rectangle of physical pixels, `x0, y0` in, `x1, y1` out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -14,7 +14,7 @@ pub(crate) struct Rect {
 
 /// How much area a merge may waste before two rectangles stay apart.
 const WASTE: i64 = 20_000;
-/// The most rectangles a frame redraws; past it, their union.
+/// The most rectangles a frame redraws.
 const MOST: usize = 8;
 
 impl Rect {
@@ -107,7 +107,7 @@ pub(crate) fn hold(boxes: &[Rect], mut rects: Vec<Rect>, screen: Rect) -> Vec<Re
 
 /// `damage` inside `bounds`, merged: sorted by distance from the origin, a
 /// rectangle joins the one before while the union wastes at most [`WASTE`]
-/// pixels; more than [`MOST`] become one. Merged in the list it is given,
+/// pixels. Keep at most [`MOST`]. Merged in the list it is given,
 /// which it returns (a frame's damage allocates nothing once it has room).
 pub(crate) fn group(mut rects: Vec<Rect>, bounds: Rect) -> Vec<Rect> {
     for r in &mut rects {
@@ -136,6 +136,31 @@ pub(crate) fn group(mut rects: Vec<Rect>, bounds: Rect) -> Vec<Rect> {
             *slot = r;
         }
         kept = kept.saturating_add(1);
+        if kept > MOST
+            && let Some(batch) = rects.get_mut(..kept)
+        {
+            let mut best: Option<(i64, usize, usize, Rect)> = None;
+            for (i, a) in batch.iter().enumerate() {
+                for (j, b) in batch.iter().enumerate().skip(i.saturating_add(1)) {
+                    let union = a.union(b);
+                    let waste = union
+                        .area()
+                        .saturating_sub(a.area())
+                        .saturating_sub(b.area())
+                        .saturating_add(a.intersect(b).area());
+                    if best.is_none_or(|(cost, ..)| waste < cost) {
+                        best = Some((waste, i, j, union));
+                    }
+                }
+            }
+            if let Some((_, i, j, union)) = best
+                && let Some(a) = batch.get_mut(i)
+            {
+                *a = union;
+                kept = kept.saturating_sub(1);
+                batch.copy_within(j.saturating_add(1).., j);
+            }
+        }
     }
     rects.truncate(kept);
     let out = &mut rects;
@@ -159,12 +184,6 @@ pub(crate) fn group(mut rects: Vec<Rect>, bounds: Rect) -> Vec<Rect> {
             }
         }
     }
-    if rects.len() > MOST
-        && let Some(u) = rects.iter().copied().reduce(|a, b| a.union(&b))
-    {
-        rects.clear();
-        rects.push(u);
-    }
     rects
 }
 
@@ -186,12 +205,22 @@ mod tests {
     }
 
     #[test]
-    fn many_become_one_and_none_leave_the_screen() {
+    fn sparse_damage_stays_bounded_and_none_leave_the_screen() {
         let screen = r(0, 0, 4000, 4000);
         let many: Vec<Rect> = (0..20)
             .map(|i| r(i * 300, i * 300, i * 300 + 10, i * 300 + 10))
             .collect();
-        assert_eq!(group(many, screen), vec![r(0, 0, 3910, 3910)]);
+        let grouped = group(many.clone(), screen);
+        assert!((2..=MOST).contains(&grouped.len()));
+        assert!(
+            many.iter()
+                .map(|a| a.intersect(&screen))
+                .filter(|a| !a.is_empty())
+                .all(|a| grouped.iter().any(|b| a.intersect(b) == a))
+        );
+        for (i, a) in grouped.iter().enumerate() {
+            assert!(grouped.iter().skip(i + 1).all(|b| a.intersect(b).is_empty()));
+        }
         assert_eq!(
             group(vec![r(-50, -50, 10, 10)], r(0, 0, 100, 100)),
             vec![r(0, 0, 10, 10)]

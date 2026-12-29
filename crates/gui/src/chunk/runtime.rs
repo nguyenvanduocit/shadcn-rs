@@ -216,6 +216,18 @@ fn layout_entries(binds: &[BindKind], visibility: wgpu::ShaderStages) -> Vec<wgp
 }
 
 impl PipelineBuilder<'_> {
+    pub(super) fn indirect_first_instance(&self) -> bool {
+        self.device.features().contains(wgpu::Features::INDIRECT_FIRST_INSTANCE)
+    }
+
+    pub(super) fn scan_shader(&self) -> &'static str {
+        if self.device.features().contains(wgpu::Features::SUBGROUP) {
+            include_str!("kinds/scan_simd.wgsl")
+        } else {
+            include_str!("kinds/scan.wgsl")
+        }
+    }
+
     /// A compute pipeline from WGSL `source` (its bindings group 0, in
     /// the order of `binds`) and its entry point.
     /// The device's limits: what a kind may bind.
@@ -612,6 +624,7 @@ enum DrawCmd {
         binds: Vec<Bind>,
         args: BufferId,
         offset: u64,
+        count: u32,
     },
     Composite,
 }
@@ -656,12 +669,22 @@ impl ChunkDraw<'_> {
     /// A draw whose counts a buffer holds (four `u32`s at `offset`), wgpu's
     /// indirect validation on.
     pub fn draw_indirect(&mut self, pipe: DrawId, binds: &[Bind], args: BufferId, offset: u64) {
+        self.multi_draw_indirect(pipe, binds, args, offset, 1);
+    }
+
+    /// Ordered runs of four-word draw arguments sharing a pipeline and bindings.
+    /// A nonzero first instance requires INDIRECT_FIRST_INSTANCE on the device.
+    pub fn multi_draw_indirect(&mut self, pipe: DrawId, binds: &[Bind], args: BufferId, offset: u64, count: u32) {
+        if count == 0 {
+            return;
+        }
         if let Some(l) = self.list(pipe) {
             l.push(DrawCmd::Indirect {
                 pipe,
                 binds: binds.to_vec(),
                 args,
                 offset,
+                count,
             });
         }
     }
@@ -1740,7 +1763,13 @@ impl Runtime {
                 rp.draw(vertices.clone(), instances.clone());
                 calls.draw(1, usize::from(group.is_some()));
             }
-            DrawCmd::Indirect { pipe, args, offset, .. } => {
+            DrawCmd::Indirect {
+                pipe,
+                args,
+                offset,
+                count,
+                ..
+            } => {
                 let (Some(p), Some(b)) = (
                     self.pipes.draw.get(usize::try_from(pipe.0).unwrap_or(usize::MAX)),
                     self.store.buffer(*args),
@@ -1754,7 +1783,11 @@ impl Runtime {
                 if let Some(g) = group {
                     rp.set_bind_group(1, g, &[]);
                 }
-                rp.draw_indirect(&b.buffer, *offset);
+                if *count == 1 {
+                    rp.draw_indirect(&b.buffer, *offset);
+                } else {
+                    rp.multi_draw_indirect(&b.buffer, *offset, *count);
+                }
                 calls.draw(1, usize::from(group.is_some()));
             }
             DrawCmd::Composite => {

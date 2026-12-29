@@ -607,7 +607,7 @@ impl ChunkKind for Lines {
             return;
         }
         let curve = p.curve == LineCurve::Natural && ctx.series(0).is_some_and(|s| s.snapshot.len() <= CURVE_MAX);
-        state.sub = if curve { 16 } else { 1 };
+        state.sub = if curve { m4::CURVE_PIECES } else { 1 };
         let mut fcurve = false;
         if curve {
             let stale = state.ctrl.is_none() || !ops.is_empty();
@@ -705,10 +705,11 @@ impl ChunkKind for Lines {
             return;
         }
         let Some(binds) = self.binds(state) else { return };
-        let instances = state.m4.capacity().saturating_mul(state.sub.max(1));
         let (top, bottom) = p.area.unwrap_or((Color::TRANSPARENT, Color::TRANSPARENT));
-        if p.area.is_some() {
-            pass.draw(self.area, &binds, 0..4, 0..instances);
+        if p.area.is_some()
+            && let Some(args) = state.m4.args
+        {
+            pass.draw_indirect(self.area, &binds, args, if state.sub == 1 { 0 } else { 16 });
             // The area under the line: composited first, the line over it.
             pass.composite(top, bottom, Color::TRANSPARENT);
         }
@@ -808,12 +809,14 @@ impl ChunkKind for Bars {
         let (Some(style), Some(points), Some(offsets)) = (state.style, state.m4.points, state.m4.offsets) else {
             return;
         };
-        if state.live {
-            pass.draw(
+        if state.live
+            && let Some(args) = state.m4.args
+        {
+            pass.draw_indirect(
                 self.bar,
                 &[Bind::Buffer(style), Bind::Buffer(points), Bind::Buffer(offsets)],
-                0..4,
-                0..state.m4.capacity(),
+                args,
+                0,
             );
         }
     }

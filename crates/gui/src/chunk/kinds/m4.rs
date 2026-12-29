@@ -20,7 +20,12 @@ pub const BLOCK: u64 = 256;
 /// (`m4_shader`), so the passes cannot differ from what is allocated here.
 const PARTIAL: u64 = 24;
 const COLUMN: u64 = 20;
-const M4_CONSTS: &[Const] = &[("PARTIAL", Value::Wide(PARTIAL)), ("COLUMN", Value::Wide(COLUMN))];
+pub(super) const CURVE_PIECES: u32 = 16;
+const M4_CONSTS: &[Const] = &[
+    ("PARTIAL", Value::Wide(PARTIAL)),
+    ("COLUMN", Value::Wide(COLUMN)),
+    ("CURVE_PIECES", Value::U32(CURVE_PIECES)),
+];
 
 /// What every M4 pass reads (`M4` in `m4_common.wgsl`), at the start of the
 /// chunk's uniform buffer.
@@ -157,7 +162,7 @@ struct PassSpec {
 }
 
 /// The page pass (for gangs of `gang` pages), merge, scan and compact.
-fn pass_specs(gang: u32) -> [PassSpec; 4] {
+fn pass_specs(gang: u32, scan: &str) -> [PassSpec; 4] {
     use BindKind::{Storage, StorageWrite, Uniform};
     let common = include_str!("m4_common.wgsl");
     [
@@ -175,9 +180,9 @@ fn pass_specs(gang: u32) -> [PassSpec; 4] {
         },
         PassSpec {
             label: "gui m4 scan",
-            source: m4_shader(&[common, include_str!("m4_scan.wgsl"), include_str!("scan.wgsl")]),
+            source: m4_shader(&[common, include_str!("m4_scan.wgsl"), scan]),
             entry: "scan",
-            binds: vec![Uniform, Storage, StorageWrite],
+            binds: vec![Uniform, Storage, StorageWrite, StorageWrite],
         },
         PassSpec {
             label: "gui m4 compact",
@@ -207,7 +212,8 @@ impl M4Pipes {
             .max_buffers_and_acceleration_structures_per_shader_stage
             .saturating_sub(5);
         let gang = (storage.min(buffers) / 2).clamp(1, MAX_GANG);
-        let [page, merge, scan, compact] = pass_specs(gang).map(|p| ctx.compute(p.label, &p.source, p.entry, &p.binds));
+        let [page, merge, scan, compact] =
+            pass_specs(gang, ctx.scan_shader()).map(|p| ctx.compute(p.label, &p.source, p.entry, &p.binds));
         Self {
             page,
             gang,
@@ -237,6 +243,8 @@ pub(crate) struct M4State {
     table: Option<BufferId>,
     pub(crate) columns: Option<BufferId>,
     pub offsets: Option<BufferId>,
+    /// Two indirect draws, for one quad per point or CURVE_PIECES per point.
+    pub args: Option<BufferId>,
     pub points: Option<BufferId>,
     runs: Vec<PageRun>,
     /// Pages a gang binds, as the pipes were built.
@@ -413,6 +421,9 @@ impl M4State {
             .collect();
         let blocks = u64::try_from(gangs.len()).unwrap_or(0).saturating_add(1);
         let pps: Vec<PageP> = runs.iter().map(|(_, pp)| *pp).collect();
+        if up.buffer(&mut self.args, 32).is_none() {
+            return false;
+        }
         let (Some(params), Some(pps_buf), Some(bounds_buf), Some(_), Some(table_buf), Some(_), Some(_), Some(_)) = (
             up.buffer(&mut self.params, BLOCK.saturating_mul(blocks)),
             up.buffer(&mut self.pps, u64::from(npages).saturating_mul(PAGE_P)),
@@ -524,6 +535,7 @@ impl M4State {
         ) else {
             return;
         };
+        let Some(args) = self.args else { return };
         if self.n == 0 || !self.dirty {
             return;
         }
@@ -555,7 +567,7 @@ impl M4State {
         );
         pass.dispatch(
             pipes.scan,
-            &[m4, Bind::Buffer(columns), Bind::Buffer(offsets)],
+            &[m4, Bind::Buffer(columns), Bind::Buffer(offsets), Bind::Buffer(args)],
             [1, 1, 1],
         );
         pass.dispatch(
@@ -591,7 +603,7 @@ mod tests {
     #[test]
     fn passes_agree_with_rust_for_every_gang() {
         for gang in 1..=MAX_GANG {
-            for spec in pass_specs(gang) {
+            for spec in pass_specs(gang, include_str!("scan.wgsl")) {
                 let label = format!("{}, gang {gang}", spec.label);
                 let r = reflect(&label, &spec.source, false);
                 assert_eq!(r.bindings.len(), spec.binds.len(), "{label}: bindings");

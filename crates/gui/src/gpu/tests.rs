@@ -5136,6 +5136,14 @@ fn the_window_shows_the_canvas_pixel_for_pixel_with_the_copy_clearing() {
         gpu.end_frame();
         let shown = gpu.read_shown().expect("a frame shown");
         let canvas = gpu.read_canvas().expect("a canvas");
+        #[cfg(target_os = "macos")]
+        {
+            let tile = std::mem::take(&mut gpu.used_tile);
+            eprintln!("{what}: Metal tile {tile}");
+            if std::env::var_os("GUI_REQUIRE_METAL_TILE").is_some() {
+                assert!(tile, "native Metal tile copy was not recorded");
+            }
+        }
         assert_eq!((shown.width(), shown.height()), window, "{what}");
         for y in 0..window.1 {
             for x in 0..window.0 {

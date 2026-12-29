@@ -3752,6 +3752,16 @@ impl GpuRenderer {
     /// say); the GPU calls they issued, for the caller to keep or not.
     #[expect(clippy::too_many_lines, reason = "a frame's uploads and passes, in order")]
     fn submit(&mut self, passes: &[PassPlan], external: Option<&wgpu::Texture>, frame: Option<u64>) -> Encoded {
+        #[cfg(all(target_os = "macos", any(debug_assertions, feature = "testing")))]
+        let _capture = self.canvas.as_ref().and_then(|canvas| {
+            let path = std::env::var("GUI_METAL_CAPTURE").ok()?;
+            if std::env::var_os("GUI_CAPTURE_WINDOW_ONLY").is_some()
+                && !passes.iter().any(|p| matches!(p.target, PassTarget::Blit))
+            {
+                return None;
+            }
+            gui_display::metal::capture(&canvas.texture, &path)
+        });
         let mut encoded = Encoded::default();
         let (device, queue) = (&self.device, &self.queue);
         let (mut bytes, bases) = self.tables.upload(&mut self.props, device, queue, self.slots.len());
@@ -3900,7 +3910,46 @@ impl GpuRenderer {
                 })
                 .collect(),
         };
+        // Raw commands cannot share an encoder with wgpu. Only a terminal
+        // copy can follow this command buffer. Overlays keep the WGSL pass.
+        #[cfg(target_os = "macos")]
+        let present = passes.last().and_then(|p| {
+            if !matches!(p.target, PassTarget::Blit) {
+                return None;
+            }
+            let target = surface.as_ref()?;
+            let clear = p.clear?;
+            let canvas = self.canvas.as_ref()?;
+            let commands =
+                super::foreign(|| gui_display::metal::copy(&self.device, &canvas.texture, target.texture()))?;
+            #[cfg(test)]
+            {
+                self.used_tile = true;
+            }
+            Some((commands, target, clear))
+        });
         for (i, pass) in passes.iter().enumerate() {
+            #[cfg(target_os = "macos")]
+            if i.checked_add(1) == Some(passes.len())
+                && let Some((_, target, clear)) = &present
+            {
+                // wgpu would otherwise zero the untracked drawable at
+                // present. This also initializes uncovered resize pixels.
+                drop(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("gui drawable background"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: target,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(*clear),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    ..Default::default()
+                }));
+                continue;
+            }
             if !matches!(pass.target, PassTarget::BackdropLayer(_)) {
                 let stamp = self.data.stamp(crate::chunk::runtime::Stamped::Main);
                 let calls = self.encode_pass(&mut encoder, &targets, pass, pass_offset(i), stamp, None);
@@ -3912,7 +3961,12 @@ impl GpuRenderer {
         }
         self.data.finish(&mut encoder, frame);
         let uploads = self.data.store.take_uploads();
-        super::foreign(|| self.queue.submit(uploads.into_iter().chain([encoder.finish()])));
+        super::foreign(|| {
+            let commands = uploads.into_iter().chain([encoder.finish()]);
+            #[cfg(target_os = "macos")]
+            let commands = commands.chain(present.map(|(commands, _, _)| commands));
+            self.queue.submit(commands)
+        });
         self.data.after_submit(&self.queue);
         if passes.iter().any(|p| matches!(p.target, PassTarget::Blit))
             && let Some(w) = self.window.as_mut()

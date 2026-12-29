@@ -976,6 +976,8 @@ pub struct GpuRenderer {
     /// What the lost callback runs after setting `lost` ([`Self::wake_on_lost`]),
     /// kept across [`Self::rebuild`].
     wake: LostWaker,
+    #[cfg(all(test, target_os = "macos"))]
+    used_tile: bool,
     device: wgpu::Device,
     queue: wgpu::Queue,
     format: wgpu::TextureFormat,
@@ -1421,12 +1423,17 @@ impl GpuRenderer {
             ));
         }
         let dual_source = options.dual_source && adapter.features().contains(wgpu::Features::DUAL_SOURCE_BLENDING);
+        let mut optional = wgpu::Features::TIMESTAMP_QUERY;
+        if cfg!(target_arch = "aarch64") && adapter.get_info().backend == wgpu::Backend::Metal {
+            optional |= wgpu::Features::SUBGROUP
+                | wgpu::Features::MAPPABLE_PRIMARY_BUFFERS
+                | wgpu::Features::INDIRECT_FIRST_INSTANCE;
+        }
         let limits = adapter.limits();
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("gui"),
             // Timestamps time data chunks' passes where the adapter has them (ADR-0018).
-            required_features: contract::required_features(dual_source)
-                | (adapter.features() & wgpu::Features::TIMESTAMP_QUERY),
+            required_features: contract::required_features(dual_source) | (adapter.features() & optional),
             required_limits: limits.clone(),
             ..Default::default()
         }))
@@ -1749,6 +1756,8 @@ impl GpuRenderer {
             drawn: Drawn::default(),
             overlaid: (false, false),
             overlay_shown: None,
+            #[cfg(all(test, target_os = "macos"))]
+            used_tile: false,
             device,
             queue,
             format,

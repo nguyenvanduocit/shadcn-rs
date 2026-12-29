@@ -52,6 +52,7 @@ impl ScatterParams {
 
 /// Draw a dot at each visible sample of the first series.
 pub struct Scatter {
+    first_instance: bool,
     reduce: ComputeId,
     scan: ComputeId,
     compact: ComputeId,
@@ -83,16 +84,12 @@ impl ChunkKind for Scatter {
     fn pipelines(ctx: &mut PipelineBuilder<'_>) -> Self {
         use BindKind::{Storage, StorageWrite, Uniform};
         let common = concat!(include_str!("x64.wgsl"), include_str!("scatter_common.wgsl"));
-        let cull = |name: &str, src: &str| {
-            format!(
-                "{common}{src}{}",
-                if name == "scan" { include_str!("scan.wgsl") } else { "" }
-            )
-        };
+        let cull = |src: &str| format!("{common}{src}");
         Self {
+            first_instance: ctx.indirect_first_instance(),
             reduce: ctx.compute(
                 "gui scatter cull",
-                &cull("reduce", include_str!("scatter_cull.wgsl")),
+                &cull(include_str!("scatter_cull.wgsl")),
                 "reduce",
                 &[Uniform, Uniform, Storage, StorageWrite],
             ),
@@ -105,14 +102,14 @@ impl ChunkKind for Scatter {
                         .next()
                         .unwrap_or(""),
                     include_str!("scatter_scan.wgsl"),
-                    include_str!("scan.wgsl")
+                    ctx.scan_shader()
                 ),
                 "scan",
                 &[Uniform, Storage, StorageWrite, StorageWrite],
             ),
             compact: ctx.compute(
                 "gui scatter compact",
-                &cull("compact", include_str!("scatter_compact.wgsl")),
+                &cull(include_str!("scatter_compact.wgsl")),
                 "compact",
                 &[Uniform, Uniform, Storage, Storage, StorageWrite],
             ),
@@ -165,6 +162,7 @@ impl ChunkKind for Scatter {
             0,
         ];
         let mut blocks: Vec<(u64, [u32; 8])> = Vec::new();
+        let mut slots = 0_u32;
         for page in &pages {
             let end = page.at.saturating_add(page.len);
             let (a, b) = (lo.max(page.at), hi.min(end));
@@ -173,13 +171,15 @@ impl ChunkKind for Scatter {
             }
             let count = b.saturating_sub(a);
             let n_blocks = count.div_ceil(BLOCK_POINTS);
-            let slot = u32::try_from(state.runs.len()).unwrap_or(0);
-            let block = BLOCK.saturating_mul(u64::from(slot).saturating_add(1));
+            let slot = slots;
+            let draws = self.draws(n_blocks);
+            slots = slots.saturating_add(draws);
+            let block = BLOCK.saturating_mul(u64::try_from(state.runs.len()).unwrap_or(0).saturating_add(1));
             let lay = page.layout;
             blocks.push((
                 block,
                 [
-                    page.len,
+                    draws,
                     lay.cap,
                     lay.y,
                     if lay.lo == lay.y { NONE } else { lay.lo },
@@ -199,7 +199,7 @@ impl ChunkKind for Scatter {
         let blocks_n = u64::try_from(n).unwrap_or(0).saturating_add(1);
         let (Some(pb), Some(_), Some(sb)) = (
             ctx.buffer(&mut state.params, BLOCK.saturating_mul(blocks_n)),
-            ctx.buffer(&mut state.args, u64::try_from(n).unwrap_or(0).saturating_mul(16)),
+            ctx.buffer(&mut state.args, u64::from(slots).saturating_mul(16)),
             ctx.buffer(&mut state.style, 16),
         ) else {
             state.runs.clear();
@@ -256,9 +256,13 @@ impl ChunkKind for Scatter {
         let (Some(params), Some(args), Some(style)) = (state.params, state.args, state.style) else {
             return;
         };
-        for (k, ((seq, block, _), bufs)) in state.runs.iter().zip(&state.bufs).enumerate() {
+        let mut offset = 0_u64;
+        for ((seq, block, blocks), bufs) in state.runs.iter().zip(&state.bufs) {
+            let draws = self.draws(*blocks);
+            let start = offset;
+            offset = offset.saturating_add(u64::from(draws).saturating_mul(16));
             let Some(shown) = bufs.shown else { continue };
-            pass.draw_indirect(
+            pass.multi_draw_indirect(
                 self.draw,
                 &[
                     Bind::Range(params, 0, 48),
@@ -268,8 +272,20 @@ impl ChunkKind for Scatter {
                     Bind::Range(style, 0, 16),
                 ],
                 args,
-                u64::try_from(k).unwrap_or(0).saturating_mul(16),
+                start,
+                draws,
             );
+        }
+    }
+}
+
+impl Scatter {
+    fn draws(&self, blocks: u32) -> u32 {
+        // wgpu-hal 900344f metal/icb.rs accepts ICB runs from 512 draws.
+        if self.first_instance && blocks >= 512 {
+            blocks
+        } else {
+            1
         }
     }
 }

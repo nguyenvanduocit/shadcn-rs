@@ -67,7 +67,12 @@ objc2-quartz-core = { version = "0.3", default-features = false, features = ["st
 # When a frame reached the screen (D488): the drawable of a wgpu surface texture
 # (SurfaceTexture::as_hal, D487) and Metal's presented handler on it.
 wgpu = "31"
-objc2-metal = { version = "0.3", default-features = false, features = ["std", "MTLDrawable", "block2", "objc2-core-foundation"] }
+objc2-metal = { version = "0.3", default-features = false, features = [
+    "std", "MTLDrawable", "block2", "objc2-core-foundation", "MTLAllocation", "MTLDevice",
+    "MTLCommandBuffer", "MTLCommandEncoder", "MTLCaptureManager",
+    "MTLLibrary", "MTLPixelFormat", "MTLRenderCommandEncoder", "MTLRenderPass", "MTLRenderPipeline",
+    "MTLResource", "MTLTexture", "MTLTypes",
+] }
 # Speech to text (`listener.rs`, ADR-0061): Apple's recognizer, and the microphone it hears.
 objc2-avf-audio = { version = "0.3.2", default-features = false, features = ["std", "block2", "AVAudioApplication", "AVAudioBuffer", "AVAudioEngine", "AVAudioFormat", "AVAudioIONode", "AVAudioNode", "AVAudioTime", "AVAudioTypes"] }
 objc2-speech = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-avf-audio", "SFSpeechRecognitionMetadata", "SFSpeechRecognitionRequest", "SFSpeechRecognitionResult", "SFSpeechRecognitionTask", "SFSpeechRecognitionTaskHint", "SFSpeechRecognizer", "SFTranscription"] }

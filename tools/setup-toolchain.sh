@@ -25,3 +25,6 @@ printf '%s\n' "$real/bin/cargo" > "$dir/real-cargo"
 rustup toolchain link shadcn-forge "$dir"
 command -v forge >/dev/null || [ -x "$HOME/.forge/bin/forge" ] || echo "note: Forge is not installed (curl -fsSL https://raw.githubusercontent.com/0xtlt/forge/main/install.sh | sh)"
 echo "shadcn-forge -> $dir (base $base, $host)"
+if [ "$(uname -s)" = Darwin ]; then
+  python3 "$root/tools/metal.py" doctor || echo "Metal tools incomplete. See docs/metal-simd.md for setup."
+fi

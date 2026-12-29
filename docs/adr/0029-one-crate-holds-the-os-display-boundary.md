@@ -338,6 +338,14 @@ running app, as the live check does not create a window.
 | 99, 102–108 | `configuration_changed`, `app_hidden`, `window_minimised`, `entered_background`, `interrupted`, `interruption_kind`, `recording`, `plain_mode` (`listener.rs`) | extern statics of AVFAudio, AppKit and UIKit | constants the framework sets as it loads |
 | 100, 101 | `observe`, `unobserve` (`listener.rs`) | the notification centre's block observer, as sites 2 and 3 | `Observer::new` asks for a `Send + Sync` block; removed on drop |
 | 116 | `hardware_of` (`listener.rs`) | the format of the hardware behind an input, which says whether there is one | bus 0 is the input's one bus |
+| 117 | `texture` (metal.rs, D575) | Texture::as_hal | only single-plane UNORM8, retain the Metal texture and release the guard before other wgpu calls |
+| 118 | `encode` | CommandEncoder::as_hal_mut | fresh raw encoder, balanced render pass, same device and retained references, wgpu owns finish and submit |
+| 119 | `tile_function` | setTileFunction | only the bundled compose kernel with texture and color zero |
+| 120 | `tile_format` | pipeline attachment | fixed index zero |
+| 121 | `attachment` | pass attachment | fixed index zero |
+| 122 | `tile_source` | setTileTexture | texture zero is readable, bounded by canvas dimensions and retained through GPU completion |
+| 123 | `manager` | sharedCaptureManager | the process singleton, held by a retained guard |
+| 124 | `capture_device` | setCaptureObject | a live Metal device from the canvas, held through capture start |
 | 109–115 | `audio_session`, `category_of`, `mode_of`, `options_of`, `set_category`, `activate`, `deactivate` (`listener.rs`, iOS) | the app's `AVAudioSession`, taken for a session and given back | the header's values, or what the session had before; given back once the engine is stopped |
 | – | declaration | `unsafe extern "C"` for the one ColorSync function no binding crate in the tree has | its C signature from `ColorSyncDevice.h` |
 

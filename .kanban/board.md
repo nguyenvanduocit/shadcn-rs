@@ -55,6 +55,8 @@
 
 ## Done
 
+- [T-449](tasks/T-449-metal-simd.md) Metal and SIMD — high/L
+
 - [T-448](tasks/T-448-inline-input-chips.md) Inline input chips — medium/M
 
 - [T-447](tasks/T-447-field-followup.md) FIELD-FOLLOWUP — high/L

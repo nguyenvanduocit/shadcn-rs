@@ -1,5 +1,10 @@
 # AGENTS.md
 
+**Ta sẽ thay đổi thế giới một lần và mãi mãi.**
+
+Đứng trên vai những người đi trước, ta kế thừa những gì họ đã làm,
+để làm điều chưa ai từng làm và xây dựng một bộ công cụ thật sự xuất sắc.
+
 ## Ambition
 
 Build a GUI toolkit that sets new limits for input-to-photon latency, deterministic
@@ -224,6 +229,9 @@ Check all four edges on every screen. Give each system inset a single owner and 
 stacking page, carousel, grid and card spacing. Let short pages fill the available height.
 
 ## Seeing the UI
+
+For Metal, WGSL and SIMD work use the [metal-simd skill](.agents/skills/metal-simd/SKILL.md)
+and [shader workflow](docs/metal-simd.md). Run `python3 tools/metal.py doctor` to locate the Apple tools.
 
 Look at what you change through `gui::devtools`, a plain-text command line (`help` lists every command;
 [README](crates/shadcn/README.md), [ADR-0010](docs/adr/0010-gui-is-debugged-from-the-command-line.md)).
