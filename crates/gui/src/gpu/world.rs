@@ -642,11 +642,15 @@ impl GpuRenderer {
             Step::Boxes(data) => {
                 let count = u32::try_from(data.len() / crate::canvas::boxes::BOX).unwrap_or(u32::MAX);
                 let key = foldhash::fast::FixedState::with_seed(0xb0c5).hash_one((place.seed, nth));
+                let mut params = crate::canvas::boxes::words(count);
+                if let Some(flag) = params.get_mut(1) {
+                    *flag = u32::from(place.clip == 0 && place.alpha == 1.0);
+                }
                 let item = DataItem::new::<crate::canvas::boxes::Boxes>(
                     key,
                     place.bounds,
                     place.bounds,
-                    &crate::canvas::boxes::words(count),
+                    &params,
                     vec![crate::chunk::Source::Bytes(crate::chunk::Bytes::new(
                         bytemuck::cast_slice::<f32, u8>(data).to_vec(),
                     ))],

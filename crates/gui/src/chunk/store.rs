@@ -585,8 +585,7 @@ impl Store {
         while at < n {
             let end = n.min(at.saturating_add(1 << 20));
             let xs = d.x.get(at..end).unwrap_or(&[]);
-            let hi: Vec<u32> = xs.iter().map(|x| split(*x).0).collect();
-            let lo: Vec<u32> = xs.iter().map(|x| split(*x).1).collect();
+            let (hi, lo) = split_columns(xs);
             put(layout.x_hi.saturating_add(w(at)), &hi);
             put(layout.x_lo.saturating_add(w(at)), &lo);
             let ys: Vec<u32> = d.y.get(at..end).unwrap_or(&[]).iter().map(|y| y.to_bits()).collect();
@@ -690,6 +689,38 @@ fn grow(enc: &mut wgpu::CommandEncoder, old: &GpuPage, new: &wgpu::Buffer, layou
         k = k.saturating_add(1);
     }
     n
+}
+
+/// Split four signed coordinates without converting them through floats.
+fn split_columns(xs: &[i64]) -> (Vec<u32>, Vec<u32>) {
+    let mut hi = Vec::with_capacity(xs.len());
+    let mut lo = Vec::with_capacity(xs.len());
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+    let xs = if let Some(neon) = fearless_simd::Level::baseline().as_neon() {
+        use fearless_simd::{prelude::*, u32x4};
+        let (groups, tail) = xs.as_chunks::<4>();
+        for &[a, b, c, d] in groups {
+            let ab = u32x4::load_array(neon, bytemuck::cast([a, b]));
+            let cd = u32x4::load_array(neon, bytemuck::cast([c, d]));
+            hi.extend(neon.unzip_high_u32x4(ab, cd).to_array());
+            lo.extend(neon.unzip_low_u32x4(ab, cd).to_array());
+        }
+        tail
+    } else {
+        xs
+    };
+    for &x in xs {
+        let (h, l) = split(x);
+        hi.push(h);
+        lo.push(l);
+    }
+    (hi, lo)
+}
+
+#[test]
+fn split_columns_matches_signed_words_and_tail() {
+    let xs = [i64::MIN, -1, 0, 0x1234_5678_9abc_def0, i64::MAX, -42, 42];
+    assert_eq!(split_columns(&xs), xs.into_iter().map(split).unzip());
 }
 
 /// An `i64` as its high word (the sign's) and low word, as the GPU reads it.

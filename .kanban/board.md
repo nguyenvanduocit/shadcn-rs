@@ -55,6 +55,7 @@
 
 ## Done
 
+- [T-450](tasks/T-450-render.md) Ordered GPU work and frame verification — high/L
 - [T-449](tasks/T-449-metal-simd.md) Metal and SIMD — high/L
 
 - [T-448](tasks/T-448-inline-input-chips.md) Inline input chips — medium/M

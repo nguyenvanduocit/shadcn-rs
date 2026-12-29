@@ -7,6 +7,13 @@ description: Develop and diagnose shadcn-rs GPU work on macOS, including WGSL su
 
 Read [the renderer workflow](../../../docs/metal-simd.md) from the checkout. Run commands at its root.
 
+Before changing a contract, read the closest production implementations, their
+regressions and the local caller. Record the source lines, the failure and the
+rule we adopt. Start with [the renderer research](../../../docs/research-2026-12-29-render.md).
+For a presentation change, save a synthetic report in the final smoke run.
+Use `compare` for exact pixels across paths and `regression` for identical
+path and counts. Replay launches another test, so respect a one-run request.
+
 1. Start with `python3 tools/metal.py doctor`. Identify the actual adapter, the failing pass and the output that should stay identical. Read the pinned wgpu-hal implementation before assuming a feature bit implies native execution.
 2. Trace one input through upload, dispatch, resource bindings, draw and presentation. For scans, write down the last partial run, zero-count blocks and the producer of every indirect offset. For tiles, check a partial last tile and a surface both wider and shorter than its canvas.
 3. Keep portable WGSL available. Put Metal interop only in gui-display. Review ADR-0029 and its site inventory before adding a raw call. Keep app-level changes outside the renderer.

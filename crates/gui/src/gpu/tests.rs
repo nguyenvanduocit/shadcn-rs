@@ -5130,7 +5130,7 @@ fn the_window_shows_the_canvas_pixel_for_pixel_with_the_copy_clearing() {
         scene.background = Some(dark);
         scene
     };
-    let mut check = |gpu: &mut GpuRenderer, scene: &Scene, window: (u32, u32), what: &str| {
+    let mut check = |gpu: &mut GpuRenderer, scene: &Scene, window: (u32, u32), what: &str, left: u32, ink: [u8; 4]| {
         gpu.acquire();
         gpu.render(scene, &Changed::all(), &mut text);
         gpu.end_frame();
@@ -5139,6 +5139,27 @@ fn the_window_shows_the_canvas_pixel_for_pixel_with_the_copy_clearing() {
         #[cfg(target_os = "macos")]
         {
             let tile = std::mem::take(&mut gpu.used_tile);
+            if std::env::var_os("GUI_FRAME_REPORT").is_some() {
+                use std::fmt::Write as _;
+                let d = gpu.drawn;
+                let mut pixels = String::new();
+                for byte in shown.data() {
+                    write!(pixels, "{byte:02x}").unwrap();
+                }
+                println!(
+                    "GUI_FRAME {} {} {} {} {} {} {} {} {} {} {pixels}",
+                    window.0,
+                    window.1,
+                    canvas.width(),
+                    canvas.height(),
+                    d.damage,
+                    d.damage_rects,
+                    d.draws,
+                    d.uploaded,
+                    d.encoded,
+                    u8::from(tile)
+                );
+            }
             eprintln!("{what}: Metal tile {tile}");
             if std::env::var_os("GUI_REQUIRE_METAL_TILE").is_some() {
                 assert!(tile, "native Metal tile copy was not recorded");
@@ -5148,15 +5169,32 @@ fn the_window_shows_the_canvas_pixel_for_pixel_with_the_copy_clearing() {
         for y in 0..window.1 {
             for x in 0..window.0 {
                 let want = canvas.pixel(x, y).unwrap_or([9, 9, 11, 255]);
+                let expected = if (left..left + 20).contains(&x) && (10..30).contains(&y) {
+                    ink
+                } else {
+                    [9, 9, 11, 255]
+                };
+                assert_eq!(want, expected, "{what}: independent fill at ({x}, {y})");
                 assert_eq!(at(&shown, x, y), want, "{what}: ({x}, {y})");
             }
         }
     };
-    for (i, (x, color)) in [(4.0, Color::BLACK), (30.0, Color::hex(0x2563eb)), (12.0, Color::WHITE)]
-        .into_iter()
-        .enumerate()
+    for (i, (x, color, ink)) in [
+        (4_u32, Color::BLACK, [0, 0, 0, 255]),
+        (30, Color::hex(0x2563eb), [37, 99, 235, 255]),
+        (12, Color::WHITE, [255; 4]),
+    ]
+    .into_iter()
+    .enumerate()
     {
-        check(&mut gpu, &scene_with(x, color), (64, 48), &format!("frame {i}"));
+        check(
+            &mut gpu,
+            &scene_with(crate::convert::u32_to_f32(x), color),
+            (64, 48),
+            &format!("frame {i}"),
+            x,
+            ink,
+        );
     }
     for size in [(100, 70), (48, 36), (100, 36)] {
         gpu.virtual_display().window = size;
@@ -5166,6 +5204,8 @@ fn the_window_shows_the_canvas_pixel_for_pixel_with_the_copy_clearing() {
             &scene_with(30.0, Color::BLACK),
             size,
             &format!("resized to {size:?}"),
+            30,
+            [0, 0, 0, 255],
         );
     }
 }

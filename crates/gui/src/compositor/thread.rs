@@ -2560,6 +2560,24 @@ impl RenderThread {
                 Err(RecvTimeoutError::Disconnected) => return false,
             }
         }
+        // Sample wheel events queued during the UI handoff before drawing.
+        // Never cross a commit, latch, resize or other input. Bound the
+        // drain even under continuous input and never wait for a sample.
+        if surface && !resize_turn && !self.awaiting_latch {
+            for _ in 0..8 {
+                if Instant::now() >= deadline {
+                    break;
+                }
+                let Some(msg) = self.next_now() else { break };
+                if !matches!(msg, ToRender::Wheel { .. }) {
+                    self.deferred.push_front(msg);
+                    break;
+                }
+                if !self.handle(msg) {
+                    return false;
+                }
+            }
+        }
         // The device was lost meanwhile (a message drained above, a driver
         // reset): nothing it holds draws. The frame is drawn whole on a
         // device made again, at once, as `busy` keeps the thread awake.

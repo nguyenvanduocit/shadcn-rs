@@ -216,7 +216,7 @@ fn layout_entries(binds: &[BindKind], visibility: wgpu::ShaderStages) -> Vec<wgp
 }
 
 impl PipelineBuilder<'_> {
-    pub(super) fn indirect_first_instance(&self) -> bool {
+    pub(crate) fn indirect_first_instance(&self) -> bool {
         self.device.features().contains(wgpu::Features::INDIRECT_FIRST_INSTANCE)
     }
 

@@ -1295,6 +1295,7 @@ dependencies = [
  "bytemuck",
  "cpu-time",
  "etagere",
+ "fearless_simd",
  "foldhash",
  "fontique",
  "gdt-cpus",

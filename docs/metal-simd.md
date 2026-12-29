@@ -33,6 +33,46 @@ open reports/metal/columns.gputrace
 | m4 | One-ulp boundary changes and the two indirect instance counts |
 | bars | A style-only change reuses reduction results |
 | portable | Naga checks assembled portable M4 shader bindings for every supported gang size |
+| boxes | The same small-object canvas drawn directly and through cached tiles |
+| words | Signed chart coordinates, four lanes and a scalar tail |
+| foreground, backdrop | Gaussian reference, mirrored edges and foreground transparency |
+| retain, vblank | Damage against a whole redraw and unchanged virtual frames |
+
+## Reproduce a presentation
+
+Use Python 3.10 or later. Choose a fresh name. A single smoke run can
+collect the report along with the selected checks.
+
+```sh
+python3 tools/metal.py smoke --case canvas --require-tile --report --name native
+R=reports/metal/native.json
+python3 tools/metal.py inspect "$R"
+python3 tools/metal.py explain "$R"
+python3 tools/metal.py bandwidth "$R"
+python3 tools/metal.py disassemble
+```
+
+Each canvas-v1 report contains six synthetic RGBA8 readbacks, the selected
+presentation path, damage, encoded work, draws and buffer uploads. The fixture
+checks each window pixel against both the retained canvas and independent solid
+fills. Bandwidth describes logical copy and upload bytes per frame. Physical
+traffic, compression and elapsed time require separate measurements.
+Disassembly prints compiler AIR for present.metal. Device instructions and
+runtime WGSL translation require the captured pipeline in Xcode.
+
+These are separate runs for investigating a mismatch. Replay regenerates the
+versioned fixture. It cannot replay an arbitrary app or Xcode capture.
+
+```sh
+python3 tools/metal.py replay "$R" --portable
+python3 tools/metal.py smoke --case canvas --portable --report --name fallback
+python3 tools/metal.py compare "$R" reports/metal/fallback.json
+python3 tools/metal.py regression "$R" reports/metal/another-native.json
+```
+
+Compare fails on any pixel change and prints the first differing coordinate.
+Regression additionally requires identical counters and presentation path.
+Use a second native report for that comparison. See the [design and sources](research-2026-12-29-render.md).
 
 Omit `--case` for the small set above. `--validate` enables the Metal API and
 shader validation layers for the child process. Check stderr for diagnostics.

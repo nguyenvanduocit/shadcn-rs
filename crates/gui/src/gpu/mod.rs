@@ -230,6 +230,8 @@ struct Window {
     keep_unused_frame: bool,
     /// The canvas was copied onto this frame's texture.
     blitted: bool,
+    /// Presentation hint only. A new drawable still needs complete pixels.
+    damage_hint: Vec<wgpu::Rect<u32>>,
     /// What the display shows is not the canvas as last presented: the
     /// surface was configured (made, resized, made again for a new device,
     /// out of date) or shown again after it was hidden. The next frame
@@ -600,12 +602,14 @@ impl Window {
                     } else {
                         t
                     };
-                    crate::compositor::resize::present_metal(in_transaction, || queue.present(t));
+                    crate::compositor::resize::present_metal(in_transaction, || {
+                        queue.present_with_damage(t, &self.damage_hint)
+                    });
                 }
                 #[cfg(not(target_os = "macos"))]
                 {
                     let size = (t.texture.width(), t.texture.height());
-                    queue.present(t);
+                    queue.present_with_damage(t, &self.damage_hint);
                     if let Some((sync, request)) = waiting {
                         sync.publish(request, &mut Some(crate::compositor::resize::Drawn::Presented(size)));
                     }
@@ -1174,6 +1178,7 @@ impl GpuRenderer {
             resize_sync: None,
             keep_unused_frame: adapter.get_info().backend != wgpu::Backend::Metal,
             blitted: false,
+            damage_hint: Vec::new(),
             stale: true,
             occluded: false,
             presents: 0,
@@ -1213,6 +1218,7 @@ impl GpuRenderer {
             frame: None,
             keep_unused_frame: true,
             blitted: false,
+            damage_hint: Vec::new(),
             stale: true,
             occluded: false,
             presents: 0,
@@ -1424,8 +1430,12 @@ impl GpuRenderer {
         }
         let dual_source = options.dual_source && adapter.features().contains(wgpu::Features::DUAL_SOURCE_BLENDING);
         let mut optional = wgpu::Features::TIMESTAMP_QUERY;
-        if cfg!(target_arch = "aarch64") && adapter.get_info().backend == wgpu::Backend::Metal {
+        if cfg!(target_arch = "aarch64")
+            && adapter.get_info().backend == wgpu::Backend::Metal
+            && !(cfg!(test) && std::env::var_os("GUI_PORTABLE_GPU").is_some())
+        {
             optional |= wgpu::Features::SUBGROUP
+                | wgpu::Features::BGRA8UNORM_STORAGE
                 | wgpu::Features::MAPPABLE_PRIMARY_BUFFERS
                 | wgpu::Features::INDIRECT_FIRST_INSTANCE;
         }
@@ -1722,7 +1732,7 @@ impl GpuRenderer {
             stage_work: Vec::new(),
             overlaps: crate::hash::Map::default(),
             fr: FrameData::default(),
-            reads: read::Reads::new(&device),
+            reads: read::Reads::new(&device, format),
             blurring: 0,
             clip_tree: clips::ClipTree::default(),
             parked_tree: None,
@@ -2612,6 +2622,26 @@ fn texture(
     format: wgpu::TextureFormat,
     levels: &[&[u8]],
 ) -> Texture {
+    texture_with_usage(
+        device,
+        queue,
+        layout,
+        size,
+        format,
+        levels,
+        wgpu::TextureUsages::empty(),
+    )
+}
+
+fn texture_with_usage(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    layout: &wgpu::BindGroupLayout,
+    size: (u32, u32),
+    format: wgpu::TextureFormat,
+    levels: &[&[u8]],
+    extra: wgpu::TextureUsages,
+) -> Texture {
     let extent = wgpu::Extent3d {
         width: size.0.max(1),
         height: size.1.max(1),
@@ -2625,7 +2655,8 @@ fn texture(
         dimension: wgpu::TextureDimension::D2,
         format,
         // A layer is read back by what draws over it (`read.rs`).
-        usage: wgpu::TextureUsages::TEXTURE_BINDING
+        usage: extra
+            | wgpu::TextureUsages::TEXTURE_BINDING
             | wgpu::TextureUsages::COPY_DST
             | wgpu::TextureUsages::COPY_SRC
             | wgpu::TextureUsages::RENDER_ATTACHMENT,

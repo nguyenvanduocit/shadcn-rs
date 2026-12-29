@@ -345,6 +345,8 @@ pub(super) fn backdrop_reach(sigma: f32) -> f32 {
 /// The scratch textures reads land in, the passes' parameters, and the
 /// bind groups the blur pipeline reads them through, kept across frames.
 pub(super) struct Reads {
+    blur: Option<wgpu::ComputePipeline>,
+    tiled: Vec<bool>,
     textures: [Option<Texture>; 2],
     /// Reading texture 0 and 1, each with the parameters' buffer.
     groups: [Option<wgpu::BindGroup>; 2],
@@ -358,8 +360,41 @@ pub(super) struct Reads {
 }
 
 impl Reads {
-    pub(super) fn new(device: &wgpu::Device) -> Self {
+    fn blur_pipeline(device: &wgpu::Device, format: wgpu::TextureFormat) -> Option<wgpu::ComputePipeline> {
+        if !device.features().contains(wgpu::Features::SUBGROUP) {
+            return None;
+        }
+        let storage = match format {
+            wgpu::TextureFormat::Rgba8Unorm => "rgba8unorm",
+            wgpu::TextureFormat::Bgra8Unorm if device.features().contains(wgpu::Features::BGRA8UNORM_STORAGE) => {
+                "bgra8unorm"
+            }
+            _ => return None,
+        };
+        let source = format!(
+            "{}\n{}",
+            super::contract::READ_WGSL,
+            include_str!("blur_tile.wgsl").replace("OUTPUT_FORMAT", storage)
+        );
+        let label = Some("gui tiled gaussian");
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label,
+            source: wgpu::ShaderSource::Wgsl(source.into()),
+        });
+        Some(device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label,
+            layout: None,
+            module: &module,
+            entry_point: Some("blur_tile"),
+            compilation_options: Default::default(),
+            cache: None,
+        }))
+    }
+
+    pub(super) fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
         Self {
+            blur: Self::blur_pipeline(device, format),
+            tiled: Vec::new(),
             textures: [None, None],
             groups: [None, None],
             made: u64::MAX,
@@ -530,6 +565,7 @@ impl GpuRenderer {
         let r = &mut self.reads;
         r.ranges.clear();
         r.sizes.clear();
+        r.tiled.clear();
         r.words.clear();
         let (mut w, mut h) = (1_u32, 1_u32);
         for read in reads {
@@ -542,6 +578,8 @@ impl GpuRenderer {
             let first = r.sizes.len();
             read.passes(|values, out| {
                 r.sizes.push(out);
+                r.tiled
+                    .push(values.mode <= 1 && values.sigma > 0.0 && values.sigma <= MOST_SIGMA);
                 let at = r.words.len();
                 r.words.resize(at.saturating_add(stride), 0);
                 for (d, v) in r.words.iter_mut().skip(at).zip(bytemuck::bytes_of(&values)) {
@@ -564,13 +602,18 @@ impl GpuRenderer {
                 .is_some_and(|t| t.size.0 >= size.0 && t.size.1 >= size.1);
             if !fits {
                 if let Some(t) = r.textures.get_mut(k) {
-                    *t = Some(super::texture(
+                    *t = Some(super::texture_with_usage(
                         &self.device,
                         &self.queue,
                         &self.layouts.extra,
                         size,
                         self.format,
                         &[],
+                        if r.blur.is_some() {
+                            wgpu::TextureUsages::STORAGE_BINDING
+                        } else {
+                            wgpu::TextureUsages::empty()
+                        },
                     ));
                 }
                 r.made = u64::MAX;
@@ -662,6 +705,40 @@ impl GpuRenderer {
                 return;
             };
             let offset = u32::try_from(u64::try_from(step).unwrap_or(0).saturating_mul(stride)).unwrap_or(0);
+            if self.reads.tiled.get(step) == Some(&true)
+                && let (Some(pipe), Some(src)) = (&self.reads.blur, self.reads.texture(at))
+            {
+                let bindings = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("gui blur tile"),
+                    layout: &pipe.get_bind_group_layout(0),
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::TextureView(&src.view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                                buffer: &self.reads.steps.buffer,
+                                offset: u64::from(offset),
+                                size: wgpu::BufferSize::new(STEP),
+                            }),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: wgpu::BindingResource::TextureView(&dst.view),
+                        },
+                    ],
+                });
+                let mut compute = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("gui blur tile"),
+                    ..Default::default()
+                });
+                compute.set_pipeline(pipe);
+                compute.set_bind_group(0, &bindings, &[]);
+                compute.dispatch_workgroups(out.0.div_ceil(8), out.1.div_ceil(8), 1);
+                return;
+            }
             let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("gui read pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {

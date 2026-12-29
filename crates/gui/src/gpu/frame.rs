@@ -2366,6 +2366,17 @@ impl GpuRenderer {
         // texture held for pacing is not a reason ([`super::Window`]).
         let present = self.window.as_ref().is_some_and(|w| w.stale || !rects.is_empty());
         if present && onto_window {
+            if let Some(window) = self.window.as_mut() {
+                window.damage_hint.clear();
+                if !fresh && !window.stale && !window.blitted && !self.overlaid.1 && window.size() == (w, h) {
+                    window.damage_hint.extend(rects.iter().map(|r| wgpu::Rect {
+                        x: r.x0.unsigned_abs(),
+                        y: r.y0.unsigned_abs(),
+                        w: r.x1.abs_diff(r.x0),
+                        h: r.y1.abs_diff(r.y0),
+                    }));
+                }
+            }
             passes.push(self.blit_pass());
         } else if present && let Some(w) = self.window.as_mut() {
             w.stale = true;
@@ -2460,6 +2471,9 @@ impl GpuRenderer {
 
     /// Copy the canvas onto the window's frame, over an overlay gone.
     pub(super) fn blit(&mut self) {
+        if let Some(window) = self.window.as_mut() {
+            window.damage_hint.clear();
+        }
         self.submit(&[self.blit_pass()], None, Some(self.frame));
     }
 
@@ -2517,6 +2531,9 @@ impl GpuRenderer {
             return;
         }
         self.overlay_shown = generation;
+        if let Some(window) = self.window.as_mut() {
+            window.damage_hint.clear();
+        }
         self.age_slugs(crate::clock::current_nanos());
         self.prepare(scene, text, true);
         let viewport = PixelRect {
@@ -3914,6 +3931,10 @@ impl GpuRenderer {
         // copy can follow this command buffer. Overlays keep the WGSL pass.
         #[cfg(target_os = "macos")]
         let present = passes.last().and_then(|p| {
+            #[cfg(test)]
+            if std::env::var_os("GUI_PORTABLE_GPU").is_some() {
+                return None;
+            }
             if !matches!(p.target, PassTarget::Blit) {
                 return None;
             }
