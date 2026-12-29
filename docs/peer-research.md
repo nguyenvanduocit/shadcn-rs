@@ -35,6 +35,7 @@ such as REFX_REFS, REFX_HOME and REFX_CONFIG when querying this checkout.
 | simd | SwiftShader Reactor and Pipeline, AMD FidelityFX, Microsoft MiniEngine and indirect draw, Vello shaders |
 | render_graph | Filament frame graph, Granite, Bevy render and core pipeline |
 | provenance | Skia DebugCanvas, Blink paint invalidation, Flutter display list, Chromium cc tests |
+| incident | rr, Perfetto, RenderDoc, Tracy, Chrome DevTools, React, Solid DevTools, Differential Dataflow, Salsa, LLVM llvm-reduce, Hypothesis, FoundationDB |
 | paint, input, layout | Servo paint and layout, Zed editor integration, GPUI, Flutter, Chromium |
 
 Blink is indexed via `references/blink`, a link into Chromium. This bypasses

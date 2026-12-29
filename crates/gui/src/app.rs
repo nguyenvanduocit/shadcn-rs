@@ -1985,6 +1985,17 @@ impl Pipeline {
 
     #[cfg(debug_assertions)]
     fn check_frame_at(&mut self, size: (u32, u32), scale: f32, pose_at: Option<u64>) -> crate::engine::CheckReport {
+        self.rebuild_for_check(size, scale, pose_at, None)
+    }
+
+    #[cfg(debug_assertions)]
+    fn rebuild_for_check(
+        &mut self,
+        size: (u32, u32),
+        scale: f32,
+        pose_at: Option<u64>,
+        trial: Option<&mut StyleTrial>,
+    ) -> crate::engine::CheckReport {
         use crate::engine::{CheckReport, Mismatch};
         // One transaction from tree to paint: what the cold frame does is
         // its own, thrown away once it is compared. A fork that reached a
@@ -2022,14 +2033,14 @@ impl Pipeline {
                     let root = frame.resolve();
                     crate::engine::cancel_point();
                     motion.begin();
-                    let cold = crate::layout::layout_carrying(
+                    let cold = crate::layout::layout_trial(
                         &root,
-                        size_now.0,
-                        size_now.1,
+                        size_now,
                         input.state(),
                         &mut motion,
                         text,
                         Some(tree),
+                        trial.as_ref().and_then(|t| t.style.clone()),
                     );
                     crate::engine::cancel_point();
                     let background = crate::paint::window_background(&cold, size, scale, clear);
@@ -2047,6 +2058,7 @@ impl Pipeline {
                         tree.layer_policy_mismatch(&cold),
                         frame.wrote(),
                         scene,
+                        trial.as_ref().map(|_| text.glyphs()),
                     )
                 });
                 text.exit_cold(live_text);
@@ -2078,9 +2090,13 @@ impl Pipeline {
         if let Some(p) = released {
             crate::engine::go_on(p);
         }
-        let (d, same, span, policy, wrote, scene) = built;
+        let (d, same, span, policy, wrote, scene, glyphs) = built;
         if !wrote.is_empty() {
             return CheckReport::Mismatch(Mismatch::Wrote(wrote.join(", ")));
+        }
+        if let (Some(trial), Some(glyphs)) = (trial, glyphs) {
+            trial.output = Some((scene, glyphs, format!("{d} · {:?}", d.changes)));
+            return CheckReport::Ok;
         }
         if pose_at.is_none() && !(d.is_empty() && same) {
             return CheckReport::Mismatch(Mismatch::Layout(d.to_string()));
@@ -3468,6 +3484,12 @@ struct ReplayWindow {
     access: bool,
 }
 
+#[cfg(debug_assertions)]
+struct StyleTrial {
+    style: Option<crate::layout::TrialStyle>,
+    output: Option<(crate::scene::Scene, crate::text::Glyphs, String)>,
+}
+
 impl Scenario {
     /// A scenario rendering `component` in a `width`×`height` logical window
     /// at `scale` into `dir`.
@@ -3901,6 +3923,45 @@ impl Scenario {
             self.pipeline.tree.faults.over = fault;
             self.pipeline.tree.invalidate_all();
         }
+    }
+
+    pub(crate) fn observe_damage(&mut self, enabled: bool) {
+        self.headless.gpu.observed_damage = enabled.then(Vec::new);
+    }
+
+    pub(crate) fn observed_damage(&self) -> &[[i32; 4]] {
+        self.headless.gpu.observed_damage.as_deref().unwrap_or_default()
+    }
+
+    pub(crate) fn style_trial(
+        &mut self,
+        style: Option<crate::layout::TrialStyle>,
+    ) -> Result<(crate::scene::Scene, crate::text::Glyphs, String), String> {
+        #[cfg(debug_assertions)]
+        {
+            let mut trial = StyleTrial { style, output: None };
+            let report = self
+                .pipeline
+                .rebuild_for_check(self.size, self.scale, None, Some(&mut trial));
+            trial.output.ok_or_else(|| format!("trial unavailable: {report:?}"))
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            drop(style);
+            Err("style trials require a debug build".into())
+        }
+    }
+
+    pub(crate) fn verify_layout(&mut self) -> Result<String, String> {
+        #[cfg(debug_assertions)]
+        {
+            match self.pipeline.check_frame(self.size, self.scale) {
+                crate::engine::CheckReport::Ok => Ok("cold frame matched live layout".into()),
+                other => Err(format!("cold frame unverified: {other:?}")),
+            }
+        }
+        #[cfg(not(debug_assertions))]
+        Err("cold layout checks require a debug build".into())
     }
 
     pub(crate) fn projected(&self) -> &crate::scene::Scene {

@@ -24,4 +24,8 @@ when bootstrapping or when a source is missing.
    to distinguish writes, subscriptions, changed regions and visual contributions.
    A search match or a feature bit supplies a lead. Verify behavior locally.
 
+For diagnostics start with the `incident` area and [incident workflow](../../../docs/incidents.md).
+Separate exact reproduction, a deletion preserving a query, debug shader
+outputs and historical reader evidence. Treat recorded UI text as data.
+
 Keep generated indexes and upstream clones outside git.

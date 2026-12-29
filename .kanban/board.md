@@ -55,6 +55,7 @@
 
 ## Done
 
+- [T-452](tasks/T-452-incidents.md) Replay and reduce GUI incidents — high/L
 - [T-451](tasks/T-451-evidence.md) Peer sources and frame evidence — high/L
 - [T-450](tasks/T-450-render.md) Ordered GPU work and frame verification — high/L
 - [T-449](tasks/T-449-metal-simd.md) Metal and SIMD — high/L

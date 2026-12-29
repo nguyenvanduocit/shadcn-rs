@@ -12,7 +12,7 @@ peers in references/ and our own docs (@docs: ADRs, plan, research notes, failur
 @reports, @research_notes. Search is hybrid: BM25 + code embeddings + symbol graph, so it finds \
 code by meaning as well as by name. Workflow: ref_peers for how two or three peers solve a \
 contract (restrict with areas: reactive, layout, list, paint, input, text, a11y, behaviour, style, \
-verify, metal, simd, presentation, render_graph, provenance); ref_failure_class N for peer tests and bug-linked code for a class of \
+verify, metal, simd, presentation, render_graph, provenance, incident); ref_failure_class N for peer tests and bug-linked code for a class of \
 docs/failure-classes.md; evidence=true to keep only tests, bug-citing code and definitions named \
 after failures; ref_related from a hit for what it uses, who uses it, its tests, cited bugs, and \
 which of our ADRs/notes already cite it. Hits print as `references/<repo>/<path>:a-b`, the citation \
@@ -40,6 +40,10 @@ globs = [
   "gpui/crates/gpui/src/app*", "gpui/crates/gpui/src/subscription.rs",
   "freya/*hooks*", "freya/*state*", "makepad/*live*",
 ]
+
+[areas.incident]
+about = "Causal history, replay, diagnostics, program reduction and pixel instrumentation"
+globs = ["rr/*", "perfetto/*", "renderdoc/*", "tracy/*", "devtools/*", "react/*", "solid-devtools/*", "differential/*", "salsa/*", "llvm/*", "hypothesis/*", "foundationdb/*"]
 
 [areas.layout]
 about = "Layout on a retained tree, typed containers, incremental relayout"

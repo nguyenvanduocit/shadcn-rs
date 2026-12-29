@@ -12,6 +12,9 @@ Start with `python3 tools/peers.py research metal "texture storage"`, choosing
 `simd`, `presentation`, `render_graph` or `provenance` for the relevant stage.
 Use [frame evidence](../../../docs/frame-evidence.md) to isolate a real draw
 before capturing. Check the replay baseline and the number of omitted items.
+Use [prefix replay](../../../docs/incidents.md) to see covered draws, then
+inspect the isolated quad probe channels. Do not infer a fragment trace for
+unsupported paths or infer a display color from a headless RGBA8 sample.
 Report unsupported callbacks, missing owners and unexamined items explicitly.
 
 Before changing a contract, read the closest production implementations, their

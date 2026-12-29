@@ -188,6 +188,7 @@ pub struct GpuOptions {
     pub atlas_side: u32,
     /// The most pages an atlas holds before it evicts one.
     pub max_pages: u32,
+    pub(crate) fragment_probe: bool,
 }
 
 impl GpuOptions {
@@ -207,6 +208,7 @@ impl Default for GpuOptions {
             dual_source: true,
             atlas_side: 1024,
             max_pages: 8,
+            fragment_probe: false,
         }
     }
 }
@@ -1107,6 +1109,7 @@ pub struct GpuRenderer {
     rasters: u64,
     /// What the last frame did.
     drawn: Drawn,
+    pub(crate) observed_damage: Option<Vec<[i32; 4]>>,
     /// An overlay was drawn over this frame, and over the last.
     overlaid: (bool, bool),
     /// The content generation of the overlay last drawn over the window
@@ -1489,7 +1492,14 @@ impl GpuRenderer {
                 source: wgpu::ShaderSource::Wgsl(source.into()),
             })
         };
-        let quad_module = module("gui quads", contract::quads(dual_source));
+        let mut quads = contract::quads(dual_source);
+        if options.fragment_probe {
+            quads = quads.replace(
+                "const TRACE_FRAGMENT: bool = false;",
+                "const TRACE_FRAGMENT: bool = true;",
+            );
+        }
+        let quad_module = module("gui quads", quads);
         let path_module = module("gui paths", contract::paths(dual_source));
         let slug_module = module("gui curve text", contract::curve_text(dual_source));
         let blit_module = module("gui canvas", contract::BLIT_WGSL.to_owned());
@@ -1764,6 +1774,7 @@ impl GpuRenderer {
             layer_textures_made: 0,
             rasters: 0,
             drawn: Drawn::default(),
+            observed_damage: None,
             overlaid: (false, false),
             overlay_shown: None,
             #[cfg(all(test, target_os = "macos"))]

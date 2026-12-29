@@ -2307,13 +2307,14 @@ impl Runtime {
         }
     }
 
-    pub(crate) fn record_write(&mut self, i: usize) {
+    pub(crate) fn record_write(&mut self, i: usize, at: &'static std::panic::Location<'static>) {
         if self.trace.is_none() {
             return;
         }
         let me = self.signal_ref(i);
         if let Some(trace) = &mut self.trace {
             trace.writes.push(me);
+            trace.write_sites.push(at);
         }
     }
 
@@ -4687,6 +4688,40 @@ pub(crate) fn deps_of(i: usize) -> Vec<SignalRef> {
             link = rt.l(link).next_dep;
         }
         out
+    })
+}
+
+/// Walk both intrusive lists independently between turns. Use checked
+/// lookups here even when the ordinary iterator trusts its links.
+pub(crate) fn audit_edges() -> Result<String, String> {
+    with(|rt| {
+        let mut deps = std::collections::BTreeSet::new();
+        let mut subs = std::collections::BTreeSet::new();
+        for (i, n) in rt.nodes.iter().enumerate().filter(|(_, n)| n.alive) {
+            for (forward, mut at, tail) in [(true, n.deps, n.deps_tail), (false, n.subs, n.subs_tail)] {
+                let mut prev = NONE;
+                while at != NONE {
+                    let edge = rt.links.get(at).ok_or_else(|| format!("missing link {at}"))?;
+                    let (owner, back, next, fresh) = if forward {
+                        (edge.sub, edge.prev_dep, edge.next_dep, deps.insert(at))
+                    } else {
+                        (edge.dep, edge.prev_sub, edge.next_sub, subs.insert(at))
+                    };
+                    if !fresh || owner != i || back != prev {
+                        return Err(format!("invalid link {at} at node {i}"));
+                    }
+                    prev = at;
+                    at = next;
+                }
+                if prev != tail {
+                    return Err(format!("invalid list tail at node {i}"));
+                }
+            }
+        }
+        if deps != subs || deps.len().saturating_add(rt.free_links.len()) != rt.links.len() {
+            return Err("unpaired or orphaned dependency link".into());
+        }
+        Ok(format!("{} reciprocal dependency links", deps.len()))
     })
 }
 

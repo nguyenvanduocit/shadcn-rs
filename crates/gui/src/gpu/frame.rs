@@ -2182,6 +2182,9 @@ impl GpuRenderer {
     #[expect(clippy::too_many_lines, reason = "a frame's plan, damage and passes, in order")]
     pub(super) fn render_scene(&mut self, scene: &Scene, changed: &Changed, text: &mut Glyphs, onto_window: bool) {
         self.drawn = Drawn::default();
+        if let Some(damage) = &mut self.observed_damage {
+            damage.clear();
+        }
         let text_was = self.text_generation;
         self.begin(text);
         let bg = scene.background.map(|c| c.to_rgba8());
@@ -2264,6 +2267,9 @@ impl GpuRenderer {
         } else {
             self.backdrop_damage(scene, &plan, rects, screen)
         };
+        if let Some(damage) = &mut self.observed_damage {
+            damage.extend(rects.iter().map(|r| [r.x0, r.y0, r.x1, r.y1]));
+        }
         // Into last frame's passes, emptied when they were drawn.
         let mut passes = std::mem::take(&mut self.work.passes);
         passes.clear();

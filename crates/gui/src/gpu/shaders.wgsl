@@ -479,6 +479,8 @@ struct Shaded {
     mask: vec4<f32>,
 }
 
+// Only the isolated devtools replay device compiles this branch in.
+const TRACE_FRAGMENT: bool = false;
 fn shade(input: Varying) -> Shaded {
     let at = input.at;
     // Where the pixel is in the window, and in the record's space.
@@ -666,6 +668,14 @@ fn shade(input: Varying) -> Shaded {
         default: {}
     }
     let cov = clip_cov(input.clip, window) * input.alpha;
+    if (TRACE_FRAGMENT) {
+        var rgb = vec3<f32>(out.a, clip_cov(input.clip, window), input.alpha);
+        if (kind == KIND_IMAGE) {
+            let placed = w4(at + 12u);
+            rgb = vec3<f32>((p - placed.xy) / placed.zw, out.a);
+        }
+        return Shaded(vec4<f32>(rgb, 1.0), vec4<f32>(1.0));
+    }
     var mask = vec4<f32>(out.a);
     if (lcd.a >= 0.0) {
         mask = lcd;
@@ -678,5 +688,6 @@ fn shade(input: Varying) -> Shaded {
 // blended, as the blend of an opaque fragment would leave it.
 @fragment
 fn fs_fill(input: Varying) -> @location(0) vec4<f32> {
+    if (TRACE_FRAGMENT) { return vec4<f32>(1.0); }
     return premul(wcolor(input.at + 2u));
 }

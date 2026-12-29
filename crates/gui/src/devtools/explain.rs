@@ -10,6 +10,82 @@ use crate::text::Glyphs;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+mod flight;
+mod fragments;
+pub(super) use flight::{Flight, record};
+
+pub(super) fn diagnose(t: &dyn Target, log: &FrameLog, verb: &str, args: &[String]) -> Result<String, String> {
+    let [op, sel] = args else {
+        return Err("expected a subject and selector".into());
+    };
+    let f = t.frame();
+    let i = node_of(f, t.presented(), sel)?;
+    let n = f.node(i).ok_or("node gone")?;
+    let mut out = describe(t.inspection(), i, log);
+    if verb == "diagnose" && op == "click" {
+        let handler = super::clicked_for(f, i).map(|a| label(f, a));
+        out.push_str(&format!(
+            "disabled={} enabled click handler={handler:?}\n",
+            f.behaviour(i).is_some_and(|b| b.disabled)
+        ));
+        match super::point_of(t, sel) {
+            Ok(super::Aim::At(x, y, why)) => {
+                let route =
+                    crate::interact::hit_presented(f, t.presented(), x, y).and_then(|h| super::clicked_for(f, h));
+                out.push_str(&format!(
+                    "{why} · same enabled click handler={}\n{}",
+                    route.is_some() && route == super::clicked_for(f, i),
+                    super::at(f, t.presented(), x, y)
+                ));
+            }
+            Ok(super::Aim::Wait(why)) => out.push_str(&format!("unsettled: {why}")),
+            Err(why) => out.push_str(&format!("blocked: {why}")),
+        }
+        return Ok(out);
+    }
+    if !matches!(
+        (verb, op.as_str()),
+        ("why", "layout" | "rerender") | ("why-not", "repaint")
+    ) {
+        return Err("unknown diagnostic, see help".into());
+    }
+    let r = log.last().ok_or("no frame")?;
+    let keys = crate::paint::paint_keys(n.id);
+    let reads = t.inspection().binding_reads(i);
+    let writes = r
+        .reactive
+        .writes
+        .iter()
+        .filter(|w| reads.iter().any(|a| a.signal.id == w.id))
+        .count();
+    let changes: Vec<_> = r
+        .diff
+        .changes
+        .iter()
+        .filter(|c| c.id == n.id)
+        .map(|c| &c.change)
+        .collect();
+    let painted: Vec<_> = r.painted.iter().filter(|a| keys.contains(&a.chunk)).collect();
+    let status = if painted.iter().any(|a| a.recorded) {
+        "re-recorded"
+    } else if !painted.is_empty() {
+        "property change only"
+    } else if reads.is_empty() {
+        "no tracked binding evidence"
+    } else if writes == 0 {
+        "no matching writes in this frame"
+    } else {
+        "write observed without a recorded paint; check computed equality and invalidation"
+    };
+    out.push_str(&format!(
+        "frame {} {:?} · {writes} writes matching current bindings · changes={changes:?} · {status}\n{}",
+        r.number,
+        r.causes,
+        flight::events(r)
+    ));
+    Ok(out)
+}
+
 fn matches_signal(s: SignalRef, query: &str) -> bool {
     if let Some(id) = query.strip_prefix('#') {
         id.parse::<u64>() == Ok(s.id)
@@ -337,6 +413,9 @@ fn pixel(s: &mut Session, x: u32, y: u32, start: usize, count: usize) -> Result<
             .find(|(_, n)| crate::paint::paint_keys(n.id).contains(&id))
         {
             out.push_str(&describe(p, index, &s.log));
+            if let Some(r) = s.log.last() {
+                out.push_str(&flight::events(r));
+            }
         } else {
             out.push_str("  owner unavailable\n");
         }
@@ -356,9 +435,17 @@ fn pixel(s: &mut Session, x: u32, y: u32, start: usize, count: usize) -> Result<
     Ok(out)
 }
 
-fn impact(s: &mut Session, q: &str) -> Result<String, String> {
+fn impact(s: &mut Session, q: &str, subtree: bool) -> Result<String, String> {
     let p = s.scenario.pipeline();
-    let nodes = readers(p, q);
+    let nodes = if subtree {
+        let root = node_of(p.frame(), None, q)?;
+        p.frame()
+            .entries()
+            .filter_map(|(i, _)| p.frame().ancestors(i).any(|a| a == root).then_some(i))
+            .collect()
+    } else {
+        readers(p, q)
+    };
     let keys: BTreeSet<_> = nodes
         .iter()
         .filter_map(|&i| p.frame().node(i))
@@ -382,7 +469,7 @@ fn impact(s: &mut Session, q: &str) -> Result<String, String> {
         }
     }
     if omitted == 0 {
-        return Err("no tracked reader chunks to omit".into());
+        return Err("no matching chunks to omit".into());
     }
     let after = render(&mut glyphs, &mut gpu, &scene)?;
     let full = s.scenario.projected().clone();
@@ -391,6 +478,12 @@ fn impact(s: &mut Session, q: &str) -> Result<String, String> {
         &render(&mut glyphs, &mut gpu, &full)?,
         "replay after omissions",
     )?;
+    if subtree {
+        return Ok(format!(
+            "without {omitted} subtree chunks (fixed layout) · {}",
+            diff(&before, &after)?
+        ));
+    }
     Ok(format!(
         "{}\nwithout {omitted} tracked reader chunks · {}",
         signal(s.scenario.pipeline(), &s.log, q),
@@ -398,8 +491,60 @@ fn impact(s: &mut Session, q: &str) -> Result<String, String> {
     ))
 }
 
+fn trial(s: &mut Session, args: &[String]) -> Result<String, String> {
+    use crate::layout::TrialStyle;
+    let f = s.scenario.pipeline().frame();
+    let path = |q: &str| node_of(f, None, q).map(|i| f.path_of(i));
+    let amount = |n: &str, max: f32| {
+        n.parse::<f32>()
+            .ok()
+            .filter(|v| *v > 0.0 && *v <= max)
+            .ok_or("invalid trial value")
+    };
+    let style = match args {
+        [op, q, v] if op == "width" => TrialStyle::Width(path(q)?, amount(v, 65536.0)?),
+        [op, q] if op == "hide" => TrialStyle::Hide(path(q)?),
+        [op, v] if op == "font-scale" => TrialStyle::FontScale(amount(v, 8.0)?),
+        _ => return Err("expected width SEL PX, hide SEL or font-scale K".into()),
+    };
+    let before = canvas(s)?;
+    let run = |s: &mut Session, style| -> Result<_, String> {
+        let (scene, mut glyphs, layout) = s.scenario.style_trial(style)?;
+        Ok((render(&mut glyphs, &mut renderer()?, &scene)?, layout))
+    };
+    verify(&before, &run(s, None)?.0, "cold control before intervention")?;
+    let (after, layout) = run(s, Some(style))?;
+    verify(&before, &run(s, None)?.0, "cold control after intervention")?;
+    Ok(format!("{layout}\n{}", diff(&before, &after)?))
+}
+
 pub(super) fn investigate(s: &mut Session, verb: &str, args: &[String]) -> Result<String, String> {
     match (verb, args) {
+        ("minimize", [op, x, y]) if op == "pixel" => fragments::reduce(
+            s,
+            x.parse().map_err(|_| "invalid X")?,
+            y.parse().map_err(|_| "invalid Y")?,
+        ),
+        ("observe", []) => flight::fingerprint(s),
+        ("observe", [x, y]) => {
+            let rgba = canvas(s)?
+                .pixel(x.parse().map_err(|_| "invalid X")?, y.parse().map_err(|_| "invalid Y")?)
+                .ok_or("outside canvas")?;
+            Ok(format!("RGBA8 {rgba:?}"))
+        }
+        ("flight" | "history" | "rewind" | "bisect" | "diff", _) => flight::run(s, verb, args),
+        ("verify", [op]) if op == "damage" => flight::damage(s),
+        ("verify", [op]) if op == "dependencies" => crate::reactive::audit_edges(),
+        ("verify", [op]) if op == "layout" => s.scenario.verify_layout(),
+        ("verify", [op]) if op == "replay" => investigate(s, "replay", &[]),
+        ("verify", [op]) if op == "cache" => investigate(s, "verify", &["incrementality".into()]),
+        ("verify", [op]) if op == "compositing" => fragments::composite(s),
+        ("inspect", [op, x, y, flag, more @ ..]) if op == "pixel" && flag == "--gpu" => {
+            fragments::history(s, x, y, more)
+        }
+        ("why", [op, ..]) if op == "pixel" => investigate(s, "explain", args),
+        ("what-if", [op, q]) if op == "remove" => impact(s, q, true),
+        ("what-if", _) => trial(s, args),
         ("checkpoint", []) => {
             let frame = s.log.last().ok_or("no logged frame")?.number;
             let pixels = canvas(s)?;
@@ -459,7 +604,7 @@ pub(super) fn investigate(s: &mut Session, verb: &str, args: &[String]) -> Resul
             }
             Ok(out)
         }
-        ("explain", [op, q]) if op == "impact" => impact(s, q),
+        ("explain", [op, q]) if op == "impact" => impact(s, q, false),
         ("explain", [op, x, y, more @ ..]) if op == "pixel" && more.len() <= 2 => {
             let start = more
                 .first()

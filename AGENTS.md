@@ -142,6 +142,10 @@ Keep observed writes, subscriptions, paint records, and measured pixel changes
 distinct. A shared frame number alone establishes no causal link. When adding a
 binding or paint role, check its visibility to [devtools](docs/frame-evidence.md).
 Say which links remain unknown. Preserve app state while investigating.
+Use [incident investigation](docs/incidents.md) to locate the first observed
+divergence, check damage, try detached layout changes and reduce a reproducible
+query. Keep recordings private. An agent may inspect a selected artifact via
+the read-only MCP server. Replay only trusted scripts against a trusted app.
 
 - State the user-visible goal, the invariant and its owner, the target workload,
   and what evidence would change the decision. For architectural work, read the

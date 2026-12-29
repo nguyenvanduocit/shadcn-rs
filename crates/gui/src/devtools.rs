@@ -74,6 +74,21 @@ Inspect
   signal ID|LABEL            one labeled signal's whole value
   set ID|LABEL VALUE         write a labeled signal (numbers, bool, char, String)
   graph                      the reactive graph: signals, computed values, effects, subscriptions
+  diagnose click SEL         inspect pointer routing and handlers without clicking
+  why layout|rerender SEL    current reads, writes and paint evidence
+  why-not repaint SEL        check what was recorded in the latest frame
+  why pixel X Y              measure visible contributions (headless)
+  flight start N|status|stop|clear  retain up to N settled frames (headless, max 120)
+  minimize pixel X Y         reduce draws preserving RGBA8 (128 trials)
+  observe [X Y]              frame fingerprints or one exact RGBA8 sample
+  history pixel X Y          retained RGBA values, writes and frame causes
+  history signal NAME        retained values and dependency edges
+  bisect pixel X Y           first observed change, including transient changes
+  rewind N | diff frame A B  inspect snapshots without mutating the live UI
+  inspect pixel X Y --gpu [START COUNT]  replay draw prefixes and quad probe
+  what-if remove SEL         redraw without a subtree's owned paint
+  what-if width SEL PX | hide SEL | font-scale K   detached debug layout and paint
+  verify dependencies|layout|damage|cache|compositing|replay
 
 Measure
   report [N]                 the last N frame reports (cause, signals, times, layout change, holds)
@@ -537,6 +552,9 @@ fn execute_one(target: &mut dyn Target, log: &FrameLog, words: &[String]) -> Res
             text(node_detail(target.frame(), i))
         }
         "find" => text(find(target.frame(), &args.join(" "))),
+        "diagnose" | "why-not" | "why" if args.first().is_none_or(|a| a != "pixel") => {
+            text(explain::diagnose(target, log, verb, args)?)
+        }
         "explain" if !matches!(args.first().map(String::as_str), Some("pixel" | "impact" | "change")) => {
             text(explain::report(target, log, args)?)
         }
@@ -596,7 +614,7 @@ fn execute_one(target: &mut dyn Target, log: &FrameLog, words: &[String]) -> Res
         }
         "paints" | "flash" => text(paints(log)),
         "hangs" => text(hangs(log)),
-        "diff" => text(diff(target.last_diff(), target.frame())),
+        "diff" if args.is_empty() => text(diff(target.last_diff(), target.frame())),
         "click" | "rclick" => {
             let sel = arg(0, "a node (SEL)")?;
             let scrolled = reveal(target, sel)?;
@@ -796,8 +814,9 @@ fn execute_one(target: &mut dyn Target, log: &FrameLog, words: &[String]) -> Res
                 after: flag_num(&flags, "after")?.unwrap_or(0),
             })
         }
-        "explain" | "checkpoint" | "replay" | "verify" | "wait" | "rest" | "size" | "insets" | "bench" | "monkey"
-        | "motion" | "strip" => Ok(Done::Headless(words.to_vec())),
+        "minimize" | "observe" | "flight" | "history" | "bisect" | "rewind" | "diff" | "inspect" | "what-if"
+        | "why" | "explain" | "checkpoint" | "replay" | "verify" | "wait" | "rest" | "size" | "insets" | "bench"
+        | "monkey" | "motion" | "strip" => Ok(Done::Headless(words.to_vec())),
         other => Err(format!("unknown command {other:?}; `help` lists them")),
     }
 }
@@ -2290,6 +2309,7 @@ pub struct Session {
     scenario: Scenario,
     log: FrameLog,
     checkpoint: Option<explain::Checkpoint>,
+    flight: explain::Flight,
 }
 
 impl Session {
@@ -2304,6 +2324,7 @@ impl Session {
             scenario,
             log,
             checkpoint: None,
+            flight: explain::Flight::default(),
         })
     }
 
@@ -2337,6 +2358,8 @@ impl Session {
     pub fn forget_log(&mut self) {
         self.log.frames.clear();
         self.checkpoint = None;
+        self.flight = explain::Flight::default();
+        self.scenario.observe_damage(false);
     }
 
     /// Bring the page to rest (due timers run, motion ends) and draw it.
@@ -2354,11 +2377,18 @@ impl Session {
     fn draw(&mut self) -> Result<FrameReport, String> {
         self.scenario.settle().map_err(|e| e.to_string())?;
         let mut last = None;
+        let mut events = String::new();
         for r in self.scenario.take_reports() {
+            self.flight.note(&r, &mut events);
             last = Some(r.clone());
             self.log.push(r);
         }
-        last.ok_or_else(|| "no frame was drawn".to_owned())
+        let report = last.ok_or_else(|| "no frame was drawn".to_owned())?;
+        if let Err(why) = explain::record(self, events) {
+            self.flight.fail(why);
+            self.scenario.observe_damage(false);
+        }
+        Ok(report)
     }
 
     /// Run `words`, and again once the frame is presented each time it
@@ -2441,7 +2471,8 @@ impl Session {
                 .ok_or(format!("{verb}: needs an argument"))
         };
         match verb.as_str() {
-            "explain" | "verify" | "checkpoint" | "replay" => explain::investigate(self, verb, args),
+            "minimize" | "observe" | "flight" | "history" | "bisect" | "rewind" | "diff" | "inspect" | "what-if"
+            | "why" | "explain" | "verify" | "checkpoint" | "replay" => explain::investigate(self, verb, args),
             "wait" => {
                 let ms_ = num(arg(0)?)?;
                 self.scenario.wait(Duration::from_secs_f32(ms_.max(0.0) / 1000.0));
@@ -3570,6 +3601,50 @@ mod tests {
         )
         .expect("a scenario");
         Session::new(scenario).expect("a session")
+    }
+
+    #[test]
+    fn flight_preserves_transient_pixels_and_cold_trials_leave_the_live_session_alone() {
+        let mut s = swatch();
+        assert!(s.run("flight start 0").is_err());
+        s.run("flight start 3").expect("start");
+        s.run("click #swatch").expect("flip");
+        let before = s.run("observe").expect("sample");
+        for (cmd, expected) in [
+            ("verify dependencies", "reciprocal"),
+            ("minimize pixel 40 40", "1 retained draws"),
+            ("verify damage", "1200 changed"),
+            ("verify layout", "matched"),
+            ("verify compositing", "valid"),
+            ("diagnose click #swatch", "same enabled click handler=true"),
+            ("why layout #swatch", "1 writes matching"),
+            ("why-not repaint #swatch", "re-recorded"),
+            ("rewind 2", "devtools.rs"),
+            ("history signal on", "style"),
+            ("diff frame 1 2", "1200 changed pixels"),
+            ("what-if width #swatch 20", "changed pixels"),
+            ("what-if hide #swatch", "changed pixels"),
+            ("what-if font-scale 1.25", "0 changed pixels"),
+            ("what-if remove #swatch", "1200 changed pixels"),
+            (
+                "inspect pixel 40 40 --gpu",
+                "probe(source-alpha,clip,opacity,presence)=[255, 255, 255, 255]",
+            ),
+        ] {
+            let out = s.run(cmd).unwrap_or_else(|why| panic!("{cmd}: {why}"));
+            println!("{cmd} {out}");
+            assert!(out.contains(expected), "{cmd}: {out}");
+            if cmd.starts_with("what-if width") {
+                assert!(!out.contains("\n0 changed pixels"), "{out}");
+            }
+        }
+        assert_eq!(s.run("observe").expect("same"), before);
+        s.run("click #swatch").expect("back");
+        assert!(s.run("bisect pixel 40 40").expect("first").contains("frame 2"));
+        s.run("frame").expect("evict first");
+        assert!(s.run("rewind 1").is_err());
+        s.run("flight clear").expect("release");
+        assert!(s.run("rewind 2").is_err());
     }
 
     #[test]

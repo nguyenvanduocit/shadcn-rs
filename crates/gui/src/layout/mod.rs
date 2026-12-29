@@ -859,9 +859,18 @@ struct SpanAnchorMemo {
     resolved: Option<(NodeId, Bounds)>,
 }
 
+/// A single intervention on a detached layout pass.
+#[derive(Clone)]
+pub(crate) enum TrialStyle {
+    Width(NodePath, f32),
+    FontScale(f32),
+    Hide(NodePath),
+}
+
 /// The layout tree kept across frames (ADR-0014): the window's root and each
 /// layer's, patched every pass from the resolved element tree.
 pub struct LayoutTree {
+    trial: Option<TrialStyle>,
     /// The window's root, retained whether it is shown or offstage.
     root: Option<Node>,
     /// Boxed: a pass takes each out and puts it back.
@@ -1255,6 +1264,7 @@ impl LayoutTree {
             fields: crate::engine::WorldRefCell::new("a layout tree's text fields placed", Vec::new()),
             lists: Rc::default(),
             detached: crate::engine::forking(),
+            trial: None,
             opened: 0,
             carried: Map::default(),
             held: Map::default(),
@@ -2023,7 +2033,20 @@ pub(crate) fn layout_carrying(
     text: &mut TextSystem,
     window: Option<&LayoutTree>,
 ) -> Frame {
+    layout_trial(root, (width, height), state, motion, text, window, None)
+}
+
+pub(crate) fn layout_trial(
+    root: &Element,
+    (width, height): (f32, f32),
+    state: &UiState,
+    motion: &mut Motion,
+    text: &mut TextSystem,
+    window: Option<&LayoutTree>,
+    trial: Option<TrialStyle>,
+) -> Frame {
     let mut tree = LayoutTree::new();
+    tree.trial = trial;
     tree.detached = true;
     #[cfg(debug_assertions)]
     {

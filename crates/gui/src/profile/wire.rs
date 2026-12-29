@@ -1766,7 +1766,7 @@ fn finish(f: &Field, end: &FrameEnd, frame: &mut super::Frame, drawn: bool) {
 /// mail from the deliveries', D334).
 const _: () = assert!(UI_TIMES.len() == 10);
 
-#[cfg(test)]
+/// Resolve a recorded component path for devtools when profiling is enabled.
 pub(crate) fn site_path(site: Site) -> String {
     on!(|f| f.sites.borrow().path(site)).unwrap_or_default()
 }

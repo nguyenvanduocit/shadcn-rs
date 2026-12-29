@@ -288,6 +288,7 @@ impl<T: 'static> Signal<T> {
 
     /// Write `value`; what read the signal runs only if it differs from what
     /// it held (and, at the end of a batch, from what it held before it).
+    #[track_caller]
     pub fn set(&self, value: T)
     where
         T: PartialEq,
@@ -315,6 +316,7 @@ impl<T: 'static> Signal<T> {
     }
 
     /// Write `value` and run what read the signal, equal or not.
+    #[track_caller]
     pub fn replace(&self, value: T) {
         runtime::check_write(self.id);
         if runtime::cold_refuses(self.id) {
@@ -334,6 +336,7 @@ impl<T: 'static> Signal<T> {
 
     /// Change the value in place; what read it runs, once `f` has returned
     /// and the value is no longer borrowed (so do effects of what `f` writes).
+    #[track_caller]
     pub fn update(&self, f: impl FnOnce(&mut T)) {
         runtime::check_write(self.id);
         if runtime::cold_refuses(self.id) {
@@ -351,6 +354,7 @@ impl<T: 'static> Signal<T> {
     }
 
     /// Run what read the signal, as if it had changed.
+    #[track_caller]
     pub fn trigger(&self) {
         runtime::check_write(self.id);
         if runtime::cold_refuses(self.id) {
@@ -396,14 +400,16 @@ impl<T: 'static> Signal<T> {
 // nothing was written.
 
 /// After a write of signal `id` that changed it.
+#[track_caller]
 fn notify(id: NodeId) {
+    let at = Location::caller();
     #[cfg(all(debug_assertions, any(test, feature = "testing")))]
     crate::testing::ui_written();
     let flush = runtime::with(|rt| {
         if rt.live(id).is_none() {
             return false;
         }
-        rt.record_write(id.index);
+        rt.record_write(id.index, at);
         rt.wrote_signal(id.index)
     });
     if flush {
@@ -414,14 +420,16 @@ fn notify(id: NodeId) {
 /// After a forced write of signal `id`: what read the signal is dirty now,
 /// whatever it holds; the signal's own check is left as it was, unless
 /// `written` (`replace` recorded what it held before).
+#[track_caller]
 fn notify_forced(id: NodeId, written: bool) {
+    let at = Location::caller();
     #[cfg(all(debug_assertions, any(test, feature = "testing")))]
     crate::testing::ui_written();
     let flush = runtime::with(|rt| {
         if rt.live(id).is_none() {
             return false;
         }
-        rt.record_write(id.index);
+        rt.record_write(id.index, at);
         rt.forced_signal(id.index, written)
     });
     if flush {

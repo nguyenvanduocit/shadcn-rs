@@ -1,5 +1,8 @@
 # Following a signal to the screen and a pixel to its inputs
 
+For historical reads, shader probes, detached layout, damage checks and
+executable incident reports see [incident investigation](incidents.md).
+
 Use `gui::devtools::Session` or `--inspect` in a headless app. In a running
 app, attach to query the current node tree, subscriptions and logged reports.
 GPU experiments run headlessly, keeping the extra work off a live window.

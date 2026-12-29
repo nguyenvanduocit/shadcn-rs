@@ -1199,6 +1199,24 @@ impl LayoutTree {
             self.bind_flags(pass.state, el, common, now, ex, layer, focused);
         }
         let mut style = self.resolve_style(common, ex, u);
+        match &self.trial {
+            Some(super::TrialStyle::Width(path, width)) if path == &ex.path => style.width = crate::style::px(*width),
+            Some(super::TrialStyle::Hide(path)) if path == &ex.path => style.display = Display::None,
+            Some(super::TrialStyle::FontScale(k)) => {
+                // Scale declarations once. Descendants already inherit scaled values.
+                let t = &mut style.content.text;
+                if ex.path == self.root_path {
+                    t.size.get_or_insert(inherit.text.size);
+                }
+                if let Some(size) = &mut t.size {
+                    *size *= *k;
+                }
+                if let Some(crate::style::LineHeight::Px(height)) = &mut t.line_height {
+                    *height *= *k;
+                }
+            }
+            _ => {}
+        }
         // A leaving row's own element plays its exit; one a nested control
         // node's branch made stays as it was (D486).
         if common.exit_of.is_some() {

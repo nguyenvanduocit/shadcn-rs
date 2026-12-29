@@ -48,6 +48,8 @@ impl fmt::Display for SignalRef {
 pub struct ReactiveTrace {
     /// Signals written, in write order (a signal written twice appears twice).
     pub writes: Vec<SignalRef>,
+    /// Caller of each write, in the same order as `writes`.
+    pub write_sites: Vec<&'static std::panic::Location<'static>>,
     /// Distinct signals read, in first-read order.
     pub reads: Vec<SignalRef>,
     /// Number of effect runs.
@@ -76,6 +78,7 @@ pub fn take_trace() -> ReactiveTrace {
             t.reads.clear();
             ReactiveTrace {
                 writes: std::mem::take(&mut t.writes),
+                write_sites: std::mem::take(&mut t.write_sites),
                 reads,
                 effect_runs: std::mem::take(&mut t.effect_runs),
             }
