@@ -3955,6 +3955,8 @@ impl GpuRenderer {
             }
             Some((commands, target, clear))
         });
+        #[cfg(target_os = "macos")]
+        let mut after_copy = None;
         for (i, pass) in passes.iter().enumerate() {
             #[cfg(target_os = "macos")]
             if i.checked_add(1) == Some(passes.len())
@@ -3962,8 +3964,19 @@ impl GpuRenderer {
             {
                 // wgpu would otherwise zero the untracked drawable at
                 // present. This also initializes uncovered resize pixels.
+                // The native tile pass is in the *next* command buffer.
+                // Bracket it with one Main pair across the clear and a
+                // trailing load/store of the same drawable. The interval
+                // includes both boundary passes and queue gaps, not scanout.
+                let stamp = self.data.stamp(crate::chunk::runtime::Stamped::Main);
+                let stamps = stamp.and_then(|at| Some((self.data.query_set()?, at)));
                 drop(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("gui drawable background"),
+                    timestamp_writes: stamps.map(|(query_set, at)| wgpu::RenderPassTimestampWrites {
+                        query_set,
+                        beginning_of_pass_write_index: Some(at),
+                        end_of_pass_write_index: None,
+                    }),
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                         view: target,
                         depth_slice: None,
@@ -3975,6 +3988,30 @@ impl GpuRenderer {
                     })],
                     ..Default::default()
                 }));
+                if let Some((query_set, at)) = stamps {
+                    let mut tail = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                        label: Some("gui after Metal copy"),
+                    });
+                    drop(tail.begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some("gui drawable copy complete"),
+                        timestamp_writes: Some(wgpu::RenderPassTimestampWrites {
+                            query_set,
+                            beginning_of_pass_write_index: None,
+                            end_of_pass_write_index: Some(at.saturating_add(1)),
+                        }),
+                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                            view: target,
+                            depth_slice: None,
+                            resolve_target: None,
+                            ops: wgpu::Operations {
+                                load: wgpu::LoadOp::Load,
+                                store: wgpu::StoreOp::Store,
+                            },
+                        })],
+                        ..Default::default()
+                    }));
+                    after_copy = Some(tail.finish());
+                }
                 continue;
             }
             if !matches!(pass.target, PassTarget::BackdropLayer(_)) {
@@ -3991,7 +4028,9 @@ impl GpuRenderer {
         super::foreign(|| {
             let commands = uploads.into_iter().chain([encoder.finish()]);
             #[cfg(target_os = "macos")]
-            let commands = commands.chain(present.map(|(commands, _, _)| commands));
+            let commands = commands
+                .chain(present.map(|(commands, _, _)| commands))
+                .chain(after_copy);
             self.queue.submit(commands)
         });
         self.data.after_submit(&self.queue);
