@@ -4781,9 +4781,28 @@ fn record_content(target: &mut Target<'_>, node: &FrameNode, text: &mut TextSyst
                     1.0,
                 );
             } else {
+                let runs: Vec<_> = edit
+                    .labels()
+                    .iter()
+                    .map(|chip| crate::text::Run {
+                        range: chip.range.clone(),
+                        text: ResolvedText {
+                            color: chip.color,
+                            ..line_t.clone()
+                        },
+                        background: Some(chip.color.opacity(0.14)),
+                        radius: 6.,
+                        padding: crate::style::Edges {
+                            top: 2.,
+                            bottom: 2.,
+                            left: 0.,
+                            right: 0.,
+                        },
+                    })
+                    .collect();
                 text.draw_with_marks(
                     target,
-                    (&*edit.text).into(),
+                    crate::text::Paragraph::new(&edit.text, &runs),
                     &line_t,
                     width,
                     origin,
@@ -4794,6 +4813,19 @@ fn record_content(target: &mut Target<'_>, node: &FrameNode, text: &mut TextSyst
                         offsets: edit.offsets(*preedit),
                     }),
                 );
+            }
+            for chip in edit.labels().iter() {
+                let start = text.caret(&edit.text, &line_t, width, chip.range.start);
+                let scale = target.scale;
+                let side = 14.;
+                target.items.push(Item::Icon {
+                    icon: chip.icon,
+                    size: physical(side, scale),
+                    color: chip.color,
+                    stroke_width: 2.,
+                    x: physical_pos(origin.0 + start.x + 7., scale),
+                    y: physical_pos(origin.1 + start.y + (start.height - side) / 2., scale),
+                });
             }
             // What an input method is composing is underlined, as a
             // browser marks a composition, until it is committed.

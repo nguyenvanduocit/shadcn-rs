@@ -851,7 +851,7 @@ impl<'a> Shown<'a> {
                     multiline: *multiline,
                     focused: *focused,
                     scrolled: t.scrolled(a.props, a.transform),
-                    offsets: *offsets,
+                    offsets: offsets.clone(),
                     caret: *caret,
                     selection: *selection,
                     preedit: *preedit,

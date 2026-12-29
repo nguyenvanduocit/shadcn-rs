@@ -43,7 +43,7 @@ impl PartialEq for LineColors {
 }
 
 /// [`LineColors`] over what an input shows of its value.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) struct Shades<'a> {
     pub colors: &'a LineColors,
     /// How an offset shown falls in the value.
@@ -67,7 +67,7 @@ impl<'a> Shades<'a> {
         let mut composed = None;
         match self.offsets {
             // Bullets say nothing of what they hide.
-            Offsets::Masked => return None,
+            Offsets::Masked | Offsets::Chips(_) => return None,
             Offsets::Plain => {}
             Offsets::Composed {
                 start: from,
@@ -136,11 +136,11 @@ mod tests {
         };
         // Three bytes composed in place of the first line's "ab".
         let s = shades(1, 3, 2);
-        assert_eq!(read(s, 0, 0, 5, 3), [Some(a), None, None, None, Some(b)]);
+        assert_eq!(read(s.clone(), 0, 0, 5, 3), [Some(a), None, None, None, Some(b)]);
         assert_eq!(read(s, 1, 6, 8, 3), [Some(a), Some(b)]);
         // One in place of "b\na", over the line break: the lines below move up.
         let s = shades(3, 1, 3);
-        assert_eq!(read(s, 0, 0, 5, 2), [Some(a), Some(a), Some(b), None, None]);
+        assert_eq!(read(s.clone(), 0, 0, 5, 2), [Some(a), Some(a), Some(b), None, None]);
         assert_eq!(read(s, 1, 6, 8, 2), [Some(b), Some(b)]);
     }
 }

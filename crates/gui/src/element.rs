@@ -1708,7 +1708,7 @@ impl InputMode {
         last: Option<&crate::edit::Shown>,
     ) -> (crate::edit::Shown, Option<(usize, usize)>) {
         match self.input_type {
-            InputType::Text => edit.composed(last),
+            InputType::Text => edit.displayed(last),
             InputType::Password => (edit.masked(last), None),
         }
     }
@@ -1716,7 +1716,7 @@ impl InputMode {
     /// Where an offset `at` in what the input shows of `edit` falls in its value.
     pub(crate) fn value_offset(self, edit: &TextEdit, at: usize) -> usize {
         match self.input_type {
-            InputType::Text => edit.uncomposed(at),
+            InputType::Text => edit.displayed_offset(at, None),
             InputType::Password => edit.unmasked(at),
         }
     }

@@ -3000,7 +3000,9 @@ impl TextSystem {
                 continue;
             }
             // Each piece of a paragraph is one of its hard lines.
-            let shades = shades.and_then(|s| s.line(pi, piece.start, piece.end, laid.len()));
+            let shades = shades
+                .as_ref()
+                .and_then(|s| s.line(pi, piece.start, piece.end, laid.len()));
             for (li, (line, row)) in layout.lines().zip(s.rows.iter()).enumerate() {
                 if clamp.is_some_and(|c| shown >= c) {
                     break 'pieces;

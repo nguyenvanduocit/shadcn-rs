@@ -6266,7 +6266,14 @@ impl InputState {
         // once the edit is let go of.
         let mut copies: Option<bool> = None;
         let op = field.edit.with_untracked(|e| {
-            let mut to = |s: Step| mode.value_offset(e, text.step(&content, &it.t, it.width, caret_at, s));
+            let mut to = |s: Step| {
+                let at = text.step(&content, &it.t, it.width, caret_at, s);
+                if mode.input_type == crate::InputType::Text {
+                    e.displayed_offset(at, Some(e.caret))
+                } else {
+                    mode.value_offset(e, at)
+                }
+            };
             let collapse = !shift && !word && !line && e.has_selection();
             Some(match &ev.key {
                 Key::Named(NamedKey::Backspace) | Key::Named(NamedKey::Delete) if e.has_selection() => {
@@ -6449,7 +6456,7 @@ fn named_by_control(ev: &KeyEvent, c: char) -> Option<KeyEvent> {
 /// it showed and that was typed since is the value's own text.
 fn offsets_now(e: &crate::edit::TextEdit, shown: &ShownField) -> crate::edit::Offsets {
     use crate::edit::Offsets;
-    match shown.offsets {
+    match shown.offsets.clone() {
         Offsets::Composed { .. } if e.preedit().is_none() && e.text() == &*shown.content => Offsets::Plain,
         offsets => offsets,
     }

@@ -13,7 +13,9 @@ use crate::text::handle::End;
 use crate::text::unit::{Grain, Place, Unit, nearest_word};
 use history::{History, Kind};
 
+mod chips;
 mod history;
+pub use chips::{ChipMap, InputChip};
 
 /// What a password field shows for each character of its value.
 const BULLET: char = '\u{2022}';
@@ -217,6 +219,7 @@ fn map_range(
 /// what compares them, or reuses what was shown of one, compares no bytes.
 #[derive(Debug, Default)]
 pub struct TextEdit {
+    chips: Option<fn(&str) -> Vec<InputChip>>,
     text: String,
     /// Its text's content revision ([`revision`]); 0 is the empty text's.
     rev: u64,
@@ -244,6 +247,7 @@ pub struct TextEdit {
 impl Clone for TextEdit {
     fn clone(&self) -> Self {
         Self {
+            chips: self.chips,
             text: copied(&self.text),
             rev: self.rev,
             changes: self.changes.clone(),
@@ -293,6 +297,7 @@ pub(crate) fn copied<T: for<'a> From<&'a str>>(text: &str) -> T {
 /// a caret moved or a field scrolled copies and compares none of it.
 #[derive(Clone, Debug, Eq, Default)]
 pub struct Shown {
+    map: Option<ChipMap>,
     /// Displayed text including the current composition or password masking.
     pub text: std::sync::Arc<str>,
     /// Byte offset of the caret in the displayed text.
@@ -312,10 +317,13 @@ impl Shown {
     /// ([`Offsets`]), `preedit` the range a composition takes in it.
     #[must_use]
     pub(crate) fn offsets(&self, preedit: Option<(usize, usize)>) -> Offsets {
+        if let Some(map) = &self.map {
+            return Offsets::Chips(map.clone());
+        }
         if self.source.masked {
             return Offsets::Masked;
         }
-        match (self.source.composing, preedit) {
+        match (self.source.composing(), preedit) {
             (Some((_, start, end)), Some((a, b))) => Offsets::Composed {
                 start,
                 shown: b.saturating_sub(a),
@@ -332,10 +340,20 @@ fn shown_range(
     value_len: usize,
     masked: Option<&MaskedRanges>,
 ) -> Option<Range<usize>> {
+    if let Some(map) = &shown.map {
+        if shown
+            .source
+            .composing()
+            .is_some_and(|(_, a, b)| a <= range.end && range.start <= b)
+        {
+            return None;
+        }
+        return Some(map.display(range.start)..map.display(range.end));
+    }
     if let Some(masked) = masked {
         return Some(masked.shown(range));
     }
-    if let Some((_, a, b)) = shown.source.composing {
+    if let Some((_, a, b)) = shown.source.composing() {
         if a <= range.end && range.start <= b {
             return None;
         }
@@ -353,8 +371,10 @@ fn shown_range(
 /// from shown text to value, a pure function of what was shown, so an
 /// event routed in a frame lands where that frame showed it, whatever the
 /// field shows now (revealed, masked, its composition ended since).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub enum Offsets {
+    /// Atomic labels with optional composition.
+    Chips(ChipMap),
     /// The value as it is.
     #[default]
     Plain,
@@ -377,8 +397,9 @@ pub enum Offsets {
 impl Offsets {
     /// Where `at` in the shown text falls in `value`.
     #[must_use]
-    pub fn value_offset(self, value: &str, at: usize) -> usize {
-        match self {
+    pub fn value_offset(&self, value: &str, at: usize) -> usize {
+        match *self {
+            Self::Chips(ref map) => map.value(at, None),
             Self::Plain => at,
             Self::Masked => {
                 let nth = at.checked_div(BULLET.len_utf8()).unwrap_or(0);
@@ -403,7 +424,8 @@ impl Offsets {
 struct Source {
     rev: u64,
     /// The composition's revision and the selection it stands in for.
-    composing: Option<(u64, usize, usize)>,
+    composition: (u64, usize, usize),
+    active: bool,
     masked: bool,
 }
 
@@ -438,9 +460,17 @@ impl Shown {
     }
 }
 
+impl Source {
+    fn composing(self) -> Option<(u64, usize, usize)> {
+        self.active.then_some(self.composition)
+    }
+}
 impl PartialEq for Shown {
     fn eq(&self, other: &Self) -> bool {
-        self.caret == other.caret && self.anchor == other.anchor && same_text(&self.text, &other.text)
+        self.caret == other.caret
+            && self.anchor == other.anchor
+            && self.map == other.map
+            && same_text(&self.text, &other.text)
     }
 }
 
@@ -491,6 +521,7 @@ impl TextEdit {
         let end = text.len();
         Self {
             text,
+            chips: None,
             rev: revision(),
             changes: None,
             caret: end,
@@ -746,7 +777,8 @@ impl TextEdit {
         };
         let source = Source {
             rev: self.rev,
-            composing: None,
+            composition: (0, 0, 0),
+            active: false,
             masked: true,
         };
         let text = reuse(last, source).unwrap_or_else(|| BULLET.to_string().repeat(self.text.chars().count()).into());
@@ -755,6 +787,7 @@ impl TextEdit {
             caret: bullets(self.caret),
             anchor: bullets(self.anchor),
             source,
+            map: None,
         }
     }
 
@@ -818,7 +851,8 @@ impl TextEdit {
         let (a, b) = self.selection();
         let source = Source {
             rev: self.rev,
-            composing: self.preedit.as_ref().map(|_| (self.composition, a, b)),
+            composition: self.preedit.as_ref().map_or((0, 0, 0), |_| (self.composition, a, b)),
+            active: self.preedit.is_some(),
             masked: false,
         };
         let text = reuse(last, source);
@@ -828,6 +862,7 @@ impl TextEdit {
                 caret: self.caret,
                 anchor: self.anchor,
                 source,
+                map: None,
             };
             return (shown, None);
         };
@@ -845,8 +880,18 @@ impl TextEdit {
             caret,
             anchor: caret,
             source,
+            map: None,
         };
         (shown, Some((start, end)))
+    }
+
+    pub(crate) fn displayed_offset(&self, at: usize, from: Option<usize>) -> usize {
+        if self.chips.is_some()
+            && let Some(map) = self.displayed(None).0.map
+        {
+            return map.value(at, from);
+        }
+        self.uncomposed(at)
     }
 
     /// Where an offset `at` in [`Self::composed`] falls in this text: inside
@@ -874,6 +919,7 @@ impl TextEdit {
     pub(crate) fn begin(&mut self, unit: Unit, range: Range<usize>) {
         self.place(range.start, false);
         self.place(range.end, true);
+        self.expand_chips();
         self.begun = Some((Grain::new(unit, self.anchor..self.caret), self.rev));
         self.held = None;
     }
@@ -892,6 +938,7 @@ impl TextEdit {
     pub(crate) fn reach(&mut self, at: Place) {
         let grain = self.grain();
         (self.anchor, self.caret) = grain.reach(&grain.unit.around(&self.text, at));
+        self.expand_chips();
     }
 
     /// Give the ends of what is selected handles: a finger selected it.
@@ -1096,7 +1143,11 @@ impl TextField {
                 e.place(end, false);
             });
         } else {
-            self.edit.set(TextEdit::new(text));
+            self.edit.update(|e| {
+                let chips = e.chips;
+                *e = TextEdit::new(text);
+                e.chips = chips;
+            });
         }
         // The caret reveal is for this edit only.
         if crate::untracked(|| self.focus.is_focused()) {

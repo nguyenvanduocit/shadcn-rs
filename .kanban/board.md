@@ -1,6 +1,6 @@
 # shadcn-rs board
 
-<!-- Updated: 2026-12-26 -->
+<!-- Updated: 2026-12-29 -->
 
 ## Backlog
 
@@ -54,6 +54,8 @@
 ## Doing
 
 ## Done
+
+- [T-448](tasks/T-448-inline-input-chips.md) Inline input chips — medium/M
 
 - [T-447](tasks/T-447-field-followup.md) FIELD-FOLLOWUP — high/L
 - [T-446](tasks/T-446-touch-feel.md) TOUCH-FEEL — high/M
