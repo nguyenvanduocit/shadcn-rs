@@ -8,6 +8,7 @@ use crate::{
     },
     gpu::GpuRenderer,
     inspect::FrameReport,
+    layer::PointerButton,
     text::Glyphs,
     window::Input,
 };
@@ -251,6 +252,15 @@ impl Browser {
             _ => return,
         })
     }
+    /// A button other than the first went down, by its number in a browser's pointer event.
+    pub fn button(&mut self, number: u16, x: f32, y: f32) {
+        let button = match number {
+            1 => PointerButton::Middle,
+            2 => PointerButton::Secondary,
+            other => PointerButton::Other(other),
+        };
+        self.input(Input::ButtonDown { x, y, button });
+    }
     /// Wheel delta in logical pixels.
     pub fn wheel(&mut self, dx: f32, dy: f32) {
         self.input(Input::Wheel { dx, dy })
@@ -291,8 +301,9 @@ impl Browser {
     pub fn commit(&mut self, text: String) {
         self.input(Input::Ime(crate::ImeEvent::Commit(text)))
     }
-    /// Keyboard modifiers are shift, control, alt and meta in bits 0 through 3.
-    pub fn key(&mut self, name: &str, flags: u8, repeat: bool, down: bool) {
+    /// Keyboard modifiers are shift, control, alt and meta in bits 0 through 3. Says whether the app did something with
+    /// the key, which the browser then must not.
+    pub fn key(&mut self, name: &str, flags: u8, repeat: bool, down: bool) -> bool {
         let modifiers = Modifiers {
             shift: flags & 1 != 0,
             control: flags & 2 != 0,
@@ -321,7 +332,7 @@ impl Browser {
         } else if name.chars().count() == 1 {
             Key::Character(name.into())
         } else {
-            return;
+            return false;
         };
         let text =
             (down && !modifiers.control && !modifiers.command && name.chars().count() == 1).then(|| name.to_owned());
@@ -331,7 +342,11 @@ impl Browser {
             repeat,
             text,
         };
-        self.input(if down { Input::Key(event) } else { Input::KeyUp(event) })
+        let input = if down { Input::Key(event) } else { Input::KeyUp(event) };
+        self.pipeline
+            .input_shown(input, &self.display.shown())
+            .handled_by
+            .is_some()
     }
 }
 impl Drop for Browser {

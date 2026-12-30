@@ -42,6 +42,12 @@ Space. Check the developer console for WebGPU validation errors.
   Telex, corrections, dictation, a held delete and moves by words are the browser's
   own. What the text became goes to the app as typed, and the app's text corrects
   the copy. Return reaches the app after the browser's correction of the last word.
+- The app's shortcuts come before the browser's: a key with Command or Control goes to
+  the app, and to the browser when the app did nothing with it (D588). On Apple's systems
+  Command is given as Control, as `Modifiers::primary` reads it. A browser keeps a few
+  for itself, such as a new tab.
+- A right click, and one with Control on a Mac, opens the app's menu; the browser's own
+  does not come over the canvas.
 - Rust owns hit testing, layout, text shaping, glyphs, scene composition, shaders
   and presentation. Pointer coordinates are CSS pixels. The drawing buffer is
   in physical pixels, resized on a frame boundary with the current pixel ratio.

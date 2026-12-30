@@ -17,6 +17,7 @@ export function connect(canvas, app, input, onError = console.error, wantsText =
   let raf,
     composing = false
   const mirrors = () => !wantsText() && app.mirrors()
+  const apple = /Mac|iPhone|iPad/.test(navigator.platform)
   function dispose() {
     if (controller.signal.aborted) return
     controller.abort()
@@ -78,6 +79,10 @@ export function connect(canvas, app, input, onError = console.error, wantsText =
       onError(err)
     }
   }
+  // The app has its own context menu, which opens as the button goes down. Apple's mice with one button hold Control.
+  const second = (e) => (apple && e.button === 0 && e.ctrlKey ? 2 : e.button)
+  let other = false
+  on(canvas, 'contextmenu', (e) => e.preventDefault())
   for (const type of ['down', 'move', 'up', 'leave', 'cancel']) {
     on(canvas, 'pointer' + type, (e) => {
       const r = canvas.getBoundingClientRect()
@@ -88,6 +93,10 @@ export function connect(canvas, app, input, onError = console.error, wantsText =
         canvas.setPointerCapture(e.pointerId)
       }
       if (e.pointerType === 'touch') app.touch(e.pointerId, type, x, y)
+      else if (type === 'down' && second(e) > 0) {
+        other = true
+        app.button(second(e), x, y)
+      } else if (type === 'up' && other) other = false
       else if (e.isPrimary) app.pointer(type === 'cancel' ? 'blur' : type, x, y)
       if (type === 'up') {
         follow()
@@ -135,11 +144,10 @@ export function connect(canvas, app, input, onError = console.error, wantsText =
   canvas.tabIndex = 0
   canvas.focus({ preventScroll: true })
   // The app is one program on every system: its shortcuts are Control's, which on Apple's keyboards is Command.
-  const apple = /Mac|iPhone|iPad/.test(navigator.platform)
   const main = (e) => (apple ? e.metaKey : e.ctrlKey)
-  const other = (e) => (apple ? e.ctrlKey : e.metaKey)
+  const extra = (e) => (apple ? e.ctrlKey : e.metaKey)
   const key = (e, name, down) =>
-    app.key(name, +e.shiftKey + 2 * main(e) + 4 * e.altKey + 8 * other(e), !!e.repeat, down)
+    app.key(name, +e.shiftKey + 2 * main(e) + 4 * e.altKey + 8 * extra(e), !!e.repeat, down)
   // The browser deletes from the copy itself, and moves in it by words: a held key goes on by words, and each system
   // has its own keys for one. Where there is nothing to delete the key is the app's, which may take something else away
   // with it.
@@ -159,7 +167,13 @@ export function connect(canvas, app, input, onError = console.error, wantsText =
         if (e.isComposing || composing || e.key === 'Process' || e.key === 'Dead') return
         if (el === input && edits(e)) return
         if (e.metaKey || e.ctrlKey) {
-          if (!main(e) || !['a', 'c', 'x', 'z', 'y'].includes(e.key.toLowerCase())) return
+          // A paste comes as its own event.
+          if (main(e) && e.key.toLowerCase() === 'v') return
+          // The app's own shortcuts are the app's; the others stay the browser's, but for those that edit.
+          const taken = key(e, e.key, name === 'keydown')
+          if (taken || (main(e) && ['a', 'c', 'x', 'z', 'y'].includes(e.key.toLowerCase()))) e.preventDefault()
+          follow()
+          return
         } else if (el === input && [...e.key].length === 1) return
         if (el === input && returns(e)) {
           shift = e.shiftKey && name === 'keydown'
