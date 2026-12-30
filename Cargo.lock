@@ -1306,6 +1306,7 @@ dependencies = [
  "icu_locale_core",
  "icu_segmenter",
  "insta",
+ "js-sys",
  "libproc",
  "memory-stats",
  "mimalloc",

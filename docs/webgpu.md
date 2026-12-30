@@ -49,9 +49,13 @@ Space. Check the developer console for WebGPU validation errors.
 - The UI and GPU run on the browser event loop. Browser jobs posted with
   `gui::spawn` run as microtasks. CPU-heavy work still blocks the page. Use a
   worker or a server for that work. For async fetch use `spawn_local` and
-  `gui::mailbox`. The browser path has no native display timing, filesystem
-  dialogs, native telemetry or OS font discovery. Clipboard integration handles
-  text. Browser permission and activation rules apply. Native capture and the
+  `gui::mailbox`. The browser path has no native display timing,
+  native telemetry or OS font discovery.
+- Files the reader chooses, drops or pastes are read into the page (each up to
+  64 MB) and held under paths of its own. Use `gui::pick::len`, `read` and
+  `write` for them on every system, not `std::fs`; what `write` writes in a
+  browser is a download (D587). A chooser opens only while the page answers a
+  press. Browser permission and activation rules apply. Native capture and the
   synchronous adapter self-test require blocking readback and are not used here.
   A missing adapter is a startup error.
 

@@ -14,6 +14,8 @@ use crate::{
 use gui_display::typing::{Doc, Field, from_utf16, to_utf16};
 use wasm_bindgen::prelude::*;
 
+pub(crate) mod files;
+
 /// A mounted GUI tree and its WebGPU canvas.
 #[wasm_bindgen]
 pub struct Browser {
@@ -248,6 +250,30 @@ impl Browser {
         self.key("v", 2, false, true);
         self.pipeline
             .act("end paste", || crate::clipboard::platform::PASTE.set(None));
+    }
+    /// Take in what the reader drops on the canvas or pastes; the paths go to
+    /// [`Self::dropped`] or [`Self::paste_files`]. It borrows no window: a frame can be drawn meanwhile.
+    pub async fn take(files: Vec<web_sys::File>) -> Result<Vec<String>, JsValue> {
+        let taken = files::take(files).await.map_err(|e| JsValue::from_str(&e))?;
+        Ok(taken.into_iter().map(|p| p.to_string_lossy().into_owned()).collect())
+    }
+    /// Files are held over the canvas, or no longer.
+    pub fn hovered(&mut self, on: bool) {
+        self.input(Input::FilesHovered(on));
+    }
+    /// The files at `paths` were dropped at a place in CSS pixels.
+    pub fn dropped(&mut self, x: f32, y: f32, paths: Vec<String>) {
+        let paths = paths.into_iter().map(Into::into).collect();
+        self.input(Input::FilesDropped { x, y, paths });
+    }
+    /// Supply files for the duration of a browser paste event.
+    pub fn paste_files(&mut self, paths: Vec<String>) {
+        let paths = paths.into_iter().map(Into::into).collect();
+        self.pipeline
+            .act("paste files", || crate::clipboard::platform::FILES.set(Some(paths)));
+        self.key("v", 2, false, true);
+        self.pipeline
+            .act("end paste files", || crate::clipboard::platform::FILES.set(None));
     }
     /// Commit an IME composition.
     pub fn commit(&mut self, text: String) {

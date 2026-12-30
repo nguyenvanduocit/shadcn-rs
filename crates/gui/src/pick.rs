@@ -6,7 +6,7 @@
 //! and the answer comes in a later turn ([`answered`]) through a port with
 //! the caller's context.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub(crate) use gui_display::pick::Ask;
 pub use gui_display::pick::{Picked, SOURCES, Source};
@@ -38,8 +38,8 @@ crate::engine::engine_local! {
 /// (none when the user cancelled) with `context` once it closes. The paths
 /// may be read; on iOS they are copies in the app's temporary folder. Inside
 /// a fork (a check), under a closed window and in a replay no chooser shows
-/// and no answer comes. macOS and iOS; elsewhere the answer says it is not
-/// supported.
+/// and no answer comes. macOS, iOS and a browser; elsewhere the answer says it is
+/// not supported.
 pub fn files<C: 'static>(source: Source, context: C, answer: Port<(Picked, C)>) {
     ask(
         Ask::Files(source),
@@ -52,7 +52,8 @@ pub fn files<C: 'static>(source: Source, context: C, answer: Port<(Picked, C)>) 
 /// with `context` once the chooser closes. Writing the file is the app's: the
 /// chooser has already asked before a file there is replaced. Inside a fork (a
 /// check), under a closed window and in a replay no chooser shows and no
-/// answer comes. macOS only; elsewhere the answer says it is not supported.
+/// answer comes. macOS, and a browser, which chooses the
+/// folder itself; elsewhere the answer says it is not supported.
 pub fn save<C: 'static>(name: impl Into<String>, context: C, answer: Port<(Saved, C)>) {
     ask(
         Ask::Save(name.into()),
@@ -61,6 +62,51 @@ pub fn save<C: 'static>(name: impl Into<String>, context: C, answer: Port<(Saved
             answer.post((saved, context));
         }),
     );
+}
+
+/// How long the file at `path` is, which the user handed the app: chosen here, dropped or pasted. A folder is an error.
+///
+/// # Errors
+/// Where the file cannot be looked at.
+pub fn len(path: &Path) -> std::io::Result<u64> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let known = std::fs::metadata(path)?;
+        if known.is_file() {
+            Ok(known.len())
+        } else {
+            Err(std::io::ErrorKind::IsADirectory.into())
+        }
+    }
+    #[cfg(target_arch = "wasm32")]
+    crate::web::files::len(path)
+}
+
+/// The bytes of the file at `path`, which the user handed the app: chosen here, dropped or pasted. Blocks on the disk.
+/// A browser gives a page the file alone, no path: the page holds it under one of its own until it is read, once.
+///
+/// # Errors
+/// Where the file cannot be read.
+pub fn read(path: &Path) -> std::io::Result<Vec<u8>> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        std::fs::read(path)
+    }
+    #[cfg(target_arch = "wasm32")]
+    crate::web::files::read(path)
+}
+
+/// Write `bytes` where [`save`] said. Blocks on the disk. In a browser it is a download with that name.
+///
+/// # Errors
+/// Where the file cannot be written.
+pub fn write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        std::fs::write(path, bytes)
+    }
+    #[cfg(target_arch = "wasm32")]
+    crate::web::files::write(path, bytes)
 }
 
 /// Have the platform thread show the chooser for `ask`, and `answer` given
@@ -72,9 +118,25 @@ fn ask(ask: Ask, answer: Answer) {
     {
         return;
     }
-    let id = crate::engine::unique_id(&NEXT);
-    WAITING.with(|w| w.borrow_mut().insert(id, answer));
-    PENDING.with(|p| p.borrow_mut().push((id, ask)));
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let id = crate::engine::unique_id(&NEXT);
+        WAITING.with(|w| w.borrow_mut().insert(id, answer));
+        PENDING.with(|p| p.borrow_mut().push((id, ask)));
+    }
+    // A browser shows a chooser only while the page answers a press.
+    #[cfg(target_arch = "wasm32")]
+    {
+        let mut once = Some(answer);
+        let tx = crate::mailbox(move |picked| {
+            if let Some(answer) = once.take() {
+                answer(picked);
+            }
+        });
+        crate::web::files::pick(ask, move |picked| {
+            tx.send(picked).ok();
+        });
+    }
 }
 
 /// The choosers the platform thread is to be handed, oldest first, each

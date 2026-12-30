@@ -152,6 +152,7 @@ mod platform {
 pub(crate) mod platform {
     crate::engine::engine_local! {
         [Fresh] pub(crate) static PASTE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+        [Fresh] pub(crate) static FILES: std::cell::RefCell<Option<Vec<std::path::PathBuf>>> = const { std::cell::RefCell::new(None) };
     }
     pub(super) fn text() -> Option<String> {
         PASTE.with(|value| value.borrow().clone())
@@ -171,6 +172,6 @@ pub(crate) mod platform {
         None
     }
     pub(super) fn files() -> Option<Vec<std::path::PathBuf>> {
-        None
+        FILES.with(|value| value.borrow().clone())
     }
 }

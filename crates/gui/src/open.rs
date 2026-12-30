@@ -33,7 +33,7 @@ crate::engine::engine_local! {
 
 /// Open `url` with the system's handler for it; `answer` gets how it ended
 /// with `context`. Inside a fork (a check), under a closed window and in a
-/// replay nothing is opened and no answer comes. macOS and iOS; elsewhere
+/// replay nothing is opened and no answer comes. macOS, iOS and a browser; elsewhere
 /// the answer says it is not supported.
 pub fn url<C: 'static>(url: String, context: C, answer: Port<(Opened, C)>) {
     if crate::engine::forking()
@@ -105,7 +105,19 @@ fn platform(url: String, answer: impl FnOnce(Opened) + 'static) {
     PENDING.with(|p| p.borrow_mut().push((id, url)));
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+/// A browser opens it only while the page answers a press, and tells a page nothing of what it opened.
+#[cfg(target_arch = "wasm32")]
+fn platform(url: String, answer: impl FnOnce(Opened) + 'static) {
+    let opened = web_sys::window()
+        .ok_or_else(|| "missing browser window".to_owned())
+        .and_then(|w| {
+            w.open_with_url_and_target_and_features(&url, "_blank", "noopener,noreferrer")
+                .map_err(|e| format!("the browser refused {url}: {e:?}"))
+        });
+    answer(opened.map(drop));
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "ios", target_arch = "wasm32")))]
 fn platform(url: String, answer: impl FnOnce(Opened) + 'static) {
     answer(Err(format!("opening {url} is not supported on this system yet")));
 }

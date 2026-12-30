@@ -101,6 +101,32 @@ export function connect(canvas, app, input, onError = console.error, wantsText =
     const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? canvas.clientHeight : 1
     app.wheel(e.deltaX * unit, e.deltaY * unit)
   })
+  // Files the reader gives the page, read before the app hears of them.
+  async function hand(files, tell) {
+    try {
+      const paths = await app.constructor.take([...files])
+      if (!controller.signal.aborted) tell(paths)
+    } catch (err) {
+      console.error(err)
+    }
+  }
+  const holds = (e) => e.dataTransfer?.types.includes('Files')
+  on(window, 'dragover', (e) => {
+    if (!holds(e)) return
+    e.preventDefault()
+    app.hovered(true)
+  })
+  on(window, 'dragleave', (e) => {
+    if (!e.relatedTarget) app.hovered(false)
+  })
+  on(window, 'drop', (e) => {
+    if (!holds(e)) return
+    // Or the browser leaves the page for the file.
+    e.preventDefault()
+    app.hovered(false)
+    const r = canvas.getBoundingClientRect()
+    hand(e.dataTransfer.files, (paths) => app.dropped(e.clientX - r.x, e.clientY - r.y, paths))
+  })
   canvas.tabIndex = 0
   canvas.focus({ preventScroll: true })
   // The app is one program on every system: its shortcuts are Control's, which on Apple's keyboards is Command.
@@ -141,6 +167,8 @@ export function connect(canvas, app, input, onError = console.error, wantsText =
     on(el, 'paste', (e) => {
       e.preventDefault()
       const text = e.clipboardData.getData('text/plain')
+      // A copied table is a picture too; its text is what is meant.
+      if (!text && e.clipboardData.files.length) return hand(e.clipboardData.files, (paths) => app.paste_files(paths))
       if (wantsText()) for (const char of text) key(e, char, true)
       else app.paste(text)
       follow()
