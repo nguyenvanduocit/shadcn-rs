@@ -736,7 +736,7 @@ pub(crate) use detectors::{mounted, remember_row, row_epoch, unmounted};
 /// The session's real clock, nanoseconds: what the frame's work start
 /// reads (never the frame clock a UI turn pins).
 pub(crate) fn real_ns() -> u64 {
-    crate::clock::nanos(std::time::Instant::now())
+    crate::clock::nanos(web_time::Instant::now())
 }
 
 /// A moment on the clock spans read (native ticks, D334): a frame's phase

@@ -31,7 +31,7 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use gui_display::speech;
 use winit::application::ApplicationHandler;
@@ -45,10 +45,8 @@ use winit::window::{CursorIcon, Window, WindowAttributes, WindowId};
 use crate::clock;
 use crate::compositor::input_log::{self, Recorder, Routed, Router, Told as Said};
 use crate::compositor::resize;
-use crate::compositor::thread::{
-    Feedback, Forwarding, FrameCallbacks, FrameStat, FromRender, Pace, RenderThread, ToRender,
-};
-use crate::compositor::{Commit, Compose, Compositor, MainFrame, Pulled, Seen, Shown};
+use crate::compositor::thread::{Feedback, Forwarding, FrameCallbacks, FrameStat, FromRender, Pace, ToRender};
+use crate::compositor::{Commit, Compose, MainFrame, Pulled, Seen, Shown};
 use crate::convert::{f64_to_f32, u32_to_f32};
 use crate::events::{ImeEvent, KeyEvent, Modifiers, TouchEvent};
 use crate::gpu::GpuRenderer;
@@ -58,7 +56,12 @@ use crate::priority::{self, Applied, ThreadType};
 use crate::scene::{Drawn, Held, Scene};
 use crate::services::Service;
 use crate::style::Cursor;
-use crate::text::{GlyphUpdate, Glyphs};
+use crate::text::GlyphUpdate;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::{
+    compositor::{Compositor, thread::RenderThread},
+    text::Glyphs,
+};
 
 /// Input the window passes to its [`WindowHandler`], in logical pixels.
 #[derive(Clone, Debug, PartialEq)]
@@ -1735,6 +1738,24 @@ struct Diagnostics {
     on_frame: Option<FrameObserver>,
 }
 
+#[cfg(target_arch = "wasm32")]
+fn spawn(
+    gpu: GpuRenderer,
+    pace: Pace,
+    interval: Duration,
+    title: String,
+    start: UiStart,
+    platform: Box<dyn Fn(ToPlatform) + Send>,
+    diagnostics: Diagnostics,
+) -> std::io::Result<Threads> {
+    drop((gpu, pace, interval, title, start, platform, diagnostics));
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "use gui::web::Browser instead of native threads",
+    ))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn spawn(
     gpu: GpuRenderer,
     pace: Pace,
@@ -2839,7 +2860,7 @@ impl Platform {
         #[cfg(target_os = "macos")]
         gui_display::set_frame(u64::from(s.window.id()), width, height);
         #[cfg(not(target_os = "macos"))]
-        let _ = s.window.request_inner_size(LogicalSize::new(width, height));
+        let _requested_size = s.window.request_inner_size(LogicalSize::new(width, height));
     }
 
     /// Sends the drop told so far ([`Self::dropping`]) as one event, where
@@ -2933,6 +2954,9 @@ impl Platform {
 
     /// Take in the scroll events the window's tap took, in the order the
     /// OS sent them, each stamped with its own time.
+    #[cfg(target_arch = "wasm32")]
+    fn take_scrolls(&mut self) {}
+    #[cfg(not(target_arch = "wasm32"))]
     fn take_scrolls(&mut self) {
         loop {
             let Some(s) = self.tapped.borrow_mut().pop_front() else {

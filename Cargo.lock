@@ -1326,6 +1326,10 @@ dependencies = [
  "syn 2.0.119",
  "taffy",
  "vello_cpu",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "web-time",
  "wgpu",
  "wgpu-naga-bridge",
  "winit",
@@ -3563,6 +3567,9 @@ dependencies = [
  "shadcn",
  "syn 2.0.119",
  "trybuild",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]

@@ -259,6 +259,11 @@ struct Window {
 enum Surface {
     /// The OS's, and the window it was made for: a surface lost is made
     /// again from it.
+    #[cfg(target_arch = "wasm32")]
+    Browser {
+        surface: wgpu::Surface<'static>,
+        canvas: web_sys::HtmlCanvasElement,
+    },
     Os {
         surface: wgpu::Surface<'static>,
         window: Arc<winit::window::Window>,
@@ -384,6 +389,8 @@ impl Window {
         self.blitted = false;
         self.stale = true;
         match &mut self.surface {
+            #[cfg(target_arch = "wasm32")]
+            Surface::Browser { surface, .. } => surface.configure(device, &self.config),
             Surface::Os { surface, .. } => surface.configure(device, &self.config),
             #[cfg(target_os = "macos")]
             Surface::Making { .. } => {}
@@ -412,41 +419,26 @@ impl Window {
 
     /// Ask the surface for its next texture once, and how long that took.
     fn try_take(&mut self, device: &wgpu::Device) -> (Taken, std::time::Duration) {
-        let asked = std::time::Instant::now();
+        let asked = web_time::Instant::now();
         #[cfg(target_os = "macos")]
         let stamp = self.resize_sync.as_ref().map(|sync| sync.acquisition_stamp());
         let taken = match &mut self.surface {
-            Surface::Os { surface, .. } => match surface.get_current_texture() {
-                wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => {
-                    Taken::Frame(Frame::Os {
-                        texture: t,
-                        #[cfg(target_os = "macos")]
-                        in_transaction: stamp
-                            .zip(self.resize_sync.as_ref())
-                            .is_some_and(|(before, sync)| sync.transaction_acquire(before)),
-                    })
-                }
-                wgpu::CurrentSurfaceTexture::Outdated => {
-                    self.misses.outdated = self.misses.outdated.saturating_add(1);
-                    Taken::Outdated
-                }
-                wgpu::CurrentSurfaceTexture::Lost => {
-                    self.misses.lost = self.misses.lost.saturating_add(1);
-                    Taken::Lost
-                }
-                wgpu::CurrentSurfaceTexture::Occluded => {
-                    self.misses.occluded = self.misses.occluded.saturating_add(1);
-                    Taken::Occluded
-                }
-                wgpu::CurrentSurfaceTexture::Timeout => {
-                    self.misses.timeout = self.misses.timeout.saturating_add(1);
-                    Taken::None
-                }
-                wgpu::CurrentSurfaceTexture::Validation => {
-                    self.misses.invalid = self.misses.invalid.saturating_add(1);
-                    Taken::None
-                }
-            },
+            #[cfg(target_arch = "wasm32")]
+            Surface::Browser { surface, .. } => take_surface(surface, &mut self.misses),
+            Surface::Os { surface, .. } => {
+                #[cfg(target_os = "macos")]
+                let transaction = || {
+                    stamp
+                        .zip(self.resize_sync.as_ref())
+                        .is_some_and(|(before, sync)| sync.transaction_acquire(before))
+                };
+                take_surface(
+                    surface,
+                    &mut self.misses,
+                    #[cfg(target_os = "macos")]
+                    transaction,
+                )
+            }
             #[cfg(target_os = "macos")]
             Surface::Making { .. } => Taken::None,
             #[cfg(any(test, feature = "testing"))]
@@ -514,6 +506,16 @@ impl Window {
     /// whether it was.
     fn remake(&mut self) -> bool {
         match &mut self.surface {
+            #[cfg(target_arch = "wasm32")]
+            Surface::Browser { surface, canvas } => {
+                self.frame = None;
+                if let Ok(fresh) = instance().create_surface(wgpu::SurfaceTarget::Canvas(canvas.clone())) {
+                    *surface = fresh;
+                    true
+                } else {
+                    false
+                }
+            }
             #[cfg(target_os = "macos")]
             Surface::Os { window, .. } => {
                 self.frame = None;
@@ -1146,7 +1148,38 @@ impl GpuRenderer {
             .map_err(|e| GpuError(format!("surface: {e}")))?;
         let adapter = pollster::block_on(instance.request_adapter(&adapter_options(Some(&surface))))
             .map_err(|e| GpuError(format!("adapter: {e}")))?;
-        let caps = surface.get_capabilities(&adapter);
+        pollster::block_on(Self::attach(&instance, &adapter, Surface::Os { surface, window }, size))
+    }
+
+    /// Bind a browser canvas to the same render pipelines as a native window.
+    #[cfg(target_arch = "wasm32")]
+    pub async fn for_canvas(canvas: web_sys::HtmlCanvasElement) -> Result<Self, GpuError> {
+        let instance = instance();
+        let size = winit::dpi::PhysicalSize::new(canvas.width(), canvas.height());
+        let surface = instance
+            .create_surface(wgpu::SurfaceTarget::Canvas(canvas.clone()))
+            .map_err(|e| GpuError(format!("canvas: {e}")))?;
+        let adapter = instance
+            .request_adapter(&adapter_options(Some(&surface)))
+            .await
+            .map_err(|e| GpuError(format!("adapter: {e}")))?;
+        Self::attach(&instance, &adapter, Surface::Browser { surface, canvas }, size).await
+    }
+
+    async fn attach(
+        instance: &wgpu::Instance,
+        adapter: &wgpu::Adapter,
+        target: Surface,
+        size: winit::dpi::PhysicalSize<u32>,
+    ) -> Result<Self, GpuError> {
+        let surface = match &target {
+            #[cfg(target_arch = "wasm32")]
+            Surface::Browser { surface, .. } => surface,
+            Surface::Os { surface, .. } => surface,
+            #[cfg(any(target_os = "macos", test, feature = "testing"))]
+            _ => return Err(GpuError("missing surface".to_owned())),
+        };
+        let caps = surface.get_capabilities(adapter);
         // Blending happens in the sRGB-encoded values, as browsers blend:
         // never an sRGB view, which would blend in linear light.
         let format = caps
@@ -1156,7 +1189,7 @@ impl GpuRenderer {
             .find(|f| matches!(f, wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba8Unorm))
             .ok_or_else(|| GpuError("no 8-bit unorm surface format".to_owned()))?;
         let mut renderer =
-            Self::with_adapter(&instance, &adapter, format, GpuOptions::default(), LostWaker::default())?;
+            Self::with_adapter_async(instance, adapter, format, GpuOptions::default(), LostWaker::default()).await?;
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format,
@@ -1174,12 +1207,12 @@ impl GpuRenderer {
             color_space: wgpu::SurfaceColorSpace::Auto,
         };
         let mut window = Window {
-            surface: Surface::Os { surface, window },
+            surface: target,
             config,
             frame: None,
             #[cfg(target_os = "macos")]
             resize_sync: None,
-            keep_unused_frame: adapter.get_info().backend != wgpu::Backend::Metal,
+            keep_unused_frame: !cfg!(target_arch = "wasm32") && adapter.get_info().backend != wgpu::Backend::Metal,
             blitted: false,
             damage_hint: Vec::new(),
             stale: true,
@@ -1338,19 +1371,28 @@ impl GpuRenderer {
     /// When no adapter or device answers yet (the GPU is still resetting);
     /// it is left as it was, to try again.
     pub fn rebuild(&mut self) -> Result<(), GpuError> {
+        pollster::block_on(self.rebuild_async())
+    }
+    pub(crate) async fn rebuild_async(&mut self) -> Result<(), GpuError> {
         let compatible = match self.window.as_ref().map(|w| &w.surface) {
+            #[cfg(target_arch = "wasm32")]
+            Some(Surface::Browser { surface, .. }) => Some(surface),
             Some(Surface::Os { surface, .. }) => Some(surface),
             _ => None,
         };
-        let adapter = pollster::block_on(self.instance.request_adapter(&adapter_options(compatible)))
+        let adapter = self
+            .instance
+            .request_adapter(&adapter_options(compatible))
+            .await
             .map_err(|e| GpuError(format!("adapter: {e}")))?;
-        let fresh = Self::with_adapter(
+        let fresh = Self::with_adapter_async(
             &self.instance,
             &adapter,
             self.format,
             self.options,
             Arc::clone(&self.wake),
-        )?;
+        )
+        .await?;
         self.take_device(fresh);
         Ok(())
     }
@@ -1414,8 +1456,18 @@ impl GpuRenderer {
         std::mem::replace(self, fresh)
     }
 
-    #[expect(clippy::too_many_lines, reason = "every pipeline and layout, made once")]
     fn with_adapter(
+        instance: &wgpu::Instance,
+        adapter: &wgpu::Adapter,
+        format: wgpu::TextureFormat,
+        options: GpuOptions,
+        wake: LostWaker,
+    ) -> Result<Self, GpuError> {
+        pollster::block_on(Self::with_adapter_async(instance, adapter, format, options, wake))
+    }
+
+    #[expect(clippy::too_many_lines, reason = "every pipeline and layout, made once")]
+    async fn with_adapter_async(
         instance: &wgpu::Instance,
         adapter: &wgpu::Adapter,
         format: wgpu::TextureFormat,
@@ -1431,7 +1483,9 @@ impl GpuRenderer {
                 "the adapter lacks compute shaders, indirect dispatch or half-float packing".to_owned(),
             ));
         }
-        let dual_source = options.dual_source && adapter.features().contains(wgpu::Features::DUAL_SOURCE_BLENDING);
+        let dual_source = !cfg!(target_arch = "wasm32")
+            && options.dual_source
+            && adapter.features().contains(wgpu::Features::DUAL_SOURCE_BLENDING);
         let mut optional = wgpu::Features::TIMESTAMP_QUERY;
         if cfg!(target_arch = "aarch64")
             && adapter.get_info().backend == wgpu::Backend::Metal
@@ -1443,14 +1497,16 @@ impl GpuRenderer {
                 | wgpu::Features::INDIRECT_FIRST_INSTANCE;
         }
         let limits = adapter.limits();
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            label: Some("gui"),
-            // Timestamps time data chunks' passes where the adapter has them (ADR-0018).
-            required_features: contract::required_features(dual_source) | (adapter.features() & optional),
-            required_limits: limits.clone(),
-            ..Default::default()
-        }))
-        .map_err(|e| GpuError(format!("device: {e}")))?;
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor {
+                label: Some("gui"),
+                // Timestamps time data chunks' passes where the adapter has them (ADR-0018).
+                required_features: contract::required_features(dual_source) | (adapter.features() & optional),
+                required_limits: limits.clone(),
+                ..Default::default()
+            })
+            .await
+            .map_err(|e| GpuError(format!("device: {e}")))?;
         let lost = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let on_lost = Arc::clone(&lost);
         let waker = Arc::clone(&wake);
@@ -1795,7 +1851,12 @@ impl GpuRenderer {
             waited: std::time::Duration::ZERO,
             frame: 1,
         };
+        #[cfg(not(target_arch = "wasm32"))]
         gpu.test_adapter();
+        #[cfg(target_arch = "wasm32")]
+        {
+            gpu.banded_ok = Some(false);
+        }
         Ok(gpu)
     }
 
@@ -1859,7 +1920,7 @@ impl GpuRenderer {
 
     /// Hand each report of a frame reaching the screen since the last call to
     /// `f`: its tag and when, `None` when it was never shown.
-    pub(crate) fn take_presented(&self, f: &mut dyn FnMut(u64, Option<std::time::Instant>)) {
+    pub(crate) fn take_presented(&self, f: &mut dyn FnMut(u64, Option<web_time::Instant>)) {
         #[cfg(target_os = "macos")]
         if let Some((_, feed)) = self.window.as_ref().and_then(|w| w.presented.as_ref()) {
             feed.take(f);
@@ -2373,7 +2434,7 @@ impl GpuRenderer {
     /// reading nothing back: what a window's frame costs, measured headless.
     pub fn draw_and_wait(&mut self, scene: &Scene, changed: &Changed, text: &mut Glyphs) {
         self.render(scene, changed, text);
-        let asked = std::time::Instant::now();
+        let asked = web_time::Instant::now();
         drop(foreign(|| self.device.poll(wgpu::PollType::wait_indefinitely())));
         self.drawn.gpu_wait = asked.elapsed();
     }
@@ -2612,6 +2673,9 @@ fn instance() -> wgpu::Instance {
     static INSTANCE: std::sync::OnceLock<wgpu::Instance> = std::sync::OnceLock::new();
     INSTANCE
         .get_or_init(|| {
+            #[cfg(target_arch = "wasm32")]
+            let supported = wgpu::Backends::BROWSER_WEBGPU;
+            #[cfg(not(target_arch = "wasm32"))]
             let supported = wgpu::Backends::VULKAN | wgpu::Backends::METAL | wgpu::Backends::DX12;
             // Windows tries Vulkan before DX12 (adapters of one device type
             // keep the backend order, Vulkan first). DX12 compiles WGSL
@@ -2798,4 +2862,40 @@ fn radii(r: Corners, b: Bounds, s: f32) -> [f32; 4] {
 
 fn rgba(c: Color) -> [f32; 4] {
     c.to_rgba()
+}
+
+fn take_surface(
+    surface: &wgpu::Surface<'_>,
+    misses: &mut SurfaceMisses,
+    #[cfg(target_os = "macos")] transaction: impl FnOnce() -> bool,
+) -> Taken {
+    match surface.get_current_texture() {
+        wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => {
+            Taken::Frame(Frame::Os {
+                texture: t,
+                #[cfg(target_os = "macos")]
+                in_transaction: transaction(),
+            })
+        }
+        wgpu::CurrentSurfaceTexture::Outdated => {
+            misses.outdated = misses.outdated.saturating_add(1);
+            Taken::Outdated
+        }
+        wgpu::CurrentSurfaceTexture::Lost => {
+            misses.lost = misses.lost.saturating_add(1);
+            Taken::Lost
+        }
+        wgpu::CurrentSurfaceTexture::Occluded => {
+            misses.occluded = misses.occluded.saturating_add(1);
+            Taken::Occluded
+        }
+        wgpu::CurrentSurfaceTexture::Timeout => {
+            misses.timeout = misses.timeout.saturating_add(1);
+            Taken::None
+        }
+        wgpu::CurrentSurfaceTexture::Validation => {
+            misses.invalid = misses.invalid.saturating_add(1);
+            Taken::None
+        }
+    }
 }

@@ -55,7 +55,7 @@
 use std::borrow::Cow;
 use std::hash::{BuildHasher, Hash, Hasher};
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use accesskit::{
     Action, Affine, Node, NodeId, Rect, Role, TextDirection, TextPosition, TextSelection, Toggled, TreeId, TreeInfo,

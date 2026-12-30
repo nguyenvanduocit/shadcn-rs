@@ -236,3 +236,6 @@ pub mod prelude {
     };
     pub use crate::styled::{Fluent, Styled};
 }
+
+#[cfg(target_arch = "wasm32")]
+pub mod web;

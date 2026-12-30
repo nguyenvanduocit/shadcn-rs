@@ -505,7 +505,7 @@ impl GpuRenderer {
         if self.world.blocking
             && let Some(p) = &self.world.planner
         {
-            let t0 = std::time::Instant::now();
+            let t0 = web_time::Instant::now();
             p.wait_idle(HEADLESS_WAIT);
             self.drawn.raster_wait = self.drawn.raster_wait.saturating_add(t0.elapsed());
         }

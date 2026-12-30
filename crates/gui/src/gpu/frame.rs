@@ -425,7 +425,7 @@ pub(super) struct SpareLayer {
     /// The effect that last held it (ties between spares break on it).
     effect: u32,
     /// When the renderer was first at rest with it.
-    rested: Option<std::time::Instant>,
+    rested: Option<web_time::Instant>,
 }
 
 /// How long a spare layer texture is kept once the renderer rests: as long
@@ -3756,7 +3756,7 @@ impl GpuRenderer {
     /// the clock from when the renderer was first at rest with it, and let
     /// go [`SPARE_REST`] after; when the next is due, for the thread to
     /// wake then (once), or `None` when none is held.
-    pub(crate) fn rest(&mut self, now: std::time::Instant) -> Option<std::time::Instant> {
+    pub(crate) fn rest(&mut self, now: web_time::Instant) -> Option<web_time::Instant> {
         for s in &mut self.spare_layers {
             s.rested.get_or_insert(now);
         }

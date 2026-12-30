@@ -593,7 +593,10 @@ pub fn pool() -> &'static rayon::ThreadPool {
             .ok()
             .and_then(|v| v.parse::<usize>().ok())
             .unwrap_or_else(|| (cores.saturating_mul(3) / 4).clamp(1, 8));
-        let pool = rayon::ThreadPoolBuilder::new()
+        let builder = rayon::ThreadPoolBuilder::new();
+        #[cfg(target_arch = "wasm32")]
+        let builder = builder.use_current_thread();
+        let pool = builder
             .num_threads(wanted.max(1))
             .thread_name(|i| format!("gui-layout-{i}"))
             .stack_size(super::STACK)

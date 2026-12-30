@@ -26,7 +26,8 @@
 //! can step back when the system's clock is set back.
 
 use std::cell::{Cell, RefCell};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
+use web_time::{Duration, Instant};
 
 /// The wall time a script starts the clock at: 2026-06-15T12:00:00Z.
 #[must_use]
@@ -643,7 +644,7 @@ fn wall_epoch() -> SystemTime {
 pub(crate) fn real_epoch() -> SystemTime {
     static EPOCH: std::sync::OnceLock<SystemTime> = std::sync::OnceLock::new();
     *EPOCH.get_or_init(|| {
-        let now = SystemTime::now();
+        let now = platform_wall();
         now.checked_sub(start().elapsed()).unwrap_or(now)
     })
 }
@@ -682,7 +683,7 @@ pub(crate) fn sleep_for_tests(slept: Duration) {
 /// The system's wall clock, as a frame boundary reads it (in tests, moved
 /// on by the sleeps a test made).
 fn system_now() -> SystemTime {
-    let now = SystemTime::now();
+    let now = platform_wall();
     #[cfg(test)]
     let now = now.checked_add(SLEPT.with(Cell::get)).unwrap_or(now);
     now
@@ -1047,6 +1048,11 @@ impl Vsync {
         self.reported
     }
 
+    /// Browser frames are scheduled by requestAnimationFrame.
+    #[cfg(target_arch = "wasm32")]
+    pub fn ticked(&mut self, tick: &gui_display::Tick) {
+        let _ = tick;
+    }
     /// The display's own vsync source ticked (ADR-0029). A time the display
     /// is behind, predicted or presented, is a vblank: it is the phase, and
     /// what was fitted to acquires is dropped. A synthesized time is a
@@ -1054,6 +1060,7 @@ impl Vsync {
     /// through here. The interval it reports is taken when it is off by
     /// more than `CALLBACK_TOLERANCE`, within what the monitor reports as
     /// a callback's is. The same tick given twice counts once.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn ticked(&mut self, tick: &gui_display::Tick) {
         let Some(at) = tick.target.of_the_display() else { return };
         if self
@@ -1231,6 +1238,20 @@ impl Vsync {
     #[must_use]
     pub fn present_time(&self, at: Instant, margin: Duration) -> Instant {
         self.next_after(at.checked_add(margin).unwrap_or(at))
+    }
+}
+
+pub(crate) fn platform_wall() -> SystemTime {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        SystemTime::now()
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let elapsed = web_time::SystemTime::now()
+            .duration_since(web_time::UNIX_EPOCH)
+            .unwrap_or_default();
+        UNIX_EPOCH.checked_add(elapsed).unwrap_or(UNIX_EPOCH)
     }
 }
 

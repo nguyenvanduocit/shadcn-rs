@@ -401,7 +401,7 @@ pub fn span_cost(n: u32) -> (u64, u64) {
     let p = span::Profiler::new();
     let key = Key::new(Site::ROOT, Cause::UNKNOWN, Phase::Build, Op::Body);
     let counted = Key::new(Site::ROOT, Cause::UNKNOWN, Phase::Layout, Op::LayoutAsk);
-    let now = || crate::clock::nanos(std::time::Instant::now());
+    let now = || crate::clock::nanos(web_time::Instant::now());
     let at = now();
     for _ in 0..n {
         let t = p.open(key);

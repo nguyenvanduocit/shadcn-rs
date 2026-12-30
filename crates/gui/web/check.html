@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>shadcn-rs browser check</title>
+<style>
+body{margin:0}
+canvas{display:block;width:100vw;height:100dvh;touch-action:none;outline:none}
+textarea{position:fixed;top:0;left:0;opacity:0;pointer-events:none;width:1px;height:1em;padding:0;border:0;resize:none;font-size:16px}
+</style>
+<canvas aria-label="Browser check"></canvas><textarea aria-label="Keyboard" autocomplete="off" wrap="off"></textarea>
+<script type="module">
+import init,{mount} from './web.js'
+import {connect} from './host.js'
+await init()
+const canvas=document.querySelector('canvas')
+const app=await mount(canvas)
+connect(canvas,app,document.querySelector("textarea"))
+canvas.dataset.ready='true'
+</script>
+</html>

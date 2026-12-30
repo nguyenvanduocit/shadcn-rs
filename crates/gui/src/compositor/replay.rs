@@ -2436,7 +2436,7 @@ fn a_held_drag_is_resampled_at_the_grants_present_time() {
 /// routes no wheel until the first commit: live and replayed alike.
 #[test]
 fn wheels_before_the_first_commit_replay_as_live() {
-    use std::time::Instant;
+    use web_time::Instant;
 
     let page = move || {
         std::thread::sleep(Duration::from_millis(300));
@@ -2664,7 +2664,7 @@ fn a_mixed_page(calls: std::sync::Arc<std::sync::Mutex<Vec<String>>>) -> impl Fn
 #[test]
 fn a_recorded_live_run_replays_to_the_same_frames_and_handler_calls() {
     use std::sync::{Arc, Mutex, PoisonError};
-    use std::time::Instant;
+    use web_time::Instant;
 
     use winit::keyboard::{Key, NamedKey};
 
@@ -2859,7 +2859,7 @@ fn a_mail_page(
 #[test]
 fn mail_from_another_thread_replays_in_its_place_among_the_input() {
     use std::sync::{Arc, Mutex, PoisonError};
-    use std::time::Instant;
+    use web_time::Instant;
 
     let live_calls: Arc<Mutex<Vec<String>>> = Arc::default();
     let live_slot: MailSlot = Arc::default();
@@ -2987,7 +2987,7 @@ fn mail_from_another_thread_replays_in_its_place_among_the_input() {
 #[test]
 fn a_sender_dropped_with_nothing_sent_logs_no_mail_and_replays_alike() {
     use std::sync::{Arc, Mutex, PoisonError};
-    use std::time::Instant;
+    use web_time::Instant;
 
     let live_calls: Arc<Mutex<Vec<String>>> = Arc::default();
     let live_slot: MailSlot = Arc::default();
@@ -3320,7 +3320,7 @@ fn fine_end() -> f32 {
 #[cfg(test)]
 fn run_faulted(faults: &[(usize, Fault)], tag: usize) -> Option<Faulted> {
     use std::sync::{Arc, Mutex, PoisonError};
-    use std::time::Instant;
+    use web_time::Instant;
 
     // This thread stamps and sends the input as the platform thread does,
     // and is scheduled as that one is (ADR-0015). Its events are stamped
@@ -3851,7 +3851,7 @@ fn a_fault_before_any_input_loses_and_moves_no_wheel_and_replays() {
                 }
                 let mut mine = Vec::new();
                 while running.load(std::sync::atomic::Ordering::Relaxed) {
-                    let asked = std::time::Instant::now();
+                    let asked = web_time::Instant::now();
                     std::thread::sleep(Duration::from_millis(1));
                     mine.push(asked.elapsed().saturating_sub(Duration::from_millis(1)));
                 }

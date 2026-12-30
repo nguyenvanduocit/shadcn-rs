@@ -1146,7 +1146,7 @@ gui_api! {
         /// The predicted present time, nanoseconds on the frame clock.
         pub present_at: u64,
         /// After this the render thread draws without the commit.
-        pub deadline: std::time::Instant,
+        pub deadline: web_time::Instant,
         /// The display's frame interval.
         pub interval: std::time::Duration,
         /// What the compositor moved since the last pull, pulled as the render
@@ -1166,7 +1166,7 @@ impl MainFrame {
         Self {
             sequence: 0,
             present_at: present_at.nanos(),
-            deadline: std::time::Instant::now(),
+            deadline: web_time::Instant::now(),
             interval: std::time::Duration::from_micros(16_667),
             taken: Pulled::default(),
             scroll: Vec::new(),
@@ -1750,7 +1750,7 @@ impl OnScreen {
     /// What the display shows now.
     #[must_use]
     pub fn now(&self) -> Shown {
-        self.at(crate::clock::nanos(std::time::Instant::now()))
+        self.at(crate::clock::nanos(web_time::Instant::now()))
     }
 
     /// The frame shown last, its vblank come or not.
@@ -2898,6 +2898,23 @@ pub struct Headless {
 }
 
 impl Headless {
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn web_resize(&mut self, size: (u32, u32)) {
+        self.gpu.resize(size);
+    }
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn web_animating(&self, at: u64) -> bool {
+        self.compositor.animating(at) || self.raster_pending() || self.gpu.owes_present()
+    }
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) async fn web_recover(&mut self) -> Result<(), crate::gpu::GpuError> {
+        self.gpu.rebuild_async().await
+    }
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn web_lost(&self) -> bool {
+        self.gpu.lost()
+    }
+
     /// What the compositor scrolled since the last pull, for input it
     /// hands the UI now, as the render thread does (ADR-0033).
     pub fn pull(&mut self) -> Pulled {
@@ -2996,6 +3013,9 @@ impl Headless {
         c.compose(at);
         #[cfg(feature = "testing")]
         crate::testing::phase::mark("gpu");
+        #[cfg(target_arch = "wasm32")]
+        self.gpu.render(&c.shown, &c.changed, &mut c.glyphs);
+        #[cfg(not(target_arch = "wasm32"))]
         self.gpu.draw_and_wait(&c.shown, &c.changed, &mut c.glyphs);
         #[cfg(feature = "testing")]
         crate::testing::phase::mark("present");

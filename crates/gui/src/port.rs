@@ -396,17 +396,20 @@ pub fn spawn<T: Send + 'static>(
         Arc::clone(&cancel.0),
     );
     let token = cancel.clone();
-    let started = app_thread(
-        std::thread::Builder::new().name("gui spawn".to_owned()),
-        Box::new(move || {
+    let run = move || {
+        if !token.is_cancelled() {
             let out = job(&token);
             if !token.is_cancelled() {
-                // Closed: its owner ended meanwhile; the result is dropped.
                 answer.send(out).ok();
             }
-        }),
-    );
-    if started.is_err() {
+        }
+    };
+    #[cfg(target_arch = "wasm32")]
+    wasm_bindgen_futures::spawn_local(async move {
+        run();
+    });
+    #[cfg(not(target_arch = "wasm32"))]
+    if app_thread(std::thread::Builder::new().name("gui spawn".to_owned()), Box::new(run)).is_err() {
         cancel.set();
     }
     Task { cancel, answered }

@@ -2264,7 +2264,7 @@ fn a_rich_window_dropped_in_a_check_ends_as_a_live_drop() {
 fn median_check(runs: usize, f: impl Fn(usize)) -> std::time::Duration {
     let mut samples: Vec<std::time::Duration> = (0..runs)
         .map(|k| {
-            let at = std::time::Instant::now();
+            let at = web_time::Instant::now();
             in_cold_frame(|| f(k));
             at.elapsed()
         })
@@ -2358,7 +2358,7 @@ fn percentile(samples: &mut [std::time::Duration], p: usize) -> u128 {
 #[test]
 #[ignore = "a measurement: run in an optimized build, alone"]
 fn v6_gates() {
-    use std::time::Instant;
+    use web_time::Instant;
     const N: u64 = 1_000_000;
     crate::engine_local! {
         [Fork(log)] static BIG: RefCell<ForkMap<u64, u64>> = RefCell::default();
@@ -2535,7 +2535,7 @@ fn page_checks(n: u64, worker: bool) -> Page {
     use crate::list::{ListState, View, Views, virtual_each};
     use crate::reactive::Collection;
     use crate::styled::Styled;
-    use std::time::Instant;
+    use web_time::Instant;
     let list = ListState::new(24.0);
     let rows = u32::try_from(n).unwrap_or(u32::MAX);
     let view = crate::Signal::new(View::identity(rows));

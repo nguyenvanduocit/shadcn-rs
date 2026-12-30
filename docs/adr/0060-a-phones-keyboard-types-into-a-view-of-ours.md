@@ -33,6 +33,11 @@ text, got a character every 0.1 s and then whole words.
 5. **What the keyboard offers is as it was**: no autocorrection, no capital at the start of a sentence, no smart quotes.
    A password is `isSecureTextEntry`.
 
+6. **In a browser the view is a textarea of the page** (D585, `web.rs`, `web/host.js`). It holds the same copy. A page is
+   not told what was put where: iOS's correction comes as `insertReplacementText` with no range. So the copy is compared
+   with what the textarea became (`Doc::became`), up to the caret, where an edit ends. Unlike point 5, the page's keyboard
+   corrects and suggests.
+
 ## Rejected
 
 - **A patched winit**: a fork to publish and to carry, for what a view of our own does.

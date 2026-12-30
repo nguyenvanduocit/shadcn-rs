@@ -18,7 +18,8 @@ use std::sync::atomic::{
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
+use web_time::{Duration, Instant};
 
 use crate::compositor::input_log::{Event, FIELD_MAGIC, Header, Line, Observation, StampedEvent, Told, header_text};
 use crate::engine::Site;
@@ -419,7 +420,7 @@ fn directory_lock(dir: &Path) -> io::Result<File> {
 }
 
 fn new_session(dir: &Path) -> io::Result<(PathBuf, File)> {
-    let stamp = epoch_nanos(std::time::SystemTime::now());
+    let stamp = epoch_nanos(crate::clock::platform_wall());
     for nth in 0..u32::MAX {
         let stem = format!("gui-field-{stamp:020}-{}-{nth}", std::process::id());
         let path = dir.join(format!("{stem}.active"));

@@ -32,6 +32,7 @@ gui-display = { path = "../gui-display" }
 accesskit = "0.25"
 accesskit_winit = "0.34"
 cpu-time = "1"
+web-time = "1"
 memory-stats = "1"
 png = "0.18.1"
 # The embedded icons are SVG: roxmltree reads the XML, svgtypes the path
@@ -101,7 +102,7 @@ perf-event = "0.4"
 
 # The clipboard where the system pasteboard is not gui-display's (Windows,
 # Linux and the BSDs).
-[target.'cfg(not(any(target_os = "macos", target_os = "ios")))'.dependencies]
+[target.'cfg(not(any(target_os = "macos", target_os = "ios", target_arch = "wasm32")))'.dependencies]
 arboard = { version = "3", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
@@ -137,3 +138,8 @@ proc-macro2 = "1"
 # The examples' allocator on musl, whose own serialises every thread on one lock (D235).
 [target.'cfg(target_env = "musl")'.dev-dependencies]
 mimalloc = "0.1"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["Window","HtmlCanvasElement","Navigator","Clipboard","console"] }

@@ -5,7 +5,8 @@
 //! as there is text to take. So a view of ours has a copy of the text that is
 //! typed into for it to read ([`Doc`]). What the keyboard does to the copy
 //! goes to the app as keys and composed text ([`Typed`]), and the app's
-//! answer, its text as it is then, corrects the copy.
+//! answer, its text as it is then, corrects the copy. A browser's page has the
+//! same copy, in a text field of its own ([`Doc::became`]).
 
 use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation as _};
 
@@ -113,11 +114,7 @@ impl TextInput {
 const BLANKS: [char; 2] = ['\u{200b}', '\u{2060}'];
 
 /// The copy of the text the keyboard edits. Offsets are bytes.
-#[cfg_attr(
-    not(any(target_os = "ios", test)),
-    expect(dead_code, reason = "only iOS's keyboard edits a document")
-)]
-pub(crate) struct Doc {
+pub struct Doc {
     text: String,
     /// What the keyboard has selected.
     selection: (usize, usize),
@@ -130,13 +127,16 @@ pub(crate) struct Doc {
     out: Vec<Typed>,
 }
 
-#[cfg_attr(
-    not(any(target_os = "ios", test)),
-    expect(dead_code, reason = "only iOS's keyboard edits a document")
-)]
+impl Default for Doc {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Doc {
     /// The text of an input that is not known: a blank.
-    pub(crate) fn new() -> Self {
+    #[must_use]
+    pub fn new() -> Self {
         let mut doc = Self {
             text: String::new(),
             selection: (0, 0),
@@ -149,31 +149,36 @@ impl Doc {
         doc
     }
 
-    pub(crate) fn text(&self) -> &str {
+    #[must_use]
+    pub fn text(&self) -> &str {
         &self.text
     }
 
-    pub(crate) fn selection(&self) -> (usize, usize) {
+    #[must_use]
+    pub fn selection(&self) -> (usize, usize) {
         self.selection
     }
 
-    pub(crate) fn marked(&self) -> Option<(usize, usize)> {
+    #[must_use]
+    pub fn marked(&self) -> Option<(usize, usize)> {
         self.marked
     }
 
     /// What was done to it since the last call.
-    pub(crate) fn take(&mut self) -> Vec<Typed> {
+    pub fn take(&mut self) -> Vec<Typed> {
         std::mem::take(&mut self.out)
     }
 
     /// Whether it is the app's own text.
-    pub(crate) fn is_known(&self) -> bool {
+    #[must_use]
+    pub fn is_known(&self) -> bool {
         self.known
     }
 
     /// Whether the app's text is another than this. What the keyboard has
     /// selected to replace it is not the app's to know.
-    pub(crate) fn differs(&self, field: Option<&Field>) -> bool {
+    #[must_use]
+    pub fn differs(&self, field: Option<&Field>) -> bool {
         field.map_or(self.known, |f| {
             !self.known
                 || self.text != f.text
@@ -183,7 +188,7 @@ impl Doc {
     }
 
     /// Take the app's text.
-    pub(crate) fn follow(&mut self, field: Option<&Field>) {
+    pub fn follow(&mut self, field: Option<&Field>) {
         let Some(field) = field else {
             *self = Self::new();
             return;
@@ -196,7 +201,7 @@ impl Doc {
     }
 
     /// Text typed at the selection.
-    pub(crate) fn insert(&mut self, text: &str) {
+    pub fn insert(&mut self, text: &str) {
         if let Some(marked) = self.marked.take() {
             self.out.push(Typed::Commit(text.to_owned()));
             self.put(marked, text);
@@ -215,7 +220,7 @@ impl Doc {
     }
 
     /// Delete was pressed.
-    pub(crate) fn delete(&mut self) {
+    pub fn delete(&mut self) {
         if let Some((from, to)) = self.marked {
             let left = before(&self.text, to).max(from);
             self.put((left, to), "");
@@ -242,7 +247,7 @@ impl Doc {
     }
 
     /// The keyboard selects `range`: a caret moves there at once.
-    pub(crate) fn select(&mut self, range: (usize, usize)) {
+    pub fn select(&mut self, range: (usize, usize)) {
         let (a, b) = (floor(&self.text, range.0), floor(&self.text, range.1));
         // Whole characters, and never half a blank's place.
         let (a, b) = (a.min(b).max(self.start()), a.max(b).max(self.start()));
@@ -253,7 +258,7 @@ impl Doc {
     }
 
     /// The keyboard puts `text` in place of `range`.
-    pub(crate) fn replace(&mut self, range: (usize, usize), text: &str) {
+    pub fn replace(&mut self, range: (usize, usize), text: &str) {
         self.select(range);
         if text.is_empty() {
             self.reach();
@@ -262,8 +267,28 @@ impl Doc {
         }
     }
 
+    /// The keyboard made the text `now`, its caret at `caret`: a browser's field says what it is, not what was put
+    /// where. An edit ends at the caret, so what is after it was there before.
+    pub fn became(&mut self, now: &str, caret: usize) {
+        let caret = floor(now, caret);
+        let (head, tail) = now.split_at(caret);
+        let after = same(self.text.graphemes(true).rev(), tail.graphemes(true).rev());
+        let end = self.text.len().saturating_sub(after);
+        let before = same(
+            self.text.get(..end).unwrap_or_default().graphemes(true),
+            now.graphemes(true),
+        )
+        .min(now.len().saturating_sub(after));
+        let put = now.get(before..now.len().saturating_sub(after)).unwrap_or(head);
+        if before < end || !put.is_empty() {
+            let put = put.to_owned();
+            self.replace((before, end), &put);
+        }
+        self.select((caret, caret));
+    }
+
     /// The input method composes `text`, with `caret` selected in it.
-    pub(crate) fn compose(&mut self, text: &str, caret: (usize, usize)) {
+    pub fn compose(&mut self, text: &str, caret: (usize, usize)) {
         if self.marked.is_none() {
             self.reach();
         }
@@ -278,7 +303,7 @@ impl Doc {
     }
 
     /// What is composed is typed as it stands.
-    pub(crate) fn commit(&mut self) {
+    pub fn commit(&mut self) {
         let Some((from, to)) = self.marked.take() else { return };
         let text = self.text.get(from..to).unwrap_or_default().to_owned();
         self.out.push(Typed::Commit(text));
@@ -359,6 +384,11 @@ impl Doc {
     }
 }
 
+/// How many bytes `a` and `b` begin with alike, by whole characters.
+fn same<'a>(a: impl Iterator<Item = &'a str>, b: impl Iterator<Item = &'a str>) -> usize {
+    a.zip(b).take_while(|(a, b)| a == b).map(|(a, _)| a.len()).sum()
+}
+
 /// `range` in order, on boundaries of characters of `text`.
 fn placed(text: &str, (a, b): (usize, usize)) -> (usize, usize) {
     (floor(text, a.min(b)), floor(text, a.max(b)))
@@ -387,21 +417,15 @@ pub(crate) fn after(text: &str, at: usize) -> usize {
 }
 
 /// Byte `at` of `text` as UIKit counts, in UTF-16.
-#[cfg_attr(
-    not(any(target_os = "ios", test)),
-    expect(dead_code, reason = "only UIKit counts in UTF-16")
-)]
-pub(crate) fn to_utf16(text: &str, at: usize) -> usize {
+#[must_use]
+pub fn to_utf16(text: &str, at: usize) -> usize {
     text.get(..floor(text, at)).map_or(0, |t| t.encode_utf16().count())
 }
 
 /// The byte of `text` UTF-16 offset `at` is in: the end of a character it is
 /// inside of where it goes `up`, else its start.
-#[cfg_attr(
-    not(any(target_os = "ios", test)),
-    expect(dead_code, reason = "only UIKit counts in UTF-16")
-)]
-pub(crate) fn from_utf16(text: &str, at: usize, up: bool) -> usize {
+#[must_use]
+pub fn from_utf16(text: &str, at: usize, up: bool) -> usize {
     let mut seen = 0_usize;
     for (i, c) in text.grapheme_indices(true) {
         if seen >= at {
@@ -524,6 +548,35 @@ mod tests {
                 Typed::Commit(ni())
             ]
         );
+    }
+
+    /// What a browser's field was seen to become (iOS 26.3, the plain Vietnamese keyboard): the space bar puts the
+    /// word meant in place of the one typed.
+    #[test]
+    fn a_field_that_changed_tells_what_was_typed() {
+        let mut doc = known("a Viee");
+        doc.became("a Vieet", 7);
+        doc.became("a Vieetj", 8);
+        assert_eq!(doc.take(), [text("t"), text("j")]);
+        doc.became("a Việt", "a Việt".len());
+        assert_eq!(doc.text(), "a Việt");
+        let mut told = vec![Typed::Backspace; 4];
+        told.push(text("ệt"));
+        assert_eq!(doc.take(), told);
+        // In the middle, next to the same letter, and a delete forward.
+        let mut doc = known("aab");
+        doc.became("aaab", 1);
+        assert_eq!((doc.text(), doc.selection()), ("aaab", (1, 1)));
+        doc.became("aab", 1);
+        assert_eq!((doc.text(), doc.selection()), ("aab", (1, 1)));
+        // All of it typed over, with a letter it had.
+        let mut doc = known("one two");
+        doc.became("o", 1);
+        assert_eq!((doc.text(), doc.selection()), ("o", (1, 1)));
+        // A family is one character, though it shares its first person.
+        let mut doc = known("👨‍👩");
+        doc.became("👨", "👨".len());
+        assert_eq!((doc.take(), doc.text()), (vec![Typed::Backspace, text("👨")], "👨"));
     }
 
     /// A terminal: always a character to take, and never the same text after.

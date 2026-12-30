@@ -15,7 +15,6 @@ gui = { path = "../gui" }
 # Behaviour without look (ADR-0022, ADR-0025): each component draws itself and hands its parts to the primitive.
 primitives = { path = "../primitives" }
 # Telemetry is on by default for every app (D281): `shadcn::run` starts it.
-gui-telemetry = { path = "../gui-telemetry" }
 # The calendars' today: the day it is in the local time zone, as reka's
 # `today(getLocalTimeZone())`. The IANA database is bundled, so a zone names
 # the same days on every machine, as the browser's own ICU copy does.
@@ -66,3 +65,11 @@ miniz_oxide = "0.9"
 # The examples' allocator on musl, whose own serialises every thread on one lock (D235).
 [target.'cfg(target_env = "musl")'.dev-dependencies]
 mimalloc = "0.1"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+gui-telemetry = { path = "../gui-telemetry" }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["HtmlCanvasElement"] }

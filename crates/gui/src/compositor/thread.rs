@@ -36,7 +36,7 @@ use std::panic::AssertUnwindSafe;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::Poll;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use super::present::{Draw, Outcome, WheelTo};
 
@@ -1435,6 +1435,11 @@ impl RenderThread {
     /// compositor keeps its tables, its gesture and its latch, and scrolls
     /// without a device; only drawing waits for one. Diverting would hand
     /// the UI wheels to route afresh, off the gesture's latch.
+    #[cfg(target_arch = "wasm32")]
+    fn ensure_device(&mut self) -> bool {
+        !self.gpu.lost()
+    }
+    #[cfg(not(target_arch = "wasm32"))]
     fn ensure_device(&mut self) -> bool {
         if !self.gpu.lost() {
             return true;

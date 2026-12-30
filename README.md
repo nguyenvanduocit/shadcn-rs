@@ -124,3 +124,7 @@ stands is kept with `#[expect(lint, reason = "…")]` at its line. A decision ab
 ## Licence
 
 MIT (`LICENSE`). The fonts, icons and the design it ports keep their own licences: `THIRD_PARTY.md`.
+
+## Browser
+
+See [WebGPU and WASM](docs/webgpu.md) for the browser entry point, example and platform limits.

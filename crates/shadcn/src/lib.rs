@@ -557,6 +557,7 @@ pub mod range_calendar;
 /// # scene.frame("example").expect("mount and draw");
 /// ```
 pub mod resizable;
+#[cfg(not(target_arch = "wasm32"))]
 mod run;
 /// ```rust
 /// # use gui::prelude::*;
@@ -829,6 +830,7 @@ pub use questionnaire::*;
 pub use radio_group::*;
 pub use range_calendar::*;
 pub use resizable::*;
+#[cfg(not(target_arch = "wasm32"))]
 pub use run::{run, run_with, telemetry};
 pub use scroll_area::*;
 pub use select::*;
@@ -852,3 +854,6 @@ pub use toggle::*;
 pub use toggle_group::*;
 pub use tooltip::*;
 pub use trace::*;
+
+#[cfg(target_arch = "wasm32")]
+pub use gui::web;

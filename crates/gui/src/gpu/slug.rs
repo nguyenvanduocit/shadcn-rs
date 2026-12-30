@@ -147,7 +147,7 @@ impl Slugs {
     }
 
     /// One idle wake releases every entry. Active draws still age by individual deadlines.
-    pub(crate) fn next_wake(&self) -> Option<std::time::Instant> {
+    pub(crate) fn next_wake(&self) -> Option<web_time::Instant> {
         self.next.map(|_| crate::clock::instant_of(self.last_expiry))
     }
 }

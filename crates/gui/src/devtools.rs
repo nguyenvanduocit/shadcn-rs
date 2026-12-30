@@ -20,7 +20,7 @@ mod strip;
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use accesskit::{Action, ActionData, ActionRequest, NodeId, TreeId};
 

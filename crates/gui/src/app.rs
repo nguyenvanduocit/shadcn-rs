@@ -7,7 +7,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use crate::image::Pixels;
 
@@ -693,6 +693,20 @@ impl Pipeline {
         }
     }
 
+    /// The page's on-screen keyboard covers `height` logical pixels of this window: one turn of it, as
+    /// `Self::told_size`. The page draws nothing else over a canvas.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn told_keyboard(&mut self, height: f32) {
+        if height == self.keyboard {
+            return;
+        }
+        self.turn_with(|p, t| {
+            crate::environment::put_keyboard_inset(t, height);
+            p.keyboard = height;
+            p.dirty = true;
+        });
+    }
+
     /// The platform told this window is `size` logical pixels: one turn of
     /// it (ADR-0015), live and replayed alike.
     pub(crate) fn told_size(&mut self, size: (f32, f32)) {
@@ -1000,7 +1014,7 @@ impl Pipeline {
         self.turn(|p| p.rehover_shown(shown)).unwrap_or_default()
     }
 
-    fn hover_changed(&self, shown: &Shown) -> bool {
+    pub(crate) fn hover_changed(&self, shown: &Shown) -> bool {
         !matches!(shown, Shown::Gone(_)) && self.checked != Some(self.hover_key(shown))
     }
 
@@ -3708,7 +3722,7 @@ impl Scenario {
 
     /// A frame the render thread draws without the UI, at `at`, logged.
     pub(crate) fn compositor_frame(&mut self, at: u64) {
-        let t0 = std::time::Instant::now();
+        let t0 = web_time::Instant::now();
         self.headless.draw(at);
         let took = t0.elapsed();
         let report = self.pipeline.compositor_report(&self.headless, took);

@@ -1,6 +1,6 @@
 //! The system clipboard, for text and pasted images (ADR-0028, "The
 //! outbox"): on macOS and iOS the system pasteboard (`gui_display::
-//! pasteboard`), elsewhere arboard.
+//! pasteboard`), web uses browser text events and the Clipboard API, elsewhere arboard.
 //!
 //! Writing is an effect with an outcome, so it is confirm-then-act: the
 //! answer comes back through a port with the caller's context, and nothing
@@ -23,8 +23,8 @@ pub fn write<C: 'static>(text: String, context: C, answer: Port<(Wrote, C)>) {
 /// [`write`], its answer given to `answer` rather than posted: the engine's
 /// own text field (copy and cut, `interact.rs`), which has no scope to own
 /// a port. The same rule: inside a fork nothing is written and no answer
-/// comes; live, the answer comes now, after the write.
-pub(crate) fn answered<C>(text: String, context: C, answer: impl FnOnce(Wrote, C)) {
+/// comes; the browser answers on completion, native platforms during the call.
+pub(crate) fn answered<C: 'static>(text: String, context: C, answer: impl FnOnce(Wrote, C) + 'static) {
     // Refused too (D083): a closed window's code after its close writes
     // nothing to the outside world, and no answer comes.
     if crate::engine::forking() || matches!(crate::engine::admit(), crate::engine::Admission::Refuse) {
@@ -34,7 +34,21 @@ pub(crate) fn answered<C>(text: String, context: C, answer: impl FnOnce(Wrote, C
         answer(Ok(()), context);
         return;
     }
+    #[cfg(not(target_arch = "wasm32"))]
     answer(platform::set_text(text), context);
+    #[cfg(target_arch = "wasm32")]
+    {
+        // Cut must only delete after writeText resolves, in the owning window.
+        let mut once = Some((answer, context));
+        let tx = crate::mailbox(move |result| {
+            if let Some((answer, context)) = once.take() {
+                answer(result, context);
+            }
+        });
+        wasm_bindgen_futures::spawn_local(async move {
+            tx.send(platform::set_text(text).await).ok();
+        });
+    }
 }
 
 /// The clipboard's text, if it holds any: an input read.
@@ -111,7 +125,7 @@ mod platform {
     }
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+#[cfg(not(any(target_os = "macos", target_os = "ios", target_arch = "wasm32")))]
 mod platform {
     pub(super) fn set_text(text: String) -> super::Wrote {
         arboard::Clipboard::new()
@@ -129,6 +143,33 @@ mod platform {
         None
     }
 
+    pub(super) fn files() -> Option<Vec<std::path::PathBuf>> {
+        None
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) mod platform {
+    crate::engine::engine_local! {
+        [Fresh] pub(crate) static PASTE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+    }
+    pub(super) fn text() -> Option<String> {
+        PASTE.with(|value| value.borrow().clone())
+    }
+    pub(super) async fn set_text(text: String) -> super::Wrote {
+        let window = web_sys::window().ok_or("missing browser window")?;
+        let clipboard = window.navigator().clipboard();
+        if wasm_bindgen::JsValue::from(clipboard.clone()).is_falsy() {
+            return Err("clipboard unavailable".into());
+        }
+        wasm_bindgen_futures::JsFuture::from(clipboard.write_text(&text))
+            .await
+            .map(|_| ())
+            .map_err(|e| format!("clipboard write refused: {e:?}"))
+    }
+    pub(super) fn image() -> Option<super::Image> {
+        None
+    }
     pub(super) fn files() -> Option<Vec<std::path::PathBuf>> {
         None
     }

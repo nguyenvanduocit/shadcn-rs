@@ -3,7 +3,7 @@
 //! ([`crate::inspect::Footprint`]) say what the app holds; this says what
 //! that costs the machine, every thread and library included.
 
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 /// The process's use of the machine at one moment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,6 +19,9 @@ pub struct Usage {
 #[must_use]
 pub fn usage() -> Usage {
     Usage {
+        #[cfg(target_arch = "wasm32")]
+        cpu: None,
+        #[cfg(not(target_arch = "wasm32"))]
         cpu: cpu_time::ProcessTime::try_now().ok().map(|t| t.as_duration()),
         resident: memory_stats::memory_stats().and_then(|m| u64::try_from(m.physical_mem).ok()),
     }

@@ -95,7 +95,7 @@
 use std::io::Write as _;
 use std::path::Path;
 use std::sync::mpsc::{self, Sender};
-use std::time::Instant;
+use web_time::Instant;
 
 use winit::keyboard::{Key, NamedKey, NativeKey};
 

@@ -3817,7 +3817,7 @@ mod tests {
             }
         });
         let before = super::fork_work_done();
-        let started = std::time::Instant::now();
+        let started = web_time::Instant::now();
         let seen = super::in_cold_frame(|| {
             BIG.with_borrow_mut(|m| {
                 m.insert(7, 70);

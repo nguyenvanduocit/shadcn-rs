@@ -8,7 +8,7 @@
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex, PoisonError, mpsc};
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use super::WorldSnapshot;
 use super::plan::{Step, View, cut_about, plan};
