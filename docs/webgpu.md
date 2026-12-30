@@ -58,6 +58,11 @@ Space. Check the developer console for WebGPU validation errors.
   press. Browser permission and activation rules apply. Native capture and the
   synchronous adapter self-test require blocking readback and are not used here.
   A missing adapter is a startup error.
+- Rust gives a browser program a stack of 1 MB. An app with deep views stops with
+  "memory access out of bounds" in its layout: link it with
+  `-C link-arg=-zstack-size=8388608`, what a Mac gives its main thread.
+- `web/host.js` tells the app its window size, touch, reduced motion, dark mode
+  and visibility as the page's media queries say (`gui::environment`).
 
 ## Implementation evidence
 

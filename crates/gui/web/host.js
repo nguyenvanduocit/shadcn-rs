@@ -101,6 +101,11 @@ export function connect(canvas, app, input, onError = console.error, wantsText =
     const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? canvas.clientHeight : 1
     app.wheel(e.deltaX * unit, e.deltaY * unit)
   })
+  const queries = ['(pointer: coarse)', '(prefers-reduced-motion: reduce)', '(prefers-color-scheme: dark)'].map((q) => matchMedia(q))
+  const surroundings = () => app.surroundings(...queries.map((q) => q.matches), document.visibilityState !== 'hidden')
+  for (const query of queries) on(query, 'change', surroundings)
+  on(document, 'visibilitychange', surroundings)
+  surroundings()
   // Files the reader gives the page, read before the app hears of them.
   async function hand(files, tell) {
     try {

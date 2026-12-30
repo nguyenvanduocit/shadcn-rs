@@ -117,6 +117,8 @@ impl Browser {
         if resized {
             self.size = (width, height);
             self.display.web_resize(self.size);
+            let (w, h) = (crate::convert::u32_to_f32(width), crate::convert::u32_to_f32(height));
+            self.pipeline.told_size((w / scale, h / scale));
         }
         self.scale = scale;
         let mail = self.pipeline.turn(|_| crate::mailbox::deliver()).unwrap_or(false);
@@ -135,6 +137,16 @@ impl Browser {
         self.pipeline
             .draw_with(&mut self.display, begin, self.size, self.scale, &mut self.report);
         Ok(())
+    }
+    /// How the page is looked at, as its media queries tell: with a finger first, with less motion, in the dark; and
+    /// whether it shows at all.
+    pub fn surroundings(&mut self, touch: bool, reduced: bool, dark: bool, visible: bool) {
+        self.pipeline.turn_with(|_, t| {
+            crate::environment::set_touch_primary(touch);
+            crate::environment::put_reduced_motion(t, reduced);
+            crate::environment::put_dark_mode(t, dark);
+        });
+        self.pipeline.told_visible(visible);
     }
     /// True when a text field has the keyboard.
     pub fn editing(&mut self) -> bool {
