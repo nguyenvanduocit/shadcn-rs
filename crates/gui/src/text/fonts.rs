@@ -359,6 +359,45 @@ pub fn register_font(data: Vec<u8>) -> Result<Vec<String>, FontError> {
     Ok(names)
 }
 
+/// Register the font file `data` for the whole process as one that draws what
+/// no other font has, such as emoji where the system lends the program none of
+/// its fonts (a browser). Text needs to name no family for it. Of several, the
+/// first registered is asked first; a font with coloured glyphs also becomes
+/// the emoji font. It returns the family names and has the terms of
+/// [`register_font`].
+///
+/// # Errors
+///
+/// Those of [`register_font`].
+pub fn register_fallback_font(data: Vec<u8>) -> Result<Vec<String>, FontError> {
+    let colored = skrifa::FontRef::from_index(&data, 0).is_ok_and(|f| has_color(&f));
+    let names = register_font(data)?;
+    let mut shared = shared_fonts();
+    if shared.started {
+        return Ok(names);
+    }
+    let collection = &mut shared.collection;
+    let ids: Vec<FamilyId> = names.iter().filter_map(|name| collection.family_id(name)).collect();
+    // Every script's fallback ends in Han's ([`fall_back_to_symbols`]).
+    let han = || FallbackKey::new(Script::from_bytes(*b"Hani"), None);
+    let mut last: Vec<FamilyId> = collection.fallback_families(han()).collect();
+    last.extend(ids.iter().copied().filter(|id| !last.contains(id)).collect::<Vec<_>>());
+    collection.set_fallbacks(han(), last.into_iter());
+    if colored {
+        let emoji = parley::GenericFamily::Emoji;
+        let mut families: Vec<FamilyId> = collection.generic_families(emoji).collect();
+        families.extend(ids);
+        collection.set_generic_families(emoji, families.into_iter());
+    }
+    Ok(names)
+}
+
+/// Whether `font` has glyphs with colours of their own.
+fn has_color(font: &skrifa::FontRef<'_>) -> bool {
+    use skrifa::raw::TableProvider;
+    font.colr().is_ok() || font.sbix().is_ok() || font.cbdt().is_ok()
+}
+
 impl Fonts {
     pub(crate) fn new() -> Self {
         let (collection, source_cache) = {
@@ -392,10 +431,7 @@ impl Fonts {
             return *id;
         }
         let id = u32::try_from(self.faces.len()).unwrap_or(u32::MAX);
-        let colored = skrifa::FontRef::from_index(font.data.data(), font.index).is_ok_and(|f| {
-            use skrifa::raw::TableProvider;
-            f.colr().is_ok() || f.sbix().is_ok() || f.cbdt().is_ok()
-        });
+        let colored = skrifa::FontRef::from_index(font.data.data(), font.index).is_ok_and(|f| has_color(&f));
         self.faces.push(font.clone());
         self.colored.push(colored);
         self.face_ids.insert(key, id);

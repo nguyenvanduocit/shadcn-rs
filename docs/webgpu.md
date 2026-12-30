@@ -27,7 +27,9 @@ Space. Check the developer console for WebGPU validation errors.
 ## Host contract
 
 - Initialize the generated WASM module first. Fetch custom font bytes and call
-  `gui::text::register_font` before mounting. Resolve images asynchronously and
+  `gui::text::register_font` before mounting. The browser lends the program
+  none of the system's fonts: register one with emoji, and others with the scripts the
+  app shows, with `gui::text::register_fallback_font`. Resolve images asynchronously and
   post them to a mailbox created by the owner of the cache. Creating the mailbox
   in a redraw that the first response retires can drop the remaining replies.
 - Pass a canvas with a CSS size independent of its drawing buffer to `mount`.

@@ -47,7 +47,7 @@ pub(crate) use self::colors::Shades;
 pub use self::colors::{ColorRun, LineColors};
 pub(crate) use self::fonts::CURVE_EM;
 pub use self::fonts::GlyphKey;
-pub use self::fonts::{Coverage, FontError, GlyphContent, Glyphs, register_font};
+pub use self::fonts::{Coverage, FontError, GlyphContent, Glyphs, register_fallback_font, register_font};
 use self::fonts::{Fonts, InkKey};
 pub(crate) use self::fonts::{MONO, SANS};
 use self::gamma::{GammaParams, MaskGamma};
