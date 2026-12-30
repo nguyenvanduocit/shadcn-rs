@@ -4798,10 +4798,10 @@ fn record_content(target: &mut Target<'_>, node: &FrameNode, text: &mut TextSyst
                             ..line_t.clone()
                         },
                         background: Some(chip.color.opacity(0.14)),
-                        radius: 6.,
+                        radius: 5.,
                         padding: crate::style::Edges {
-                            top: 2.,
-                            bottom: 2.,
+                            top: 1.,
+                            bottom: 1.,
                             left: 0.,
                             right: 0.,
                         },
@@ -4824,13 +4824,13 @@ fn record_content(target: &mut Target<'_>, node: &FrameNode, text: &mut TextSyst
             for chip in edit.labels().iter() {
                 let start = text.caret(&edit.text, &line_t, width, chip.range.start);
                 let scale = target.scale;
-                let side = 14.;
+                let side = 12.;
                 target.items.push(Item::Icon {
                     icon: chip.icon,
                     size: physical(side, scale),
                     color: chip.color,
                     stroke_width: 2.,
-                    x: physical_pos(origin.0 + start.x + 7., scale),
+                    x: physical_pos(origin.0 + start.x + 5., scale),
                     y: physical_pos(origin.1 + start.y + (start.height - side) / 2., scale),
                 });
             }

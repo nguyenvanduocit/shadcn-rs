@@ -158,9 +158,9 @@ impl TextEdit {
             content.push_str(self.text.get(previous..range.start).unwrap_or_default());
             let start = content.len();
             // Reserve the icon and insets in the same text used for hit testing.
-            content.push_str("\u{a0}\u{a0}\u{a0}\u{a0}\u{a0}\u{a0}");
+            content.push_str("\u{a0}\u{a0}\u{a0}\u{a0}\u{a0}");
             content.push_str(&chip.label.replace(' ', "\u{a0}"));
-            content.push_str("\u{a0}\u{a0}");
+            content.push('\u{a0}');
             chip.range = start..content.len();
             previous = range.end;
             parts.push(Segment {

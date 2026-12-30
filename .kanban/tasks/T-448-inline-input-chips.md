@@ -10,6 +10,7 @@
 
 ## Notes
 - status: done
+- 2026-12-30 Compact insets and 12px icons. In the headless client field at width 390 the wrapped terminal label clears the previous line by 6px. At 670 all three labels fit. Cold inline_chip_offsets, rustfmt and gui library Clippy passed. All-target Clippy stopped at clock.rs:1687 (items_after_test_module) in a concurrent edit.
 
 ### Next
 Client integration and device checks tracked separately.
