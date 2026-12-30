@@ -428,3 +428,10 @@ Each class names the question to ask and where it bit us.
     built; an opening's rows are held as pins. Tall rows are found by a max-height field in the
     tree, not by walking runs (46,081 runs per choice on 100k rows of 1/64 and 2/64 px, now 1).
     See `windowed/tests/row_budget.rs`.*
+65. **An answer read past the node that is checked alone.** Does a container read something of a node deeper than its
+    child (a table its cells' widths, through their row and group)? The nodes between were asked nothing, so
+    nothing they keep shows that it was read. Checked alone, their own answers agree and the change stops below its
+    reader. Whoever reads past a node marks it at the read (`NodeCache::lose`). Test with an edit that leaves every
+    answer of the nodes between unchanged, such as a wider text on one line of the same height.
+    *TABLE-CONTRIBUTION (T-453). A cell's text went from "2" to "2:47-3:14 and more" and its column stayed 10 px
+    wide instead of 147. See `table_contribution.rs`.*

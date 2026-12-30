@@ -31,9 +31,10 @@
 //! hits both, and no answer is evicted within a pass. A run reads the grid
 //! only through [`grid_of`], the value its key holds; an `Intrinsic`
 //! question carries none, so [`row_intrinsic`] never reads it. A cell's
-//! change reaches the table through its row and group (each asked for its
-//! content, so none is a relayout boundary), and the table asks again: the
-//! cells' caches answer all but the changed one.
+//! change reaches the table through its row and group: the table read their
+//! cells past them, so neither may settle the change by checking its own
+//! answers ([`constraints_of`]). The table asks again, and the cells'
+//! caches answer all but the changed one.
 //!
 //! **The grid crosses a node boundary (D468 A2).** Its offsets and widths
 //! are sums of cell answers, admitted by `domain::admit` in its only
@@ -220,7 +221,9 @@ fn cells_constraints<S: NodeStyle, L: Measure>(
 
 /// The cells of every row of the table whose children are `children`
 /// (row groups and rows; any other child, a caption, has no cells) into
-/// `constraints`.
+/// `constraints`. The cells are read past their row and group, which are
+/// asked nothing here, so each is told: checked alone at its old columns, a
+/// row as tall as it was would hide a changed cell from the table.
 fn constraints_of<S: NodeStyle, L: Measure>(
     children: &mut [Node<S, L>],
     worker: &mut L::Cx,
@@ -231,9 +234,12 @@ fn constraints_of<S: NodeStyle, L: Measure>(
     constraints.clear();
     for child in children.iter_mut().filter(|c| shown(c)) {
         if is_row(child) {
+            child.cache.lose();
             row_constraints(child, worker, stats, schedule, constraints);
         } else if is_group(child) {
+            child.cache.lose();
             for row in child.children.iter_mut().filter(|r| is_row(r) && shown(r)) {
+                row.cache.lose();
                 row_constraints(row, worker, stats, schedule, constraints);
             }
         }

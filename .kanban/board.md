@@ -53,6 +53,8 @@
 
 ## Doing
 
+- [T-453](tasks/T-453-table-contribution.md) TABLE-CONTRIBUTION — high/S
+
 ## Done
 
 - [T-452](tasks/T-452-incidents.md) Replay and reduce GUI incidents — high/L

@@ -1354,7 +1354,9 @@ impl NodeCache {
         self.lost
     }
 
-    /// Note an answer given without being kept.
+    /// Note an answer given without being kept, or one of a node inside read
+    /// past this one (a table reads its cells through their row and group):
+    /// its own answers agreeing would not show that what was read still holds.
     pub fn lose(&mut self) {
         self.lost = true;
     }

@@ -70,6 +70,13 @@ Scenario: Issue #1257
   Then the layer takes the memory of what shows on the screen, not of the group's own pixels
 ```
 
+```gherkin
+Scenario: Issue #1276
+  Given a table of 1,000 rows whose columns are wider than the text that changes
+  When that text changes and its column keeps its width
+  Then the table reads no more cells than it does with 100 rows
+```
+
 ## Notes
 
 - lane: normal
@@ -119,3 +126,4 @@ Scenario: Issue #1257
 - #1156 (open, minor) · 2026-12-13 · triage · from LIST-WINDOW-ROWS · owner PERF-1: Steady list instructions rose 1.8 to 2.9%, and the flat control rose 2.4% with them. | 2026-12-26 triage: rebuilt from docs/m10 and the commits, the old wording is lost; kept open, needs a run or a closer read to confirm
 - #1158 (open, minor) · 2026-12-13 · triage · from LIST-WINDOW-ROWS · owner PERF-1: frame_slot_measure is 5 allocations over its cold ceiling at every size. 31cb28d3 changed this path; not run since. | 2026-12-26 triage: rebuilt from docs/m10 and the commits, the old wording is lost; kept open, needs a run or a closer read to confirm | 2026-12-26 engineer: run plain, 107 allocations for an insert against 105, the same in a build of 2026-12-25 as after D534
 - #1167 (open, minor) · 2026-12-13 · triage · from LIST-EXTENT-CAP · owner PERF-1: reorder_with on an unmounted list keeps the old heights until a layout, so tests/extent_alloc.rs fails. A reorder can also pass the 8,192 run cap. | 2026-12-26 triage: rebuilt from docs/m10 and the commits, the old wording is lost; kept open, needs a run or a closer read to confirm
+- #1276 (open, long-term) · 2026-12-30 · engineer · from TABLE-CONTRIBUTION · owner PERF-1: A change inside a table cell that leaves its column widths as they were still makes the table read the kept width pair of every cell again (`constraints_of`, typed/table.rs), O(cells) cache hits. Read in the code, not measured. Keeping each row's constraints, or comparing the changed cell's pair before going up, would make it the size of the change (D519).

@@ -994,8 +994,9 @@ reuses them. That is ADR-0027's bound: two kept measures at distinct limits, and
 - The grid is part of what a row's and a group's answers depend on. It is in their cache keys by value
   (amendment A1), as Blink compares its TableConstraintSpaceData (`table_constraint_space_data.h:99`). Writing a
   different grid evicts nothing.
-- Each row, and each group, is asked for its content, so none is a relayout boundary. A cell's change therefore
-  reaches the table.
+- The table reads its cells' contributions past their row and group, so it marks both caches: neither may settle a
+  change inside by checking its own answers, and neither is a relayout boundary. A cell's change therefore reaches
+  the table, also when its row is as tall as it was (T-453).
 - The table measures again, and its cells' caches answer all but the changed one. Blink does the same with its
   cached column constraints (`layout_table.cc:158-171`).
 - Steady frames do nothing.
