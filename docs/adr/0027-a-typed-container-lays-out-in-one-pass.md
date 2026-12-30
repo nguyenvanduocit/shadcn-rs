@@ -955,6 +955,8 @@ IMA-MEMBRANE merges. Where the text below and an amendment disagree, the amendme
 | (a typed column) | `table_rows()` | A row group: `<thead>`, `<tbody>` or `<tfoot>`. A real box (a footer's background and border). Its rows stack at the table's width. Its rows may come from `each`, `show` or `dynamic_view`. |
 | `Kind::TableRow` | `table_row()` | A real box (role, background, hover, hit). Its children are its cells. Each cell spans its columns' width, and every cell is the row's height. A cell's own alignment places its content. |
 
+- Any other child in the flow is a caption. It is as wide as the table less its margins, which are kept on every side
+  and never collapse, and the table is never narrower than a caption's min-content width and margins (#1224).
 - A cell is any element. `grid_column_span(n)` is its colspan.
 - Its `width` makes a fixed column: px, or a percent of the table.
 - Its `min_width` and `max_width` bound its column as they bound a `<td>`'s.

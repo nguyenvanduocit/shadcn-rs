@@ -63,6 +63,13 @@ const CONTAINERS: &[fn(Div) -> Element] = &[
             .child(other("after"))
             .into_element()
     },
+    // A caption, which its table is never narrower than.
+    |cell| {
+        table()
+            .child(table_row().child(other("a")).child(other("b")))
+            .child(cell.margin_top(6.0))
+            .into_element()
+    },
     // A row outside a table.
     |cell| div().child(table_row().child(cell).child(other("c"))).into_element(),
     // Flex, the cell an item and then deep in one.

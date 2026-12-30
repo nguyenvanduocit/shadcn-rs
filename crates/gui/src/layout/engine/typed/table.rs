@@ -63,11 +63,11 @@ use std::sync::Arc;
 
 use taffy::{
     BoxSizing, CompactLength, CoreStyle, Dimension, FlexboxContainerStyle, GridItemStyle, GridPlacement, LayoutOutput,
-    MaybeMath, Point, ResolveOrZero, Size,
+    MaybeMath, Point, Rect, ResolveOrZero, Size,
 };
 
 use self::columns::{CellWidths, Constraints};
-use super::{Frame, Kind, Limit, Member, Q, ask, finish, gather, measured, outer};
+use super::{Frame, Kind, Limit, Member, Q, Slot, ask, finish, gather, measured, outer};
 // The engine is `layout::engine::retained` behind the `engine` facade
 // (`engine/api.rs`), so its private modules are named relatively.
 use super::super::domain::{Site, admit};
@@ -253,6 +253,33 @@ fn between(columns: &[columns::Column], spacing: f32) -> f32 {
     spacing * crate::convert::usize_to_f32(taking.saturating_sub(1))
 }
 
+/// Whether `node` is a caption: a table's child in the flow that is no row
+/// and no group.
+fn is_caption<S: NodeStyle, L: Measure>(node: &Node<S, L>) -> bool {
+    !is_row(node) && !is_group(node) && !node.out_of_flow() && !matches!(node.item.slot, Slot::Overlay(_))
+}
+
+/// The least content width the captions among `children` leave a table: the
+/// widest min-content width of one and its margins (CSS Tables 3 §3.9.3,
+/// CAPMIN).
+fn caption_min<S: NodeStyle, L: Measure>(
+    children: &mut [Node<S, L>],
+    worker: &mut L::Cx,
+    stats: &mut RunStats,
+    schedule: Schedule,
+) -> f32 {
+    let mut cx = IntrinsicCx::over(children, worker, stats, schedule);
+    let mut least = 0.0_f32;
+    for i in 0..cx.children().len() {
+        let Some(child) = cx.children().get(i).filter(|c| shown(c) && is_caption(c)) else {
+            continue;
+        };
+        let margin = child.style.view().margin().resolve_or_zero(None, S::calc);
+        least = least.max(cx.child(i, None).min + margin.left + margin.right);
+    }
+    least
+}
+
 /// A table's min-content and max-content content widths (GRIDMIN and
 /// GRIDMAX less its padding and border, which the intrinsic frame adds
 /// back), for a parent's intrinsic question (`intrinsic.rs`, the typed
@@ -270,12 +297,13 @@ pub(in super::super) fn intrinsic<S: NodeStyle, L: Measure>(
     let spacing = style.gap().resolve_or_zero(Size::NONE, calc).width;
     let mut constraints = Constraints::default();
     let (children, worker, stats, schedule) = cx.parts();
+    let captions = caption_min(children, worker, stats, schedule);
     constraints_of(children, worker, stats, schedule, &mut constraints);
     let columns = constraints.finish(spacing);
     let (min, max) = columns::grid_min_max(columns, pb + between(columns, spacing));
     Widths {
-        min: (min - pb).max(0.0),
-        max: (max - pb).max(0.0),
+        min: (min - pb).max(captions),
+        max: (max - pb).max(captions),
     }
 }
 
@@ -340,17 +368,20 @@ pub(super) fn table<S: NodeStyle, L: Measure>(
 ) -> LayoutOutput {
     let spacing = f.gap.width;
     let mut constraints = Constraints::default();
-    {
+    let captions = {
         let schedule = view.schedule;
         let View { node, cx, stats, .. } = view;
         constraints_of(&mut node.children, cx, stats, schedule, &mut constraints);
-    }
+        caption_min(&mut node.children, cx, stats, schedule) + f.pb.width
+    };
     let columns = constraints.finish(spacing);
     let gaps = between(columns, spacing);
     let (grid_min, grid_max) = columns::grid_min_max(columns, f.pb.width + gaps);
+    let (grid_min, grid_max) = (grid_min.max(captions), grid_max.max(captions));
     // The used width of the table (CSS Tables 3 §3.9.3): its own or its
     // parent's where fixed, else shrink-to-fit; within its min and max, and
-    // never below the grid's min-content width, whatever it was given.
+    // never below the min-content width of its grid or a caption, whatever
+    // it was given.
     let given = match f.w {
         Limit::Exact(v) => v,
         Limit::AtMost(v) => grid_max.min(v),
@@ -376,8 +407,9 @@ pub(super) fn table<S: NodeStyle, L: Measure>(
     let grid = shared(&view.node.children, Grid::admitted(located));
     write_grids(&mut view.node.children, &grid);
 
-    // The groups, top to bottom, each the width of the grid; any other child
-    // (a caption) the same.
+    // The groups, top to bottom, each the width of the grid; a caption the
+    // same less its margins, which never collapse. CSS gives a group and a
+    // row no margins.
     let inner = (used - f.pb.width).max(0.0);
     gather(&view.node.children, false, f, cells);
     let parent = Size {
@@ -396,17 +428,27 @@ pub(super) fn table<S: NodeStyle, L: Measure>(
             y += f.gap.height;
         }
         first = false;
-        let mut out = ask(view, i, (Limit::Exact(inner), Limit::Unbounded), parent, Q::Both);
+        let margin = if view.node.children.get(i).is_some_and(is_caption) {
+            c.margin
+        } else {
+            Rect::ZERO
+        };
+        let across = (inner - margin.left - margin.right).max(0.0);
+        y += margin.top;
+        let mut out = ask(view, i, (Limit::Exact(across), Limit::Unbounded), parent, Q::Both);
         let height = out.size.height;
         if q == Q::Layout {
-            out = ask(view, i, (Limit::Exact(inner), Limit::Exact(height)), parent, Q::Layout);
+            out = ask(view, i, (Limit::Exact(across), Limit::Exact(height)), parent, Q::Layout);
         }
         if let Some(c) = cells.get_mut(i) {
             c.keep(&mut out);
-            c.pos = Point { x: left, y };
-            c.size = Size { width: inner, height };
+            c.pos = Point {
+                x: left + margin.left,
+                y,
+            };
+            c.size = Size { width: across, height };
         }
-        y += height;
+        y += height + margin.bottom;
     }
     let content = y - f.border.top - f.padding.top;
     let size = Size {

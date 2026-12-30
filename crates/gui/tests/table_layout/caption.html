@@ -1,0 +1,23 @@
+<!-- A caption under its table (#1224; CSS Tables 3 §3.4, §3.9.3): its margins are kept on every side, and the table is never narrower than its min-content width and margins. The first is shadcn's: a full-width table and a 16px gap. The second has margins on all sides. In the third a long word in the caption widens an auto-width table, whose cells share the width out. In the fourth it widens a table of a fixed width. In the fifth a caption of several words wraps at the width of its table's cells. -->
+<div style="width: 400px">
+  <table style="border-spacing: 0; width: 100%">
+    <tbody style="vertical-align: top"><tr><td><p>Total</p></td><td><p>2,500</p></td></tr></tbody>
+    <caption style="caption-side: bottom; margin: 16px 0 0 0"><p>A list of invoices.</p></caption>
+  </table>
+  <table style="border-spacing: 0; width: 100%">
+    <tbody style="vertical-align: top"><tr><td><p>Total</p></td><td><p>2,500</p></td></tr></tbody>
+    <caption style="caption-side: bottom; margin: 8px 12px 20px 30px"><p>A list of invoices.</p></caption>
+  </table>
+  <table style="border-spacing: 0">
+    <tbody style="vertical-align: top"><tr><td><p>One</p></td><td><p>Two</p></td></tr></tbody>
+    <caption style="caption-side: bottom; margin: 4px 10px 4px 10px"><p>Unbreakablecaptionword</p></caption>
+  </table>
+  <table style="border-spacing: 0; width: 80px">
+    <tbody style="vertical-align: top"><tr><td><p>One</p></td><td><p>Two</p></td></tr></tbody>
+    <caption style="caption-side: bottom"><p>Unbreakablecaptionword</p></caption>
+  </table>
+  <table style="border-spacing: 0">
+    <tbody style="vertical-align: top"><tr><td><p>One cell</p></td><td><p>Two cells</p></td></tr></tbody>
+    <caption style="caption-side: bottom; margin: 6px 0 0 0"><p>Many short words in a row wrap here</p></caption>
+  </table>
+</div>

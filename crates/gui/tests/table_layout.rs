@@ -61,6 +61,11 @@ const DISTRIBUTION: &str = "gui shares the table's width out to the columns in f
 /// matches Chrome again fails the test until it is taken off.
 const BETTER: &[(&str, &[usize], &str)] = &[
     ("auto_width", &[2, 3, 4, 9], ADVANCES),
+    (
+        "caption",
+        &[4, 5, 6, 7, 13, 14, 15, 16, 22, 23, 24, 25, 31, 32, 33, 34],
+        DISTRIBUTION,
+    ),
     ("colspan", &[6, 7, 8, 9, 10, 11, 13, 14, 15, 16], DISTRIBUTION),
     ("narrow_wraps", &[7, 8, 14, 15], DISTRIBUTION),
     (
@@ -121,6 +126,15 @@ fn declare(s: &mut Style, property: &str, v: &str) {
         "min-width" => s.min_width = length(v),
         "max-width" => s.max_width = length(v),
         "padding" => s.padding = edges(v),
+        "margin" => {
+            let e = edges(v);
+            s.margin = Edges {
+                top: Length::Px(e.top),
+                right: Length::Px(e.right),
+                bottom: Length::Px(e.bottom),
+                left: Length::Px(e.left),
+            };
+        }
         "overflow" => {
             let o = match v.trim() {
                 "visible" => Overflow::Visible,
@@ -136,6 +150,7 @@ fn declare(s: &mut Style, property: &str, v: &str) {
         // its edges and its cells place their content at the top.
         "border-spacing" => assert_eq!(pixels(v), 0.0, "a fixture's border-spacing is 0"),
         "vertical-align" => assert_eq!(v.trim(), "top", "a fixture's cells align to the top"),
+        "caption-side" => assert_eq!(v.trim(), "bottom", "a caption stands where it is written, last"),
         other => panic!("no property {other:?} in a table fixture"),
     }
 }
@@ -168,7 +183,7 @@ fn children(e: roxmltree::Node<'_, '_>) -> Vec<Element> {
 fn build(e: roxmltree::Node<'_, '_>) -> Element {
     let style = e.attribute("style");
     match e.tag_name().name() {
-        "div" => styled(div(), style).children(children(e)).into_element(),
+        "div" | "caption" => styled(div(), style).children(children(e)).into_element(),
         "table" => styled(table(), style).children(children(e)).into_element(),
         "thead" | "tbody" | "tfoot" => styled(table_rows(), style).children(children(e)).into_element(),
         "tr" => styled(table_row(), style).children(children(e)).into_element(),
