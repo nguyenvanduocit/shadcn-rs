@@ -244,6 +244,24 @@ fn fall_back_to_symbols(collection: &mut Collection) {
     collection.set_fallbacks(han(), own.into_iter().chain(symbols));
 }
 
+/// Have a generic family for which the system has no font (it lends a program in
+/// a browser none at all) mean the bundled one, not whatever draws what no font has.
+fn bundled_for_missing(collection: &mut Collection) {
+    use parley::GenericFamily as Generic;
+    for (generic, name) in [
+        (Generic::SystemUi, SANS),
+        (Generic::SansSerif, SANS),
+        (Generic::Serif, SANS),
+        (Generic::Monospace, MONO),
+    ] {
+        if collection.generic_families(generic).next().is_none()
+            && let Some(id) = collection.family_id(name)
+        {
+            collection.set_generic_families(generic, std::iter::once(id));
+        }
+    }
+}
+
 /// The process's font collection and loaded font files, shared by every
 /// thread's text system (the layout pool's included): the system's fonts
 /// are listed once, and a file is read once however many threads shape
@@ -275,6 +293,7 @@ fn shared_fonts() -> std::sync::MutexGuard<'static, SharedFonts> {
             );
         }
         fall_back_to_symbols(&mut collection);
+        bundled_for_missing(&mut collection);
         std::sync::Mutex::new(SharedFonts {
             collection,
             source_cache: SourceCache::new_shared(),
