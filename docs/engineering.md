@@ -72,7 +72,8 @@ Cập nhật lần cuối: 2026-12-07.
   cửa sổ ẩn) và được phát lại trước paint bởi frame làm nó được quan sát. Chỉ binding bị chặn. Hàng đã dựng của
   list luôn được quan sát. Cold check không đổi.
 - **Trạng thái.** Đang xây. Ranh giới node ẩn (`display: none`, D591) và ranh giới `dormant` cho style được bind
-  mà chỉ paint đọc (màu, opacity, shadow, ring; D592, D593) đã viết nhưng chưa biên dịch và chưa test. Ranh giới
+  mà chỉ paint đọc (màu, opacity, shadow, ring; D592, D593) đã xây: clippy sạch, các test layout sẵn có qua, chưa
+  có test nào đo chính cái cổng. Ranh giới
   ngoài cull rectangle: quyết định không xây (D593), điều kiện xét lại nằm trong ADR. Phép đếm kiểm chứng chưa chạy.
 - **Nguồn.** [ADR-0062](adr/0062-work-is-owed-to-what-is-observed.md), D590, D593,
   [research-2026-12-31-observed-work](research-2026-12-31-observed-work.md).

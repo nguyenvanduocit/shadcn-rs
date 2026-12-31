@@ -1,7 +1,8 @@
 # ADR-0062: Work is owed to what is observed
 
 Status: accepted 2026-12-31 (the user, D591, D592; read through again by the agent, D593); the hidden-node boundary and (a), for bound styles only
-paint reads, are written and were neither compiled nor tested (see "As built"); (b) is decided against. Amends
+paint reads, are built: clippy and the existing layout tests pass, and no test exercises the gate itself (see
+"As built"); (b) is decided against. Amends
 [ADR-0026](0026-a-component-runs-once.md) "The frame" (a mark asks for a frame) and
 [ADR-0016](0016-paint-goes-through-property-trees-and-retained-chunks.md) (what is recorded). Research:
 [research-2026-12-31-observed-work](../research-2026-12-31-observed-work.md).
@@ -136,6 +137,19 @@ was read. Nothing was compiled.
 - **Still unread:** whether a pass can end with a node in `unseen` that was reparented out of a hidden subtree
   without resolving. A moved node's `Inherit` differs, which resolves it, but the move paths (`project_children`,
   held layers) were not read to the end. If one exists it shows as a stale node, the costly direction.
+
+### First build (2026-12-31, on the internal disk)
+
+- `cargo clippy -p gui --all-targets --locked -- -D warnings`: clean, with no change to what was written blind.
+- `cargo test -p gui --lib -- layout::tests hidden dormant offstage`: 158 pass, 1 fails
+  (`hiding_and_revealing_allocate_no_more_than_a_resolve`, 12 allocations against 11). It fails with the same
+  numbers when the three sites `patch` calls this code from are compiled out, so it is not this change: issue
+  #1277 on TEST-HYGIENE.
+- `cargo test -p gui --test small_change`: 7 pass. The hidden, dormant and offstage tests under
+  `GUI_COLD_CHECK=1`: 53 pass.
+- These show the gate breaks nothing that was tested. None writes under a hidden or a dormant node and counts
+  the frames asked for, so that the gate withholds a frame, and that a shown node is never stale, rest on the
+  reading above.
 
 ### Not built, and why
 

@@ -1643,8 +1643,8 @@ impl LayoutTree {
     /// a node can leave a hidden subtree for a shown parent without
     /// resolving (`project_children`, held layers). One that did would
     /// stay in the set and its marks would ask for no frame, so it would
-    /// show an old value until something else resolved it. Written with no
-    /// build: this and `MarkLog` were never compiled or run.
+    /// show an old value until something else resolved it. No test writes
+    /// under a hidden or a dormant node and counts the frames asked for.
     fn set_unseen(&self, node: &Node, below: bool, unseen: bool) {
         if below {
             self.marks.set_unseen(node.user, unseen);

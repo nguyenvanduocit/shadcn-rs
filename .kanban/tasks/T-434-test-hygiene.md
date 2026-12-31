@@ -27,6 +27,11 @@ Scenario: Issue #1208
   Given a test in shown_frames.rs that clicks an input and queues a second press at the same point
   When the test runs
   Then the second press counts as a single click and the caret is where the shown frame puts it
+
+Scenario: Issue #1277
+  Given a 1,000-node subtree that was hidden and shown once before
+  When it is hidden and shown again
+  Then showing it allocates no more than resolving its root while shown
 ```
 
 ## Notes
@@ -56,3 +61,4 @@ Scenario: Issue #1208
 - #629 (open, minor) · 2026-12-07 · orchestrator · from ENGINE-BUGS · owner TEST-HYGIENE: engine/frame.rs in_cold_frame (test helper, ~line 604) re-raises Ended::Panicked with resume_unwind, so a quiet panic (the structural referee's) prints nothing there either: the same shape as issue 427, fixed in app.rs check_cold only (frame.rs was not in ENGINE-BUGS' claim). | 2026-12-26 triage: re-homed POST-RELEASE->TEST-HYGIENE; read in the code at a96aefa3, still there
 - #768 (open, minor) · 2026-12-09 · orchestrator · from RANDOMSTATE-BAN · owner TEST-HYGIENE: D280 guard (component_lints disallowed_types_exceptions_stay_local) checks clippy::disallowed_types by name only; a crate/file/module-level allow of a lint group (clippy::all, clippy::style, warnings) would also silence the hash ban. Extend the guard to reject broad group allows in gui/primitives/shadcn, or prove none can exist. Found in RANDOMSTATE-BAN r2 verify (Claude). | 2026-12-26 triage: re-homed performance-dx-lead->TEST-HYGIENE; kept open, needs a run or a closer read to confirm
 - #806 (open, minor) · 2026-12-09 · orchestrator · from MSG-SCROLL · owner TEST-HYGIENE: MSG-SCROLL r1 Claude NITs: ResizeDuringEndJump (gui-pbt virtual_list.rs:429/267) builds its own fixed scenario instead of composing with the case's ops; the generator lacks an Op::Follow(bool) toggle (class 37 holes are covered only by fixed tests); frame stamp u32 wraps (runtime.rs:3377), practically unreachable. | 2026-12-26 triage: re-homed MSG-SCROLL-GEN->TEST-HYGIENE; read in the code at a96aefa3, still there
+- #1277 (open, minor) · 2026-12-31 · agent · from ADR-0062 · owner TEST-HYGIENE: `layout::tests::peer::hiding_and_revealing_allocate_no_more_than_a_resolve` fails at d4d99b04: "hidden false: 12 allocations, more than resolving it shown (11)", the same on each of four runs. It is not ADR-0062's code: with the three sites `patch` calls it from compiled out (the hidden and dormant sets stay empty) the test fails with the same numbers. Which earlier commit moved the count is not found; `docs/m10/k4e-progress.txt` records 12-13 for both when the test was written, so the shown resolve may have lost an allocation rather than the reveal gained one.
