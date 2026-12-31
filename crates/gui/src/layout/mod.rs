@@ -296,6 +296,13 @@ struct MarkLog {
     /// asks for. Only ever too small: a node shown that is in it would
     /// show a stale value, one hidden that is not in it costs a frame.
     unseen: crate::engine::WorldRefCell<Set<u32>>,
+    /// The dormant nodes whose bound styles only colour what they paint
+    /// ([`binding::StyleBinding::paints_only`]): a dormant node is laid
+    /// out and not painted, so a write those styles read asks for no frame
+    /// either. Each node's own resolve puts it in or takes it out, and a
+    /// node whose dormancy changes resolves. Only ever too small, as
+    /// `unseen` is.
+    unshown: crate::engine::WorldRefCell<Set<u32>>,
 }
 
 impl std::ops::Deref for MarkLog {
@@ -311,6 +318,27 @@ impl MarkLog {
         Self {
             marks: crate::engine::WorldRefCell::new("a layout tree's marks (`LayoutTree::marks`)", Vec::new()),
             unseen: crate::engine::WorldRefCell::new("the nodes a layout tree's hidden nodes hold", Set::default()),
+            unshown: crate::engine::WorldRefCell::new("a layout tree's dormant nodes that only paint", Set::default()),
+        }
+    }
+
+    /// Whether a mark of node `u`'s bound styles asks for no frame; it
+    /// does ask while the set is written.
+    fn is_unshown(&self, u: u32) -> bool {
+        self.unshown.try_with(|s| s.contains(&u)).unwrap_or(false)
+    }
+
+    /// Node `u` is dormant with styles that only paint, or no longer.
+    /// Nothing is written when it is as it was: most nodes never are.
+    fn set_unshown(&self, u: u32, unshown: bool) {
+        if self.is_unshown(u) != unshown {
+            self.unshown.try_with_mut(|s| {
+                if unshown {
+                    s.insert(u);
+                } else {
+                    s.remove(&u);
+                }
+            });
         }
     }
 
@@ -334,6 +362,7 @@ impl MarkLog {
     /// No node is held by a hidden node, as far as this knows.
     fn all_seen(&self) {
         self.unseen.try_with_mut(|s| s.clear());
+        self.unshown.try_with_mut(|s| s.clear());
     }
 }
 
@@ -1592,6 +1621,7 @@ impl LayoutTree {
             *slot = Some(extra);
             // Another node's slot once: what held that one says nothing of this.
             self.marks.set_unseen(u, false);
+            self.marks.set_unshown(u, false);
             return u;
         }
         self.extras.push(Some(extra));

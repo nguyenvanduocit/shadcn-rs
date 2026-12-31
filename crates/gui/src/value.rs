@@ -873,6 +873,19 @@ impl Fields {
     pub const fn meets(self, other: Self) -> bool {
         self.0 & other.0 != 0
     }
+
+    /// The fields that only colour what a node paints: none moves a box,
+    /// makes a layer, or is read by a hit test or a screen reader. A node
+    /// that is not painted shows nothing of them (ADR-0062).
+    const PAINT: Self = Self::of(&[
+        Field::Background,
+        Field::BackgroundImage,
+        Field::BorderColor,
+        Field::TextColor,
+        Field::DecorationColor,
+        Field::PlaceholderColor,
+        Field::SelectionColor,
+    ]);
 }
 
 /// What one replayed write is.
@@ -1166,6 +1179,12 @@ impl Op {
     /// what its mount last gave).
     pub(crate) fn restyles(&self) -> bool {
         self.kind == Kind::Restyle
+    }
+
+    /// Whether all it writes is colour a node paints ([`Fields::PAINT`]).
+    /// A restyle is not: it may write anything.
+    pub(crate) fn paints_only(&self) -> bool {
+        self.kind != Kind::Restyle && Fields::PAINT.covers(self.fields)
     }
 
     /// Run it over `style`: a bound one runs its closure.

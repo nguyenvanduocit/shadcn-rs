@@ -406,6 +406,15 @@ impl LayoutTree {
             })
         });
         ex.resolve = tracker;
+        // Dormant, with bound styles that only colour what it paints: a
+        // write they read asks for no frame until a pass shows it, and
+        // that pass resolves it here again (ADR-0062).
+        self.marks.set_unshown(
+            u,
+            ex.dormant
+                && ex.style_binding.as_ref().is_none_or(|b| b.paints_only())
+                && ex.span_bindings.iter().flatten().all(StyleBinding::paints_only),
+        );
         let visibility_changed = offstage != r.hidden
             || was_hidden != (ex.behaviour.inert || ex.behaviour.semantics.hidden || ex.invisible || ex.dormant);
         if common.virtual_row.is_some()

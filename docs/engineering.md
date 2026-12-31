@@ -71,8 +71,9 @@ Cập nhật lần cuối: 2026-12-07.
   trên pha không ai quan sát thì không xin frame; nó chờ ở ranh giới (node `dormant`, node ngoài mọi cull rectangle,
   cửa sổ ẩn) và được phát lại trước paint bởi frame làm nó được quan sát. Chỉ binding bị chặn. Hàng đã dựng của
   list luôn được quan sát. Cold check không đổi.
-- **Trạng thái.** Đang xây. Ranh giới node ẩn (`display: none`) đã viết nhưng chưa biên dịch và chưa test (D591).
-  Ranh giới `dormant` và ngoài cull rectangle chưa xây. Phép đếm kiểm chứng chưa chạy.
+- **Trạng thái.** Đang xây. Ranh giới node ẩn (`display: none`, D591) và ranh giới `dormant` cho màu được bind
+  (D592) đã viết nhưng chưa biên dịch và chưa test. Ranh giới ngoài cull rectangle chưa xây. Phép đếm kiểm chứng
+  chưa chạy.
 - **Nguồn.** [ADR-0062](adr/0062-work-is-owed-to-what-is-observed.md), D590,
   [research-2026-12-31-observed-work](research-2026-12-31-observed-work.md).
 

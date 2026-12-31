@@ -1,7 +1,7 @@
 # ADR-0062: Work is owed to what is observed
 
-Status: accepted 2026-12-31 (the user, D591); the hidden-node boundary is written and was neither compiled nor
-tested (see "As built"); boundaries (a) and (b) are not built. Amends
+Status: accepted 2026-12-31 (the user, D591, D592); the hidden-node boundary and (a), for bound colours, are
+written and were neither compiled nor tested (see "As built"); (b) is not built. Amends
 [ADR-0026](0026-a-component-runs-once.md) "The frame" (a mark asks for a frame) and
 [ADR-0016](0016-paint-goes-through-property-trees-and-retained-chunks.md) (what is recorded). Research:
 [research-2026-12-31-observed-work](../research-2026-12-31-observed-work.md).
@@ -83,10 +83,42 @@ nothing was compiled, linted or run. The first build decides whether it stands.
 - **Only ever too small.** A slot given to a new node is taken out (`alloc`), and a repair after a panicked pass
   empties the set. A node wrongly out of it costs a frame; a node wrongly in it would show a stale value. A layer
   withdrawn for a lost span anchor is not hidden by `offstage`, so it is not put in.
-- **Not built.** (a) dormant and (b) outside the cull rectangle need a mark that knows its phase, and a node's
-  bindings share one mark; that is a change to `StyleBinding` and `Tracked` not made blind. Rule 7 needs nothing
-  for a hidden node (nothing reads one). Rule 10's line in `small_change.rs` and rule 9's broken variant are not
-  written.
+- **Why no replay code is needed, for either boundary.** A pass always takes every mark first, so at each frame
+  everything is resolved; only the *asking* for a frame is left out. What must hold is that nothing reads the
+  blocked result between two passes: a hidden node is in no frame, and a dormant one is laid out and not painted,
+  hit or read (`Look::invisible` holds `dormant`).
+
+### Boundary (a), dormant, the same day (D592)
+
+Written blind as well. It is narrower than section 2 says, by choice:
+
+- **What is blocked.** The mark of a node's bound *styles* alone (`binding::style_mark`, which `StyleBinding`
+  takes in place of `resolve_mark`), and only while the node is in `MarkLog::unshown`: it is dormant, and every
+  bound write of its style and of its spans' styles writes fields of `value::Fields::PAINT` only (background,
+  background image, border colour, text colour, decoration, placeholder and selection colour), with no restyle
+  (`StyleBinding::paints_only`). Its text, drawing, attribute and layer bindings keep `resolve_mark` and ask as
+  before, so the bit section 4 feared is not per node but per style binding, and costs no allocation.
+- **Left out of `PAINT` on purpose:** opacity, transforms, filters, masks, shadows and rings. Each can make a
+  layer or change what a box covers, and no reading here settled that a dormant node shows none of it.
+- **Kept in step at one site.** `patch` writes the node's membership after each resolve. A node whose dormancy
+  changes resolves (its `Inherit` differs, and `Inherit::paints_as` compares `dormant`), so the set is exact
+  after every pass. `alloc` and `repair` take nodes out as for `unseen`.
+- **The dormant node that binds `dormant` itself** has an attribute binding, whose mark is `resolve_mark`: rule 5
+  holds with no special case.
+- The trackers a node's own resolve and placement run under (`Tracker::run`) now leave the frame unasked under a
+  hidden node too.
+
+### Not built, and why
+
+- **(b) A node outside every cull rectangle.** A scroll makes such a node observed with no mark at all, and this
+  reading did not establish that every scroll frame runs a layout pass that takes the waiting marks. Until that is
+  read or measured, blocking its mark could show a stale node. Paint would also have to tell the layout tree which
+  nodes it culled.
+- **Accessibility-phase marks under a dormant node** (`AttrBinding`): its mark is shared with the binding that
+  wakes the node.
+- **Rule 7** needs nothing so far: nothing reads a hidden node, or a dormant node's colours.
+- **Rule 10's line in `small_change.rs` and rule 9's broken variant.** Not written: a test that was never run
+  proves nothing, and the owner asked for none.
 
 ## 6. Revisit when
 

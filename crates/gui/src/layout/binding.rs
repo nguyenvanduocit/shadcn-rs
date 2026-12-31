@@ -557,7 +557,10 @@ impl Tracker {
                 crate::reactive::RenderNode::new(move || {
                     let cause = super::mark_cause();
                     marks.try_with_mut(|m| m.push((u, need, cause)));
-                    crate::component::frame_due();
+                    // What a hidden node holds asks for no frame (ADR-0062).
+                    if !marks.is_unseen(u) {
+                        crate::component::frame_due();
+                    }
                 })
             });
             t.take_deps(probe);
@@ -588,6 +591,9 @@ pub(super) struct StyleBinding {
     replay: Option<Node>,
     /// A dependency-free restyle still replays when its input style changes.
     has_restyle: bool,
+    /// Every bound write only colours what the node paints, and nothing
+    /// restyles ([`Self::paints_only`]).
+    paints: bool,
     /// The replay panicked in a turn.
     held_replay: bool,
     frozen_replay: bool,
@@ -842,17 +848,40 @@ pub(super) fn resolve_mark(marks: &Marks, u: u32) -> crate::reactive::Mark {
     })
 }
 
+/// [`resolve_mark`] for a node's bound style: it asks for no frame either
+/// while the node is dormant and every bound write of its styles only
+/// colours what it paints ([`StyleBinding::paints_only`], ADR-0062): no
+/// one sees what the write changes until a pass makes the node shown, and
+/// that pass takes the mark first.
+fn style_mark(marks: &Marks, u: u32) -> crate::reactive::Mark {
+    let marks = Rc::clone(marks);
+    Rc::new(move || {
+        let cause = super::mark_cause();
+        marks.try_with_mut(|m| m.push((u, need::RESOLVE, cause)));
+        if !(marks.is_unseen(u) || marks.is_unshown(u)) {
+            crate::component::frame_due();
+        }
+    })
+}
+
 impl StyleBinding {
     pub(super) fn new(marks: &Marks, u: u32) -> Self {
         Self {
-            mark: resolve_mark(marks, u),
+            mark: style_mark(marks, u),
             replay: None,
             has_restyle: false,
+            paints: false,
             held_replay: false,
             frozen_replay: false,
             runs: Vec::new(),
             memo: None,
         }
+    }
+
+    /// Whether every bound write it last resolved only colours what its
+    /// node paints, and no restyle replays; false before its first resolve.
+    pub(super) fn paints_only(&self) -> bool {
+        self.paints
     }
 
     /// The last user result, before the engine's leaving layer.
@@ -955,6 +984,7 @@ impl StyleBinding {
         }
         if !same_ops {
             self.has_restyle = ops.iter().any(crate::value::Op::restyles);
+            self.paints = !self.has_restyle && ops.iter().all(|op| op.bound().is_none() || op.paints_only());
         }
         let was_frozen = self.frozen_replay;
         self.frozen_replay = self.has_restyle && *frozen.get_or_insert_with(Holding::held);
