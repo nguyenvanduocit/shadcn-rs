@@ -486,6 +486,11 @@ impl LayoutTree {
             // Hidden now: it and what it holds leave the frame, retained.
             self.withdraw_subtree(node, pass.motion);
         }
+        if r.hidden != offstage {
+            // What it holds is seen by no one while it is hidden, and by
+            // the frame again once it is shown (ADR-0062).
+            self.set_unseen(node, false, r.hidden);
+        }
         let objects = self.lay_objects(node, el);
         self.sum_below(node);
         let list_changed = self.place_list_origin(node, common);

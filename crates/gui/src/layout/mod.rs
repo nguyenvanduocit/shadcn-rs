@@ -282,7 +282,60 @@ mod need {
 /// tree's world's (review r18, decision 2), so no check marks a live tree.
 /// Each with the cause of the write that made it (ADR-0051 §3.2: what
 /// runs as a tracker's mark runs for its tracker's first mark).
-type Marks = Rc<crate::engine::WorldRefCell<Vec<(u32, u8, crate::profile::Cause)>>>;
+type Marks = Rc<MarkLog>;
+
+/// A tree's marks, read as the list they are, and the nodes a mark asks
+/// for no frame for (ADR-0062).
+#[derive(Default)]
+struct MarkLog {
+    marks: crate::engine::WorldRefCell<Vec<(u32, u8, crate::profile::Cause)>>,
+    /// The nodes a hidden node (`display: none`) holds, the hidden node
+    /// itself left out: no observer reaches one, so a write its bindings
+    /// read is marked and asks for no frame. The mark waits in the list,
+    /// taken by the next pass, which the write that shows the hidden node
+    /// asks for. Only ever too small: a node shown that is in it would
+    /// show a stale value, one hidden that is not in it costs a frame.
+    unseen: crate::engine::WorldRefCell<Set<u32>>,
+}
+
+impl std::ops::Deref for MarkLog {
+    type Target = crate::engine::WorldRefCell<Vec<(u32, u8, crate::profile::Cause)>>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.marks
+    }
+}
+
+impl MarkLog {
+    fn new() -> Self {
+        Self {
+            marks: crate::engine::WorldRefCell::new("a layout tree's marks (`LayoutTree::marks`)", Vec::new()),
+            unseen: crate::engine::WorldRefCell::new("the nodes a layout tree's hidden nodes hold", Set::default()),
+        }
+    }
+
+    /// Whether a mark of node `u` asks for no frame; it does ask while the
+    /// set is written.
+    fn is_unseen(&self, u: u32) -> bool {
+        self.unseen.try_with(|s| s.contains(&u)).unwrap_or(false)
+    }
+
+    /// Node `u` is held by a hidden node from now on, or no longer.
+    fn set_unseen(&self, u: u32, unseen: bool) {
+        self.unseen.try_with_mut(|s| {
+            if unseen {
+                s.insert(u);
+            } else {
+                s.remove(&u);
+            }
+        });
+    }
+
+    /// No node is held by a hidden node, as far as this knows.
+    fn all_seen(&self) {
+        self.unseen.try_with_mut(|s| s.clear());
+    }
+}
 
 /// The cause of what runs now (a tracker's mark: the write that woke it).
 fn mark_cause() -> crate::profile::Cause {
@@ -1223,10 +1276,7 @@ impl LayoutTree {
             root_path: NodePath::new([PathSeg::Index(0)].into()),
             viewport_anchor: None,
             frame: Rc::default(),
-            marks: Rc::new(crate::engine::WorldRefCell::new(
-                "a layout tree's marks (`LayoutTree::marks`)",
-                Vec::new(),
-            )),
+            marks: Rc::new(MarkLog::new()),
             probe: binding::Node::new(crate::reactive::detached(|| crate::reactive::RenderNode::new(|| {}))),
             by_path: crate::hash::Map::default(),
             by_id: crate::hash::Map::default(),
@@ -1540,10 +1590,32 @@ impl LayoutTree {
             && let Some(slot) = usize::try_from(u).ok().and_then(|i| self.extras.get_mut(i))
         {
             *slot = Some(extra);
+            // Another node's slot once: what held that one says nothing of this.
+            self.marks.set_unseen(u, false);
             return u;
         }
         self.extras.push(Some(extra));
         u32::try_from(self.extras.len().saturating_sub(1)).unwrap_or(u32::MAX)
+    }
+
+    /// Every node `node` holds (its children in flow and offstage, the
+    /// layers it declares, and theirs) is held by a hidden node from now
+    /// on, or no longer (ADR-0062): a mark of one asks for no frame while
+    /// it is. `node` itself only when `below`: the hidden node's own
+    /// bindings show it again, so its marks always ask. O(subtree), once
+    /// per hide and once per show.
+    fn set_unseen(&self, node: &Node, below: bool, unseen: bool) {
+        if below {
+            self.marks.set_unseen(node.user, unseen);
+        }
+        if let Some(e) = self.extra(node.user) {
+            for n in e.layers.iter().filter_map(|l| l.node.as_ref()) {
+                self.set_unseen(n, true, unseen);
+            }
+        }
+        for c in node.children.iter().chain(&node.offstage) {
+            self.set_unseen(c, true, unseen);
+        }
     }
 
     /// `node` went offstage (hidden): it and everything it holds leave the
@@ -1800,6 +1872,9 @@ impl LayoutTree {
     /// retained node holds is released, and counted (tests: none is).
     /// O(retained nodes), once per panicking pass.
     fn repair(&mut self) {
+        // Each node's extra may be another now, shown until it resolves:
+        // every mark asks for a frame until a node is hidden again.
+        self.marks.all_seen();
         let mut by_slot: crate::hash::Map<u32, NodeId> = crate::hash::Map::default();
         for (&id, (u, _)) in &self.by_id {
             by_slot.insert(*u, id);

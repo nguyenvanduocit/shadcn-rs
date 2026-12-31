@@ -1,6 +1,7 @@
 # ADR-0062: Work is owed to what is observed
 
-Status: proposed 2026-12-31 (agent, D590); not accepted, not built. Would amend
+Status: accepted 2026-12-31 (the user, D591); the hidden-node boundary is written and was neither compiled nor
+tested (see "As built"); boundaries (a) and (b) are not built. Amends
 [ADR-0026](0026-a-component-runs-once.md) "The frame" (a mark asks for a frame) and
 [ADR-0016](0016-paint-goes-through-property-trees-and-retained-chunks.md) (what is recorded). Research:
 [research-2026-12-31-observed-work](../research-2026-12-31-observed-work.md).
@@ -64,7 +65,30 @@ our render thread may show a prefetched row before the next UI frame (D453), so 
   binding". If that bit cannot be had cheaply, (a) covers fewer nodes, never wrong ones.
 - The gain of (a) and (b) is not measured. This record is a contract first; D475 keeps its speed for `n.0.0`.
 
-## 5. Revisit when
+## 5. As built (2026-12-31, D591)
+
+Written with no build volume mounted, at the owner's word ("code blind, no tests"): `rustfmt --check` passed, and
+nothing was compiled, linted or run. The first build decides whether it stands.
+
+- **A fourth boundary, which section 2 missed: a hidden node (`display: none`, `Extra::offstage`).** The tree
+  already kept marks below one from going up (`LayoutTree::mark_by`, "Chrome's `content-visibility` rule"), but
+  every such mark still asked for a frame. This is the boundary built.
+- **Mechanism.** `layout::MarkLog` holds the marks and `unseen`, the nodes a hidden node holds. `resolve_mark`
+  pushes its mark as before and calls `frame_due` only when its node is not in `unseen`. The mark waits in the list;
+  `take_marks` takes it at the start of the next pass, which the write that shows the hidden node asks for, so the
+  node resolves before that frame paints (rule 3) with no replay code of its own.
+- **Kept in step at one site.** `patch` calls `LayoutTree::set_unseen` when a node's `hidden` differs from its
+  `offstage`: every node it holds (children in flow and offstage, declared layers) goes in or comes out, the node
+  itself never (rule 5).
+- **Only ever too small.** A slot given to a new node is taken out (`alloc`), and a repair after a panicked pass
+  empties the set. A node wrongly out of it costs a frame; a node wrongly in it would show a stale value. A layer
+  withdrawn for a lost span anchor is not hidden by `offstage`, so it is not put in.
+- **Not built.** (a) dormant and (b) outside the cull rectangle need a mark that knows its phase, and a node's
+  bindings share one mark; that is a change to `StyleBinding` and `Tracked` not made blind. Rule 7 needs nothing
+  for a hidden node (nothing reads one). Rule 10's line in `small_change.rs` and rule 9's broken variant are not
+  written.
+
+## 6. Revisit when
 
 - Field data shows a scroll waiting for row mounts: weigh the two-band list, with the render thread's reach cut to
   the awake band so that no stale row can be shown.

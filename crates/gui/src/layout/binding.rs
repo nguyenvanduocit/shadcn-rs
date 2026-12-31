@@ -829,13 +829,16 @@ impl Drop for Holding {
 /// What a tracker of node `u`'s resolve runs when something it read
 /// changed: it asks for that resolve. Whether it changed is the tracker's
 /// own flag ([`crate::reactive::RenderNode::is_marked`]), so one mark serves
-/// every tracker of the node.
+/// every tracker of the node. A node a hidden node holds asks for no frame
+/// (ADR-0062): its mark waits for the pass that shows it.
 pub(super) fn resolve_mark(marks: &Marks, u: u32) -> crate::reactive::Mark {
     let marks = Rc::clone(marks);
     Rc::new(move || {
         let cause = super::mark_cause();
         marks.try_with_mut(|m| m.push((u, need::RESOLVE, cause)));
-        crate::component::frame_due();
+        if !marks.is_unseen(u) {
+            crate::component::frame_due();
+        }
     })
 }
 
