@@ -1,0 +1,73 @@
+# ADR-0062: Work is owed to what is observed
+
+Status: proposed 2026-12-31 (agent, D590); not accepted, not built. Would amend
+[ADR-0026](0026-a-component-runs-once.md) "The frame" (a mark asks for a frame) and
+[ADR-0016](0016-paint-goes-through-property-trees-and-retained-chunks.md) (what is recorded). Research:
+[research-2026-12-31-observed-work](../research-2026-12-31-observed-work.md).
+
+## 1. Context
+
+The engine keeps things mounted so that no state is lost: a closed select's options, kept panels, rows around a
+list's view. A binding in any of them marks its node on every write, and every mark asks for a UI frame
+(`layout/binding.rs`, `resolve_mark`), whether or not anything can perceive the node. So the cost of a change grows
+with what was ever opened, not with what is seen, which is against "a small change costs its own size" (D519).
+
+Hayai answers this for list rows by putting the scope of a row outside a quarter of a view to sleep. Read against
+five other peers and our own threads, that answer is wrong for us in two ways: it stops the row's own effects, and
+our render thread may show a prefetched row before the next UI frame (D453), so a sleeping row could be shown stale.
+
+## 2. Decision
+
+1. **Observers.** A node's phase is *observed* when one of these can reach its result before the next UI frame:
+   the render thread (what lies in a cull rectangle of a shown window, and every built row of a list), a hit test,
+   the accessibility tree, or app code that reads the node (a `NodeRef`, focus, a reveal, `Members`).
+2. **A mark on an unobserved phase asks for no frame.** It is recorded on the nearest *boundary* above the node and
+   goes no further up, as Blink's display lock blocks dirty bits. The binding's own mark stays set.
+3. **The frame that makes a boundary observed replays its marks first.** They resolve in that frame's layout phase,
+   before paint and accessibility. No frame shows a node that became observed and was not resolved. Each binding
+   runs once, however often it was marked (already true of `Tracked`).
+4. **Only bindings are blocked.** Effects, computeds, timers, mail and handlers run as they do today. An effect has
+   duties outside the window; a binding has none but its node's phase.
+5. **A boundary is never blocked itself.** The binding that makes it unobserved sits on it and always resolves.
+6. **Boundaries, in the order they are built.**
+   - (a) A dormant node (`Div::dormant`): the paint, property and accessibility phases of every node under it. A
+     node under it that has a layout-phase binding resolves as today, since a dormant subtree is laid out.
+   - (b) The paint phase of a node no cull rectangle holds (`paint::CULL_MARGIN`).
+   - (c) A window that is granted no frame (ADR-0015, ADR-0056) is one already; this record names it.
+7. **A read forces a replay.** App code or the engine reading a blocked node's result (focus moving in, a reveal,
+   `Members`, devtools `node` or `screenshot`, a capture) replays the boundary's marks for the phases it reads, each
+   phase implying those before it. A list of the reasons lives beside the gate.
+8. **A built list row stays observed.** Prefetch and render-thread travel share one allowance, so a prefetched row's
+   bindings run as today.
+9. **The referee does not change.** The cold build resolves everything and knows no boundary. What it compares
+   holds nothing of an unobserved phase, so it needs no exemption. The broken variant drops the replay of rule 3;
+   a scenario that writes under a dormant boundary and then shows it must fail the cold check with it.
+10. **The count.** `crates/gui/tests/small_change.rs` gains a line: an edit that only an unobserved phase reads
+    costs no UI frame, at 20 rows and at 200.
+
+## 3. Alternatives
+
+- **Sleep the scope of a far row (Hayai, Vue's `EffectScope.pause`).** Rejected: it stops app effects (Vue's open
+  issue 5386 is this), and it lets the render thread show a row of an older time.
+- **Two bands in a list: built rows the render thread may reach, and built rows beyond that asleep.** Not now. It
+  buys mount time only, and no measure shows mounts are what a scroll waits for. See "Revisit when".
+- **Skip layout under a boundary too.** Not now. Every peer that does fixes the box's size from outside first
+  (Blink's size containment). ADR-0027's `Exact` boundary could carry it; it needs its own decision.
+- **Leave it.** Rejected as the standing rule: the cost is small per write and unbounded in what an app keeps
+  mounted, and the wrong fix (sleeping rows) is the one a reader of Hayai reaches for first.
+
+## 4. Consequences
+
+- A mark can no longer be assumed to bring a frame. Code that waits for "the next frame after a write" must force
+  the read it wants (rule 7). The task lists such callers before it changes the gate.
+- A node's mark names the node, not the phase. The gate needs one bit per node, fixed at mount: "has a layout-phase
+  binding". If that bit cannot be had cheaply, (a) covers fewer nodes, never wrong ones.
+- The gain of (a) and (b) is not measured. This record is a contract first; D475 keeps its speed for `n.0.0`.
+
+## 5. Revisit when
+
+- Field data shows a scroll waiting for row mounts: weigh the two-band list, with the render thread's reach cut to
+  the awake band so that no stale row can be shown.
+- A dormant subtree's layout shows in a trace: decide layout under an `Exact` boundary.
+- The probe of the research note, once run, shows a dormant node's paint binding already costs no resolve: then
+  only rules 2, 9 and 10 are work.

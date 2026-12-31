@@ -60,6 +60,21 @@ Cập nhật lần cuối: 2026-12-07.
 - **Nguồn.** `AGENTS.md` (Threat model),
   [ADR-0035](adr/0035-an-engine-value-ends-in-the-world-that-made-it.md).
 
+### 1.5 Chỉ thứ đang được quan sát mới tốn công
+- **Bài toán.** Engine giữ mọi thứ đã mount để không mất trạng thái (option của select đang đóng, panel được giữ,
+  hàng quanh vùng nhìn). Mỗi lần ghi vào tín hiệu mà một binding đọc đều xin một UI frame, kể cả khi không ai
+  thấy node đó, nên chi phí tăng theo những gì app từng mở.
+- **Chỗ khó.** Cho ngủ theo scope (Hayai, `EffectScope.pause` của Vue) dừng luôn effect của app. Render thread của
+  ta tự cuộn trong vùng prefetch, nên một hàng ngủ ở đó có thể lên màn hình với nội dung cũ. Observer đến muộn một
+  frame (Blink) buộc phải mở khóa hai frame.
+- **Cách giải.** Định nghĩa observer trước (render thread, hit test, cây accessibility, code app đọc node). Đánh dấu
+  trên pha không ai quan sát thì không xin frame; nó chờ ở ranh giới (node `dormant`, node ngoài mọi cull rectangle,
+  cửa sổ ẩn) và được phát lại trước paint bởi frame làm nó được quan sát. Chỉ binding bị chặn. Hàng đã dựng của
+  list luôn được quan sát. Cold check không đổi.
+- **Trạng thái.** Đề xuất, chưa xây. Phép đếm kiểm chứng chưa chạy.
+- **Nguồn.** [ADR-0062](adr/0062-work-is-owed-to-what-is-observed.md), D590,
+  [research-2026-12-31-observed-work](research-2026-12-31-observed-work.md).
+
 ---
 
 ## 2. Layout
