@@ -3960,3 +3960,143 @@ fn focus_then_discard_in_one_turn() {
         assert_eq!(s.read(crate::focus::focused), Some(focus.id()), "{discard:?}");
     }
 }
+
+/// Turns of a chat, each many screens tall: forty paragraphs that wrap, one box fixed between them.
+fn chat_scene(list: ListState, width: Signal<f32>, shown: Signal<bool>, open: Signal<bool>) -> Scenario {
+    let ui = move || {
+        once::component(move || {
+            div().child(
+                div()
+                    .width(move || width.get())
+                    .height(400.0)
+                    .display(move || if shown.get() { Display::Block } else { Display::None })
+                    .child(
+                        virtual_each(
+                            &list,
+                            || 30,
+                            std::convert::identity,
+                            move |r| {
+                                let first = r.key().saturating_mul(100);
+                                div().padding(8.0).children((0..40).map(move |i| {
+                                    let more = (first, i) == (1200, 3);
+                                    div()
+                                        .padding_bottom(6.0)
+                                        .child(crate::text(format!(
+                                            "row {} {}",
+                                            first.saturating_add(i),
+                                            "words that wrap at another place in a narrower column ".repeat(6)
+                                        )))
+                                        .child(div().height(move || if more && open.get() { 500.0 } else { 30.0 }))
+                                }))
+                            },
+                        )
+                        .height(400.0),
+                    ),
+            )
+        })
+        .into_element()
+    };
+    let mut s = Scenario::measuring(ui, 900, 500, 1.0).unwrap();
+    s.frame("first").unwrap();
+    s
+}
+
+/// The paragraph at the viewport's top, and the share of it above that.
+fn read_at_top(s: &Scenario) -> (u64, f32) {
+    s.last()
+        .walk()
+        .filter_map(|n| match &n.content {
+            Content::Text { content, .. } => {
+                let row = content.strip_prefix("row ")?.split(' ').next()?.parse().ok()?;
+                let b = crate::testing::window_bounds(s.last(), n);
+                (b.bottom() > 0.0).then_some((row, -b.y / b.height))
+            }
+            _ => None,
+        })
+        .next()
+        .expect("a paragraph")
+}
+
+#[test]
+fn what_is_read_in_a_tall_row_stays_at_another_width() {
+    let list = ListState::new(100.0);
+    list.follow_tail(true);
+    let (width, shown, open) = (Signal::new(700.0), Signal::new(true), Signal::new(false));
+    let mut s = chat_scene(list, width, shown, open);
+    s.act("read in the middle of a turn", || {
+        list.scroll_to(Anchor {
+            row: 12,
+            offset: 2310.0,
+            ..Anchor::default()
+        })
+    });
+    s.settle().unwrap();
+    let before = read_at_top(&s);
+    assert!(
+        before.0 / 100 == 12 && before.0 % 100 > 5,
+        "in the turn's middle: {before:?}"
+    );
+    let same = |s: &Scenario, what: &str| {
+        let now = read_at_top(s);
+        // To a line: what is above the first line shown, in shares of a paragraph of six lines or more.
+        assert!(
+            now.0 == before.0 && (now.1 - before.1).abs() < 0.17,
+            "{what}: {before:?} is now {now:?}"
+        );
+    };
+    for to in [340.0, 420.0, 365.0, 610.0, 250.0, 700.0] {
+        s.act(format!("the column is {to} px wide"), || width.set(to));
+        s.settle().unwrap();
+        assert_eq!(list.view().width, to);
+        same(&s, &format!("{to} px"));
+    }
+    s.act("a box above it in the turn opens", || open.set(true));
+    s.settle().unwrap();
+    same(&s, "a box above it opened");
+    s.act("the list is hidden", || shown.set(false));
+    s.settle().unwrap();
+    s.act("and its room is narrower as it comes back", || {
+        width.set(400.0);
+        shown.set(true);
+    });
+    s.settle().unwrap();
+    same(&s, "shown again");
+}
+
+#[test]
+fn a_list_at_its_end_is_at_its_end_at_another_width() {
+    let list = ListState::new(100.0);
+    list.follow_tail(true);
+    let (width, shown) = (Signal::new(700.0), Signal::new(true));
+    let mut s = chat_scene(list, width, shown, Signal::new(false));
+    s.act("to the end", || list.scroll_to_end());
+    s.settle().unwrap();
+    for to in [340.0, 700.0, 250.0, 640.0] {
+        s.act(format!("the column is {to} px wide"), || width.set(to));
+        s.settle().unwrap();
+        assert_eq!(list.view().width, to);
+        assert!(list.is_at_end(), "{to} px");
+    }
+    s.act("hidden", || shown.set(false));
+    s.settle().unwrap();
+    s.act("shown narrower", || {
+        width.set(400.0);
+        shown.set(true);
+    });
+    s.settle().unwrap();
+    assert!(list.is_at_end(), "shown again");
+    // Close to the end is not at it: a wider column brings the end nearer.
+    s.act("up from the end", || {
+        list.scroll_to(Anchor {
+            row: 29,
+            offset: 3000.0,
+            ..Anchor::default()
+        })
+    });
+    s.settle().unwrap();
+    let before = read_at_top(&s).0;
+    s.act("wide", || width.set(700.0));
+    s.settle().unwrap();
+    assert_eq!(read_at_top(&s).0, before);
+    assert!(!list.is_at_end());
+}

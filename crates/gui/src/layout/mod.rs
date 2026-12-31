@@ -30,6 +30,7 @@ pub mod lay;
 mod layers;
 mod patch;
 mod place;
+mod reading;
 #[cfg(debug_assertions)]
 pub(crate) mod referee;
 mod state;
@@ -74,6 +75,7 @@ pub use frame::{Layer, Look};
 #[cfg(not(any(test, feature = "testing")))]
 pub(crate) use frame::{Layer, Look};
 pub(crate) use identity::Slot;
+pub(crate) use reading::Reading;
 pub(crate) use state::{ByScroller, ScrollId};
 pub(crate) use write::{index_step, publication_step};
 

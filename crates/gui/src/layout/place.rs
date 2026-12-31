@@ -736,6 +736,12 @@ impl LayoutTree {
             };
             scroll = Some(last);
         } else if scrolls || ex.behaviour.scroll.is_some() {
+            let list = ex
+                .behaviour
+                .scroll_built
+                .as_deref()
+                .and_then(|b| b.downcast_ref::<crate::list::virtual_list::Windowed>());
+            let mut reading_moved = false;
             // Where the children lie, for a scroll handle and a list's
             // first row; the range is the engine's (below).
             let mut tracked = Vec::new();
@@ -797,24 +803,25 @@ impl LayoutTree {
                     start.1 = end.1.saturating_neg();
                     end.1 = 0;
                 }
-                let built_y = ex
-                    .behaviour
-                    .scroll_built
-                    .as_deref()
-                    .and_then(|b| b.downcast_ref::<crate::list::virtual_list::Windowed>())
-                    .map(|list| {
-                        let (head, tail) = list.outside_motion_units();
-                        let first = first_list_row.map_or(0, |y| motion::units(y - l.padding.top - l.border.top));
-                        start.1 = first.saturating_sub(head);
-                        let first = first.max(0);
-                        let last = end.1.max(first);
-                        end.1 = motion::units(built_bottom).saturating_add(tail).max(last);
-                        (first, last)
-                    });
-                let want = match &ex.behaviour.scroll {
+                let built_y = list.map(|list| {
+                    let (head, tail) = list.outside_motion_units();
+                    let first = first_list_row.map_or(0, |y| motion::units(y - l.padding.top - l.border.top));
+                    start.1 = first.saturating_sub(head);
+                    let first = first.max(0);
+                    let last = end.1.max(first);
+                    end.1 = motion::units(built_bottom).saturating_add(tail).max(last);
+                    (first, last)
+                });
+                let mut want = match &ex.behaviour.scroll {
                     Some(h) => h.wanted_for_end(end.1),
                     None => state.scroll.get(&id()).copied().unwrap_or_default(),
                 };
+                if let Some(h) = ex.behaviour.scroll.as_ref().filter(|_| list.is_some_and(|l| l.rests()))
+                    && let Some(now) = h.reading().now(self, node, l.size.width, want)
+                {
+                    reading_moved = true;
+                    want = now;
+                }
                 let pos = motion::Range { start, end }.clamp(want);
                 let generation = match &ex.behaviour.scroll {
                     Some(h) => h.generation_at(pos),
@@ -856,8 +863,13 @@ impl LayoutTree {
                     pos: s.pos,
                     start: range.start,
                     end: range.end,
+                    reading_moved,
                 };
                 if !self.detached {
+                    if list.is_some() {
+                        let top = crate::compositor::motion::px2(s.pos).1 + l.padding.top;
+                        h.set_reading(super::reading::note(self, node, l.size.width, s.pos, top));
+                    }
                     let _publication = crate::profile::wire::enter(ex.site, self.placing);
                     crate::reactive::untracked(|| h.laid_out(laid));
                 }

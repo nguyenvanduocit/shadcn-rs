@@ -1972,7 +1972,7 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
         self.hoisted.iter().any(|&id| u64::from(id) >= FOREIGN)
     }
 
-    fn out_of_flow(&self) -> bool {
+    pub(crate) fn out_of_flow(&self) -> bool {
         let s = self.style.view();
         s.position().is_out_of_flow() && self.style.display() != Display::None
     }

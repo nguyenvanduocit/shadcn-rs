@@ -58,6 +58,8 @@ pub struct ScrollLayout {
     pub(crate) start: Exact,
     /// The largest offset exactly.
     pub(crate) end: Exact,
+    /// It was placed where what the reader reads went ([`crate::layout::Reading`]).
+    pub(crate) reading_moved: bool,
 }
 
 use crate::compositor::motion::{self, Exact};
@@ -398,6 +400,8 @@ struct State {
     /// whole by a layout that differs (in place while live holds it alone),
     /// never written in part, so a check's copy shares it.
     laid: Option<Rc<ScrollLayout>>,
+    /// What a list shows at its top, as last placed.
+    reading: Rc<crate::layout::Reading>,
     window: WindowId,
     /// The frame subscribes once per handle. It can keep that subscription
     /// through a change of physical mount or the loss of the scroll box.
@@ -461,6 +465,7 @@ impl crate::engine::Parts for State {
             follow_end,
             within,
             laid,
+            reading,
             window,
             subscription,
             attachment,
@@ -477,6 +482,7 @@ impl crate::engine::Parts for State {
             made_in,
         } = self;
         laid.parts(out);
+        reading.parts(out);
         owner.parts(out);
         hook.parts(out);
         take.parts(out);
@@ -523,6 +529,7 @@ impl crate::engine::ForkClone for State {
             follow_end,
             within,
             laid,
+            reading,
             window,
             subscription,
             attachment,
@@ -549,6 +556,7 @@ impl crate::engine::ForkClone for State {
             follow_end: *follow_end,
             within: *within,
             laid: laid.as_ref().map(Rc::clone),
+            reading: Rc::clone(reading),
             window: *window,
             subscription: *subscription,
             attachment: *attachment,
@@ -612,6 +620,7 @@ impl ScrollHandle {
             follow_end: false,
             within: DEFAULT_END_TOLERANCE,
             laid: None,
+            reading: Rc::default(),
             window: crate::focus::window_id(),
             subscription: None,
             attachment: Attachment::New,
@@ -1371,6 +1380,15 @@ impl ScrollHandle {
     pub(crate) fn reveal(&self, key: ElementKey) -> Option<bool> {
         let f = self.read(|s| s.reveal.clone()).flatten();
         f.map(|f| f(key))
+    }
+
+    /// What the list showed at its top when it was last placed.
+    pub(crate) fn reading(&self) -> Rc<crate::layout::Reading> {
+        self.read(|s| Rc::clone(&s.reading)).unwrap_or_default()
+    }
+
+    pub(crate) fn set_reading(&self, reading: crate::layout::Reading) {
+        let _was = self.write(|s| std::mem::replace(&mut s.reading, Rc::new(reading)));
     }
 
     pub(crate) fn laid_out(&self, layout: ScrollLayout) {

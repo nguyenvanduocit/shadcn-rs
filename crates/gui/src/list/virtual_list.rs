@@ -4238,7 +4238,12 @@ impl ListState {
             if asked.is_none()
                 && !unpinned
                 && !s.aligned.is_some_and(|a| a.rev == Some(s.requests))
-                && let Some(anchor) = layout_anchor(s, children, y, l.padding.top)
+                && let Some(anchor) = if l.reading_moved {
+                    // Placed by the boxes of this layout already.
+                    applied_anchor(s, children, y)
+                } else {
+                    layout_anchor(s, children, y, l.padding.top)
+                }
             {
                 s.position = Position::Held(anchor);
             }
@@ -4908,6 +4913,19 @@ impl ListState {
 }
 
 impl Windowed {
+    /// Whether the list stays where its reader is: nothing has asked it for
+    /// a place, and it holds no row at one.
+    pub(crate) fn rests(&self) -> bool {
+        self.0
+            .peek(|s| {
+                s.position.request().is_none()
+                    && s.alignment.is_none()
+                    && !s.to_end.active()
+                    && !matches!(s.stick, Stick::Row { .. })
+            })
+            .unwrap_or(false)
+    }
+
     pub(crate) fn outside_motion_units(&self) -> (i64, i64) {
         let per_unit = crate::compositor::motion::PER_PX
             .checked_div(i64::from(units(1.0)))
