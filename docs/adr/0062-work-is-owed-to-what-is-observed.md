@@ -1,7 +1,7 @@
 # ADR-0062: Work is owed to what is observed
 
-Status: accepted 2026-12-31 (the user, D591, D592); the hidden-node boundary and (a), for bound colours, are
-written and were neither compiled nor tested (see "As built"); (b) is not built. Amends
+Status: accepted 2026-12-31 (the user, D591, D592; read through again by the agent, D593); the hidden-node boundary and (a), for bound styles only
+paint reads, are written and were neither compiled nor tested (see "As built"); (b) is decided against. Amends
 [ADR-0026](0026-a-component-runs-once.md) "The frame" (a mark asks for a frame) and
 [ADR-0016](0016-paint-goes-through-property-trees-and-retained-chunks.md) (what is recorded). Research:
 [research-2026-12-31-observed-work](../research-2026-12-31-observed-work.md).
@@ -95,11 +95,12 @@ Written blind as well. It is narrower than section 2 says, by choice:
 - **What is blocked.** The mark of a node's bound *styles* alone (`binding::style_mark`, which `StyleBinding`
   takes in place of `resolve_mark`), and only while the node is in `MarkLog::unshown`: it is dormant, and every
   bound write of its style and of its spans' styles writes fields of `value::Fields::PAINT` only (background,
-  background image, border colour, text colour, decoration, placeholder and selection colour), with no restyle
-  (`StyleBinding::paints_only`). Its text, drawing, attribute and layer bindings keep `resolve_mark` and ask as
-  before, so the bit section 4 feared is not per node but per style binding, and costs no allocation.
-- **Left out of `PAINT` on purpose:** opacity, transforms, filters, masks, shadows and rings. Each can make a
-  layer or change what a box covers, and no reading here settled that a dormant node shows none of it.
+  background image, border colour, text colour, decoration, placeholder and selection colour, opacity, shadows
+  and ring), with no restyle (`StyleBinding::paints_only`), and motion keeps no state for it. Its text, drawing,
+  attribute and layer bindings keep `resolve_mark` and ask as before, so the bit section 4 feared is not per node
+  but per style binding, and costs no allocation.
+- **Left out of `PAINT` on purpose:** transforms (they move what scrolls and what is hit), filters, masks and
+  backdrops (their layer paths were not read).
 - **Kept in step at one site.** `patch` writes the node's membership after each resolve. A node whose dormancy
   changes resolves (its `Inherit` differs, and `Inherit::paints_as` compares `dormant`), so the set is exact
   after every pass. `alloc` and `repair` take nodes out as for `unseen`.
@@ -108,22 +109,58 @@ Written blind as well. It is narrower than section 2 says, by choice:
 - The trackers a node's own resolve and placement run under (`Tracker::run`) now leave the frame unasked under a
   hidden node too.
 
+### Read through again, the same day (D593)
+
+The owner asked for the open points to be settled by reading and reasoning, with no test. Each line names what
+was read. Nothing was compiled.
+
+- **A fault found in the dormant boundary, and closed.** A dormant node is not hidden, so `resolve_own` samples
+  its motion (`patch.rs`, `if !quiet { … pass.motion.sample … }`). With its frame withheld, a bound colour with a
+  transition would change at the frame that shows the node and play there, in sight; today it plays at the write,
+  unseen. A node is in `unshown` only while `Extra::motion` is false. `Motion::sample` keeps a state, and reports
+  `kept`, for every node whose style declares a transition, an animation, an exit or a report, so the flag is set
+  from the first resolve of any such node.
+- **Opacity, shadows and ring join `PAINT`.** Three readings: `paint::record_node` returns at once for a node
+  whose look is invisible, and `place` sets that for a dormant node; the effect of an invisible node is drawn at
+  opacity 0 whatever its own; what scrolls is the layout engine's overflow rectangle, which has no term for
+  shadow or ring. So nothing these fields change reaches a pixel, a hit test or a scroll range while the node is
+  dormant, and the pass that wakes it takes the mark first.
+- **The waiting marks are bounded.** A tracker that is marked loses its watching flag and stays dirty, "not
+  notified again", until its tracked run (`reactive/runtime.rs`, the render branch of the queued run and
+  `render_run`). So a tracker pushes one mark between two resolves of its node however often it is written: the
+  list holds at most one entry per tracker while no frame comes (failure class 13).
+- **The hidden set cannot keep a shown node.** Three guards instead of one walk: a node that resolves with no
+  hidden node above it takes itself out; a show does not go below a node that is hidden itself, so what that one
+  holds stays unseen; `MarkLog::set_unseen` writes only on a change. The first also covers a layer whose node the
+  layer loop held out during the walk.
+- **Still unread:** whether a pass can end with a node in `unseen` that was reparented out of a hidden subtree
+  without resolving. A moved node's `Inherit` differs, which resolves it, but the move paths (`project_children`,
+  held layers) were not read to the end. If one exists it shows as a stale node, the costly direction.
+
 ### Not built, and why
 
-- **(b) A node outside every cull rectangle.** A scroll makes such a node observed with no mark at all, and this
-  reading did not establish that every scroll frame runs a layout pass that takes the waiting marks. Until that is
-  read or measured, blocking its mark could show a stale node. Paint would also have to tell the layout tree which
-  nodes it culled.
+- **(b) A node outside every cull rectangle: decided against (D593).** It can be made correct: every UI frame
+  runs `LayoutTree::layout`, which takes all waiting marks before paint (`App::draw_frame` → `lay_out` →
+  `write.rs`, `take_marks`), and a culled node is in no recorded chunk, so the render thread cannot show it until
+  a UI frame records it. It is not built because of what it costs for what it buys. Only paint knows a node was
+  culled (`record_node`), so paint would have to report every culled node to the layout tree each frame, a new
+  dependency from paint back into layout and a set as large as the content. It would save frames only for a
+  scroller with more than 4000 px of built, non-virtual content whose off-view nodes have bindings only paint
+  reads; a list's rows are observed by rule 8. That is complexity that names no guarantee and a gain D475 says
+  not to chase before `n.0.0`.
 - **Accessibility-phase marks under a dormant node** (`AttrBinding`): its mark is shared with the binding that
   wakes the node.
-- **Rule 7** needs nothing so far: nothing reads a hidden node, or a dormant node's colours.
-- **Rule 10's line in `small_change.rs` and rule 9's broken variant.** Not written: a test that was never run
-  proves nothing, and the owner asked for none.
+- **Rule 7** needs nothing so far: nothing reads a hidden node, or a dormant node's paint fields.
+- **Rule 10's line in `small_change.rs` and rule 9's broken variant.** Not written, at the owner's word (D591,
+  D593). What replaces them is the reading above (D535); what the reading cannot replace is a compile, and the
+  probe table of the research note once the build volume is mounted.
 
 ## 6. Revisit when
 
 - Field data shows a scroll waiting for row mounts: weigh the two-band list, with the render thread's reach cut to
   the awake band so that no stale row can be shown.
+- A trace of a real app shows UI frames caused by writes that only culled, non-list nodes read: build (b), with
+  paint reporting what it culled.
 - A dormant subtree's layout shows in a trace: decide layout under an `Exact` boundary.
 - The probe of the research note, once run, shows a dormant node's paint binding already costs no resolve: then
   only rules 2, 9 and 10 are work.

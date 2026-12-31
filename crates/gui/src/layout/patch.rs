@@ -406,15 +406,23 @@ impl LayoutTree {
             })
         });
         ex.resolve = tracker;
-        // Dormant, with bound styles that only colour what it paints: a
-        // write they read asks for no frame until a pass shows it, and
-        // that pass resolves it here again (ADR-0062).
+        // Dormant, with bound styles only paint reads: a write they read
+        // asks for no frame until a pass shows it, and that pass resolves
+        // it here again (ADR-0062). Not one motion keeps a state for: a
+        // value changing starts its transition at the pass that sees it,
+        // and that must be the pass of the write, not of the showing.
         self.marks.set_unshown(
             u,
             ex.dormant
+                && !ex.motion
                 && ex.style_binding.as_ref().is_none_or(|b| b.paints_only())
                 && ex.span_bindings.iter().flatten().all(StyleBinding::paints_only),
         );
+        if !hid {
+            // Resolved with no hidden node above it: whatever the walks
+            // of the hides and shows above left, its marks ask.
+            self.marks.set_unseen(u, false);
+        }
         let visibility_changed = offstage != r.hidden
             || was_hidden != (ex.behaviour.inert || ex.behaviour.semantics.hidden || ex.invisible || ex.dormant);
         if common.virtual_row.is_some()

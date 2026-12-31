@@ -874,9 +874,13 @@ impl Fields {
         self.0 & other.0 != 0
     }
 
-    /// The fields that only colour what a node paints: none moves a box,
-    /// makes a layer, or is read by a hit test or a screen reader. A node
-    /// that is not painted shows nothing of them (ADR-0062).
+    /// The fields only paint reads: none moves a box, changes what
+    /// scrolls (scrollable overflow is the layout's rectangle, not ink),
+    /// or is read by a hit test or a screen reader. A node that is not
+    /// painted shows nothing of them (ADR-0062): paint records nothing of
+    /// an invisible node and draws its group at opacity 0 whatever its
+    /// own. Transforms are not here (they move what is hit and what
+    /// scrolls), nor filters, masks and backdrops (their layers).
     const PAINT: Self = Self::of(&[
         Field::Background,
         Field::BackgroundImage,
@@ -885,6 +889,9 @@ impl Fields {
         Field::DecorationColor,
         Field::PlaceholderColor,
         Field::SelectionColor,
+        Field::Opacity,
+        Field::Shadows,
+        Field::Ring,
     ]);
 }
 

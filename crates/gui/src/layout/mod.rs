@@ -349,14 +349,17 @@ impl MarkLog {
     }
 
     /// Node `u` is held by a hidden node from now on, or no longer.
+    /// Nothing is written when it is as it was.
     fn set_unseen(&self, u: u32, unseen: bool) {
-        self.unseen.try_with_mut(|s| {
-            if unseen {
-                s.insert(u);
-            } else {
-                s.remove(&u);
-            }
-        });
+        if self.is_unseen(u) != unseen {
+            self.unseen.try_with_mut(|s| {
+                if unseen {
+                    s.insert(u);
+                } else {
+                    s.remove(&u);
+                }
+            });
+        }
     }
 
     /// No node is held by a hidden node, as far as this knows.
@@ -1632,11 +1635,15 @@ impl LayoutTree {
     /// layers it declares, and theirs) is held by a hidden node from now
     /// on, or no longer (ADR-0062): a mark of one asks for no frame while
     /// it is. `node` itself only when `below`: the hidden node's own
-    /// bindings show it again, so its marks always ask. O(subtree), once
-    /// per hide and once per show.
+    /// bindings show it again, so its marks always ask. A node below that
+    /// is hidden itself is seen again with the rest, and keeps what it
+    /// holds unseen. O(subtree), once per hide and once per show.
     fn set_unseen(&self, node: &Node, below: bool, unseen: bool) {
         if below {
             self.marks.set_unseen(node.user, unseen);
+            if !unseen && self.extra(node.user).is_some_and(|e| e.offstage) {
+                return;
+            }
         }
         if let Some(e) = self.extra(node.user) {
             for n in e.layers.iter().filter_map(|l| l.node.as_ref()) {
