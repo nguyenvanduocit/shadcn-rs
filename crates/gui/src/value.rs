@@ -880,7 +880,8 @@ impl Fields {
     /// painted shows nothing of them (ADR-0062): paint records nothing of
     /// an invisible node and draws its group at opacity 0 whatever its
     /// own. Transforms are not here (they move what is hit and what
-    /// scrolls), nor filters, masks and backdrops (their layers).
+    /// scrolls), nor filters, masks and backdrops: how paint makes their
+    /// layers for a node it does not paint was not read (D593).
     const PAINT: Self = Self::of(&[
         Field::Background,
         Field::BackgroundImage,

@@ -1638,6 +1638,13 @@ impl LayoutTree {
     /// bindings show it again, so its marks always ask. A node below that
     /// is hidden itself is seen again with the rest, and keeps what it
     /// holds unseen. O(subtree), once per hide and once per show.
+    ///
+    /// Not read to the end (ADR-0062, "Read through again", D593): whether
+    /// a node can leave a hidden subtree for a shown parent without
+    /// resolving (`project_children`, held layers). One that did would
+    /// stay in the set and its marks would ask for no frame, so it would
+    /// show an old value until something else resolved it. Written with no
+    /// build: this and `MarkLog` were never compiled or run.
     fn set_unseen(&self, node: &Node, below: bool, unseen: bool) {
         if below {
             self.marks.set_unseen(node.user, unseen);
