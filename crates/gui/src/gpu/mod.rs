@@ -2467,6 +2467,10 @@ impl GpuRenderer {
         out
     }
 
+    pub(crate) fn canvas_texture(&self) -> Option<&wgpu::Texture> {
+        Some(&self.canvas.as_ref()?.texture)
+    }
+
     /// The canvas as drawn, read back (tests: what damage left there).
     pub fn read_canvas(&self) -> Option<Pixels> {
         let c = self.canvas.as_ref()?;

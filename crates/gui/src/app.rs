@@ -3990,6 +3990,14 @@ impl Scenario {
         self.headless.compositor.glyphs().for_replay()
     }
 
+    /// The last composed canvas, without an overlay or CPU readback.
+    /// Consume before advancing the scenario. The renderer reuses this
+    /// texture. Returns None before drawing or for an oversized canvas.
+    #[must_use]
+    pub fn canvas_texture(&self) -> Option<&wgpu::Texture> {
+        self.headless.gpu.canvas_texture()
+    }
+
     /// The last frame read back from the GPU, the overlay over it when `overlay`.
     pub fn shot(&mut self, overlay: bool) -> Result<Pixels, ScenarioError> {
         self.pipeline
