@@ -12,6 +12,18 @@ use std::{
 };
 
 pub type Factory = fn(&Path, &Media) -> Option<Box<dyn Decoder>>;
+
+// ImageSource compares shared frame identity (Arc::ptr_eq), so equality is total.
+// Keep diagnostics cheap even for a full-resolution CPU frame.
+#[derive(Clone, PartialEq)]
+struct Picture(ImageSource);
+impl Eq for Picture {}
+impl std::fmt::Debug for Picture {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Picture").field(&self.0.size()).finish()
+    }
+}
+
 #[derive(Default)]
 struct Control {
     seek: Option<f64>,
@@ -256,15 +268,9 @@ pub struct Player {
     origin: Signal<(f32, f32)>,
 }
 impl Player {
-    pub fn open(path: &Path) -> Result<Self> {
-        Self::with_decoder(path, None)
-    }
-    pub fn with_decoder(path: &Path, factory: Option<Factory>) -> Result<Self> {
-        let path = path.canonicalize()?;
-        let info = Media::probe(&path, 30)?;
-        let (tx, rx) = mpsc::channel();
-        let p = Self {
-            info: info.clone(),
+    fn controls(info: Media, tx: mpsc::Sender<Request>) -> Self {
+        Self {
+            info,
             tx,
             position: Signal::new(0.0),
             playing: Signal::new(false),
@@ -277,7 +283,16 @@ impl Player {
             zoom: Signal::new(1.0),
             pan: Signal::new((0.0, 0.0)),
             origin: Signal::new((0.0, 0.0)),
-        };
+        }
+    }
+    pub fn open(path: &Path) -> Result<Self> {
+        Self::with_decoder(path, None)
+    }
+    pub fn with_decoder(path: &Path, factory: Option<Factory>) -> Result<Self> {
+        let path = path.canonicalize()?;
+        let info = Media::probe(&path, 30)?;
+        let (tx, rx) = mpsc::channel();
+        let p = Self::controls(info.clone(), tx);
         let Self {
             position,
             playing,
@@ -394,17 +409,13 @@ impl Player {
         );
         let duration = self.info.seconds;
         let visual = if w > 0.0 {
-            dynamic_view(
-                move || {
-                    picture
-                        .get()
-                        .map(|_| (position.get() * 30.0 + 0.01).floor().to_u64().unwrap_or(0))
-                },
-                move |_| {
-                    let Some(frame) = picture.get() else {
+            gui::component::redraw(
+                move || picture.get().map(Picture),
+                move |frame| {
+                    let Some(Picture(frame)) = frame else {
                         return div().into_element();
                     };
-                    image(frame)
+                    image(frame.clone())
                         .width(px(w))
                         .height(px(h))
                         .flex_shrink(0.0)
@@ -555,5 +566,31 @@ impl Player {
             ))
             .child(bar)
             .into_element()
+    }
+}
+
+#[test]
+fn a_new_picture_is_drawn_even_when_the_playhead_stays_still() {
+    let info = Media {
+        width: 64,
+        height: 64,
+        frames: 30,
+        fps: 30,
+        audio: false,
+        still: false,
+        seconds: 1.0,
+        native_candidate: false,
+        alpha_decoder: None,
+    };
+    let (tx, _rx) = mpsc::channel();
+    let player = Player::controls(info, tx);
+    let picture = player.picture;
+    let mut app = gui::Scenario::measuring(move || player.view(), 640, 180, 1.0).expect("viewer");
+    app.settle().expect("empty viewer");
+    for color in [[255, 0, 0, 255], [0, 0, 255, 255]] {
+        let frame = ImageSource::from_rgba(1, 1, &color).expect("pixel");
+        app.act("deliver a picture", || picture.set(Some(frame)));
+        app.settle().expect("picture");
+        assert_eq!(app.shot(false).expect("canvas").straight(320, 56), Some(color));
     }
 }
