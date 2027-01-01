@@ -71,7 +71,7 @@ use crate::convert::u32_to_f32;
 use crate::figure::{Draw as PathDraw, Path, PathStyle, Stroke};
 use crate::geometry::Bounds;
 use crate::icon::Icon;
-use crate::image::{ImageSource, Pixels};
+use crate::image::{ImageData, ImageSource, Pixels};
 use crate::inspect::Raster;
 use crate::scene::{Changed, ChunkId, Drawn, Held, Renderer, Scene};
 use crate::style::Corners;
@@ -2281,19 +2281,39 @@ impl GpuRenderer {
         self.images
             .get_or_insert_with(key, || {
                 let size = source.size();
-                (size.0 > 0 && size.1 > 0).then(|| {
-                    *made = made.saturating_add(1);
-                    ImageTexture {
-                        _source: source.clone(),
-                        texture: texture(
-                            device,
-                            queue,
-                            layout,
-                            size,
-                            wgpu::TextureFormat::Rgba8Unorm,
-                            &[source.0.data()],
-                        ),
+                if size.0 == 0 || size.1 == 0 {
+                    return None;
+                }
+                let texture = match source.0.as_ref() {
+                    ImageData::Raster(pixels) => texture(
+                        device,
+                        queue,
+                        layout,
+                        size,
+                        wgpu::TextureFormat::Rgba8Unorm,
+                        &[pixels.data()],
+                    ),
+                    ImageData::External(frame) => {
+                        let t = frame.texture(device, queue)?;
+                        if (t.width(), t.height()) != size
+                            || t.sample_count() != 1
+                            || t.dimension() != wgpu::TextureDimension::D2
+                            || t.depth_or_array_layers() != 1
+                            || !t.usage().contains(wgpu::TextureUsages::TEXTURE_BINDING)
+                            || !matches!(
+                                t.format(),
+                                wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Bgra8Unorm
+                            )
+                        {
+                            return None;
+                        }
+                        bind_texture(device, layout, t)
                     }
+                };
+                *made = made.saturating_add(1);
+                Some(ImageTexture {
+                    _source: source.clone(),
+                    texture,
                 })
             })
             .is_some()
@@ -2306,6 +2326,9 @@ impl GpuRenderer {
         if !self.image(source) {
             return;
         }
+        let ImageData::Raster(pixels) = source.0.as_ref() else {
+            return;
+        };
         let (device, queue, layout) = (&self.device, &self.queue, &self.layouts.extra);
         let Some(image) = self.images.get_or_insert_with(image_key(source), || None) else {
             return;
@@ -2315,10 +2338,10 @@ impl GpuRenderer {
             return;
         }
         let mut smaller: Vec<Pixels> = Vec::new();
-        while let Some(next) = smaller.last().unwrap_or(&source.0).halved() {
+        while let Some(next) = smaller.last().unwrap_or(pixels).halved() {
             smaller.push(next);
         }
-        let levels: Vec<&[u8]> = std::iter::once(source.0.data())
+        let levels: Vec<&[u8]> = std::iter::once(pixels.data())
             .chain(smaller.iter().map(Pixels::data))
             .collect();
         self.bind_groups_made = self.bind_groups_made.saturating_add(1);
@@ -2776,6 +2799,11 @@ fn texture_with_usage(
             size,
         );
     }
+    bind_texture(device, layout, texture)
+}
+
+fn bind_texture(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, texture: wgpu::Texture) -> Texture {
+    let extent = texture.size();
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
     let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("gui extra"),

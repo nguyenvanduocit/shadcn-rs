@@ -3,7 +3,6 @@
 //! pictures and not films (an agent) sees how a thing moves.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::time::Duration;
 
 use super::{SIGHT, Target};
@@ -154,7 +153,10 @@ fn sheet(cells: Vec<(String, Pixels)>, grid: Grid) -> Result<Pixels, String> {
     let rows = usize_to_f32(cells.len().div_ceil(grid.columns.max(1)));
     let columns = usize_to_f32(grid.columns);
     let size = (columns * (column + GAP) + GAP, rows * (h + LABEL + GAP) + GAP);
-    let cells: Vec<(String, ImageSource)> = cells.into_iter().map(|(l, p)| (l, ImageSource(Arc::new(p)))).collect();
+    let cells: Vec<(String, ImageSource)> = cells
+        .into_iter()
+        .map(|(l, p)| (l, ImageSource::from_pixels(p)))
+        .collect();
     let mut page = Scenario::measuring(
         move || {
             let rows = cells.chunks(grid.columns.max(1)).map(|row| {

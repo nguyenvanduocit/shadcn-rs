@@ -362,9 +362,25 @@ pub fn demultiply([r, g, b, a]: [u8; 4]) -> [u8; 4] {
     [un(r), un(g), un(b), a]
 }
 
-/// A decoded image; cloning shares the pixels.
+/// An immutable, premultiplied RGBA/BGRA frame. Called on the render thread.
+/// Bind on the supplied device and retain any producer lease until GPU use ends.
+/// Each new frame needs its own identity. A device change may require another import.
+pub trait GpuImage: std::fmt::Debug + Send + Sync + 'static {
+    /// Width and height in physical pixels.
+    fn size(&self) -> (u32, u32);
+    /// A sampleable 2D texture, or None when this device cannot import it.
+    fn texture(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> Option<wgpu::Texture>;
+}
+
+#[derive(Debug)]
+pub(crate) enum ImageData {
+    Raster(Pixels),
+    External(Box<dyn GpuImage>),
+}
+
+/// A decoded image; cloning shares its storage.
 #[derive(Clone, Debug)]
-pub struct ImageSource(pub(crate) Arc<Pixels>);
+pub struct ImageSource(pub(crate) Arc<ImageData>);
 
 impl PartialEq for ImageSource {
     fn eq(&self, other: &Self) -> bool {
@@ -373,22 +389,37 @@ impl PartialEq for ImageSource {
 }
 
 impl ImageSource {
+    /// Share an external frame without passing it through CPU pixels.
+    #[must_use]
+    pub fn from_gpu(frame: impl GpuImage) -> Self {
+        Self(Arc::new(ImageData::External(Box::new(frame))))
+    }
+
+    /// Share already premultiplied pixels.
+    #[must_use]
+    pub fn from_pixels(pixels: Pixels) -> Self {
+        Self(Arc::new(ImageData::Raster(pixels)))
+    }
+
     /// Decode PNG bytes; `None` when they are not a PNG.
     #[must_use]
     pub fn from_png(bytes: &[u8]) -> Option<Self> {
-        Pixels::decode_png(bytes).ok().map(|p| Self(Arc::new(p)))
+        Pixels::decode_png(bytes).ok().map(Self::from_pixels)
     }
 
     /// An image from straight-alpha RGBA bytes, `width`×`height`.
     #[must_use]
     pub fn from_rgba(width: u32, height: u32, rgba: &[u8]) -> Option<Self> {
-        Pixels::from_straight(width, height, rgba).map(|p| Self(Arc::new(p)))
+        Pixels::from_straight(width, height, rgba).map(Self::from_pixels)
     }
 
     /// Size in pixels.
     #[must_use]
     pub fn size(&self) -> (u32, u32) {
-        (self.0.width(), self.0.height())
+        match self.0.as_ref() {
+            ImageData::Raster(p) => (p.width(), p.height()),
+            ImageData::External(frame) => frame.size(),
+        }
     }
 }
 
